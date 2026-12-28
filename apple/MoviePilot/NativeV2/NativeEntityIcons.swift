@@ -41,6 +41,7 @@ struct NativeBrandIcon: View {
         }
       } else {
         Image(assetName)
+          .renderingMode(.original)
           .resizable()
           .scaledToFit()
       }

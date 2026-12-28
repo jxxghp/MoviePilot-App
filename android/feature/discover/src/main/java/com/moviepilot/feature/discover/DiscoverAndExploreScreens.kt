@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -1788,41 +1789,137 @@ fun DiscoverScreen(
                                 item(key = "mod_libraries") {
                                     val firstLib = filteredLibraries.first()
                                     val showingAllServers = activeLibrarySource.isEmpty() && librarySources.size > 1
+                                    var serverMenuExpanded by remember { mutableStateOf(false) }
+                                    fun resolveSourceType(server: String): String =
+                                        visibleMediaLibraries.firstOrNull { it.server == server }
+                                            ?.serverType?.ifBlank { server } ?: server
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        NativeSectionHeader(
-                                            title = moviePilotText("我的媒体库"),
-                                            subtitle = if (showingAllServers) moviePilotText("全部")
-                                            else mediaLibraryServerLabel(firstLib.server, moviePilotText("本地")),
-                                            subtitleLeading = if (!showingAllServers && firstLib.server.isNotBlank()) {
-                                                {
-                                                    NativeEntityLogo(
-                                                        kind = "mediaserver",
-                                                        value = firstLib.serverType.ifBlank { firstLib.server },
-                                                        size = 16.dp,
-                                                        cornerRadius = 4.dp,
-                                                    )
-                                                }
-                                            } else null,
-                                            onClickMore = { onOpenMediaLibrary(firstLib) },
-                                            modifier = Modifier.padding(horizontal = margin),
-                                        )
                                         if (librarySources.size > 1) {
-                                            LazyRow(
-                                                contentPadding = PaddingValues(horizontal = margin),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = margin)
+                                                    .heightIn(min = 44.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
                                             ) {
-                                                items(listOf("") + librarySources, key = { it }) { server ->
-                                                    NativeAdaptivePill(
-                                                        title = if (server.isEmpty()) moviePilotText("全部")
-                                                            else mediaLibraryServerLabel(server, moviePilotText("本地")),
-                                                        selected = server == activeLibrarySource,
-                                                        onClick = {
-                                                            librarySource = server
-                                                            libraryPreferences.saveSelection(librarySourceKey, server)
-                                                        },
-                                                    )
+                                                Text(
+                                                    text = moviePilotText("我的媒体库"),
+                                                    color = colors.textPrimary,
+                                                    style = androidx.compose.material3.MaterialTheme.typography.titleLarge,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false),
+                                                )
+                                                Box {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .clip(CircleShape)
+                                                            .background(colors.surfaceContainerHigh)
+                                                            .border(0.7.dp, colors.chipBorder, CircleShape)
+                                                            .clickable { serverMenuExpanded = true }
+                                                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        if (showingAllServers) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Dns,
+                                                                contentDescription = null,
+                                                                tint = colors.textSecondary,
+                                                                modifier = Modifier.size(15.dp),
+                                                            )
+                                                        } else {
+                                                            NativeEntityLogo(
+                                                                kind = "mediaserver",
+                                                                value = resolveSourceType(activeLibrarySource),
+                                                                size = 16.dp,
+                                                                cornerRadius = 4.dp,
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = if (showingAllServers) moviePilotText("全部")
+                                                            else mediaLibraryServerLabel(activeLibrarySource, moviePilotText("本地")),
+                                                            color = colors.textPrimary,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                        )
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                            contentDescription = moviePilotText("切换媒体服务器"),
+                                                            tint = colors.textSecondary,
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                    }
+                                                    DropdownMenu(
+                                                        expanded = serverMenuExpanded,
+                                                        onDismissRequest = { serverMenuExpanded = false },
+                                                    ) {
+                                                        (listOf("") + librarySources).forEach { server ->
+                                                            val selected = server == activeLibrarySource
+                                                            DropdownMenuItem(
+                                                                text = {
+                                                                    Text(
+                                                                        text = if (server.isEmpty()) moviePilotText("全部")
+                                                                        else mediaLibraryServerLabel(server, moviePilotText("本地")),
+                                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                                    )
+                                                                },
+                                                                leadingIcon = {
+                                                                    if (server.isEmpty()) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.Dns,
+                                                                            contentDescription = null,
+                                                                            tint = colors.textSecondary,
+                                                                            modifier = Modifier.size(18.dp),
+                                                                        )
+                                                                    } else {
+                                                                        NativeEntityLogo(
+                                                                            kind = "mediaserver",
+                                                                            value = resolveSourceType(server),
+                                                                            size = 20.dp,
+                                                                            cornerRadius = 5.dp,
+                                                                        )
+                                                                    }
+                                                                },
+                                                                trailingIcon = if (selected) {
+                                                                    {
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.Check,
+                                                                            contentDescription = null,
+                                                                            tint = colors.accent,
+                                                                            modifier = Modifier.size(17.dp),
+                                                                        )
+                                                                    }
+                                                                } else null,
+                                                                onClick = {
+                                                                    serverMenuExpanded = false
+                                                                    librarySource = server
+                                                                    libraryPreferences.saveSelection(librarySourceKey, server)
+                                                                },
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
+                                        } else {
+                                            NativeSectionHeader(
+                                                title = moviePilotText("我的媒体库"),
+                                                subtitle = mediaLibraryServerLabel(firstLib.server, moviePilotText("本地")),
+                                                subtitleLeading = if (firstLib.server.isNotBlank()) {
+                                                    {
+                                                        NativeEntityLogo(
+                                                            kind = "mediaserver",
+                                                            value = firstLib.serverType.ifBlank { firstLib.server },
+                                                            size = 16.dp,
+                                                            cornerRadius = 4.dp,
+                                                        )
+                                                    }
+                                                } else null,
+                                                onClickMore = { onOpenMediaLibrary(firstLib) },
+                                                modifier = Modifier.padding(horizontal = margin),
+                                            )
                                         }
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = margin),

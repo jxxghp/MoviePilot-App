@@ -1335,6 +1335,29 @@ export struct HarmonyDiscoverPage {
       MoviePilotRepository.shared().accountStorageScope(), '', server);
   }
 
+  /** 解析指定服务器的品牌图标类型，回退使用服务器名称。 */
+  private librarySourceType(server: string): string {
+    const matched = this.libraries.find((lib: MpMediaServerLibrary) => lib.serverName === server);
+    return (matched && matched.serverType.length > 0) ? matched.serverType : server;
+  }
+
+  /** 发现页媒体库右上角下拉切换服务器菜单。 */
+  @Builder
+  private librarySourceMenu() {
+    Menu() {
+      MenuItem({
+        content: (!this.librarySources().includes(this.librarySource) ? '✓ ' : '') + this.label('全部')
+      })
+        .onClick(() => this.selectLibrarySource(''))
+      ForEach(this.librarySources(), (server: string) => {
+        MenuItem({
+          content: (this.librarySource === server ? '✓ ' : '') + libraryServerLabel(server, this.label('本地'))
+        })
+          .onClick(() => this.selectLibrarySource(server))
+      }, (server: string) => server)
+    }
+  }
+
   @Builder
   librariesShelf() {
     if (this.libraries.length > 0) {
@@ -1345,40 +1368,56 @@ export struct HarmonyDiscoverPage {
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
             .layoutWeight(1)
-          Row({ space: 5 }) {
-            if (this.librarySources().length <= 1 || this.librarySource.length > 0) {
+          if (this.librarySources().length > 1) {
+            Row({ space: 6 }) {
+              if (this.librarySources().includes(this.librarySource)) {
+                HarmonyEntityLogo({
+                  kind: 'mediaserver',
+                  value: this.librarySourceType(this.librarySource),
+                  logoSize: 16,
+                  cornerRadius: 4
+                })
+              }
+              Text(
+                this.librarySources().includes(this.librarySource)
+                  ? libraryServerLabel(this.librarySource, this.label('本地'))
+                  : this.label('全部')
+              )
+                .fontSize(13)
+                .fontColor(mpPrimaryText(this.isDark))
+                .fontWeight(FontWeight.Medium)
+              SymbolGlyph($r('sys.symbol.chevron_down'))
+                .fontSize(12)
+                .fontColor([mpSecondaryText(this.isDark)])
+            }
+            .padding({ left: 11, right: 10, top: 6, bottom: 6 })
+            .borderRadius(999)
+            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+            .accessibilityText(this.label('切换媒体服务器'))
+            .bindMenu(this.librarySourceMenu())
+          } else {
+            Row({ space: 5 }) {
               HarmonyEntityLogo({
                 kind: 'mediaserver',
                 value: this.visibleLibraries()[0].serverType || this.visibleLibraries()[0].serverName,
                 logoSize: 18,
                 cornerRadius: 5
               })
-            }
-            Text(
-              (this.librarySources().length > 1 && this.librarySource.length === 0)
-                ? this.label('全部')
-                : (this.visibleLibraries()[0].serverName.length > 0
+              Text(
+                this.visibleLibraries()[0].serverName.length > 0
                   ? libraryServerLabel(this.visibleLibraries()[0].serverName, this.label('本地'))
-                  : this.label('全部'))
-            )
-              .fontSize(13)
-              .fontColor(this.accentHex)
-              .fontWeight(FontWeight.Medium)
-            SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
+                  : this.label('全部')
+              )
+                .fontSize(13)
+                .fontColor(this.accentHex)
+                .fontWeight(FontWeight.Medium)
+              SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
+            }
+            .onClick(() => this.onOpenLibrary(this.visibleLibraries()[0].id, this.visibleLibraries()[0].serverName))
           }
-          .onClick(() => this.onOpenLibrary(this.visibleLibraries()[0].id, this.visibleLibraries()[0].serverName))
         }
         .width('100%')
         .padding({ left: 16, right: 16 })
-
-        if (this.librarySources().length > 1) {
-          HarmonyPillTabBar({
-            tabs: [this.label('全部')].concat(this.librarySources().map((server: string) => libraryServerLabel(server, this.label('本地')))),
-            selectedIndex: this.librarySources().indexOf(this.librarySource) + 1,
-            scrollable: true,
-            onSelect: (idx: number) => this.selectLibrarySource(this.librarySources()[idx - 1] ?? '')
-          })
-        }
 
         // 本地库无内嵌文字封面时底部叠加轻透名称栏；左上角精巧标记媒体服务器品牌、右上角显示条目数
         Scroll() {
@@ -2555,28 +2594,69 @@ export struct HarmonyMediaServerLibraryPage {
     return HarmonyAdaptiveLayout.posterGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp));
   }
 
+  /** 解析当前媒体服务器的品牌图标类型，用于右上角菜单入口展示。 */
+  private resolvedActiveServerType(): string {
+    const active = this.activeLib();
+    if (active && active.serverType.length > 0) { return active.serverType; }
+    const target = this.activeServer || this.initialServerName;
+    const matched = this.allLibraries.find((lib: MpMediaServerLibrary) => lib.serverName === target);
+    if (matched && matched.serverType.length > 0) { return matched.serverType; }
+    return target;
+  }
+
+  /** 右上角当前服务器图标菜单：支持直接切换媒体服务器。 */
+  @Builder
+  private serverSwitchMenu() {
+    Menu() {
+      if (librarySources(this.allLibraries).length === 0) {
+        MenuItem({
+          content: '✓ ' + libraryServerLabel(this.activeServer || this.initialServerName, harmonyText(this.locale, this.getUIContext(), '本地'))
+        })
+      } else {
+        ForEach(librarySources(this.allLibraries), (server: string) => {
+          MenuItem({
+            content: (server === this.activeServer ? '✓ ' : '') + libraryServerLabel(server, harmonyText(this.locale, this.getUIContext(), '本地'))
+          })
+            .onClick(() => {
+              if (server !== this.activeServer) { this.selectServer(server); }
+            })
+        }, (server: string) => server)
+      }
+    }
+  }
+
+  /** 顶栏右上角当前媒体服务器图标按钮。 */
+  @Builder
+  private serverSwitchButton() {
+    Button({ type: ButtonType.Circle }) {
+      HarmonyEntityLogo({
+        kind: 'mediaserver',
+        value: this.resolvedActiveServerType(),
+        logoSize: 22,
+        cornerRadius: 6
+      })
+    }
+    .width(40)
+    .height(40)
+    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+    .hoverEffect(HoverEffect.Highlight)
+    .accessibilityText(harmonyText(this.locale, this.getUIContext(), '切换媒体服务器'))
+    .bindMenu(this.serverSwitchMenu())
+  }
+
   /** 渲染原生媒体库网格，并由触底事件继续加载完整分页。 */
   build() {
     Column({ space: 8 }) {
       NativeBackHeader({
         title: this.activeLib()?.name ?? '媒体库',
         subtitle: libraryServerLabel(this.activeLib()?.serverName ?? this.initialServerName, harmonyText(this.locale, this.getUIContext(), '本地')),
+        hasCustomTrailing: true,
         onBack: () => this.onBack()
-      })
-
-      if (librarySources(this.allLibraries).length > 1) {
-        HarmonyPillTabBar({
-          tabs: librarySources(this.allLibraries).map((server: string) => libraryServerLabel(server, harmonyText(this.locale, this.getUIContext(), '本地'))),
-          selectedIndex: Math.max(0, librarySources(this.allLibraries).indexOf(this.activeServer)),
-          scrollable: true,
-          onSelect: (idx: number) => {
-            const server = librarySources(this.allLibraries)[idx];
-            if (server !== undefined && server !== this.activeServer) { this.selectServer(server); }
-          }
-        })
+      }) {
+        this.serverSwitchButton()
       }
 
-      if (this.libraries.length > 0) {
+      if (this.libraries.length > 1) {
         HarmonyPillTabBar({
           tabs: this.libraries.map((l: MpMediaServerLibrary) => l.name),
           selectedIndex: this.activeIdx,

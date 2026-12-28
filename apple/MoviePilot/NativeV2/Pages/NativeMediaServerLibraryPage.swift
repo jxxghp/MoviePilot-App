@@ -289,19 +289,32 @@ struct NativeMediaServerLibraryPage: View {
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
-          if let externalLink, let url = URL(string: externalLink) {
-            Button {
-              UIApplication.shared.open(url)
-            } label: {
-              Label("在外部媒体服务器打开", systemImage: "arrow.up.right.square")
+          if servers.isEmpty {
+            Label(displayServer(activeServer), systemImage: "checkmark")
+          } else {
+            ForEach(servers) { client in
+              Button {
+                guard client.name != activeServer else { return }
+                Task { await switchServer(client) }
+              } label: {
+                if client.name == activeServer {
+                  Label(displayServer(client.name), systemImage: "checkmark")
+                } else {
+                  Text(displayServer(client.name))
+                }
+              }
             }
           }
         } label: {
-          Image(systemName: "ellipsis")
+          NativeBrandIcon(
+            kind: .mediaServer,
+            type: resolvedActiveServerType,
+            size: 22,
+            cornerRadius: 5.5
+          )
         }
-        .tint(.primary)
-        .accessibilityLabel("媒体库菜单")
-        .accessibilityIdentifier("native-mediaserver-library-menu")
+        .accessibilityLabel(L10n.text("切换媒体服务器"))
+        .accessibilityIdentifier("native-mediaserver-server-switcher")
       }
     }
     .task {
@@ -376,7 +389,7 @@ struct NativeMediaServerLibraryPage: View {
   private var libraryScroll: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
-        if servers.count > 1 || libraries.count > 1 {
+        if libraries.count > 1 {
           librarySwitcherBar
         }
         filterControlsBar
@@ -411,57 +424,10 @@ struct NativeMediaServerLibraryPage: View {
     }
   }
 
-  /// 多媒体服务器与同服务器多媒体库横向切换大胶囊栏，一级库切换沿用词表管理同款尺寸。
+  /// 同服务器多媒体库横向切换大胶囊栏，服务器切换已收拢至顶栏右上角菜单。
   private var librarySwitcherBar: some View {
     ScrollView(.horizontal) {
       HStack(spacing: 8) {
-        if servers.count > 1 {
-          Menu {
-            ForEach(servers) { client in
-              Button {
-                guard client.name != activeServer else { return }
-                Task { await switchServer(client) }
-              } label: {
-                if client.name == activeServer {
-                  Label(displayServer(client.name), systemImage: "checkmark")
-                } else {
-                  Text(displayServer(client.name))
-                }
-              }
-            }
-          } label: {
-            HStack(spacing: 6) {
-              NativeBrandIcon(
-                kind: .mediaServer,
-                type: activeServerType ?? (activeServer == LocalPlaybackOutbox.server ? "local" : activeServer),
-                size: 16,
-                cornerRadius: 4
-              )
-              Text(displayServer(activeServer))
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-              Image(systemName: "chevron.up.chevron.down")
-                .font(.caption2.weight(.bold))
-                .opacity(0.75)
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(.primary.opacity(colorScheme == .light ? 0.08 : 0.14), in: Capsule())
-            .overlay {
-              Capsule().strokeBorder(.primary.opacity(0.22), lineWidth: 0.8)
-            }
-          }
-          .accessibilityIdentifier("native-mediaserver-server-switcher")
-
-          if !libraries.isEmpty {
-            Capsule()
-              .fill(.primary.opacity(0.18))
-              .frame(width: 1, height: 18)
-              .padding(.horizontal, 2)
-          }
-        }
-
         ForEach(libraries) { lib in
           let selected = activeLibraryID == lib.libraryID && !lib.libraryID.isEmpty
           Button {
@@ -892,6 +858,19 @@ struct NativeMediaServerLibraryPage: View {
     NativeMediaLibraryPreferences.displayServer(server, local: L10n.text("本地"))
   }
 
+  /// 解析当前媒体服务器对应的品牌图标类型，用于右上角菜单入口展示。
+  private var resolvedActiveServerType: String {
+    if let activeServerType, !activeServerType.isEmpty {
+      return activeServerType
+    }
+    if let matchedType = servers.first(where: { $0.name == activeServer })?.type,
+      !matchedType.isEmpty
+    {
+      return matchedType
+    }
+    return activeServer == LocalPlaybackOutbox.server ? "local" : activeServer
+  }
+
   /// 更新同一服务器内的分库，搜索词不跨库复用。
   private func selectLibrary(_ library: MediaServerLibrarySummary) {
     activeLibraryID = library.libraryID
@@ -962,13 +941,16 @@ struct NativeMediaServerLibraryPage: View {
     {
       servers = list.filter { policyStore.isMusicEnabled || $0.type?.lowercased() != "navidrome" }
       NativePageDataCache.shared.set(list, for: "mediaserver|clients", session: session)
-      if !servers.contains(where: { $0.name == activeServer }),
-        let matched =
-          servers.first(where: { $0.name.caseInsensitiveCompare(activeServer) == .orderedSame })
-          ?? servers.first(where: {
-            ($0.type ?? "").caseInsensitiveCompare(activeServer) == .orderedSame
-          })
-          ?? servers.first
+      if let existing = servers.first(where: { $0.name == activeServer }) {
+        if activeServerType?.isEmpty != false {
+          activeServerType = existing.type
+        }
+      } else if let matched =
+        servers.first(where: { $0.name.caseInsensitiveCompare(activeServer) == .orderedSame })
+        ?? servers.first(where: {
+          ($0.type ?? "").caseInsensitiveCompare(activeServer) == .orderedSame
+        })
+        ?? servers.first
       {
         activeServer = matched.name
         activeServerType = matched.type

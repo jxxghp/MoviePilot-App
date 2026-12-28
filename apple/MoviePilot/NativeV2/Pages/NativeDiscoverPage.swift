@@ -1386,51 +1386,84 @@ struct NativeDiscoverPage: View {
     return content.providers.compactMap(\.server).filter { !$0.isEmpty && seen.insert($0).inserted }
   }
 
-  /// 独立「媒体库」模块：按服务器筛选可见的媒体库封面。
+  /// 解析服务器对应的品牌图标类型，优先使用后端返回的 `serverType`。
+  private func librarySourceType(for server: String) -> String {
+    if let serverType = content.providers.first(where: { $0.server == server })?.serverType,
+      !serverType.isEmpty
+    {
+      return serverType
+    }
+    return server == LocalPlaybackOutbox.server ? "local" : server
+  }
+
+  /// 独立「媒体库」模块：右上角下拉切换媒体服务器，下方展示可见的媒体库封面。
   private var mediaLibrarySection: some View {
     let activeSource = librarySources.contains(librarySource) ? librarySource : ""
     let showServerBadge = librarySources.count > 1 && activeSource.isEmpty
+    let activeLabel =
+      activeSource.isEmpty
+      ? t("全部")
+      : (activeSource == LocalPlaybackOutbox.server ? t("本地") : activeSource)
     return VStack(alignment: .leading, spacing: 14) {
-      sectionHeader("媒体库")
-      if librarySources.count > 1 {
-        ScrollView(.horizontal) {
-          HStack(spacing: 8) {
+      HStack(alignment: .center, spacing: 12) {
+        Text(t("媒体库"))
+          .font(.title3.weight(.bold))
+          .accessibilityAddTraits(.isHeader)
+        Spacer()
+        if librarySources.count > 1 {
+          Menu {
             ForEach([""] + librarySources, id: \.self) { server in
-              let label = server.isEmpty ? t("全部") : server == LocalPlaybackOutbox.server ? t("本地") : server
-              let isSelected = activeSource == server
+              let label =
+                server.isEmpty
+                ? t("全部")
+                : (server == LocalPlaybackOutbox.server ? t("本地") : server)
               Button {
                 librarySource = server
                 UserDefaults.standard.set(server, forKey: librarySourceKey)
               } label: {
-                HStack(spacing: 5) {
-                  if !server.isEmpty {
-                    NativeBrandIcon(
-                      kind: .mediaServer,
-                      type: server == LocalPlaybackOutbox.server ? "local" : server,
-                      size: 16,
-                      cornerRadius: 4
-                    )
-                  }
+                if activeSource == server {
+                  Label(label, systemImage: "checkmark")
+                } else {
                   Text(label)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(isSelected ? .white : .primary)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(
-                  isSelected ? Color.accentColor : Color.secondary.opacity(0.14),
-                  in: Capsule()
+              }
+            }
+          } label: {
+            HStack(spacing: 6) {
+              if activeSource.isEmpty {
+                Image(systemName: "server.rack")
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(.secondary)
+              } else {
+                NativeBrandIcon(
+                  kind: .mediaServer,
+                  type: librarySourceType(for: activeSource),
+                  size: 16,
+                  cornerRadius: 4
                 )
               }
-              .buttonStyle(.plain)
-              .accessibilityAddTraits(isSelected ? .isSelected : [])
+              Text(activeLabel)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+              Image(systemName: "chevron.up.chevron.down")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.secondary)
             }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(
+              Color.secondary.opacity(colorScheme == .light ? 0.12 : 0.18),
+              in: Capsule()
+            )
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
           }
-          .padding(.horizontal, legacyHorizontalPadding)
+          .accessibilityLabel(t("切换媒体服务器"))
+          .accessibilityIdentifier("native-discover-library-server-switcher")
         }
-        .modifier(NativeHorizontalEdgeMargins(horizontal: horizontalMargin))
-        .scrollIndicators(.hidden)
       }
+      .padding(.horizontal, horizontalMargin)
       ScrollView(.horizontal) {
         LazyHStack(alignment: .top, spacing: 12) {
           ForEach(content.providers.filter { activeSource.isEmpty || $0.server == activeSource }) { provider in

@@ -446,82 +446,145 @@ fun MediaServerLibraryScreen(
     }
 
     val activeLibIdx = libraries.indexOfFirst { it.id == activeLibraryId }.coerceAtLeast(0)
+    var serverMenuExpanded by remember { mutableStateOf(false) }
+    val resolvedServerType = activeServerType.ifBlank {
+        clients.firstOrNull { it.name == activeServer }?.type.orEmpty()
+    }.ifBlank { activeServer }
+
+    val switchServer: (MediaServerClientDto) -> Unit = { cli ->
+        if (cli.name != activeServer) {
+            val generation = ++serverSwitchGeneration
+            activeServer = cli.name
+            activeServerType = cli.type
+            activeLibraryId = ""
+            activeLibraryName = mediaLibraryServerLabel(cli.name, strings.text("本地"))
+            activeLibraryType = ""
+            libraries = emptyList()
+            isLoadingLibraries = true
+            scope.launch {
+                val selectedLibraries = repository.fetchMediaServerLibraries(cli.name)
+                if (serverSwitchGeneration != generation) return@launch
+                libraries = selectedLibraries.filter { repository.allowsMediaType(it.type) }
+                isLoadingLibraries = false
+                val saved = prefsStore.selection(prefsStore.key(account, cli.name, ""))
+                (libraries.firstOrNull { it.id == saved } ?: libraries.firstOrNull())?.let { first ->
+                    activeLibraryId = first.id
+                    activeLibraryName = first.name
+                    activeLibraryType = first.type
+                }
+            }
+        }
+    }
 
     ExpressiveTintedScaffold(
         title = activeLibraryName,
         subtitle = activeServer.takeIf { it.isNotBlank() }?.let { mediaLibraryServerLabel(it, strings.text("本地")) },
         onBack = onBack,
-        headerExtra = if (clients.size > 1 || libraries.isNotEmpty() || isLoadingLibraries) {
-            {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (clients.size > 1) {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(clients) { cli ->
-                                NativeAdaptivePill(
-                                    title = mediaLibraryServerLabel(cli.name, strings.text("本地")),
-                                    leadingContent = {
-                                        NativeEntityLogo(
-                                            kind = "mediaserver",
-                                            value = cli.type.ifBlank { cli.name },
-                                            size = 18.dp,
-                                            cornerRadius = 5.dp,
-                                        )
-                                    },
-                                    selected = cli.name == activeServer,
-                                    onClick = {
-                                        if (cli.name != activeServer) {
-                                            val generation = ++serverSwitchGeneration
-                                            activeServer = cli.name
-                                            activeServerType = cli.type
-                                            activeLibraryId = ""
-                                            activeLibraryName = mediaLibraryServerLabel(cli.name, strings.text("本地"))
-                                            activeLibraryType = ""
-                                            libraries = emptyList()
-                                            isLoadingLibraries = true
-                                            scope.launch {
-                                                val selectedLibraries = repository.fetchMediaServerLibraries(cli.name)
-                                                if (serverSwitchGeneration != generation) return@launch
-                                                libraries = selectedLibraries.filter { repository.allowsMediaType(it.type) }
-                                                isLoadingLibraries = false
-                                                val saved = prefsStore.selection(prefsStore.key(account, cli.name, ""))
-                                                (libraries.firstOrNull { it.id == saved } ?: libraries.firstOrNull())?.let { first ->
-                                                    activeLibraryId = first.id
-                                                    activeLibraryName = first.name
-                                                    activeLibraryType = first.type
-                                                }
-                                            }
-                                        }
-                                    },
+        actions = {
+            Box {
+                IconButton(
+                    onClick = { serverMenuExpanded = true },
+                    modifier = Modifier.testTag("native-mediaserver-server-switcher"),
+                ) {
+                    NativeEntityLogo(
+                        kind = "mediaserver",
+                        value = resolvedServerType,
+                        size = 24.dp,
+                        cornerRadius = 6.dp,
+                    )
+                }
+                DropdownMenu(
+                    expanded = serverMenuExpanded,
+                    onDismissRequest = { serverMenuExpanded = false },
+                ) {
+                    if (clients.isEmpty()) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = mediaLibraryServerLabel(activeServer, strings.text("本地")),
+                                    fontWeight = FontWeight.SemiBold,
                                 )
-                            }
+                            },
+                            leadingIcon = {
+                                NativeEntityLogo(
+                                    kind = "mediaserver",
+                                    value = resolvedServerType,
+                                    size = 20.dp,
+                                    cornerRadius = 5.dp,
+                                )
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            onClick = { serverMenuExpanded = false },
+                        )
+                    } else {
+                        clients.forEach { cli ->
+                            val selected = cli.name == activeServer
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = mediaLibraryServerLabel(cli.name, strings.text("本地")),
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                },
+                                leadingIcon = {
+                                    NativeEntityLogo(
+                                        kind = "mediaserver",
+                                        value = cli.type.ifBlank { cli.name },
+                                        size = 20.dp,
+                                        cornerRadius = 5.dp,
+                                    )
+                                },
+                                trailingIcon = if (selected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = colors.accent,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    serverMenuExpanded = false
+                                    switchServer(cli)
+                                },
+                            )
                         }
                     }
-                    if (libraries.isNotEmpty()) {
-                        ExpressivePillTabRow(
-                            tabs = libraries.map { it.name },
-                            selectedIndex = activeLibIdx,
-                            onSelect = { idx ->
-                                val lib = libraries.getOrNull(idx) ?: return@ExpressivePillTabRow
-                                if (lib.id != activeLibraryId) {
-                                    activeLibraryId = lib.id
-                                    activeLibraryName = lib.name
-                                    activeLibraryType = lib.type
-                                    prefsStore.saveSelection(prefsStore.key(account, activeServer, ""), lib.id)
-                                }
-                            },
-                            scrollable = true,
-                            onTintedHeader = true,
-                        )
-                    } else if (isLoadingLibraries) {
-                        NativeInlineChipRowSkeleton(
-                            widths = listOf(84.dp, 92.dp, 76.dp, 88.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            role = SkeletonSurfaceRole.Tile,
-                        )
-                    }
+                }
+            }
+        },
+        headerExtra = if (libraries.size > 1 || isLoadingLibraries) {
+            {
+                if (libraries.size > 1) {
+                    ExpressivePillTabRow(
+                        tabs = libraries.map { it.name },
+                        selectedIndex = activeLibIdx,
+                        onSelect = { idx ->
+                            val lib = libraries.getOrNull(idx) ?: return@ExpressivePillTabRow
+                            if (lib.id != activeLibraryId) {
+                                activeLibraryId = lib.id
+                                activeLibraryName = lib.name
+                                activeLibraryType = lib.type
+                                prefsStore.saveSelection(prefsStore.key(account, activeServer, ""), lib.id)
+                            }
+                        },
+                        scrollable = true,
+                        onTintedHeader = true,
+                    )
+                } else if (isLoadingLibraries) {
+                    NativeInlineChipRowSkeleton(
+                        widths = listOf(84.dp, 92.dp, 76.dp, 88.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        role = SkeletonSurfaceRole.Tile,
+                    )
                 }
             }
         } else {

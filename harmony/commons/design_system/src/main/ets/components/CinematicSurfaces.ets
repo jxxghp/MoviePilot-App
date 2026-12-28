@@ -271,9 +271,14 @@ export struct NativeBackHeader {
   @Prop secondaryAccessibility: string = '更多操作';
   /** 宽屏下顶栏内容的最大宽度（vp，> 0 时与页面正文居中对齐）。 */
   @Prop contentMaxWidth: number = 0;
+  @Prop hasCustomTrailing: boolean = false;
+  @BuilderParam trailingBuilder: () => void = this.emptyTrailingBuilder;
   onBack: () => void = () => {};
   onTrailingClick: () => void = () => {};
   onSecondaryClick: () => void = () => {};
+
+  @Builder
+  emptyTrailingBuilder() {}
 
   private isCompact(): boolean {
     return this.windowHeightVp > 0 && this.windowHeightVp < 480;
@@ -344,7 +349,9 @@ export struct NativeBackHeader {
         .onClick(() => this.onSecondaryClick())
       }
 
-      if (this.trailingSymbol.length > 0) {
+      if (this.hasCustomTrailing) {
+        this.trailingBuilder()
+      } else if (this.trailingSymbol.length > 0) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r(this.trailingSymbol))
             .fontSize(this.isCompact() ? 17 : 19)
