@@ -630,7 +630,7 @@ struct NativeV2RootView: View {
     }
   }
 
-  /// 影院光圈主视觉登录页：上半区以全出血微光穹顶、取景器画框与光学品牌徽章承托品牌重心，紧接可切换的实例状态条与凭据卡片，兼顾小屏与键盘弹起平滑滚动。
+  /// 极简居中主视觉登录页：上半区以无框通透的 MoviePilot 品牌图标、标题标语与轻盈实例胶囊自然承托视觉重心，下方紧接凭据卡片与操作区。
   private var loginScreen: some View {
     GeometryReader { proxy in
       let isCompactHeight = proxy.size.height < 720
@@ -639,23 +639,18 @@ struct NativeV2RootView: View {
 
         ScrollViewReader { scroll in
           ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-              loginHeroStage(compact: isCompactHeight)
+            VStack(alignment: .center, spacing: 0) {
+              loginHeroHeader(compact: isCompactHeight)
                 .id("native-v2-top")
-                .padding(.top, isCompactHeight ? 4 : 12)
-
-              if let selected = model.selected {
-                loginServerInstanceCard(for: selected.address.url)
-                  .padding(.top, isCompactHeight ? 16 : 22)
-              }
+                .padding(.top, isCompactHeight ? 10 : 28)
 
               if model.messageKey != nil || model.busy {
                 loginStatusArea
-                  .padding(.top, 14)
+                  .padding(.top, 18)
               }
 
               loginCredentialCard
-                .padding(.top, 14)
+                .padding(.top, isCompactHeight ? 20 : 28)
 
               loginPreferenceStrip
                 .padding(.top, 12)
@@ -679,7 +674,7 @@ struct NativeV2RootView: View {
 
               Spacer(minLength: 24)
             }
-            .frame(maxWidth: 440, alignment: .leading)
+            .frame(maxWidth: 440, alignment: .center)
             .frame(
               minHeight: proxy.size.height.isFinite ? max(proxy.size.height - 20, 0) : 0,
               alignment: .top
@@ -700,130 +695,89 @@ struct NativeV2RootView: View {
     }
   }
 
-  /// 登录页顶部全出血影院微光穹顶：自然延伸至状态栏与悬浮导航栏后方，向下无硬边融底。
+  /// 极简顶部柔和氛围光：自然延伸至状态栏后方，衬托品牌图标的通透层次，无任何多余线条或框体。
   private func loginHeroAmbientBackdrop(compact: Bool) -> some View {
-    let height: CGFloat = compact ? 240 : 300
+    let height: CGFloat = compact ? 230 : 300
     let accent = appearance.accentColor
-    return ZStack(alignment: .top) {
-      RadialGradient(
-        stops: [
-          .init(color: accent.opacity(colorScheme == .light ? 0.16 : 0.24), location: 0.0),
-          .init(color: accent.opacity(colorScheme == .light ? 0.06 : 0.09), location: 0.48),
-          .init(color: Color.clear, location: 1.0),
-        ],
-        center: UnitPoint(x: 0.5, y: 0.22),
-        startRadius: 8,
-        endRadius: compact ? 190 : 250
-      )
-      .frame(maxWidth: .infinity)
-      .frame(height: height)
-
-      LinearGradient(
-        colors: [
-          (colorScheme == .light ? Color.white : accent).opacity(
-            colorScheme == .light ? 0.24 : 0.06),
-          Color.clear,
-        ],
-        startPoint: .top,
-        endPoint: .bottom
-      )
-      .frame(maxWidth: .infinity)
-      .frame(height: height * 0.65)
-    }
+    return RadialGradient(
+      stops: [
+        .init(color: accent.opacity(colorScheme == .light ? 0.14 : 0.24), location: 0.0),
+        .init(color: accent.opacity(colorScheme == .light ? 0.05 : 0.08), location: 0.52),
+        .init(color: Color.clear, location: 1.0),
+      ],
+      center: UnitPoint(x: 0.5, y: 0.26),
+      startRadius: 10,
+      endRadius: compact ? 180 : 240
+    )
+    .frame(maxWidth: .infinity)
+    .frame(height: height)
     .ignoresSafeArea(edges: .top)
     .allowsHitTesting(false)
     .accessibilityHidden(true)
   }
 
-  /// 登录页上半区影院光圈品牌舞台：以 2.39:1 取景器角标、同心光圈细线与光学磨砂徽章承托 MoviePilot 品牌锁排。
-  private func loginHeroStage(compact: Bool) -> some View {
-    let crestSize: CGFloat = compact ? 64 : 76
-    let crestRadius: CGFloat = compact ? 18 : 22
-    let markSize: CGFloat = compact ? 38 : 46
-    let stageHeight: CGFloat = compact ? 164 : 204
+  /// 极简登录页眉：直接呈现无灰底遮罩的明亮 LaunchMark 矢量标志、居中品牌标题、一句标语与轻盈实例胶囊。
+  private func loginHeroHeader(compact: Bool) -> some View {
+    let logoSize: CGFloat = compact ? 70 : 86
     let accent = appearance.accentColor
 
-    return ZStack {
-      LoginCinemaApertureFrame(
-        accent: accent,
-        isLight: colorScheme == .light,
-        compact: compact
-      )
-      .frame(maxWidth: .infinity)
-      .frame(height: stageHeight)
+    return VStack(spacing: compact ? 12 : 16) {
+      ZStack {
+        Circle()
+          .fill(
+            RadialGradient(
+              colors: [
+                accent.opacity(colorScheme == .light ? 0.22 : 0.34),
+                accent.opacity(colorScheme == .light ? 0.06 : 0.10),
+                Color.clear,
+              ],
+              center: .center,
+              startRadius: 6,
+              endRadius: logoSize * 0.85
+            )
+          )
+          .frame(width: logoSize * 1.7, height: logoSize * 1.7)
+
+        Image("LaunchMark")
+          .resizable()
+          .scaledToFit()
+          .frame(width: logoSize, height: logoSize)
+          .brightness(colorScheme == .light ? 0.02 : 0.06)
+          .saturation(1.08)
+          .shadow(
+            color: accent.opacity(colorScheme == .light ? 0.22 : 0.38),
+            radius: 18,
+            x: 0,
+            y: 6
+          )
+      }
+      .frame(width: logoSize, height: logoSize)
       .accessibilityHidden(true)
 
-      VStack(spacing: compact ? 10 : 13) {
-        ZStack {
-          RoundedRectangle(cornerRadius: crestRadius, style: .continuous)
-            .fill(
-              LinearGradient(
-                colors: colorScheme == .light
-                  ? [Color.white.opacity(0.94), Color.white.opacity(0.78)]
-                  : [accent.opacity(0.22), Color.black.opacity(0.32)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-              )
-            )
-            .background(
-              .ultraThinMaterial,
-              in: RoundedRectangle(cornerRadius: crestRadius, style: .continuous)
-            )
-            .overlay {
-              RoundedRectangle(cornerRadius: crestRadius, style: .continuous)
-                .strokeBorder(
-                  LinearGradient(
-                    colors: colorScheme == .light
-                      ? [Color.white.opacity(0.95), accent.opacity(0.24)]
-                      : [Color.white.opacity(0.32), accent.opacity(0.26)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                  ),
-                  lineWidth: 0.9
-                )
-            }
-            .shadow(
-              color: (colorScheme == .light ? accent : Color.black).opacity(
-                colorScheme == .light ? 0.16 : 0.36),
-              radius: 16,
-              x: 0,
-              y: 8
-            )
-            .frame(width: crestSize, height: crestSize)
+      VStack(spacing: 6) {
+        Text("MoviePilot")
+          .font(.system(size: compact ? 26 : 30, weight: .bold))
+          .tracking(-0.5)
+          .foregroundStyle(.primary)
+          .accessibilityAddTraits(.isHeader)
 
-          Image("LaunchMark")
-            .resizable()
-            .scaledToFit()
-            .frame(width: markSize, height: markSize)
-        }
-        .accessibilityHidden(true)
-
-        VStack(spacing: 4) {
-          Text("MoviePilot")
-            .font(.system(size: compact ? 24 : 26, weight: .bold))
-            .tracking(-0.4)
-            .foregroundStyle(.primary)
-            .accessibilityAddTraits(.isHeader)
-
-          Text(L10n.text("你的媒体世界，随时连接。"))
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-        }
+        Text(L10n.text("你的媒体世界，随时连接。"))
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+          .multilineTextAlignment(.center)
+          .fixedSize(horizontal: false, vertical: true)
       }
-      .padding(.vertical, compact ? 12 : 16)
-      .padding(.horizontal, 18)
+
+      if let addressText = model.selected?.address.url.absoluteString {
+        loginServerPill(addressText: addressText)
+          .padding(.top, 2)
+      }
     }
     .frame(maxWidth: .infinity)
   }
 
-  /// 全宽实例身份切换栏：清晰展示目标主机、HTTPS/HTTP 协议标签与完整地址，点击直接返回连接页切换实例。
-  private func loginServerInstanceCard(for url: URL) -> some View {
-    let addressText = url.absoluteString
-    let hostText = Self.serverHostDisplay(for: url)
-    let isHTTPS = url.scheme?.lowercased() == "https"
-    let schemeBadge = isHTTPS ? "HTTPS" : (url.scheme?.uppercased() ?? "HTTP")
+  /// 轻盈单行实例地址胶囊：以状态圆点、等宽完整地址与切换图标直达服务切换，不额外叠加厚重卡片。
+  private func loginServerPill(addressText: String) -> some View {
     let statusTint: Color =
       model.cloudflareChallengeDetected
       ? NativeTheme.warning
@@ -832,105 +786,41 @@ struct NativeV2RootView: View {
     return Button {
       model.changeServer()
     } label: {
-      CinematicPanel(padding: 0, cornerRadius: 18, showsShadow: false) {
-        HStack(spacing: 12) {
-          ZStack(alignment: .bottomTrailing) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-              .fill(statusTint.opacity(colorScheme == .light ? 0.12 : 0.18))
-              .frame(width: 36, height: 36)
-              .overlay {
-                if model.busy {
-                  ProgressView()
-                    .controlSize(.small)
-                    .tint(statusTint)
-                } else {
-                  Image(systemName: "server.rack")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(statusTint)
-                }
-              }
-
-            Circle()
-              .fill(statusTint)
-              .frame(width: 8, height: 8)
-              .overlay {
-                Circle()
-                  .stroke(
-                    colorScheme == .light ? Color.white : Color.black.opacity(0.72),
-                    lineWidth: 1.5
-                  )
-              }
-              .offset(x: 2, y: 2)
-          }
-          .accessibilityHidden(true)
-
-          VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-              Text(hostText)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-              Text(schemeBadge)
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(isHTTPS ? NativeTheme.success : .secondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background {
-                  RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(
-                      isHTTPS
-                        ? NativeTheme.success.opacity(colorScheme == .light ? 0.12 : 0.18)
-                        : NativeTheme.chipFill
-                    )
-                }
-            }
-
-            Text(addressText)
-              .font(.caption.monospaced())
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-              .truncationMode(.middle)
-              .accessibilityIdentifier("native-v2-server")
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-
-          HStack(spacing: 4) {
-            Image(systemName: "arrow.triangle.2.circlepath")
-              .font(.caption2.weight(.semibold))
-            Text(L10n.text("切换"))
-              .font(.caption.weight(.medium))
-          }
-          .foregroundStyle(.secondary)
-          .padding(.horizontal, 10)
-          .padding(.vertical, 6)
-          .background {
-            Capsule()
-              .fill(NativeTheme.chipFill)
-              .overlay {
-                Capsule().strokeBorder(NativeTheme.chipBorder, lineWidth: 0.6)
-              }
-          }
+      HStack(spacing: 8) {
+        if model.busy {
+          ProgressView()
+            .controlSize(.mini)
+            .tint(statusTint)
+        } else {
+          Circle()
+            .fill(statusTint)
+            .frame(width: 7, height: 7)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(minHeight: 56)
+
+        Text(addressText)
+          .font(.footnote.monospaced().weight(.medium))
+          .foregroundStyle(.primary.opacity(0.90))
+          .lineLimit(1)
+          .truncationMode(.middle)
+          .accessibilityIdentifier("native-v2-server")
+
+        Image(systemName: "arrow.triangle.2.circlepath")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary)
       }
-      .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+      .padding(.horizontal, 14)
+      .padding(.vertical, 8)
+      .background {
+        Capsule()
+          .fill(NativeTheme.chipFill)
+          .overlay {
+            Capsule().strokeBorder(NativeTheme.chipBorder, lineWidth: 0.7)
+          }
+      }
+      .frame(minHeight: 44)
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-  }
-
-  /// 提取用于实例身份栏的主机展示文本（显式端口一并保留，方便区分多套本地或内网实例）。
-  private static func serverHostDisplay(for url: URL) -> String {
-    guard let host = url.host, !host.isEmpty else {
-      return url.absoluteString
-    }
-    if let port = url.port {
-      return "\(host):\(port)"
-    }
-    return host
   }
 
   /// 紧凑内联提示与连接进度条，仅在有反馈或请求进行时出现。
@@ -1948,106 +1838,5 @@ private struct CompactLoginCheckToggleStyle: ToggleStyle {
         configuration.label
       }
     }
-  }
-}
-
-/// 影院光圈取景画框：以 2.39:1 取景器四角刻度、同心光学细环与渐隐地平线构成纯矢量低噪舞台，贴合 MoviePilot 影音身份且适配深浅外观。
-private struct LoginCinemaApertureFrame: View {
-  let accent: Color
-  let isLight: Bool
-  let compact: Bool
-
-  var body: some View {
-    Canvas { context, size in
-      guard size.width > 40, size.height > 40 else { return }
-
-      let center = CGPoint(x: size.width * 0.5, y: size.height * (compact ? 0.42 : 0.41))
-      let innerRadius: CGFloat = compact ? 48 : 58
-      let outerRadius: CGFloat = compact ? 66 : 80
-
-      // 横向极细光学地平线（两端平滑渐隐，锚定品牌徽章的水平重心）
-      let horizonStart = CGPoint(x: size.width * 0.08, y: center.y)
-      let horizonEnd = CGPoint(x: size.width * 0.92, y: center.y)
-      var horizonPath = Path()
-      horizonPath.move(to: horizonStart)
-      horizonPath.addLine(to: horizonEnd)
-      let horizonTint = isLight ? Color.black : Color.white
-      context.stroke(
-        horizonPath,
-        with: .linearGradient(
-          Gradient(colors: [
-            horizonTint.opacity(0),
-            horizonTint.opacity(isLight ? 0.07 : 0.09),
-            accent.opacity(isLight ? 0.16 : 0.22),
-            horizonTint.opacity(isLight ? 0.07 : 0.09),
-            horizonTint.opacity(0),
-          ]),
-          startPoint: horizonStart,
-          endPoint: horizonEnd
-        ),
-        lineWidth: 0.75
-      )
-
-      // 内外同心光圈细环
-      let innerRect = CGRect(
-        x: center.x - innerRadius,
-        y: center.y - innerRadius,
-        width: innerRadius * 2,
-        height: innerRadius * 2
-      )
-      context.stroke(
-        Path(ellipseIn: innerRect),
-        with: .color(accent.opacity(isLight ? 0.16 : 0.22)),
-        lineWidth: 0.75
-      )
-
-      let outerRect = CGRect(
-        x: center.x - outerRadius,
-        y: center.y - outerRadius,
-        width: outerRadius * 2,
-        height: outerRadius * 2
-      )
-      context.stroke(
-        Path(ellipseIn: outerRect),
-        with: .color((isLight ? Color.black : Color.white).opacity(isLight ? 0.06 : 0.075)),
-        lineWidth: 0.65
-      )
-
-      // 2.39:1 影院取景器四角括号
-      let insetX: CGFloat = 6
-      let insetY: CGFloat = 6
-      let arm: CGFloat = compact ? 12 : 14
-      let bracketRect = CGRect(
-        x: insetX,
-        y: insetY,
-        width: size.width - insetX * 2,
-        height: size.height - insetY * 2
-      )
-      var brackets = Path()
-      // 左上
-      brackets.move(to: CGPoint(x: bracketRect.minX, y: bracketRect.minY + arm))
-      brackets.addLine(to: CGPoint(x: bracketRect.minX, y: bracketRect.minY))
-      brackets.addLine(to: CGPoint(x: bracketRect.minX + arm, y: bracketRect.minY))
-      // 右上
-      brackets.move(to: CGPoint(x: bracketRect.maxX - arm, y: bracketRect.minY))
-      brackets.addLine(to: CGPoint(x: bracketRect.maxX, y: bracketRect.minY))
-      brackets.addLine(to: CGPoint(x: bracketRect.maxX, y: bracketRect.minY + arm))
-      // 左下
-      brackets.move(to: CGPoint(x: bracketRect.minX, y: bracketRect.maxY - arm))
-      brackets.addLine(to: CGPoint(x: bracketRect.minX, y: bracketRect.maxY))
-      brackets.addLine(to: CGPoint(x: bracketRect.minX + arm, y: bracketRect.maxY))
-      // 右下
-      brackets.move(to: CGPoint(x: bracketRect.maxX - arm, y: bracketRect.maxY))
-      brackets.addLine(to: CGPoint(x: bracketRect.maxX, y: bracketRect.maxY))
-      brackets.addLine(to: CGPoint(x: bracketRect.maxX, y: bracketRect.maxY - arm))
-
-      context.stroke(
-        brackets,
-        with: .color((isLight ? Color.black : Color.white).opacity(isLight ? 0.11 : 0.15)),
-        style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round)
-      )
-    }
-    .allowsHitTesting(false)
-    .accessibilityHidden(true)
   }
 }

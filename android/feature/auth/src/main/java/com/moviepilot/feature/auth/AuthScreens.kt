@@ -77,11 +77,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -667,15 +663,51 @@ fun LoginScreen(
         passkeySupported = supported
     }
 
-    /** 当前提交实例的可见身份栏，清晰呈现主机、协议与完整地址，点击直接切换实例。 */
+    /** 轻盈单行实例地址胶囊，点击直接切换服务。 */
     @Composable
-    fun ServerInstanceCard() {
-        LoginServerInstanceCard(
-            serverUrl = serverUrl,
-            busy = loading || passkeyLoading || cfAuthBusy,
-            challengeDetected = cfChallengeDetected,
-            onClick = switchServer,
-        )
+    fun ServerStatusPill() {
+        val statusTint = when {
+            cfChallengeDetected -> colors.warning
+            loading || passkeyLoading || cfAuthBusy -> colors.accent
+            else -> colors.success
+        }
+        Row(
+            modifier = Modifier
+                .heightIn(min = 38.dp)
+                .clip(CircleShape)
+                .background(colors.chipFill)
+                .border(0.7.dp, colors.chipBorder, CircleShape)
+                .clickable(onClick = switchServer)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (loading || passkeyLoading || cfAuthBusy) {
+                CircularProgressIndicator(
+                    color = statusTint,
+                    strokeWidth = 1.8.dp,
+                    modifier = Modifier.size(12.dp),
+                )
+            } else {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(statusTint))
+            }
+            Text(
+                text = serverUrl,
+                color = colors.textPrimary.copy(alpha = 0.90f),
+                fontSize = 13.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Icon(
+                Icons.Outlined.Refresh,
+                contentDescription = moviePilotText("切换实例"),
+                tint = colors.textSecondary,
+                modifier = Modifier.size(14.dp),
+            )
+        }
     }
 
     /** 密码与二次验证码共享提交入口；单屏收紧头部与选项层级，确保常见竖屏无需滚动即可完成认证。 */
@@ -1013,17 +1045,17 @@ fun LoginScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(
-                        modifier = Modifier.weight(0.44f).fillMaxHeight(),
+                        modifier = Modifier.weight(0.42f).fillMaxHeight(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        LoginHeroStage(compact = true)
+                        LoginHeroHeader(compact = true)
                         Spacer(Modifier.height(12.dp))
-                        ServerInstanceCard()
+                        ServerStatusPill()
                     }
                     Box(
                         modifier = Modifier
-                            .weight(0.56f)
+                            .weight(0.58f)
                             .fillMaxHeight()
                             .verticalScroll(rememberScrollState()),
                         contentAlignment = Alignment.TopCenter,
@@ -1065,19 +1097,18 @@ fun LoginScreen(
                         AuthLanguageButton()
                     }
 
-                    Spacer(Modifier.height(if (isCompactHeight) 4.dp else 10.dp))
+                    Spacer(Modifier.height(if (isCompactHeight) 10.dp else 26.dp))
 
-                    Box(modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth()) {
-                        LoginHeroStage(compact = isCompactHeight)
+                    Column(
+                        modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        LoginHeroHeader(compact = isCompactHeight)
+                        Spacer(Modifier.height(14.dp))
+                        ServerStatusPill()
                     }
 
-                    Spacer(Modifier.height(if (isCompactHeight) 14.dp else 20.dp))
-
-                    Box(modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth()) {
-                        ServerInstanceCard()
-                    }
-
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(if (isCompactHeight) 20.dp else 28.dp))
 
                     LoginFormColumn()
 
@@ -1200,7 +1231,7 @@ private fun CompactCloudflareStatusStrip(
     }
 }
 
-/** 登录页顶部全出血影院微光穹顶：延伸至状态栏与顶栏后方并平滑融底，消除上半区空旷感。 */
+/** 极简顶部柔和氛围光：自然延伸至状态栏后方，衬托品牌图标的通透层次。 */
 @Composable
 private fun LoginHeroAmbientBackdrop(compact: Boolean) {
     val colors = LocalMoviePilotColors.current
@@ -1210,317 +1241,65 @@ private fun LoginHeroAmbientBackdrop(compact: Boolean) {
             .fillMaxWidth()
             .height(height),
     ) {
-        val center = Offset(size.width * 0.5f, size.height * 0.24f)
-        val radius = maxOf(size.width * 0.72f, size.height * 0.95f)
+        val center = Offset(size.width * 0.5f, size.height * 0.26f)
+        val radius = maxOf(size.width * 0.68f, size.height * 0.90f)
         drawRect(
             brush = Brush.radialGradient(
                 colorStops = arrayOf(
-                    0.0f to colors.accent.copy(alpha = if (colors.isDark) 0.24f else 0.16f),
-                    0.48f to colors.accent.copy(alpha = if (colors.isDark) 0.09f else 0.06f),
+                    0.0f to colors.accent.copy(alpha = if (colors.isDark) 0.24f else 0.14f),
+                    0.52f to colors.accent.copy(alpha = if (colors.isDark) 0.08f else 0.05f),
                     1.0f to Color.Transparent,
                 ),
                 center = center,
                 radius = radius,
             ),
         )
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    (if (colors.isDark) colors.accent else Color.White).copy(alpha = if (colors.isDark) 0.06f else 0.24f),
-                    Color.Transparent,
-                ),
-                startY = 0f,
-                endY = size.height * 0.65f,
-            ),
+    }
+}
+
+/** 极简居中登录品牌页眉：去噪无框，直接呈现饱满鲜明的品牌图标、主标题与一句标语。 */
+@Composable
+private fun LoginHeroHeader(compact: Boolean) {
+    val colors = LocalMoviePilotColors.current
+    val logoSize = if (compact) 70.dp else 84.dp
+    val logoCorner = if (compact) 18.dp else 22.dp
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(logoSize)
+                .shadow(
+                    elevation = if (compact) 16.dp else 22.dp,
+                    shape = RoundedCornerShape(logoCorner),
+                    ambientColor = colors.accent,
+                    spotColor = colors.accent,
+                )
+                .clip(RoundedCornerShape(logoCorner)),
+            contentAlignment = Alignment.Center,
+        ) {
+            NativeBrandDrawable(
+                drawableName = "brandmark",
+                size = logoSize,
+                cornerRadius = logoCorner,
+            )
+        }
+        Spacer(Modifier.height(if (compact) 12.dp else 16.dp))
+        Text(
+            text = "MoviePilot",
+            color = colors.textPrimary,
+            fontSize = if (compact) 22.sp else 26.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.4).sp,
         )
-    }
-}
-
-/** 登录页上半区影院光圈品牌舞台：纯矢量取景器四角括号、同心光圈细环与居中品牌徽章。 */
-@Composable
-private fun LoginHeroStage(compact: Boolean) {
-    val colors = LocalMoviePilotColors.current
-    val crestOuterSize = if (compact) 68.dp else 80.dp
-    val crestImageSize = if (compact) 60.dp else 72.dp
-    val crestCorner = if (compact) 18.dp else 22.dp
-    val stageHeight = if (compact) 164.dp else 204.dp
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = stageHeight),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(stageHeight),
-        ) {
-            val center = Offset(size.width * 0.5f, size.height * (if (compact) 0.42f else 0.41f))
-            val innerRadius = (if (compact) 48.dp else 58.dp).toPx()
-            val outerRadius = (if (compact) 66.dp else 80.dp).toPx()
-            val lineTint = if (colors.isDark) Color.White else Color.Black
-
-            // 渐隐光学地平线
-            drawLine(
-                brush = Brush.horizontalGradient(
-                    colorStops = arrayOf(
-                        0.0f to Color.Transparent,
-                        0.25f to lineTint.copy(alpha = if (colors.isDark) 0.09f else 0.07f),
-                        0.5f to colors.accent.copy(alpha = if (colors.isDark) 0.22f else 0.16f),
-                        0.75f to lineTint.copy(alpha = if (colors.isDark) 0.09f else 0.07f),
-                        1.0f to Color.Transparent,
-                    ),
-                    startX = size.width * 0.08f,
-                    endX = size.width * 0.92f,
-                ),
-                start = Offset(size.width * 0.08f, center.y),
-                end = Offset(size.width * 0.92f, center.y),
-                strokeWidth = 0.75.dp.toPx(),
-            )
-
-            // 同心光学细环
-            drawCircle(
-                color = colors.accent.copy(alpha = if (colors.isDark) 0.22f else 0.16f),
-                radius = innerRadius,
-                center = center,
-                style = Stroke(width = 0.75.dp.toPx()),
-            )
-            drawCircle(
-                color = lineTint.copy(alpha = if (colors.isDark) 0.075f else 0.06f),
-                radius = outerRadius,
-                center = center,
-                style = Stroke(width = 0.65.dp.toPx()),
-            )
-
-            // 2.39:1 影院取景器四角括号
-            val inset = 6.dp.toPx()
-            val arm = (if (compact) 12.dp else 14.dp).toPx()
-            val left = inset
-            val top = inset
-            val right = size.width - inset
-            val bottom = size.height - inset
-            val brackets = Path().apply {
-                moveTo(left, top + arm); lineTo(left, top); lineTo(left + arm, top)
-                moveTo(right - arm, top); lineTo(right, top); lineTo(right, top + arm)
-                moveTo(left, bottom - arm); lineTo(left, bottom); lineTo(left + arm, bottom)
-                moveTo(right - arm, bottom); lineTo(right, bottom); lineTo(right, bottom - arm)
-            }
-            drawPath(
-                path = brackets,
-                color = lineTint.copy(alpha = if (colors.isDark) 0.15f else 0.11f),
-                style = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-            )
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = if (compact) 10.dp else 14.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(crestOuterSize)
-                    .shadow(
-                        elevation = if (compact) 12.dp else 18.dp,
-                        shape = RoundedCornerShape(crestCorner),
-                        ambientColor = colors.accent,
-                        spotColor = colors.accent,
-                    )
-                    .clip(RoundedCornerShape(crestCorner))
-                    .background(
-                        Brush.linearGradient(
-                            if (colors.isDark) {
-                                listOf(colors.accent.copy(alpha = 0.20f), Color.White.copy(alpha = 0.06f))
-                            } else {
-                                listOf(Color.White.copy(alpha = 0.94f), Color.White.copy(alpha = 0.78f))
-                            },
-                        ),
-                    )
-                    .border(
-                        width = 0.9.dp,
-                        brush = Brush.linearGradient(
-                            if (colors.isDark) {
-                                listOf(Color.White.copy(alpha = 0.28f), colors.accent.copy(alpha = 0.24f))
-                            } else {
-                                listOf(Color.White.copy(alpha = 0.95f), colors.accent.copy(alpha = 0.24f))
-                            },
-                        ),
-                        shape = RoundedCornerShape(crestCorner),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                NativeBrandDrawable(
-                    drawableName = "brandmark",
-                    size = crestImageSize,
-                    cornerRadius = if (compact) 14.dp else 18.dp,
-                )
-            }
-            Spacer(Modifier.height(if (compact) 10.dp else 13.dp))
-            Text(
-                text = "MoviePilot",
-                color = colors.textPrimary,
-                fontSize = if (compact) 22.sp else 26.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = moviePilotText("你的媒体世界，随时连接。"),
-                color = colors.textSecondary,
-                fontSize = 13.sp,
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
-}
-
-/** 全宽实例身份切换卡片：呈现主机名、协议徽标、完整地址与切换操作，保持 56dp 舒适触控高度。 */
-@Composable
-private fun LoginServerInstanceCard(
-    serverUrl: String,
-    busy: Boolean,
-    challengeDetected: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = LocalMoviePilotColors.current
-    val parsed = remember(serverUrl) { runCatching { Uri.parse(serverUrl) }.getOrNull() }
-    val hostDisplay = remember(serverUrl, parsed) {
-        val host = parsed?.host?.takeIf { it.isNotBlank() }
-        val port = parsed?.port ?: -1
-        when {
-            host != null && port > 0 -> "$host:$port"
-            host != null -> host
-            else -> serverUrl
-        }
-    }
-    val isHttps = parsed?.scheme?.equals("https", ignoreCase = true) == true
-    val schemeBadge = parsed?.scheme?.uppercase()?.takeIf { it.isNotBlank() } ?: "HTTP"
-    val statusTint = when {
-        challengeDetected -> colors.warning
-        busy -> colors.accent
-        else -> colors.success
-    }
-
-    CinematicPanel(
-        padding = 0.dp,
-        cornerRadius = 18.dp,
-        modifier = Modifier.clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(statusTint.copy(alpha = if (colors.isDark) 0.18f else 0.12f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (busy) {
-                        CircularProgressIndicator(
-                            color = statusTint,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Outlined.Dns,
-                            contentDescription = null,
-                            tint = statusTint,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(9.dp)
-                        .clip(CircleShape)
-                        .background(if (colors.isDark) Color.Black.copy(alpha = 0.72f) else Color.White)
-                        .padding(1.5.dp)
-                        .clip(CircleShape)
-                        .background(statusTint),
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = hostDisplay,
-                        color = colors.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(
-                                if (isHttps) {
-                                    colors.success.copy(alpha = if (colors.isDark) 0.18f else 0.12f)
-                                } else {
-                                    colors.chipFill
-                                },
-                            )
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = schemeBadge,
-                            color = if (isHttps) colors.success else colors.textSecondary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                Text(
-                    text = serverUrl,
-                    color = colors.textSecondary,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(colors.chipFill)
-                    .border(0.6.dp, colors.chipBorder, CircleShape)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Refresh,
-                    contentDescription = null,
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(13.dp),
-                )
-                Text(
-                    text = moviePilotText("切换"),
-                    color = colors.textSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                )
-            }
-        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = moviePilotText("你的媒体世界，随时连接。"),
+            color = colors.textSecondary,
+            fontSize = 14.sp,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
