@@ -6018,8 +6018,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     // ==================== 全量系统设置模块 ====================
 
     /** 读取后端系统设置的 value，保留对象类型配置的兼容响应。 */
-    private suspend fun fetchSettingValue(key: String): JsonElement? {
-        val resp = authedRequest(listOf("system", "setting", key)).getOrNull() ?: return null
+    private suspend fun fetchSettingValue(key: String, auth: SessionState.Authenticated? = null): JsonElement? {
+        val resp = authedRequest(listOf("system", "setting", key), expectedSession = auth,
+            cancellable = auth != null).getOrNull() ?: return null
         if (resp.status !in 200..299) return null
         val obj = extractObject(resp.body) ?: return null
         return obj["value"] ?: obj
@@ -6094,8 +6095,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     /** 获取媒体服务器配置列表。 */
-    suspend fun fetchMediaServers(): List<ServiceConfigDto> {
-        val arr = fetchSettingValue("MediaServers").asArr() ?: return emptyList()
+    suspend fun fetchMediaServers(): List<ServiceConfigDto> = fetchMediaServers(auth = null)
+
+    /** 读取指定会话或当前会话的媒体服务器配置，供旧版详情补齐服务器类型。 */
+    private suspend fun fetchMediaServers(auth: SessionState.Authenticated?): List<ServiceConfigDto> {
+        val arr = fetchSettingValue("MediaServers", auth).asArr() ?: return emptyList()
         return arr.mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
             val cfg = obj["config"].asObj()
@@ -8665,20 +8669,39 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     /**
-     * 拉取媒体服务器单个条目完整详情（`GET /api/v1/mediaserver/detail`），
-     * 自动支持 Season/Episode 向父剧集继承外部编号，并通过 `/api/v1/media/{id}` 补全豆瓣/IMDb/透明片名 Logo。
+     * 拉取媒体库条目详情。需要先显示媒体库资料的页面可关闭同步补全，再异步补充元数据。
      */
     suspend fun fetchMediaServerItemDetail(
         itemId: String,
         server: String? = null,
         enrichMetadata: Boolean = true,
     ): MediaServerItemDetailDto? {
+        val (auth, generation) = synchronized(sessionLock) {
+            (_session.value as? SessionState.Authenticated ?: return null) to sessionGeneration
+        }
+        val detail = fetchMediaServerItemDetailBase(itemId, server, auth) ?: return null
+        if (synchronized(sessionLock) { sessionGeneration != generation }) return null
+        return if (enrichMetadata) {
+            enrichMediaServerItemDetail(detail, server, auth, generation)
+        } else {
+            detail
+        }
+    }
+
+    /** 仅读取媒体库详情，供首屏与父剧集查询复用，协程取消时中止网络请求。 */
+    private suspend fun fetchMediaServerItemDetailBase(
+        itemId: String,
+        server: String?,
+        auth: SessionState.Authenticated,
+    ): MediaServerItemDetailDto? {
         if (itemId.isBlank()) return null
         val q = buildList {
             add("itemid" to itemId)
             if (!server.isNullOrBlank()) add("server" to server)
         }
-        val resp = authedRequest(listOf("mediaserver", "detail"), query = q).getOrNull() ?: return null
+        val resp = authedRequest(
+            listOf("mediaserver", "detail"), query = q, expectedSession = auth, cancellable = true,
+        ).getOrNull() ?: return null
         if (resp.status !in 200..299) return null
         val obj = extractObject(resp.body) ?: return null
         val useCookies = obj.bool("use_cookies") == true
@@ -8747,7 +8770,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val resolvedServer = obj.str("server") ?: server.orEmpty()
         var resolvedServerType = obj.str("server_type").orEmpty()
         if (resolvedServer.isNotBlank() && resolvedServerType.isBlank()) {
-            resolvedServerType = fetchMediaServers().firstOrNull { it.name.equals(resolvedServer, ignoreCase = true) }?.type.orEmpty()
+            resolvedServerType = fetchMediaServers(auth).firstOrNull { it.name.equals(resolvedServer, ignoreCase = true) }?.type.orEmpty()
         }
 
         val serverRatings = obj["ratings"].asArr().orEmpty().mapNotNull { rEl ->
@@ -8771,7 +8794,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 part.lng("duration_ms"), part.str("path"), part.str("media_source_id"))
         }
 
-        var detail = MediaServerItemDetailDto(
+        return MediaServerItemDetailDto(
             itemId = obj.str("item_id") ?: itemId,
             server = resolvedServer,
             serverType = resolvedServerType,
@@ -8823,9 +8846,30 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             canPlay = obj.bool("can_play") ?: false,
             favorite = obj.strictBoolean("favorite"),
         )
+    }
 
-        if (!enrichMetadata) return detail
+    /** 在已加载条目上补充父剧集和外部资料，无需重新请求当前条目。会话切换时舍弃补全结果。 */
+    suspend fun enrichMediaServerItemDetail(
+        detail: MediaServerItemDetailDto,
+        server: String?,
+        sessionOwner: Any,
+    ): MediaServerItemDetailDto {
+        val (auth, generation) = synchronized(sessionLock) {
+            if (_globalSearchSession.value !== sessionOwner) return detail
+            (_session.value as? SessionState.Authenticated ?: return detail) to sessionGeneration
+        }
+        return enrichMediaServerItemDetail(detail, server, auth, generation)
+    }
 
+    /** 使用同一认证代次补全分季、分集和片名资料，保留媒体库已提供的值。 */
+    private suspend fun enrichMediaServerItemDetail(
+        original: MediaServerItemDetailDto,
+        server: String?,
+        auth: SessionState.Authenticated,
+        generation: Long,
+    ): MediaServerItemDetailDto {
+        if (synchronized(sessionLock) { sessionGeneration != generation }) return original
+        var detail = original
         // 1. Season / Episode 条目缺少外部元数据时，向所属父剧集继承 tmdb_id / douban_id / imdb_id / genres / people
         val isChildEpisodeOrSeason = detail.itemType.equals("Episode", ignoreCase = true) ||
             detail.itemType.equals("Season", ignoreCase = true)
@@ -8834,7 +8878,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         if (isChildEpisodeOrSeason && parentSeriesId != null && parentSeriesId != detail.itemId &&
             (detail.tmdbId.isNullOrBlank() || detail.doubanId.isNullOrBlank() || detail.imdbId.isNullOrBlank() || detail.people.isEmpty())
         ) {
-            val parent = fetchMediaServerItemDetail(parentSeriesId, detail.server.ifBlank { server }, enrichMetadata = false)
+            val parent = fetchMediaServerItemDetailBase(parentSeriesId, detail.server.ifBlank { server }, auth)
             if (parent != null) {
                 detail = detail.copy(
                     tmdbId = detail.tmdbId ?: parent.tmdbId,
@@ -8852,6 +8896,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             }
         }
 
+        if (synchronized(sessionLock) { sessionGeneration != generation }) return original
+
         // 2. 通过 `/api/v1/media/{id}` 补全豆瓣 / IMDb / TVDB 外部编号与透明片名 Logo（如 Emby 仅存了 tmdb_id）
         val identity = normalizeCanonicalMediaIdentity(
             source = detail.mediaSource,
@@ -8866,6 +8912,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             val mediaResp = authedRequest(
                 segments = listOf("media", identity.second),
                 query = listOf("media_source" to identity.first, "type_name" to typeName),
+                expectedSession = auth,
+                cancellable = true,
             ).getOrNull()
             if (mediaResp != null && mediaResp.status in 200..299) {
                 val mObj = extractObject(mediaResp.body)
@@ -8887,7 +8935,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 }
             }
         }
-        return detail
+        return synchronized(sessionLock) { if (sessionGeneration == generation) detail else original }
     }
 
     /** 查询媒体服务器电视剧全部季列表（`GET /api/v1/mediaserver/seasons`）。 */

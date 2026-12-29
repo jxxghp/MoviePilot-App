@@ -4011,6 +4011,60 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 分集可先显示媒体库数据，随后从父剧集继承编号再补全外部资料，全程只查一次原条目。 */
+    @Test fun mediaServerEpisodeEnrichesAnAlreadyLoadedDetail() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository()
+            api.login(repo, "progressive-detail")
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                val endpoint = exchange.requestURI.path.substringAfter("/api/v1/")
+                val query = exchange.requestURI.query.orEmpty()
+                when {
+                    endpoint == "mediaserver/detail" && "itemid=episode" in query -> {
+                        requests += "episode"
+                        exchange.reply(200, """{"item_id":"episode","server":"Jellyfin","server_type":"jellyfin",
+                            "item_type":"Episode","media_type":"电视剧","series_id":"series","title":"第一集",
+                            "favorite":true,"resume_position_ms":5000}""")
+                    }
+                    endpoint == "mediaserver/detail" && "itemid=series" in query -> {
+                        requests += "series"
+                        exchange.reply(200, """{"item_id":"series","server":"Jellyfin","server_type":"jellyfin",
+                            "item_type":"Series","media_type":"电视剧","tmdb_id":4242,"genres":["剧情"]}""")
+                    }
+                    endpoint == "media/4242" -> {
+                        requests += "metadata"
+                        assertTrue("type_name=电视剧" in query)
+                        exchange.reply(200, """{"imdb_id":"tt1234567","douban_id":"7654321",
+                            "logo_path":"https://example.com/logo.png"}""")
+                    }
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+
+            val owner = repo.captureGlobalSearchSession()
+            val base = repo.fetchMediaServerItemDetail("episode", "Jellyfin", enrichMetadata = false)!!
+            assertEquals(listOf("episode"), requests.toList())
+            assertNull(base.tmdbId)
+            val enriched = repo.enrichMediaServerItemDetail(base, "Jellyfin", owner)
+            assertEquals(listOf("episode", "series", "metadata"), requests.toList())
+            assertEquals("4242", enriched.tmdbId)
+            assertEquals("tt1234567", enriched.imdbId)
+            assertEquals("7654321", enriched.doubanId)
+            assertTrue(!enriched.logoUrl.isNullOrBlank())
+            assertEquals(listOf("剧情"), enriched.genres)
+            assertEquals(base.title, enriched.title)
+            assertEquals(base.favorite, enriched.favorite)
+            assertEquals(base.resumePositionMs, enriched.resumePositionMs)
+
+            repo.logout()
+            api.login(repo, "next-session")
+            requests.clear()
+            assertEquals(base, repo.enrichMediaServerItemDetail(base, "Jellyfin", owner))
+            assertTrue(requests.isEmpty())
+        }
+    }
+
     /** 继续观看单集入口补全同季分集队列并命中当前集索引；电影与单集季不返回队列。 */
     @Test fun continueWatchingSiblingEpisodesResolveSeasonQueueForEpisodesOnly() = runBlocking {
         ApiFixture().use { api ->

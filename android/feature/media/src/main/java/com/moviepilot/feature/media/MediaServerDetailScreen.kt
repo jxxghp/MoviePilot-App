@@ -429,6 +429,7 @@ private data class PendingEpisodePlayback(
  */
 private class MediaServerDetailState(val server: String, val itemId: String) {
     var detail by mutableStateOf<MediaServerItemDetailDto?>(null)
+    var detailReloadRequest by mutableIntStateOf(0)
     var partDetail by mutableStateOf<MediaServerItemDetailDto?>(null)
     var multiRatings by mutableStateOf<List<MediaRatingBadgeDto>>(emptyList())
     var seasons by mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList())
@@ -511,11 +512,13 @@ fun MediaServerDetailScreen(
     /** 短超时探测原盘主机是否可达；失败则不做蓝光判定，直接按普通视频播放。 */
     probeBlurayReachable: suspend (embyPath: String) -> Boolean = { false },
 ) {
-    val state = remember(server, itemId) { MediaServerDetailState(server, itemId) }
+    val sessionOwner by repository.globalSearchSession.collectAsState()
+    val state = remember(repository, sessionOwner, server, itemId) { MediaServerDetailState(server, itemId) }
     state.DetailContent(
         fallbackTitle = fallbackTitle,
         fallbackPoster = fallbackPoster,
         repository = repository,
+        sessionOwner = sessionOwner,
         onBack = onBack,
         onPlayMedia = onPlayMedia,
         onSearchResource = onSearchResource,
@@ -535,6 +538,7 @@ private fun MediaServerDetailState.DetailContent(
     fallbackTitle: String,
     fallbackPoster: String?,
     repository: MoviePilotRepository,
+    sessionOwner: Any,
     onBack: () -> Unit,
     onPlayMedia: (MediaPlaybackRequest) -> Unit,
     onSearchResource: (String) -> Unit,
@@ -575,7 +579,6 @@ private fun MediaServerDetailState.DetailContent(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    val screenKey = "$server:$itemId"
     var showVersionPickerSheet by remember { mutableStateOf(false) }
     var showPrePlayAudioSheet by remember { mutableStateOf(false) }
     var showPrePlaySubtitleSheet by remember { mutableStateOf(false) }
@@ -583,7 +586,7 @@ private fun MediaServerDetailState.DetailContent(
     val seasonsRowState = rememberLazyListState()
     val episodesRowState = rememberLazyListState()
 
-    var isRefreshing by remember { mutableStateOf(false) }
+    var isRefreshing by remember(this) { mutableStateOf(false) }
     var showTopMoreMenu by remember { mutableStateOf(false) }
     var showActionMoreMenu by remember { mutableStateOf(false) }
 
@@ -652,44 +655,30 @@ private fun MediaServerDetailState.DetailContent(
         return sources
     }
 
-    LaunchedEffect(detail?.itemId, detail?.tmdbId, detail?.imdbId, detail?.doubanId) {
-        val current = detail ?: return@LaunchedEffect
-        val itemTypeLower = current.itemType.lowercase()
-        if (itemTypeLower == "musicalbum" || itemTypeLower == "audio" || itemTypeLower == "folder" || itemTypeLower == "boxset") {
-            return@LaunchedEffect
-        }
-        val seedCard = toCardSeed(current)
-        multiRatings = repository.seedRatingsForCard(
-            item = seedCard,
-            criticRating = current.criticRating,
-            serverRatings = current.ratings,
-        )
-        val enriched = repository.fetchMultiSourceRatings(
-            item = seedCard,
-            criticRating = current.criticRating,
-            serverRatings = current.ratings,
-        )
-        if (enriched.isNotEmpty()) {
-            multiRatings = enriched
-        }
-    }
-
-    /** 刷新条目和关联内容，显式刷新时清除本地订阅覆盖值。 */
-    suspend fun loadAll(clearOverrides: Boolean = false) {
-        val seasonRequestSeq = ++seasonLoadRequestSeq
+    /** 请求重新加载详情。手动刷新同时清除本地订阅覆盖值。 */
+    fun requestDetailReload(clearOverrides: Boolean = false) {
         if (clearOverrides) {
             userMovieOverride = null
             userSeasonOverrides.clear()
+            isRefreshing = true
         }
+        detailReloadRequest++
+    }
+
+    /** 先展示媒体库资料和播放入口，再补充外部元数据与关联内容。 */
+    suspend fun loadAll(request: Int) {
+        val seasonRequestSeq = ++seasonLoadRequestSeq
         if (detail == null) {
             isLoading = true
         }
-        val fetched = repository.fetchMediaServerItemDetail(itemId, server.ifBlank { null })
+        val fetched = repository.fetchMediaServerItemDetail(itemId, server.ifBlank { null }, enrichMetadata = false)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (request != detailReloadRequest || !repository.isGlobalSearchSessionCurrent(sessionOwner)) return
+        isRefreshing = false
         if (fetched == null) {
             isLoading = false
             isLoadingEpisodes = false
             isLoadingSimilar = false
-            isRefreshing = false
             return
         }
 
@@ -714,12 +703,44 @@ private fun MediaServerDetailState.DetailContent(
         )
         isLoading = false
 
+        val showRatings = fetched.itemType.lowercase() !in setOf("musicalbum", "audio", "folder", "boxset")
+        if (showRatings) {
+            multiRatings = repository.seedRatingsForCard(toCardSeed(fetched), fetched.criticRating, fetched.ratings)
+        }
+
         coroutineScope {
+            val metadata = async {
+                val enriched = repository.enrichMediaServerItemDetail(fetched, activeSrv, sessionOwner)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (request == detailReloadRequest && repository.isGlobalSearchSessionCurrent(sessionOwner)) {
+                    detail = enriched
+                }
+                enriched
+            }
+            if (showRatings) {
+                launch {
+                    // 评分聚合也可能读 /media/{id}，等补全返回后再发起，避免重复冷查。
+                    val enriched = metadata.await()
+                    val ratings = repository.fetchMultiSourceRatings(
+                        item = toCardSeed(enriched),
+                        criticRating = enriched.criticRating,
+                        serverRatings = enriched.ratings,
+                    )
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (ratings.isNotEmpty() && request == detailReloadRequest && repository.isGlobalSearchSessionCurrent(sessionOwner)) {
+                        multiRatings = ratings
+                    }
+                }
+            }
             launch {
                 try {
-                    similarItems = repository.fetchSimilarMediaForServerItem(fetched)
+                    val items = repository.fetchSimilarMediaForServerItem(metadata.await())
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (request == detailReloadRequest && repository.isGlobalSearchSessionCurrent(sessionOwner)) {
+                        similarItems = items
+                    }
                 } finally {
-                    isLoadingSimilar = false
+                    if (request == detailReloadRequest) isLoadingSimilar = false
                 }
             }
 
@@ -813,9 +834,12 @@ private fun MediaServerDetailState.DetailContent(
             }
 
             launch {
-                val isTv = MoviePilotRepository.isTvType(fetched.mediaType.ifBlank { fetched.itemType })
-                val querySeason = if (isTv) (selectedSeasonNum ?: fetched.seasonNumber ?: 1) else null
-                val libSt = repository.checkMediaInLibraryStatus(toCardSeed(fetched), season = querySeason)
+                val enriched = metadata.await()
+                val isTv = MoviePilotRepository.isTvType(enriched.mediaType.ifBlank { enriched.itemType })
+                val querySeason = if (isTv) (selectedSeasonNum ?: enriched.seasonNumber ?: 1) else null
+                val libSt = repository.checkMediaInLibraryStatus(toCardSeed(enriched), season = querySeason)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (request != detailReloadRequest || !repository.isGlobalSearchSessionCurrent(sessionOwner)) return@launch
                 libraryStatus = libSt
                 if (isTv) {
                     subscribedSeasons = libSt.subscribedSeasons.keys +
@@ -830,18 +854,18 @@ private fun MediaServerDetailState.DetailContent(
                 }
             }
         }
-        isRefreshing = false
     }
 
-    LaunchedEffect(screenKey) {
-        loadAll(clearOverrides = false)
+    val request = detailReloadRequest
+    LaunchedEffect(this, request) {
+        loadAll(request)
     }
 
-    LaunchedEffect(repository, screenKey) {
+    LaunchedEffect(this) {
         kotlinx.coroutines.flow.merge(repository.playbackProgressReporter.playbackStoppedEvents, repository.watchStateChanges).collect { (stoppedServer, _) ->
             val currentSrv = detail?.server?.ifBlank { server } ?: server
             if (stoppedServer.isBlank() || currentSrv.isBlank() || stoppedServer == currentSrv) {
-                loadAll(clearOverrides = false)
+                requestDetailReload()
             }
         }
     }
@@ -899,15 +923,19 @@ private fun MediaServerDetailState.DetailContent(
     val activeServerName = d?.server?.ifBlank { server } ?: server
     val partOwnerId = prePlayState.activeOwnerItemId ?: d?.itemId
     val partSourceId = prePlayState.activeSource?.id
-    LaunchedEffect(d, partOwnerId, partSourceId) {
+    val partTargetId = if (d != null && partOwnerId != null) {
+        MediaServerMultipart.detailItemId(partOwnerId, partSourceId, d.serverType)
+    } else {
+        null
+    }
+    LaunchedEffect(this, partTargetId, activeServerName, request) {
         partDetail = null
-        val current = d ?: return@LaunchedEffect
-        val ownerId = partOwnerId ?: current.itemId
-        val targetId = MediaServerMultipart.detailItemId(ownerId, partSourceId, current.serverType)
-        val loaded = if (targetId == current.itemId) current else repository.fetchMediaServerItemDetail(targetId, activeServerName, enrichMetadata = false)
+        if (partTargetId == null || partTargetId == d?.itemId) return@LaunchedEffect
+        val loaded = repository.fetchMediaServerItemDetail(partTargetId, activeServerName, enrichMetadata = false)
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         partDetail = loaded
     }
+    val currentPartDetail = if (partTargetId == d?.itemId) d else partDetail
     val canPrecheckBluray = BlurayNative.available && d?.let {
         !isMusicAlbum && !isTv && (
             it.itemType.equals("Movie", ignoreCase = true) ||
@@ -916,7 +944,7 @@ private fun MediaServerDetailState.DetailContent(
     } == true
 
     // 详情页加载时即预检蓝光，避免用户点击播放后才发现是否原盘。
-    LaunchedEffect(screenKey, d?.itemId, canPrecheckBluray, playbackPrefs.blurayDiscEnabled) {
+    LaunchedEffect(this, d?.itemId, canPrecheckBluray, playbackPrefs.blurayDiscEnabled) {
         blurayPresence = null
         blurayManifest = null
         blurayBdj = null
@@ -991,7 +1019,7 @@ private fun MediaServerDetailState.DetailContent(
     }
 
     // 分集加载或播放状态刷新后定位到所选集，目标为首集时也重置上一季的滚动位置。
-    LaunchedEffect(screenKey, selectedSeasonId, episodes, isLoadingEpisodes, isMusicAlbum) {
+    LaunchedEffect(this, selectedSeasonId, episodes, isLoadingEpisodes, isMusicAlbum) {
         if (!isMusicAlbum && !isLoadingEpisodes && episodes.isNotEmpty()) {
             val targetIdx = episodes.indexOfFirst { it.itemId == selectedEpisodeId }.takeIf { it >= 0 }
                 ?: MoviePilotRepository.smartNextPlayableEpisodeIndex(episodes) ?: 0
@@ -1050,10 +1078,11 @@ private fun MediaServerDetailState.DetailContent(
     } else {
         effectiveMovieSubscribed
     }
-    LaunchedEffect(screenKey, d?.itemId, currentSeasonNum) {
+    val subscriptionSeed = d?.let { toCardSeed(it) }
+    LaunchedEffect(this, d?.itemId, currentSeasonNum, subscriptionSeed?.source, subscriptionSeed?.mediaId) {
         subscriptionState.complete = null
-        val current = d ?: return@LaunchedEffect
-        val complete = repository.fetchMediaLibraryComplete(toCardSeed(current), if (isTv) currentSeasonNum else null)
+        val seed = subscriptionSeed ?: return@LaunchedEffect
+        val complete = repository.fetchMediaLibraryComplete(seed, if (isTv) currentSeasonNum else null)
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         subscriptionState.complete = complete
     }
@@ -1305,8 +1334,7 @@ private fun MediaServerDetailState.DetailContent(
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
                 onRefresh = {
-                    isRefreshing = true
-                    scope.launch { loadAll(clearOverrides = true) }
+                    requestDetailReload(clearOverrides = true)
                 },
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -1876,14 +1904,14 @@ private fun MediaServerDetailState.DetailContent(
                                     )
                                 }
 
-                                val parts = MediaServerMultipart.playableParts(partDetail?.parts.orEmpty())
+                                val parts = MediaServerMultipart.playableParts(currentPartDetail?.parts.orEmpty())
                                 if (parts.isNotEmpty()) {
-                                    Text("选段 · ${partDetail?.partCount ?: parts.size} 段", fontWeight = FontWeight.Bold)
+                                    Text("选段 · ${currentPartDetail?.partCount ?: parts.size} 段", fontWeight = FontWeight.Bold)
                                     parts.forEachIndexed { index, part ->
                                         TextButton(onClick = {
                                             val ownerId = partOwnerId ?: d.itemId
                                             val queue = buildSeasonOrAlbumQueue(d)
-                                            startStreamPlayback(ownerId, partDetail?.title ?: d.title, activeServerName,
+                                            startStreamPlayback(ownerId, currentPartDetail?.title ?: d.title, activeServerName,
                                                 d.poster ?: fallbackPoster, queue = queue,
                                                 queueIndex = queue.indexOfFirst { it.itemId == ownerId }.coerceAtLeast(0),
                                                 partItemId = part.itemId)
@@ -2590,8 +2618,7 @@ private fun MediaServerDetailState.DetailContent(
                 onOpenMedia(toCardSeed(current).copy(serverItemId = null, serverName = null))
             },
             onRefresh = {
-                isRefreshing = true
-                scope.launch { loadAll(clearOverrides = true) }
+                requestDetailReload(clearOverrides = true)
             },
         )
     }
