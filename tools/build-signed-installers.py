@@ -291,6 +291,43 @@ def export_apple(source, staging, output, archive, platform, team, signing, vers
     return shutil.move(ipa, output / f'MoviePilot-{version}-{build}-{platform}.ipa')
 
 
+def apple_upload_key():
+    """可选的团队 API 密钥只交给 Apple 工具，未配置时使用 Xcode 账户。"""
+    path = os.environ.get('MOVIEPILOT_ASC_KEY_PATH')
+    issuer = os.environ.get('MOVIEPILOT_ASC_ISSUER_ID')
+    if not path and not issuer:
+        return None
+    if not path or not issuer:
+        raise ValueError('请同时配置 MOVIEPILOT_ASC_KEY_PATH 和 MOVIEPILOT_ASC_ISSUER_ID')
+    key = Path(path).expanduser().resolve()
+    match = re.fullmatch(r'AuthKey_([A-Z0-9]+)[.]p8', key.name)
+    if not match or key.is_relative_to(ROOT) or not key.is_file():
+        raise ValueError('请指定仓库外的 AuthKey_<Key ID>.p8 文件')
+    return key, match[1], issuer
+
+
+def upload_apple(staging, platform, ipa, key):
+    """用 Xcode 分发已验签的归档，或通过团队 API 密钥直接传送已验签的 IPA。"""
+    print(f'正在上传 {ipa.name}', flush=True)
+    if key:
+        path, key_id, issuer = key
+        command = ['xcrun', 'altool', '--upload-package', ipa, '--api-key', key_id,
+                   '--api-issuer', issuer, '--p8-file-path', path, '-CDTempDir', staging]
+    else:
+        options = read_plist(staging / f'{platform}-ExportOptions.plist')
+        options.update(destination='upload', manageAppVersionAndBuildNumber=False)
+        upload_options = staging / f'{platform}-UploadOptions.plist'
+        upload_options.write_bytes(plistlib.dumps(options))
+        command = ['xcodebuild', '-exportArchive', '-archivePath', ipa.with_suffix('.xcarchive'),
+                   '-exportOptionsPlist', upload_options, '-exportPath', staging / f'upload-{platform}']
+    # 直接显示 Apple 工具的进度，不保存带有账户信息的额外日志，也不自动重传。
+    if subprocess.run(command, cwd=staging).returncode:
+        auth = '团队 API 密钥' if key else 'Xcode 的 Apple 账户登录状态及团队权限'
+        raise RuntimeError(f'{ipa.name} 上传未确认，请检查{auth}和构建号。重试前先核对 App Store Connect。'
+                           f'本地文件已保留在 {ipa.parent}')
+    print(f'上传完成 → {ipa.name}，后续处理状态请在 App Store Connect 查看。', flush=True)
+
+
 def harmony_environment():
     """定位正式版 HarmonyOS SDK 与 CLI，复用外置盘的 Rust 和构建工具缓存。"""
     env = os.environ.copy()
@@ -465,10 +502,13 @@ def break_on_signal(number, _frame):
 
 def main():
     """解析版本与平台，串行构建并保留完成的安装包及校验和。"""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--build-number', type=int, help='覆盖构建号，默认使用远端 BUILD_NUMBER')
     parser.add_argument('--version', help='三端均使用指定的 MAJOR.MINOR.PATCH 版本，默认使用远端平台版本')
     parser.add_argument('--platform', action='append', choices=(*APPLE_TARGETS, 'harmony'), help='可重复指定，默认构建全部')
+    parser.add_argument('--upload-apple', action='store_true',
+                        help='校验后上传至 App Store Connect，默认只构建 iOS 和 tvOS。使用 Xcode 账户，'
+                             '或配置 MOVIEPILOT_ASC_KEY_PATH 和 MOVIEPILOT_ASC_ISSUER_ID')
     parser.add_argument('--apple-team', default=os.environ.get('MOVIEPILOT_APPLE_TEAM'), help='覆盖本机 Apple Team ID')
     parser.add_argument('--harmony-signing-dir', type=Path,
                         default=Path(os.environ.get('MOVIEPILOT_HARMONY_SIGNING_DIR', HUAWEI_KEYS)))
@@ -476,7 +516,10 @@ def main():
     parser.add_argument('--harmony-devices', choices=HARMONY_DEVICES, default='all',
                         help='all 包含手机、平板、智慧屏，mobile 仅含手机和平板（默认 all）')
     args = parser.parse_args()
-    platforms = list(dict.fromkeys(args.platform or [*APPLE_TARGETS, 'harmony']))
+    defaults = list(APPLE_TARGETS) if args.upload_apple else [*APPLE_TARGETS, 'harmony']
+    platforms = list(dict.fromkeys(args.platform or defaults))
+    if args.upload_apple and not any(p in APPLE_TARGETS for p in platforms):
+        parser.error('--upload-apple 需要选择 ios 或 tvos')
     if args.build_number is not None and args.build_number < 1:
         parser.error('--build-number 必须为正整数')
     if args.version and not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', args.version):
@@ -495,10 +538,12 @@ def main():
             staging = Path(directory)
             os.environ.update({name: str(staging) for name in ('TMPDIR', 'TMP', 'TEMP')})
             team = apple_team(args.apple_team) if any(p in APPLE_TARGETS for p in platforms) else None
+            upload_key = apple_upload_key() if args.upload_apple else None
             signing = apple_signing(platforms, team) if team else {}
             if 'harmony' in platforms:
                 huawei_keys = harmony_keys(args.harmony_signing_dir)
                 huawei_tools = harmony_environment()
+            pending = []
             with build_source(staging) as (source, revision):
                 versioner = load_helper(source / 'tools/sync-version.py')
                 apple, _, harmony, build = versioner.read_platform_versions(source)
@@ -521,6 +566,11 @@ def main():
                     with artifact.open('rb') as file, (output / 'SHA256SUMS').open('a') as sums:
                         sums.write(f'{file_digest(file, "sha256").hexdigest()}  {artifact.name}\n')
                     print(f'签名校验通过 → {artifact}', flush=True)
+                    if args.upload_apple and platform in APPLE_TARGETS:
+                        pending.append((platform, artifact))
+            # 所选平台全部打包成功、校验和落盘后再执行外部操作。
+            for platform, artifact in pending:
+                upload_apple(staging, platform, artifact, upload_key)
     print('打包完成。')
 
 
@@ -528,4 +578,4 @@ if __name__ == '__main__':
     try:
         main()
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, zipfile.BadZipFile) as err:
-        sys.exit(f'打包失败：{err}')
+        sys.exit(f'执行失败：{err}')
