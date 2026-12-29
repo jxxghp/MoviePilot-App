@@ -9554,16 +9554,68 @@ export class MoviePilotRepository {
   /**
    * 为媒体服务器详情补全外部编号（`doubanId` / `imdbId` / `tmdbId` / `tvdbId`），支持 Season/Episode 向上回溯父剧集与 `/api/v1/media/{id}` 补全。
    */
-  async enrichMediaServerExternalIds(detail: MpMediaServerDetail): Promise<MpMediaServerDetail> {
+  async enrichMediaServerExternalIds(original: MpMediaServerDetail): Promise<MpMediaServerDetail> {
+    const owner = this.authLifecycleGeneration();
+    const detail: MpMediaServerDetail = {
+      itemId: original.itemId,
+      server: original.server,
+      serverType: original.serverType,
+      itemType: original.itemType,
+      mediaType: original.mediaType,
+      title: original.title,
+      originalTitle: original.originalTitle,
+      subtitle: original.subtitle,
+      tagline: original.tagline,
+      overview: original.overview,
+      year: original.year,
+      premiereDate: original.premiereDate,
+      rating: original.rating,
+      criticRating: original.criticRating,
+      ratings: original.ratings,
+      officialRating: original.officialRating,
+      durationMs: original.durationMs,
+      posterUrl: original.posterUrl,
+      backdropUrl: original.backdropUrl,
+      thumbUrl: original.thumbUrl,
+      genres: original.genres,
+      studios: original.studios,
+      people: original.people,
+      mediaSource: original.mediaSource,
+      mediaId: original.mediaId,
+      imdbId: original.imdbId,
+      tmdbId: original.tmdbId,
+      tvdbId: original.tvdbId,
+      doubanId: original.doubanId,
+      parentId: original.parentId,
+      seriesId: original.seriesId,
+      seriesName: original.seriesName,
+      seasonId: original.seasonId,
+      seasonName: original.seasonName,
+      seasonNumber: original.seasonNumber,
+      episodeNumber: original.episodeNumber,
+      seasonCount: original.seasonCount,
+      episodeCount: original.episodeCount,
+      played: original.played,
+      playedKnown: original.playedKnown,
+      playedPercentage: original.playedPercentage,
+      resumePositionMs: original.resumePositionMs,
+      mediaSources: original.mediaSources,
+      partCount: original.partCount,
+      parts: original.parts,
+      playUrl: original.playUrl,
+      canPlay: original.canPlay,
+      favorite: original.favorite,
+    };
     const lowerItemType = detail.itemType.toLowerCase();
     if (
       (lowerItemType === 'season' || lowerItemType === 'episode') &&
       !detail.tmdbId && !detail.doubanId && !detail.imdbId
     ) {
       const parentLookupId = detail.seriesId || detail.parentId;
-      if (parentLookupId.length > 0) {
+      if (parentLookupId.length > 0 && parentLookupId !== detail.itemId) {
         try {
           const parentDetail = await this.fetchMediaServerDetail(parentLookupId, detail.server);
+          if (owner !== this.authLifecycleGeneration()) { return original; }
           if (parentDetail) {
             if (!detail.tmdbId && parentDetail.tmdbId) { detail.tmdbId = parentDetail.tmdbId; }
             if (!detail.doubanId && parentDetail.doubanId) { detail.doubanId = parentDetail.doubanId; }
@@ -9581,6 +9633,7 @@ export class MoviePilotRepository {
       }
     }
 
+    if (owner !== this.authLifecycleGeneration()) { return original; }
     const isTv = normalizeMediaTypeForV3(detail.mediaType || detail.itemType) === '电视剧';
     const lookupSrc = detail.tmdbId.length > 0
       ? 'themoviedb'
@@ -9613,7 +9666,7 @@ export class MoviePilotRepository {
         // ignore media enrichment failure
       }
     }
-    return detail;
+    return owner === this.authLifecycleGeneration() ? detail : original;
   }
 
   /**

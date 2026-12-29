@@ -41,6 +41,8 @@ export struct TvMediaDetailView {
   @State private focusedPerson: string = '';
   @State private seasonEpisodes: MpMediaServerEpisode[] = [];
   @State private loading: boolean = true;
+  @State private loadingChildren: boolean = false;
+  private loadSeq: number = 0;
   @State private loadingEpisodes: boolean = false;
   @State private isFavorite: boolean = false;
   @State private isPlayed: boolean = false;
@@ -93,48 +95,91 @@ export struct TvMediaDetailView {
     this.loadDetail().catch(() => {});
   }
 
-  /** 加载作品和首季，未配置外部服务器时仍可浏览本地媒体库。 */
+  /** 离开详情时让未完成的推荐、季集与合集查询失效。 */
+  aboutToDisappear(): void {
+    this.loadSeq++;
+  }
+
+  /** 首屏只等待媒体库详情；分季、合集和推荐在后台各自更新。 */
   private async loadDetail(): Promise<void> {
+    const seq = ++this.loadSeq;
     this.loading = true;
     const repo = MoviePilotRepository.shared();
-    if (this.itemId.length > 0) {
-      const loaded = await repo.fetchMediaServerDetail(this.itemId, this.server);
-      this.detail = loaded;
-      if (loaded) {
+    const owner = repo.authLifecycleGeneration();
+    try {
+      if (this.itemId.length > 0) {
+        const loaded = await repo.fetchMediaServerDetail(this.itemId, this.server);
+        if (!this.isCurrentLoad(seq, owner)) { return; }
+        this.detail = loaded;
+        this.loading = false;
+        if (!loaded) { return; }
         this.isFavorite = loaded.favorite === true;
         this.isPlayed = loaded.played === true;
         this.onBackdropChanged(loaded.backdropUrl || loaded.posterUrl || loaded.thumbUrl);
-        const isSeries = loaded.itemType.toLowerCase() === 'series' ||
-          loaded.mediaType.includes('剧') || loaded.seasonCount > 0;
-        const isBoxSet = loaded.itemType.toLowerCase() === 'boxset' ||
-          loaded.itemType.toLowerCase() === 'collectionfolder';
-        if (isSeries) {
-          this.seasons = await repo.fetchMediaServerSeasons(loaded.itemId, loaded.server);
-          if (this.autoOpenFirstSeason && this.seasons.length > 0) {
-            await this.openSeason(this.defaultSeason());
-          }
-        }
-        if (isBoxSet) {
-          this.boxsetItems = (await repo.fetchMediaServerLibraryPage(
-            loaded.server, '', '', '', 'name', '', 0, 100, loaded.itemId)).items;
-        }
-        this.similarItems = await repo.fetchMediaServerSimilar(loaded);
+        await Promise.all([
+          this.loadChildren(loaded, seq, owner),
+          this.loadSimilar(loaded, seq, owner)
+        ]);
+      } else if (this.fallbackMedia) {
+        const media = this.fallbackMedia;
+        this.onBackdropChanged(media.backdropUrl || media.posterUrl);
+        const status = await repo.fetchMediaStatus(media).catch(() => undefined);
+        if (!this.isCurrentLoad(seq, owner) || media !== this.fallbackMedia) { return; }
+        this.libraryItemId = status?.itemId.trim() || '';
+        this.libraryServer = status?.server || '';
+        const subscribed = status?.subscribed || await repo.checkMediaSubscribed(media);
+        if (this.isCurrentLoad(seq, owner)) { this.isSubscribed = subscribed; }
       }
-    } else if (this.fallbackMedia) {
-      this.onBackdropChanged(this.fallbackMedia.backdropUrl || this.fallbackMedia.posterUrl);
-      const media = this.fallbackMedia;
-      const status = await repo.fetchMediaStatus(media).catch(() => undefined);
-      if (media !== this.fallbackMedia) { return; }
-      this.libraryItemId = status?.itemId.trim() || '';
-      this.libraryServer = status?.server || '';
-      this.isSubscribed = status?.subscribed || await repo.checkMediaSubscribed(media);
+    } finally {
+      if (this.isCurrentLoad(seq, owner)) { this.loading = false; }
     }
-    this.loading = false;
+  }
+
+  /** 仅当前页面与账号可以接收本轮查询。 */
+  private isCurrentLoad(seq: number, owner: number): boolean {
+    return seq === this.loadSeq && owner === MoviePilotRepository.shared().authLifecycleGeneration();
+  }
+
+  /** 为分季和合集单独保留加载态，避免列表未到时播放容器条目。 */
+  private async loadChildren(loaded: MpMediaServerDetail, seq: number, owner: number): Promise<void> {
+    const isSeries = loaded.itemType.toLowerCase() === 'series' ||
+      loaded.mediaType.includes('剧') || loaded.seasonCount > 0;
+    const isBoxSet = loaded.itemType.toLowerCase() === 'boxset' ||
+      loaded.itemType.toLowerCase() === 'collectionfolder';
+    if (!isSeries && !isBoxSet) { return; }
+    const repo = MoviePilotRepository.shared();
+    this.loadingChildren = true;
+    try {
+      if (isSeries) {
+        const seasons = await repo.fetchMediaServerSeasons(loaded.itemId, loaded.server);
+        if (!this.isCurrentLoad(seq, owner)) { return; }
+        this.seasons = seasons;
+        if (this.autoOpenFirstSeason && seasons.length > 0) {
+          await this.openSeason(this.defaultSeason());
+        }
+      }
+      if (isBoxSet) {
+        const page = await repo.fetchMediaServerLibraryPage(
+          loaded.server, '', '', '', 'name', '', 0, 100, loaded.itemId);
+        if (this.isCurrentLoad(seq, owner)) { this.boxsetItems = page.items; }
+      }
+    } finally {
+      if (this.isCurrentLoad(seq, owner)) { this.loadingChildren = false; }
+    }
+  }
+
+  /** 推荐失败时保留首屏；旧条目不得回填当前页面。 */
+  private async loadSimilar(loaded: MpMediaServerDetail, seq: number, owner: number): Promise<void> {
+    const items = await MoviePilotRepository.shared().fetchMediaServerSimilar(loaded)
+      .catch((): MpMediaItem[] => []);
+    if (this.isCurrentLoad(seq, owner)) { this.similarItems = items; }
   }
 
   /** 单季的选中状态和系统返回键共享，过期请求不覆盖下一季。 */
   private async openSeason(season: MpMediaServerEpisode): Promise<void> {
     if (!this.detail) { return; }
+    const seq = this.loadSeq;
+    const owner = MoviePilotRepository.shared().authLifecycleGeneration();
     this.selectedSeason = season;
     this.loadingEpisodes = true;
     this.seasonEpisodes = [];
@@ -144,7 +189,7 @@ export struct TvMediaDetailView {
       season.itemId,
       season.seasonNumber
     ).catch((): MpMediaServerEpisode[] => []);
-    if (this.selectedSeason?.itemId !== season.itemId) { return; }
+    if (!this.isCurrentLoad(seq, owner) || this.selectedSeason?.itemId !== season.itemId) { return; }
     this.seasonEpisodes = episodes;
     this.loadingEpisodes = false;
   }
@@ -331,6 +376,8 @@ export struct TvMediaDetailView {
                       this.onPlayServerItem(first.id, first.serverName || this.detail!.server, first.title, first.posterUrl);
                     }
                   })
+                } else if (this.loadingChildren) {
+                  Text('正在载入片单…').fontSize(13).fontColor(TvColors.TEXT_SECONDARY)
                 } else {
                   TvPillButton({
                     label: (this.detail.playedPercentage > 0 && !this.isPlayed) ? '继续播放' : '立即播放',

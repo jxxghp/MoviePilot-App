@@ -36,6 +36,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,8 +58,10 @@ import com.moviepilot.rustbridge.MediaServerBrowseItemDto
 import com.moviepilot.rustbridge.MediaServerItemDetailDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.SubscribeItemDto
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** 发现页仅使用当前成员获准访问的完整媒体库定位，不根据片名猜测服务器。 */
@@ -84,6 +87,7 @@ fun TvMediaDetailScreen(
     onPlayServerItem: (itemId: String, server: String, title: String, poster: String?, queue: List<MediaServerBrowseItemDto>, queueIndex: Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val sessionOwner by repository.globalSearchSession.collectAsState()
     var detail by remember { mutableStateOf<MediaServerItemDetailDto?>(null) }
     var mediaDetail by remember { mutableStateOf(fallbackMedia) }
     var seasons by remember { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
@@ -93,16 +97,23 @@ fun TvMediaDetailScreen(
     var seasonEpisodes by remember { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
     var loadingEpisodes by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
+    var loadingChildren by remember { mutableStateOf(false) }
     var isFavorite by remember { mutableStateOf(false) }
     var isSubscribed by remember { mutableStateOf(false) }
     var libraryMatch by remember(itemId, server, fallbackMedia) { mutableStateOf<MediaLibraryStatusDto?>(null) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(itemId, server, fallbackMedia) {
+    LaunchedEffect(repository, sessionOwner, itemId, server, fallbackMedia) {
+        val owner = sessionOwner
         detail = null
         mediaDetail = fallbackMedia
         isSubscribed = false
         loading = true
+        loadingChildren = false
+        loadingEpisodes = false
+        isFavorite = false
+        libraryMatch = null
+        statusBanner = null
         selectedSeason = null
         seasonEpisodes = emptyList()
         seasons = emptyList()
@@ -111,32 +122,63 @@ fun TvMediaDetailScreen(
 
         if (!itemId.isNullOrBlank()) {
             val loaded = runCatching {
-                repository.fetchMediaServerItemDetail(itemId = itemId, server = server)
+                repository.fetchMediaServerItemDetail(itemId, server, enrichMetadata = false)
             }.getOrNull()
+            currentCoroutineContext().ensureActive()
+            if (!repository.isGlobalSearchSessionCurrent(owner)) return@LaunchedEffect
             detail = loaded
+            loading = false
             if (loaded != null) {
+                val activeServer = loaded.server.ifBlank { server }
                 isFavorite = loaded.favorite == true
                 onBackdropChanged(loaded.backdrop?.takeIf { it.isNotBlank() } ?: loaded.poster ?: loaded.thumb)
+                val isSeries = loaded.itemType.equals("Series", ignoreCase = true) ||
+                    loaded.mediaType.contains("剧", ignoreCase = true) || (loaded.seasonCount ?: 0) > 0
+                val isBoxSet = loaded.itemType.equals("BoxSet", ignoreCase = true) ||
+                    loaded.itemType.equals("CollectionFolder", ignoreCase = true)
+                loadingChildren = isSeries || isBoxSet
                 coroutineScope {
-                    val isSeries = loaded.itemType.equals("Series", ignoreCase = true) ||
-                        loaded.mediaType.contains("剧", ignoreCase = true) ||
-                        (loaded.seasonCount ?: 0) > 0
-                    val isBoxSet = loaded.itemType.equals("BoxSet", ignoreCase = true) ||
-                        loaded.itemType.equals("CollectionFolder", ignoreCase = true)
-                    val seasonsDef = if (isSeries) {
-                        async { runCatching { repository.fetchMediaServerSeasons(loaded.itemId, loaded.server) }.getOrDefault(emptyList()) }
-                    } else async { emptyList<MediaServerBrowseItemDto>() }
-                    val boxDef = if (isBoxSet) {
-                        async {
-                            runCatching {
-                                repository.fetchMediaServerBrowse(server = loaded.server, parentId = loaded.itemId, limit = 100).items
-                            }.getOrDefault(emptyList())
+                    if (loadingChildren) {
+                        launch {
+                            try {
+                                if (isSeries) {
+                                    val loadedSeasons = runCatching {
+                                        repository.fetchMediaServerSeasons(loaded.itemId, activeServer)
+                                    }.getOrDefault(emptyList())
+                                    currentCoroutineContext().ensureActive()
+                                    if (!repository.isGlobalSearchSessionCurrent(owner)) return@launch
+                                    seasons = loadedSeasons
+                                }
+                                if (isBoxSet) {
+                                    val items = runCatching {
+                                        repository.fetchMediaServerBrowse(
+                                            server = activeServer, parentId = loaded.itemId, limit = 100,
+                                        ).items
+                                    }.getOrDefault(emptyList())
+                                    currentCoroutineContext().ensureActive()
+                                    if (!repository.isGlobalSearchSessionCurrent(owner)) return@launch
+                                    boxsetItems = items
+                                }
+                            } finally {
+                                if (currentCoroutineContext().isActive && repository.isGlobalSearchSessionCurrent(owner)) {
+                                    loadingChildren = false
+                                }
+                            }
                         }
-                    } else async { emptyList<MediaServerBrowseItemDto>() }
-                    val simDef = async { runCatching { repository.fetchSimilarMediaForServerItem(loaded) }.getOrDefault(emptyList()) }
-                    seasons = seasonsDef.await()
-                    boxsetItems = boxDef.await()
-                    similarItems = simDef.await()
+                    }
+                    launch {
+                        val enriched = runCatching {
+                            repository.enrichMediaServerItemDetail(loaded, activeServer, owner)
+                        }.getOrDefault(loaded)
+                        currentCoroutineContext().ensureActive()
+                        if (!repository.isGlobalSearchSessionCurrent(owner)) return@launch
+                        detail = enriched
+                        val items = runCatching {
+                            repository.fetchSimilarMediaForServerItem(enriched)
+                        }.getOrDefault(emptyList())
+                        currentCoroutineContext().ensureActive()
+                        if (repository.isGlobalSearchSessionCurrent(owner)) similarItems = items
+                    }
                 }
             }
         } else if (fallbackMedia != null) {
@@ -160,9 +202,9 @@ fun TvMediaDetailScreen(
     val activeSeason = selectedSeason
     if (activeSeason != null && detail != null) {
         val parentSeries = detail!!
-        LaunchedEffect(activeSeason.itemId) {
+        LaunchedEffect(repository, sessionOwner, parentSeries.itemId, activeSeason.itemId) {
             loadingEpisodes = true
-            seasonEpisodes = runCatching {
+            val loadedEpisodes = runCatching {
                 repository.fetchMediaServerSeasonEpisodes(
                     seriesId = parentSeries.itemId,
                     server = parentSeries.server,
@@ -170,6 +212,9 @@ fun TvMediaDetailScreen(
                     seasonNumber = activeSeason.seasonNumber,
                 )
             }.getOrDefault(emptyList())
+            currentCoroutineContext().ensureActive()
+            if (!repository.isGlobalSearchSessionCurrent(sessionOwner)) return@LaunchedEffect
+            seasonEpisodes = loadedEpisodes
             loadingEpisodes = false
         }
 
@@ -405,6 +450,9 @@ fun TvMediaDetailScreen(
                                         onPlayServerItem(first.itemId, first.server.ifBlank { srvDetail.server }, first.title, first.poster, emptyList(), 0)
                                     },
                                 )
+                            }
+                            loadingChildren -> {
+                                TvGlassPillButton(text = "正在载入片单…", enabled = false, onClick = {})
                             }
                             else -> {
                                 TvGlassPillButton(

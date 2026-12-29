@@ -44,7 +44,6 @@ struct TVMediaDetailView: View {
     case secondary
   }
 
-  @State private var isLoading = true
   @State private var toastMessage: String?
   @State private var toastIsError = false
   @FocusState private var heroFocus: HeroFocus?
@@ -282,11 +281,9 @@ struct TVMediaDetailView: View {
           .padding(.bottom, 48)
       }
     }
+    .defaultFocus($heroFocus, .primary)
     .task(id: [card.id, session.activeAccount?.id.uuidString ?? ""]) {
-      libraryMatch = nil
       await loadDetail()
-      try? await Task.sleep(for: .milliseconds(60))
-      if !Task.isCancelled { heroFocus = .primary }
     }
   }
 
@@ -947,119 +944,42 @@ struct TVMediaDetailView: View {
 
   /// 区分发现和媒体库入口，按当前账号解析可访问条目与订阅状态。
   private func loadDetail() async {
+    guard !Task.isCancelled else { return }
+    msDetail = nil
+    parentSeriesDetail = nil
+    libraryMatch = nil
+    discoverDetail = nil
+    seasons = []
+    episodes = []
+    collectionItems = []
+    similarItems = []
+    sampleMediaSources = []
+    selectedSourceIndex = nil
+    focusedArtworkBackdrop = nil
+    isFavorited = card.isFavorite
+    isPlayed = card.isPlayed
+    isSubscribed = false
+    subscribeRecordID = nil
     guard let api = TVMediaAPI.current() else { return }
-    isLoading = true
-    defer { isLoading = false }
 
     switch card.source {
     case .mediaServer(let srv, let itemID):
-      if let d = try? await api.fetchMediaServerDetail(server: srv, itemID: itemID) {
-        msDetail = d
-        isFavorited = d.favorite ?? card.isFavorite
-        isPlayed = d.played ?? card.isPlayed
-        let activeSrv = d.server ?? srv
-
-        // 单季/单集向上补齐父剧集信息（评分、流派、演职员、外部 TMDB/豆瓣 ID）
-        if d.kind == .season || d.kind == .episode,
-          let seriesID = d.seriesId, !seriesID.isEmpty
-        {
-          parentSeriesDetail = try? await api.fetchMediaServerDetail(
-            server: activeSrv, itemID: seriesID)
-        }
-
-        // 加载子层级（剧集→分季+默认季剧集；单季→全部剧集；单集→同季剧集；合集→合集内影片）
-        switch d.kind {
-        case .series:
-          let loadedSeasons = (try? await api.fetchSeasons(server: activeSrv, itemID: itemID)) ?? []
-          seasons = loadedSeasons
-          if let defaultSeason =
-            loadedSeasons.first(where: { ($0.seasonNumber ?? 0) >= 1 }) ?? loadedSeasons.first
-          {
-            let loadedEps =
-              (try? await api.fetchSeasonEpisodes(
-                server: activeSrv,
-                seriesID: itemID,
-                seasonID: defaultSeason.itemId,
-                seasonNumber: defaultSeason.seasonNumber
-              )) ?? []
-            episodes = loadedEps
-            await loadSampleMediaSourcesIfNeeded(for: d, episodes: loadedEps, api: api)
-          }
-
-        case .season:
-          let targetSeriesID = d.seriesId ?? d.parentId ?? itemID
-          let loadedEps =
-            (try? await api.fetchSeasonEpisodes(
-              server: activeSrv,
-              seriesID: targetSeriesID,
-              seasonID: d.itemId,
-              seasonNumber: d.seasonNumber
-            )) ?? []
-          episodes = loadedEps
-          await loadSampleMediaSourcesIfNeeded(for: d, episodes: loadedEps, api: api)
-
-        case .episode:
-          if let seriesID = d.seriesId, !seriesID.isEmpty {
-            episodes =
-              (try? await api.fetchSeasonEpisodes(
-                server: activeSrv,
-                seriesID: seriesID,
-                seasonID: d.seasonId,
-                seasonNumber: d.seasonNumber
-              )) ?? []
-          }
-
-        case .boxSet:
-          if let activeSrv, !activeSrv.isEmpty,
-            let res = try? await api.browseMediaServer(
-              server: activeSrv,
-              parentID: d.itemId,
-              sort: .premiereDate,
-              order: "asc",
-              limit: 40
-            )
-          {
-            collectionItems = res.items
-          }
-
-        default:
-          break
-        }
-
-        // 并发查询订阅状态 + 你可能喜欢（类似作品）
-        let ext = d.resolvedExternalIdentity ?? parentSeriesDetail?.resolvedExternalIdentity
-        let fallbackSource = ext?.source ?? (card.tmdbID != nil ? "themoviedb" : nil)
-        let fallbackID = ext?.mediaID ?? card.tmdbID.map(String.init)
-        let fallbackType = ext?.type ?? (isTVHierarchy ? "电视剧" : "电影")
-
-        async let subTask: TVMediaStatusDTO? = {
-          guard let src = fallbackSource, let mid = fallbackID else { return nil }
-          return try? await api.checkSubscribeStatus(
-            mediaSource: src, mediaID: mid, mediaType: fallbackType)
-        }()
-
-        let excludeIDs = Set([d.itemId, d.seriesId].compactMap { $0 })
-        async let similarTask: [TVMediaCard] = {
-          guard d.kind != .boxSet else { return [] }
-          return await api.fetchSimilarWorks(
-            externalSource: fallbackSource,
-            externalID: fallbackID,
-            mediaType: fallbackType,
-            server: activeSrv,
-            primaryGenre: effectiveGenres.first,
-            excludeItemIDs: excludeIDs
-          )
-        }()
-
-        let (subStatus, loadedSimilar) = await (subTask, similarTask)
-        isSubscribed = subStatus?.subscribed ?? false
-        subscribeRecordID = subStatus?.subscribeID
-        similarItems = loadedSimilar
-      }
+      guard let detail = try? await api.fetchMediaServerDetail(server: srv, itemID: itemID),
+        !Task.isCancelled
+      else { return }
+      msDetail = detail
+      isFavorited = detail.favorite ?? card.isFavorite
+      isPlayed = detail.played ?? card.isPlayed
+      let activeServer = detail.server ?? srv
+      async let children: Void = loadLibraryChildren(for: detail, server: activeServer, api: api)
+      async let metadata: Void = loadLibraryMetadata(for: detail, server: activeServer, api: api)
+      _ = await (children, metadata)
 
     case .discover(let mediaSource, let mediaID, let mediaType):
-      discoverDetail = try? await api.fetchDiscoverDetail(
+      let loaded = try? await api.fetchDiscoverDetail(
         mediaSource: mediaSource, mediaID: mediaID, mediaType: mediaType)
+      guard !Task.isCancelled else { return }
+      discoverDetail = loaded
       async let statusTask = try? await api.checkSubscribeStatus(
         mediaSource: mediaSource, mediaID: mediaID, mediaType: mediaType)
       async let similarTask = api.fetchSimilarWorks(
@@ -1079,6 +999,121 @@ struct TVMediaDetailView: View {
     }
   }
 
+  /// 用媒体库身份加载季集或合集，播放入口随可播放分集更新。
+  private func loadLibraryChildren(
+    for d: MediaServerItemDetailDTO, server activeSrv: String?, api: TVMediaAPI
+  ) async {
+    let itemID = d.itemId
+    switch d.kind {
+    case .series:
+      let loadedSeasons = (try? await api.fetchSeasons(server: activeSrv, itemID: itemID)) ?? []
+      guard !Task.isCancelled else { return }
+      seasons = loadedSeasons
+      if let defaultSeason =
+        loadedSeasons.first(where: { ($0.seasonNumber ?? 0) >= 1 }) ?? loadedSeasons.first
+      {
+        let loadedEps =
+          (try? await api.fetchSeasonEpisodes(
+            server: activeSrv,
+            seriesID: itemID,
+            seasonID: defaultSeason.itemId,
+            seasonNumber: defaultSeason.seasonNumber
+          )) ?? []
+        guard !Task.isCancelled else { return }
+        episodes = loadedEps
+        await loadSampleMediaSourcesIfNeeded(for: d, episodes: loadedEps, api: api)
+      }
+
+    case .season:
+      let targetSeriesID = d.seriesId ?? d.parentId ?? itemID
+      let loadedEps =
+        (try? await api.fetchSeasonEpisodes(
+          server: activeSrv,
+          seriesID: targetSeriesID,
+          seasonID: d.itemId,
+          seasonNumber: d.seasonNumber
+        )) ?? []
+      guard !Task.isCancelled else { return }
+      episodes = loadedEps
+      await loadSampleMediaSourcesIfNeeded(for: d, episodes: loadedEps, api: api)
+
+    case .episode:
+      if let seriesID = d.seriesId, !seriesID.isEmpty {
+        let loadedEps =
+          (try? await api.fetchSeasonEpisodes(
+            server: activeSrv,
+            seriesID: seriesID,
+            seasonID: d.seasonId,
+            seasonNumber: d.seasonNumber
+          )) ?? []
+        guard !Task.isCancelled else { return }
+        episodes = loadedEps
+      }
+
+    case .boxSet:
+      if let activeSrv, !activeSrv.isEmpty,
+        let res = try? await api.browseMediaServer(
+          server: activeSrv,
+          parentID: d.itemId,
+          sort: .premiereDate,
+          order: "asc",
+          limit: 40
+        ), !Task.isCancelled
+      {
+        collectionItems = res.items
+      }
+
+    default:
+      break
+    }
+  }
+
+  /// 补齐父剧集、订阅状态和推荐，子层级与播放操作可独立显示。
+  private func loadLibraryMetadata(
+    for d: MediaServerItemDetailDTO, server activeSrv: String?, api: TVMediaAPI
+  ) async {
+    // 单季/单集向上补齐父剧集信息（评分、流派、演职员、外部 TMDB/豆瓣 ID）
+    if d.kind == .season || d.kind == .episode,
+      let seriesID = d.seriesId, !seriesID.isEmpty, seriesID != d.itemId
+    {
+      let parent = try? await api.fetchMediaServerDetail(server: activeSrv, itemID: seriesID)
+      guard !Task.isCancelled else { return }
+      parentSeriesDetail = parent
+    }
+
+    // 并发查询订阅状态 + 你可能喜欢（类似作品）
+    let ext = d.resolvedExternalIdentity ?? parentSeriesDetail?.resolvedExternalIdentity
+    let fallbackSource = ext?.source ?? (card.tmdbID != nil ? "themoviedb" : nil)
+    let fallbackID = ext?.mediaID ?? card.tmdbID.map(String.init)
+    let fallbackType = ext?.type ?? (isTVHierarchy ? "电视剧" : "电影")
+
+    async let subTask: TVMediaStatusDTO? = {
+      guard let src = fallbackSource, let mid = fallbackID else { return nil }
+      return try? await api.checkSubscribeStatus(
+        mediaSource: src, mediaID: mid, mediaType: fallbackType)
+    }()
+
+    let excludeIDs = Set([d.itemId, d.seriesId].compactMap { $0 })
+    async let similarTask: [TVMediaCard] = {
+      guard d.kind != .boxSet else { return [] }
+      return await api.fetchSimilarWorks(
+        externalSource: fallbackSource,
+        externalID: fallbackID,
+        mediaType: fallbackType,
+        server: activeSrv,
+        primaryGenre: effectiveGenres.first,
+        excludeItemIDs: excludeIDs
+      )
+    }()
+
+    let subStatus = await subTask
+    guard !Task.isCancelled else { return }
+    isSubscribed = subStatus?.subscribed ?? false
+    subscribeRecordID = subStatus?.subscribeID
+    let loadedSimilar = await similarTask
+    if !Task.isCancelled { similarItems = loadedSimilar }
+  }
+
   /// 从可播放分集读取整季选版参考。
   private func loadSampleMediaSourcesIfNeeded(
     for detail: MediaServerItemDetailDTO,
@@ -1087,7 +1122,7 @@ struct TVMediaDetailView: View {
   ) async {
     guard detail.mediaSources.isEmpty, let sample = episodes.first else { return }
     if let epDetail = try? await api.fetchMediaServerDetail(
-      server: sample.server ?? detail.server, itemID: sample.itemId)
+      server: sample.server ?? detail.server, itemID: sample.itemId), !Task.isCancelled
     {
       sampleMediaSources = epDetail.mediaSources
     }

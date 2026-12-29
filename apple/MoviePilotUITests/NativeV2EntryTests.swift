@@ -9367,6 +9367,27 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(app.webViews.count, 0)
   }
 
+  /// 父剧集资料卡住时，单季详情仍应展示可浏览的分集。
+  func testMediaServerSeasonDoesNotWaitForParentDetail() async throws {
+    let app = try await signInToNativeBusiness(mode: "mediaserver")
+    defer { app.terminate() }
+    let series = app.buttons["native-discover-poster-latest|Emby|series-100"].firstMatch
+    reveal(series, app: app)
+    tap(series, app: app)
+    let season = app.descendants(matching: .any)["native-mediaserver-season-season-1"].firstMatch
+    reveal(season, app: app)
+    XCTAssertTrue(season.waitForExistence(timeout: 10))
+    try await configure("a", mode: "mediaserver-parent-delayed")
+    tap(season, app: app)
+    let episode = app.descendants(matching: .any)["native-mediaserver-episode-row-ep-101"]
+      .firstMatch
+    XCTAssertTrue(episode.waitForExistence(timeout: 8))
+    let counts = try await stats()["a"] ?? [:]
+    XCTAssertEqual(counts["media-parent-waiting"], 1)
+    XCTAssertNil(counts["media-parent-timeout"])
+    try await configure("a", mode: "mediaserver")
+  }
+
   /// 媒体服务器原生浏览、三层详情（剧/季/集）、播前音轨/字幕选择与最近入库入口端到端验证。
   func testMediaServerBrowseAndThreeLevelDetail() async throws {
     let app = try await signInToNativeBusiness(mode: "mediaserver")

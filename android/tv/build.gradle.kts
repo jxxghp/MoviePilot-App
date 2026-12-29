@@ -106,4 +106,9 @@ dependencies {
     implementation(libs.media3.common)
 
     testImplementation(libs.junit)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:${libs.versions.okhttp.get()}")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

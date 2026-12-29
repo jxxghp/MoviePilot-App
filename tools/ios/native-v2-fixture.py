@@ -161,6 +161,7 @@ class NativeFixture(ThreadingHTTPServer):
             name: {
                 "mode": "new" if name == "new" else "ready",
                 "counts": Counter(),
+                "media_parent_release": threading.Event(),
                 "subscriptions": set(),
                 "sub_items": [
                     {
@@ -454,7 +455,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "schedule-updated", "schedule-failed", "message-pages", "calendar-week-pages",
                     "partial-discovery-failed", "subscribe-failed", "subscribe-large-body",
                     "subscribe-share-pages", "subscribe-popular-pages",
-                    "mediaserver", "mediaserver-index", "emby-quality", "multipart",
+                    "mediaserver", "mediaserver-index", "mediaserver-parent-delayed", "emby-quality", "multipart",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                     "file-recognition", "file-recognition-empty", "file-recognition-rejected", "history-pages",
@@ -498,6 +499,9 @@ class NativeHandler(BaseHTTPRequestHandler):
             with self.server.lock:
                 profile = self.server.profiles[name]
                 previous_mode = profile["mode"]
+                profile["media_parent_release"].set()
+                if mode == "mediaserver-parent-delayed":
+                    profile["media_parent_release"] = threading.Event()
                 if mode == "agent-bootstrap-delayed" and (previous_mode != mode or config.get("reset")):
                     # 重置先释放先前请求；新一轮使用独立事件，不能继承之前的放行状态。
                     self.server.agent_bootstrap_release[name].set()
@@ -1289,7 +1293,21 @@ class NativeHandler(BaseHTTPRequestHandler):
         elif endpoint == "api/v1/mediaserver/account-bindings":
             value = self.list_mediaserver_account_bindings(name)
         elif endpoint.startswith("api/v1/mediaserver/"):
-            value = self.mediaserver_fixture(endpoint, query, mode)
+            if mode == "mediaserver-parent-delayed":
+                if endpoint == "api/v1/mediaserver/detail" and query.get("itemid") == ["series-100"]:
+                    with self.server.lock:
+                        profile["counts"]["media-parent-waiting"] += 1
+                        release = profile["media_parent_release"]
+                    if not release.wait(timeout=25):
+                        with self.server.lock:
+                            profile["counts"]["media-parent-timeout"] += 1
+                        self.reply(504, {"success": False})
+                        return
+                value = self.mediaserver_fixture(endpoint, query, "mediaserver")
+                if endpoint == "api/v1/mediaserver/detail" and query.get("itemid") == ["season-1"]:
+                    value.pop("tmdb_id", None)
+            else:
+                value = self.mediaserver_fixture(endpoint, query, mode)
         elif endpoint.startswith("api/v1/user/config/"):
             cfg_key = endpoint.rsplit("/", 1)[-1]
             with self.server.lock:

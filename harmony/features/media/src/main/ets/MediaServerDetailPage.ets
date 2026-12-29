@@ -149,6 +149,7 @@ export struct HarmonyMediaServerDetailPage {
   @State private statusIsError: boolean = false;
   private userMutatedSubscribe: boolean = false;
   private loadSeq: number = 0;
+  private episodeLoadSeq: number = 0;
   private scroller: Scroller = new Scroller();
 
   onBack: () => void = () => {};
@@ -174,6 +175,7 @@ export struct HarmonyMediaServerDetailPage {
     this.seasons = [];
     this.activeSeasonIdx = 0;
     this.episodes = [];
+    this.loadingEpisodes = false;
     this.selectedEpisodeId = '';
     this.prePlayState.reset();
     this.playRequestSeq++;
@@ -375,22 +377,19 @@ export struct HarmonyMediaServerDetailPage {
     }
   }
 
+  /** 先展示媒体库资料，独立加载季集与外部资料。 */
   private async loadAll(): Promise<void> {
     const seq = ++this.loadSeq;
     const itemId = this.targetItemId();
-    if (!itemId) {
-      this.loading = false;
-      return;
-    }
-    this.loading = true;
+    this.loading = itemId.length > 0;
+    if (!itemId) { return; }
     const repo = MoviePilotRepository.shared();
+    const owner = repo.authLifecycleGeneration();
     try {
-      let fetched = await repo.fetchMediaServerDetail(itemId, this.item.serverName);
-      if (seq !== this.loadSeq) { return; }
-      if (!fetched) {
-        this.loading = false;
-        return;
-      }
+      const fetched = await repo.fetchMediaServerDetail(itemId, this.item.serverName);
+      if (!this.isCurrentDetailLoad(seq, owner)) { return; }
+      this.loading = false;
+      if (!fetched) { return; }
       this.detail = fetched;
       if (typeof fetched.favorite === 'boolean') {
         this.isFavorited = fetched.favorite;
@@ -398,126 +397,92 @@ export struct HarmonyMediaServerDetailPage {
       this.prePlayState.applyDetail(fetched.itemId, fetched.mediaSources, PlaybackPreferencesStore.getPreferZhSub(),
         recommendedEdition(fetched.mediaSources, '', supportsHdr()));
       this.syncPrePlayUiState();
-      this.loading = false;
-
-      // 1. 若为剧集、季或音乐专辑，拉取分集/子曲目列表，并自动预取首集音视频轨道以展示「媒体信息」
-      const lowerType = fetched.itemType.toLowerCase();
-      if (lowerType === 'series') {
-        const loadedSeasons = await repo.fetchMediaServerSeasons(fetched.itemId, fetched.server);
-        if (seq !== this.loadSeq) { return; }
-        this.seasons = loadedSeasons;
-        if (loadedSeasons.length > 0) {
-          let defaultIdx = loadedSeasons.findIndex((s: MpMediaServerEpisode) => s.seasonNumber > 0);
-          if (defaultIdx < 0) { defaultIdx = 0; }
-          this.activeSeasonIdx = defaultIdx;
-          const firstSeason = loadedSeasons[defaultIdx];
-          await this.loadSeasonEpisodes(
-            fetched.itemId,
-            fetched.server,
-            firstSeason.itemId,
-            firstSeason.seasonNumber >= 0 ? firstSeason.seasonNumber : undefined,
-            seq
-          );
-        } else {
-          await this.loadSeasonEpisodes(fetched.itemId, fetched.server, '', 1, seq);
-        }
-      } else if (lowerType === 'season') {
-        const seriesKey = fetched.seriesId || fetched.parentId || fetched.itemId;
-        await this.loadSeasonEpisodes(
-          seriesKey,
-          fetched.server,
-          fetched.itemId,
-          fetched.seasonNumber >= 0 ? fetched.seasonNumber : undefined,
-          seq
-        );
-      } else if (this.isMusicAlbum(fetched)) {
-        await this.loadSeasonEpisodes(fetched.itemId, fetched.server, '', undefined, seq);
-      }
-
-      // 2. 补全外部 ID（doubanId / imdbId / tmdbId）后并发查询订阅状态与类似作品
-      fetched = await repo.enrichMediaServerExternalIds(fetched);
-      if (seq !== this.loadSeq) { return; }
-      this.detail = {
-        itemId: fetched.itemId,
-        server: fetched.server,
-        serverType: fetched.serverType,
-        itemType: fetched.itemType,
-        mediaType: fetched.mediaType,
-        title: fetched.title,
-        originalTitle: fetched.originalTitle,
-        subtitle: fetched.subtitle,
-        tagline: fetched.tagline,
-        overview: fetched.overview,
-        year: fetched.year,
-        premiereDate: fetched.premiereDate,
-        rating: fetched.rating,
-        criticRating: fetched.criticRating,
-        ratings: fetched.ratings,
-        officialRating: fetched.officialRating,
-        durationMs: fetched.durationMs,
-        posterUrl: fetched.posterUrl,
-        backdropUrl: fetched.backdropUrl,
-        thumbUrl: fetched.thumbUrl,
-        genres: fetched.genres,
-        studios: fetched.studios,
-        people: fetched.people,
-        mediaSource: fetched.mediaSource,
-        mediaId: fetched.mediaId,
-        imdbId: fetched.imdbId,
-        tmdbId: fetched.tmdbId,
-        tvdbId: fetched.tvdbId,
-        doubanId: fetched.doubanId,
-        parentId: fetched.parentId,
-        seriesId: fetched.seriesId,
-        seriesName: fetched.seriesName,
-        seasonId: fetched.seasonId,
-        seasonName: fetched.seasonName,
-        seasonNumber: fetched.seasonNumber,
-        episodeNumber: fetched.episodeNumber,
-        seasonCount: fetched.seasonCount,
-        episodeCount: fetched.episodeCount,
-        played: fetched.played,
-        playedPercentage: fetched.playedPercentage,
-        resumePositionMs: fetched.resumePositionMs,
-        mediaSources: fetched.mediaSources,
-        playUrl: fetched.playUrl,
-        canPlay: fetched.canPlay,
-        favorite: fetched.favorite
-      };
-
-      this.refreshLibraryCoverage();
-      const subProxy = this.buildSubscribeProxyItem(this.detail);
-      if (!this.isMusicAlbum(this.detail)) {
+      if (!this.isMusicAlbum(fetched)) {
         this.multiRatings = repo.seedRatingsForItem(
-          subProxy,
-          this.detail.criticRating ?? 0,
-          this.detail.ratings ?? []
-        );
-        repo.fetchMultiSourceRatings(
-          subProxy,
-          this.detail.criticRating ?? 0,
-          this.detail.ratings ?? []
-        ).then((badges: MpMediaRatingBadge[]) => {
-          if (seq === this.loadSeq && badges.length > 0) {
-            this.multiRatings = badges;
-          }
-        }).catch(() => {});
+          this.buildSubscribeProxyItem(fetched), fetched.criticRating ?? 0, fetched.ratings ?? []);
       }
-      const tailRes = await Promise.all([
-        repo.fetchMediaStatus(subProxy),
-        repo.fetchMediaServerSimilar(this.detail)
+      await Promise.all([
+        this.loadHierarchyChildren(fetched, seq, owner),
+        this.loadExternalMetadata(fetched, seq, owner)
       ]);
-      if (seq !== this.loadSeq) { return; }
-      if (!this.userMutatedSubscribe) {
-        this.subscribed = tailRes[0].subscribed || tailRes[0].seasons.length > 0;
-        this.subscribedSeasons = tailRes[0].seasons;
-      }
-      this.similarItems = tailRes[1];
-    } catch {
-      this.loading = false;
+    } catch { /* 保留已展示的详情。 */ } finally {
+      if (this.isCurrentDetailLoad(seq, owner)) { this.loading = false; }
     }
   }
 
+  /** 当前页面和当前认证代次才能接收详情响应。 */
+  private isCurrentDetailLoad(seq: number, owner: number): boolean {
+    return seq === this.loadSeq && owner === MoviePilotRepository.shared().authLifecycleGeneration();
+  }
+
+  /** 根据媒体库原始条目加载季集或专辑子曲目，无需等待外部资料。 */
+  private async loadHierarchyChildren(fetched: MpMediaServerDetail, seq: number, owner: number): Promise<void> {
+    const repo = MoviePilotRepository.shared();
+    const lowerType = fetched.itemType.toLowerCase();
+    if (lowerType === 'series') {
+      const loadedSeasons = await repo.fetchMediaServerSeasons(fetched.itemId, fetched.server);
+      if (!this.isCurrentDetailLoad(seq, owner)) { return; }
+      const previousSeason = this.currentSeasonNumber();
+      this.seasons = loadedSeasons;
+      if (loadedSeasons.length > 0) {
+        let defaultIdx = loadedSeasons.findIndex((s: MpMediaServerEpisode) => s.seasonNumber > 0);
+        if (defaultIdx < 0) { defaultIdx = 0; }
+        this.activeSeasonIdx = defaultIdx;
+        if (this.detail !== fetched && this.currentSeasonNumber() !== previousSeason) {
+          this.refreshLibraryCoverage();
+        }
+        const firstSeason = loadedSeasons[defaultIdx];
+        await this.loadSeasonEpisodes(
+          fetched.itemId,
+          fetched.server,
+          firstSeason.itemId,
+          firstSeason.seasonNumber >= 0 ? firstSeason.seasonNumber : undefined,
+          seq
+        );
+      } else {
+        await this.loadSeasonEpisodes(fetched.itemId, fetched.server, '', 1, seq);
+      }
+    } else if (lowerType === 'season') {
+      const seriesKey = fetched.seriesId || fetched.parentId || fetched.itemId;
+      await this.loadSeasonEpisodes(
+        seriesKey,
+        fetched.server,
+        fetched.itemId,
+        fetched.seasonNumber >= 0 ? fetched.seasonNumber : undefined,
+        seq
+      );
+    } else if (this.isMusicAlbum(fetched)) {
+      await this.loadSeasonEpisodes(fetched.itemId, fetched.server, '', undefined, seq);
+    }
+  }
+
+  /** 补全可选外部编号后读取评分、订阅与推荐，不重置播前选轨。 */
+  private async loadExternalMetadata(fetched: MpMediaServerDetail, seq: number, owner: number): Promise<void> {
+    const repo = MoviePilotRepository.shared();
+    const enriched = await repo.enrichMediaServerExternalIds(fetched);
+    if (!this.isCurrentDetailLoad(seq, owner)) { return; }
+    this.detail = enriched;
+    this.refreshLibraryCoverage();
+    const subProxy = this.buildSubscribeProxyItem(enriched);
+    if (!this.isMusicAlbum(enriched)) {
+      repo.fetchMultiSourceRatings(subProxy, enriched.criticRating ?? 0, enriched.ratings ?? [])
+        .then((badges: MpMediaRatingBadge[]) => {
+          if (this.isCurrentDetailLoad(seq, owner) && badges.length > 0) { this.multiRatings = badges; }
+        }).catch(() => {});
+    }
+    const tailRes = await Promise.all([
+      repo.fetchMediaStatus(subProxy),
+      repo.fetchMediaServerSimilar(enriched)
+    ]);
+    if (!this.isCurrentDetailLoad(seq, owner)) { return; }
+    if (!this.userMutatedSubscribe) {
+      this.subscribed = tailRes[0].subscribed || tailRes[0].seasons.length > 0;
+      this.subscribedSeasons = tailRes[0].seasons;
+    }
+    this.similarItems = tailRes[1];
+  }
+
+  /** 切换季集后只接收当前详情的分集和播放轨道。 */
   private async loadSeasonEpisodes(
     seriesId: string,
     server: string,
@@ -525,6 +490,8 @@ export struct HarmonyMediaServerDetailPage {
     seasonNum: number | undefined,
     expectedSeq: number
   ): Promise<void> {
+    const owner = MoviePilotRepository.shared().authLifecycleGeneration();
+    const request = ++this.episodeLoadSeq;
     this.loadingEpisodes = true;
     try {
       const eps = await MoviePilotRepository.shared().fetchMediaServerSeasonEpisodes(
@@ -533,7 +500,7 @@ export struct HarmonyMediaServerDetailPage {
         seasonId,
         seasonNum
       );
-      if (expectedSeq !== this.loadSeq) { return; }
+      if (request !== this.episodeLoadSeq || !this.isCurrentDetailLoad(expectedSeq, owner)) { return; }
       this.episodes = eps;
       if (eps.length > 0) {
         const nextIdx = this.nextPlayableEpisodeIndex();
@@ -546,9 +513,10 @@ export struct HarmonyMediaServerDetailPage {
         }
       }
     } catch {
-      this.episodes = [];
+      if (request === this.episodeLoadSeq && this.isCurrentDetailLoad(expectedSeq, owner)) { this.episodes = []; }
+    } finally {
+      if (request === this.episodeLoadSeq && this.isCurrentDetailLoad(expectedSeq, owner)) { this.loadingEpisodes = false; }
     }
-    this.loadingEpisodes = false;
   }
 
   /** 将 `prePlayState` 中当前活跃条目的版本与轨道选择镜像到 `@State` 字段，触发 UI 刷新。 */
@@ -595,6 +563,7 @@ export struct HarmonyMediaServerDetailPage {
     activate: boolean,
     forceRefresh: boolean = false
   ): Promise<MpMediaServerSource[]> {
+    const owner = MoviePilotRepository.shared().authLifecycleGeneration();
     if (!epItemId) { return []; }
     if (!forceRefresh) {
       const cached = this.prePlayState.cachedSources(epItemId);
@@ -608,12 +577,12 @@ export struct HarmonyMediaServerDetailPage {
     }
     try {
       const epDetail = await MoviePilotRepository.shared().fetchMediaServerDetail(epItemId, server);
-      if (expectedSeq !== this.loadSeq) { return []; }
+      if (!this.isCurrentDetailLoad(expectedSeq, owner)) { return []; }
       if (epDetail && epDetail.mediaSources.length > 0) {
         this.prePlayState.applyEpisodeSources(
           epItemId,
           epDetail.mediaSources,
-          activate,
+          activate && this.selectedEpisodeId === epItemId,
           PlaybackPreferencesStore.getPreferZhSub(),
           recommendedEdition(epDetail.mediaSources, '', supportsHdr())
         );
