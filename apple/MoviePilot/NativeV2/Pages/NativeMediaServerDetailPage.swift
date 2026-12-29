@@ -215,7 +215,9 @@ struct NativeMediaServerDetailPage: View {
                   feedbackBanner(feedbackMessage.text, isError: feedbackMessage.isError)
                 }
 
-                if detail.kind == .season || detail.kind == .episode {
+                if detail.kind == .season
+                  || (detail.kind == .episode && resolvedSeriesTitle(detail) == nil)
+                {
                   hierarchyBreadcrumb(detail)
                 }
 
@@ -308,7 +310,7 @@ struct NativeMediaServerDetailPage: View {
       }
       .nativeHeroNavigationBar(
         scrollProgress: eased,
-        scrolledTitle: detail.map(heroDisplayTitle) ?? ""
+        scrolledTitle: detail.map(navigationBarTitle) ?? ""
       )
     }
     .navigationBarTitleDisplayMode(.inline)
@@ -595,6 +597,15 @@ struct NativeMediaServerDetailPage: View {
     return VStack(alignment: .center, spacing: isCompactLandscape ? 5 : 10) {
       Spacer(minLength: isCompactLandscape ? 44 : 0)
 
+      if detail.kind == .episode, let seriesTitle = resolvedSeriesTitle(detail) {
+        episodeSeriesEyebrow(
+          detail,
+          seriesTitle: seriesTitle,
+          isLight: isLight,
+          isCompactLandscape: isCompactLandscape
+        )
+      }
+
       if let logoRef, !logoRef.isEmpty {
         NativeDiscoverLogoBanner(
           session: session,
@@ -690,6 +701,96 @@ struct NativeMediaServerDetailPage: View {
     .padding(.horizontal, margin)
     .padding(.bottom, isCompactLandscape ? 8 : 16)
     .frame(maxWidth: .infinity, minHeight: height, alignment: .bottom)
+  }
+
+  /// 单集详情 Hero 顶部的所属剧集与所属季入口，确保标题仅显示「第 xx 集」时仍一眼能看出所属剧集。
+  private func episodeSeriesEyebrow(
+    _ detail: MediaServerItemDetailDTO,
+    seriesTitle: String,
+    isLight: Bool,
+    isCompactLandscape: Bool
+  ) -> some View {
+    let fg = isLight ? Color.primary.opacity(0.9) : Color.white.opacity(0.92)
+    let secondaryFg = isLight ? Color.primary.opacity(0.76) : Color.white.opacity(0.8)
+    let font: Font =
+      isCompactLandscape ? .footnote.weight(.semibold) : .subheadline.weight(.semibold)
+    let seasonLabel = resolvedSeasonContextLabel(detail)
+    return HStack(spacing: 5) {
+      if let seriesID = detail.seriesId, !seriesID.isEmpty {
+        NavigationLink {
+          NativeMediaServerDetailPage(
+            session: session,
+            server: resolvedServer,
+            itemID: seriesID,
+            fallbackTitle: seriesTitle,
+            fallbackItemType: "Series"
+          )
+        } label: {
+          HStack(spacing: 4) {
+            Image(systemName: "tv")
+              .font(.caption.weight(.semibold))
+            Text(seriesTitle)
+              .font(font)
+              .lineLimit(1)
+          }
+          .foregroundStyle(fg)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("native-mediaserver-breadcrumb-series")
+      } else {
+        HStack(spacing: 4) {
+          Image(systemName: "tv")
+            .font(.caption.weight(.semibold))
+          Text(seriesTitle)
+            .font(font)
+            .lineLimit(1)
+        }
+        .foregroundStyle(fg)
+      }
+
+      if let seasonLabel {
+        Image(systemName: "chevron.right")
+          .font(.caption2.weight(.semibold))
+          .foregroundStyle(secondaryFg.opacity(0.8))
+
+        if let seasonID = detail.seasonId, !seasonID.isEmpty {
+          NavigationLink {
+            NativeMediaServerDetailPage(
+              session: session,
+              server: resolvedServer,
+              itemID: seasonID,
+              fallbackTitle: seasonLabel,
+              fallbackItemType: "Season"
+            )
+          } label: {
+            Text(seasonLabel)
+              .font(font)
+              .lineLimit(1)
+              .foregroundStyle(secondaryFg)
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("native-mediaserver-breadcrumb-season")
+        } else {
+          Text(seasonLabel)
+            .font(font)
+            .lineLimit(1)
+            .foregroundStyle(secondaryFg)
+        }
+      }
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, isCompactLandscape ? 4 : 5)
+    .background(
+      isLight ? Color.white.opacity(0.55) : Color.black.opacity(0.32),
+      in: Capsule()
+    )
+    .overlay(
+      Capsule()
+        .strokeBorder(
+          isLight ? Color.primary.opacity(0.12) : Color.white.opacity(0.16),
+          lineWidth: 0.6
+        )
+    )
   }
 
   // MARK: - Breadcrumb (3-Tier Navigation)
@@ -2390,6 +2491,42 @@ struct NativeMediaServerDetailPage: View {
     case .boxSet: "合集"
     default: detail.mediaType ?? "媒体"
     }
+  }
+
+  private func resolvedSeriesTitle(_ detail: MediaServerItemDetailDTO) -> String? {
+    if let series = detail.seriesName?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !series.isEmpty
+    {
+      return series
+    }
+    if let parentTitle = parentSeriesDetail?.title.trimmingCharacters(in: .whitespacesAndNewlines),
+      !parentTitle.isEmpty,
+      detail.kind == .episode || detail.kind == .season
+    {
+      return parentTitle
+    }
+    return nil
+  }
+
+  private func resolvedSeasonContextLabel(_ detail: MediaServerItemDetailDTO) -> String? {
+    guard detail.kind == .episode else { return nil }
+    if let seasonName = detail.seasonName?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !seasonName.isEmpty,
+      seasonName != resolvedSeriesTitle(detail)
+    {
+      return seasonName
+    }
+    return detail.seasonNumber.map { $0 == 0 ? "特别篇" : "第 \($0) 季" }
+  }
+
+  private func navigationBarTitle(_ detail: MediaServerItemDetailDTO) -> String {
+    if detail.kind == .episode,
+      let series = resolvedSeriesTitle(detail),
+      !detail.title.contains(series)
+    {
+      return "\(series) · \(detail.title)"
+    }
+    return heroDisplayTitle(detail)
   }
 
   private func heroDisplayTitle(_ detail: MediaServerItemDetailDTO) -> String {

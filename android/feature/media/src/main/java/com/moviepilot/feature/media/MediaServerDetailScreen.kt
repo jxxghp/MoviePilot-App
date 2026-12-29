@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
@@ -309,6 +311,33 @@ private fun matchExternalSubtitleId(
 }
 
 /** 将有效时长换算为详情页展示的小时和分钟。 */
+private data class SeriesContextLabel(
+    val seriesName: String,
+    val seasonLabel: String?,
+)
+
+/** 提取单集/分季详情页的所属剧名与季名，避免 Hero 只显示「第 xx 集」缺失剧集上下文。 */
+private fun resolveSeriesContext(d: MediaServerItemDetailDto?): SeriesContextLabel? {
+    if (d == null) return null
+    val isEpisode = d.itemType.equals("Episode", ignoreCase = true)
+    val isSeason = d.itemType.equals("Season", ignoreCase = true)
+    if (!isEpisode && !isSeason) return null
+    val seriesName = d.seriesName.trim()
+    if (seriesName.isEmpty()) return null
+    val seasonLabel = if (isEpisode) {
+        val named = d.seasonName.trim()
+        val seasonNum = d.seasonNumber
+        when {
+            named.isNotEmpty() && named != seriesName -> named
+            seasonNum != null -> if (seasonNum == 0) "特别篇" else "第 $seasonNum 季"
+            else -> null
+        }
+    } else {
+        null
+    }
+    return SeriesContextLabel(seriesName = seriesName, seasonLabel = seasonLabel)
+}
+
 private fun formatDurationMinutes(durationMs: Long?): String? {
     val ms = durationMs ?: return null
     if (ms <= 0L) return null
@@ -1334,6 +1363,74 @@ private fun MediaServerDetailState.DetailContent(
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
                                         )
+                                    }
+                                }
+
+                                val seriesEyebrow = remember(d?.itemType, d?.seriesName, d?.seasonName, d?.seasonNumber) {
+                                    resolveSeriesContext(d)
+                                }
+                                if (seriesEyebrow != null && d != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = if (colors.isDark) 0.42f else 0.14f))
+                                            .border(0.6.dp, Color.White.copy(alpha = 0.20f), CircleShape)
+                                            .padding(horizontal = 11.dp, vertical = if (isCompactLandscape) 3.dp else 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        val seriesId = d.seriesId?.takeIf { it.isNotBlank() }
+                                        Row(
+                                            modifier = if (seriesId != null) {
+                                                Modifier.clickable {
+                                                    onOpenServerDetail(seriesId, activeServerName, seriesEyebrow.seriesName, d.poster)
+                                                }
+                                            } else {
+                                                Modifier
+                                            },
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Tv,
+                                                contentDescription = null,
+                                                tint = if (colors.isDark) Color.White.copy(alpha = 0.9f) else colors.textPrimary,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Text(
+                                                text = seriesEyebrow.seriesName,
+                                                color = if (colors.isDark) Color.White.copy(alpha = 0.92f) else colors.textPrimary,
+                                                fontSize = if (isCompactLandscape) 12.sp else 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        val seasonLabel = seriesEyebrow.seasonLabel
+                                        if (!seasonLabel.isNullOrBlank()) {
+                                            Icon(
+                                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                contentDescription = null,
+                                                tint = if (colors.isDark) Color.White.copy(alpha = 0.65f) else colors.textSecondary,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                            val seasonId = d.seasonId?.takeIf { it.isNotBlank() }
+                                            Text(
+                                                text = seasonLabel,
+                                                color = if (colors.isDark) Color.White.copy(alpha = 0.80f) else colors.textSecondary,
+                                                fontSize = if (isCompactLandscape) 12.sp else 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = if (seasonId != null) {
+                                                    Modifier.clickable {
+                                                        onOpenServerDetail(seasonId, activeServerName, seasonLabel, d.poster)
+                                                    }
+                                                } else {
+                                                    Modifier
+                                                },
+                                            )
+                                        }
                                     }
                                 }
 

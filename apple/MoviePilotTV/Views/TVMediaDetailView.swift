@@ -359,6 +359,28 @@ struct TVMediaDetailView: View {
       // 单行克制元数据（自动防悬空分隔符）
       heroMetadataRow
 
+      if resolvedKind == .episode,
+        let rawSeries = msDetail?.seriesName ?? parentSeriesDetail?.title ?? card.seriesName
+      {
+        let cleanSeries = rawSeries.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanSeries.isEmpty && !titleText.contains(cleanSeries) {
+          let seasonLabel: String? = {
+            if let named = msDetail?.seasonName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !named.isEmpty, named != cleanSeries
+            {
+              return named
+            }
+            return msDetail?.seasonNumber.map { $0 == 0 ? "特别篇" : "第 \($0) 季" }
+          }()
+          let eyebrow = seasonLabel.map { "\(cleanSeries) · \($0)" } ?? cleanSeries
+          Label(eyebrow, systemImage: "tv")
+            .font(.system(size: 24, weight: .semibold))
+            .foregroundStyle(Color.white.opacity(0.9))
+            .lineLimit(1)
+            .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
+        }
+      }
+
       Text(titleText)
         .font(.system(size: 52, weight: .bold))
         .foregroundStyle(.white)

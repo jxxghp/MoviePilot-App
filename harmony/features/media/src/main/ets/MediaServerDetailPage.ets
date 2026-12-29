@@ -245,6 +245,26 @@ export struct HarmonyMediaServerDetailPage {
     return it === 'musicalbum' || it === 'music_album' || mt === '音乐专辑' || (it === 'folder' && mt === '音乐');
   }
 
+  /** 单集或分季详情页的剧集上下文标题（如「雷霆公诉 · 第 1 季」），避免仅显示「第 xx 集」。 */
+  private heroSeriesEyebrow(): string {
+    const d = this.detail;
+    if (!d) { return ''; }
+    const it = d.itemType.toLowerCase();
+    if (it !== 'episode' && it !== 'season') { return ''; }
+    const seriesName = d.seriesName.trim();
+    if (seriesName.length === 0) { return ''; }
+    if (it === 'episode') {
+      const named = d.seasonName.trim();
+      if (named.length > 0 && named !== seriesName) {
+        return `${seriesName} · ${named}`;
+      }
+      if (d.seasonNumber >= 0) {
+        return `${seriesName} · ${d.seasonNumber === 0 ? '特别篇' : `第 ${d.seasonNumber} 季`}`;
+      }
+    }
+    return seriesName;
+  }
+
   private buildSubscribeProxyItem(d: MpMediaServerDetail | null): MpMediaItem {
     if (!d) { return this.item; }
     const isTv = this.isSeriesOrSeason(d) || d.itemType.toLowerCase() === 'episode';
@@ -1840,6 +1860,18 @@ export struct HarmonyMediaServerDetailPage {
               })
 
             Column({ space: this.isShortLandscape() ? 5 : 8 }) {
+              if (this.heroSeriesEyebrow().length > 0) {
+                Text(this.heroSeriesEyebrow())
+                  .fontSize(this.isShortLandscape() ? 13 : 14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#E6FFFFFF')
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .padding({ left: 10, right: 10, top: 3, bottom: 3 })
+                  .borderRadius(999)
+                  .backgroundColor('#52000000')
+              }
+
               Text(this.detail ? this.detail.title : this.item.title)
                 .fontSize(this.isShortLandscape() ? 20 : 26)
                 .fontWeight(FontWeight.Bold)
