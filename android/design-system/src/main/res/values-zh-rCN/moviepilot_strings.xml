@@ -290,6 +290,7 @@
     <string name="mp_30_app_ios_21c19d2f" formatted="false">每个服务使用当前账号的只读资料。有效期为 30 天，届时需在 App 内续期；退出账号会移除资料。更新频率由 iOS 决定。</string>
     <string name="mp_30_da76dd03" formatted="false">锁屏或退后台时以常驻通知持续同步消息，尽力维持后台 30 秒轮询，仍受系统限制</string>
     <string name="mp_30a71d31" formatted="false">在锁屏查看下载、上传速度及只读状态。</string>
+    <string name="mp_30af644f" formatted="false">加载下一页</string>
     <string name="mp_30b2c979" formatted="false">深色</string>
     <string name="mp_31666400" formatted="false">地址中不要包含账号或密码。连接后再安全登录。</string>
     <string name="mp_3172b317" formatted="false">任务</string>

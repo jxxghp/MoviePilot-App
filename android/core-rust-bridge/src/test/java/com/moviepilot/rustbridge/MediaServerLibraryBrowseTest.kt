@@ -135,6 +135,25 @@ class MediaServerLibraryBrowseTest {
         assertEquals("210", pager.state.value.items.first().itemId)
     }
 
+    /** 十万项本地库仍只保留一页，深页跳转后可以双向浏览。 */
+    @Test fun largeLocalLibraryRetainsOnlyTheCurrentPage() = runBlocking {
+        val offsets = mutableListOf<Int>()
+        val pager = MediaServerBrowsePager(boundLocalLibrary = true) { start ->
+            offsets += start
+            page(start, total = 100_000)
+        }
+        pager.reload()
+        repeat(20) { pager.loadMore() }
+        assertEquals((0..600 step 30).toList(), offsets)
+        assertEquals((600 until 630).map(Int::toString), pager.state.value.items.map { it.itemId })
+        assertTrue(pager.jumpTo(MediaServerBrowseIndexEntry("Z", 90005, "90005")))
+        assertEquals("89970", pager.loadPrevious())
+        assertEquals("90000", pager.loadMore())
+        assertEquals(listOf(90000, 89970, 90000), offsets.takeLast(3))
+        assertEquals(30, pager.state.value.items.size)
+        assertEquals(100_000, pager.state.value.totalCount)
+    }
+
     /** 构造真实零基偏移的合成分页响应，保留最后不足一页的语义。 */
     private fun page(start: Int, total: Int = 300): MediaServerBrowsePageDto {
         val end = minOf(start + 30, total)

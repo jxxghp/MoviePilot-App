@@ -297,6 +297,7 @@
 "剩余 %@" = "%@ free";
 "剩余时间 %@" = "%@ remaining";
 "加载上一页" = "Load previous page";
+"加载下一页" = "Load next page";
 "加载更多" = "Load more";
 "动作" = "Action";
 "动作冒险" = "Action & Adventure";

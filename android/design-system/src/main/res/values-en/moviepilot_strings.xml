@@ -290,6 +290,7 @@
     <string name="mp_30_app_ios_21c19d2f" formatted="false">Each server uses a read-only profile for the current account. Profiles expire after 30 days and must be renewed in the App. Signing out removes them. iOS controls update frequency.</string>
     <string name="mp_30_da76dd03" formatted="false">Uses a persistent notification to sync while locked or in the background. Sync runs every 30 seconds when the system allows it.</string>
     <string name="mp_30a71d31" formatted="false">View download and upload speeds and status on the Lock Screen.</string>
+    <string name="mp_30af644f" formatted="false">Load next page</string>
     <string name="mp_30b2c979" formatted="false">Dark</string>
     <string name="mp_31666400" formatted="false">Do not include a username or password in the address. Sign in securely after connecting.</string>
     <string name="mp_3172b317" formatted="false">Task</string>

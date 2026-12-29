@@ -344,6 +344,20 @@ final class MoviePilotTVTests: XCTestCase {
     XCTAssertEqual(zero.resumeSeconds(fallbackMs: 2000), 0)
   }
 
+  /// 服务端游标优先，旧服务端保留原始偏移兼容并拒绝重复游标。
+  func testLibraryBrowseCursorUsesRawOffset() throws {
+    let decoder = JSONDecoder()
+    let current = try decoder.decode(
+      TVMediaServerBrowsePayloadDTO.self,
+      from: Data(#"{"items":[],"total_count":80,"next_start_index":45,"has_more":true}"#.utf8))
+    XCTAssertEqual(current.nextOffset(after: 42), 45)
+    XCTAssertNil(current.nextOffset(after: 45))
+    let legacy = try decoder.decode(
+      TVMediaServerBrowsePayloadDTO.self,
+      from: Data(#"{"items":[],"total":80}"#.utf8))
+    XCTAssertNil(legacy.nextOffset(after: 42))
+  }
+
   /// 用模拟器已登录的本机账号运行真实电影播放，默认测试套件不接触媒体库。
   func testLocalBackendMoviePlaybackWhenEnabled() async throws {
     guard ProcessInfo.processInfo.environment["MP_TV_LOCAL_ACCEPTANCE"] == "1" else {

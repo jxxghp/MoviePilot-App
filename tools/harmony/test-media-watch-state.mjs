@@ -148,7 +148,7 @@ test('真实媒体库页面触底连续加载全部 300 项，数量取本次筛
   assert.equal(new Set(Array.from(page.items, item => item.id)).size, 300)
   assert.equal(page.loadingMore, false)
   assert.match(componentSource.slice(0, componentSource.indexOf('export struct HarmonyExplorePage')),
-    /\.onReachEnd\(\(\) => \{ this\.loadNextPage\(\); \}\)/)
+    /\.onReachEnd\(\(\) => \{ if \(!this\.pagedLocalLibrary\) \{ this\.loadNextPage\(\); \} \}\)/)
 })
 
 test('触底请求串行，切换分库后旧续页响应不能混入新库或覆盖加载状态', async () => {
@@ -319,6 +319,31 @@ test('名称索引从全库定位到繁体标题所在的后页，前后翻页�
   assert.deepEqual(requests.slice(1).map(([, query]) => query.start_index), ['0', '240', '192', '288'])
   assert.equal(page.items[0].id, 'tv-192')
   assert.equal(page.items.at(-1).id, 'tv-299')
+})
+
+test('大型本地库只保留当前页，名称跳转后仍可向前和向后读取', async () => {
+  const { repo } = harness()
+  const offsets = []
+  repo.get = async (segments, query) => {
+    if (segments.at(-1) === 'index') {
+      return { status: 200, body: JSON.stringify({ data: { entries: [{ letter: 'Z', offset: 91206, item_id: 'tv-91206' }] } }) }
+    }
+    offsets.push(Number(query.start_index))
+    return libraryResponse(query, 100000)
+  }
+  const page = libraryPage(repo, [{ id: 'tv', name: '本地', type: '电视剧', serverName: 'MoviePilot Local' }])
+  page.activeSort = 'SortName'
+  await page.loadActiveLibrary()
+  assert.equal(page.pagedLocalLibrary, true)
+  for (let i = 0; i < 12; i++) await page.loadNextPage()
+  assert.equal(page.items.length, 48)
+  assert.equal(page.items[0].id, 'tv-576')
+  await page.jumpToLetter('Z', page.jumpRevision)
+  assert.equal(page.items.some(item => item.id === 'tv-91206'), true)
+  await page.loadPreviousPage()
+  await page.loadNextPage()
+  assert.deepEqual(offsets.slice(-3), [91200, 91152, 91200])
+  assert.equal(page.items.length, 48)
 })
 
 test('媒体库、最近入库和继续观看保留 Cookie 图片代理，缓存开关不改变鉴权需求', async () => {

@@ -204,7 +204,9 @@ fun MediaServerLibraryScreen(
         keyword = committedSearch,
     )
     val pager = remember(repository, query) {
-        MediaServerBrowsePager { startIndex -> query.fetchPage(repository, startIndex) }
+        MediaServerBrowsePager(boundLocalLibrary = query.server == "MoviePilot Local") { startIndex ->
+            query.fetchPage(repository, startIndex)
+        }
     }
     val browseState by pager.state.collectAsState()
     val items = remember(browseState.items, musicFeatureEnabled) {
@@ -421,7 +423,7 @@ fun MediaServerLibraryScreen(
             (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) to layout.totalItemsCount
         }) { state, (lastVisible, totalVisible) ->
             state.nextStartIndex.takeIf {
-                !state.isLoading && !state.isLoadingMore && state.hasMore &&
+                !state.paged && !state.isLoading && !state.isLoadingMore && state.hasMore &&
                     state.items.isNotEmpty() && totalVisible >= state.items.size &&
                     lastVisible >= totalVisible - 6
             }
@@ -1023,14 +1025,25 @@ fun MediaServerLibraryScreen(
                         }
                         }
                     }
-                    if (isLoadingMore) {
+                }
+                if (browseState.paged && browseState.hasMore && !isLoading) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Button(
+                            enabled = !isLoadingMore,
+                            onClick = {
+                                jumpJob?.cancel()
+                                jumpJob = scope.launch { jumpTarget = pager.loadMore() }
+                            },
+                        ) { Text(strings.text("加载下一页")) }
+                    }
+                }
+                if (isLoadingMore) {
                         nativePosterGridSkeletonItems(
                             columns = columns,
                             count = columns,
                             aspectRatio = if (isMusicLib) 1f else 2f / 3f,
-                            inPanel = isMusicLib,
-                        )
-                    }
+                        inPanel = isMusicLib,
+                    )
                 }
             }
             }

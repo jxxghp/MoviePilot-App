@@ -302,6 +302,7 @@ internal val moviePilotStringResources = mapOf(
     "剩余 %@" to R.string.mp_348e7686,
     "剩余时间 %@" to R.string.mp_a5f8c930,
     "加载上一页" to R.string.mp_2765af1b,
+    "加载下一页" to R.string.mp_30af644f,
     "加载更多" to R.string.mp_3a0fab49,
     "动作" to R.string.mp_d9d98278,
     "动作冒险" to R.string.mp_368edb50,

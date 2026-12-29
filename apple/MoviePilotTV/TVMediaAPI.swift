@@ -312,7 +312,7 @@ final class TVMediaAPI {
     played: MediaServerPlayedFilter = .all,
     startIndex: Int = 0,
     limit: Int = 42
-  ) async throws -> (items: [TVMediaCard], total: Int, hasMore: Bool) {
+  ) async throws -> (items: [TVMediaCard], total: Int, nextOffset: Int?) {
     let query = Self.browseQuery(
       server: server, libraryID: libraryID, parentID: parentID, itemType: itemType,
       sort: sort, order: order, genre: genre, year: year, played: played,
@@ -348,8 +348,7 @@ final class TVMediaAPI {
       )
     }
     let total = payload.totalCount ?? payload.total ?? cards.count
-    let hasMore = payload.hasMore ?? (startIndex + cards.count < total)
-    return (cards, total, hasMore)
+    return (cards, total, payload.nextOffset(after: startIndex))
   }
 
   func fetchFilterOptions(server: String, libraryID: String? = nil) async throws

@@ -290,6 +290,7 @@
     <string name="mp_30_app_ios_21c19d2f" formatted="false">每個服務使用當前帳號的只讀資料。有效期為 30 天，屆時需在 App 內續期；退出帳號會移除資料。更新頻率由 iOS 決定。</string>
     <string name="mp_30_da76dd03" formatted="false">鎖定畫面或進入背景時，使用常駐通知，盡量每 30 秒同步訊息。實際頻率受系統限制。</string>
     <string name="mp_30a71d31" formatted="false">在鎖屏查看下載、上傳速度及只讀狀態。</string>
+    <string name="mp_30af644f" formatted="false">載入下一頁</string>
     <string name="mp_30b2c979" formatted="false">深色</string>
     <string name="mp_31666400" formatted="false">地址中不要包含帳號或密碼。連接後再安全登錄。</string>
     <string name="mp_3172b317" formatted="false">任務</string>

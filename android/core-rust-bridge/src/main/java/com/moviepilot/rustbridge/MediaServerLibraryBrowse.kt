@@ -73,10 +73,14 @@ data class MediaServerBrowseState(
     val hasMore: Boolean = false,
     val isLoading: Boolean = true,
     val isLoadingMore: Boolean = false,
+    val paged: Boolean = false,
 )
 
 /** 在页面作用域串行加载媒体库，网格单元回收和加载标记变化均不持有或取消请求。 */
-class MediaServerBrowsePager(private val fetchPage: suspend (Int) -> MediaServerBrowsePageDto) {
+class MediaServerBrowsePager(
+    private val boundLocalLibrary: Boolean = false,
+    private val fetchPage: suspend (Int) -> MediaServerBrowsePageDto,
+) {
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow(MediaServerBrowseState())
     val state = mutableState.asStateFlow()
@@ -84,7 +88,7 @@ class MediaServerBrowsePager(private val fetchPage: suspend (Int) -> MediaServer
     /** 刷新完整快照；取消或异常退出时仍恢复加载状态。 */
     suspend fun reload(showSpinner: Boolean = true) {
         mutex.withLock {
-            mutableState.value = state.value.copy(isLoading = showSpinner)
+            mutableState.value = state.value.copy(isLoading = showSpinner, paged = false)
             try {
                 val page = fetchPage(0)
                 currentCoroutineContext().ensureActive()
@@ -96,15 +100,16 @@ class MediaServerBrowsePager(private val fetchPage: suspend (Int) -> MediaServer
     }
 
     /** 触底只发出一个续页请求；取消后保留当前偏移，以便再次触底时重试。 */
-    suspend fun loadMore() {
-        if (!mutex.tryLock()) return
+    suspend fun loadMore(): String? {
+        if (!mutex.tryLock()) return null
         try {
             val current = state.value
-            if (current.isLoading || !current.hasMore) return
+            if (current.isLoading || !current.hasMore) return null
             mutableState.value = current.copy(isLoadingMore = true)
             val page = fetchPage(current.nextStartIndex)
             currentCoroutineContext().ensureActive()
             applyPage(page, startIndex = current.nextStartIndex, append = true)
+            return state.value.takeIf { it.paged }?.items?.firstOrNull()?.itemId
         } finally {
             mutableState.value = state.value.copy(isLoadingMore = false)
             mutex.unlock()
@@ -131,11 +136,16 @@ class MediaServerBrowsePager(private val fetchPage: suspend (Int) -> MediaServer
         try {
             val page = fetchPage(start)
             currentCoroutineContext().ensureActive()
-            mutableState.value = current.copy(
-                items = (page.items + current.items).distinctBy { it.itemId },
-                firstStartIndex = start,
-            )
-            current.items.firstOrNull()?.itemId
+            if (current.paged) {
+                applyPage(page, startIndex = start, append = false)
+                state.value.items.firstOrNull()?.itemId
+            } else {
+                mutableState.value = current.copy(
+                    items = (page.items + current.items).distinctBy { it.itemId },
+                    firstStartIndex = start,
+                )
+                current.items.firstOrNull()?.itemId
+            }
         } finally {
             mutableState.value = state.value.copy(isLoadingMore = false)
         }
@@ -167,12 +177,15 @@ class MediaServerBrowsePager(private val fetchPage: suspend (Int) -> MediaServer
 
     /** 合并可见条目但按原始响应推进偏移，重复条目不提前截断后续页面。 */
     private fun applyPage(page: MediaServerBrowsePageDto, startIndex: Int, append: Boolean) {
-        val previous = if (append) state.value.items else emptyList()
+        val paged = state.value.paged || (boundLocalLibrary && page.totalCount > MEDIA_SERVER_LIBRARY_PAGE_SIZE * 6)
+        val keepPrevious = append && !paged
+        val previous = if (keepPrevious) state.value.items else emptyList()
         mutableState.value = state.value.copy(
             items = (previous + page.items).distinctBy { it.itemId },
             totalCount = page.totalCount,
             nextStartIndex = page.nextStartIndex.coerceAtLeast(startIndex),
-            firstStartIndex = if (append) state.value.firstStartIndex else startIndex,
+            firstStartIndex = if (keepPrevious) state.value.firstStartIndex else startIndex,
+            paged = paged,
             hasMore = page.hasMore && page.nextStartIndex > startIndex,
         )
     }

@@ -1491,6 +1491,11 @@
       "zh-Hant": "載入上一頁",
       "en": "Load previous page"
     },
+    "加载下一页": {
+      "zh-Hans": "加载下一页",
+      "zh-Hant": "載入下一頁",
+      "en": "Load next page"
+    },
     "加载更多": {
       "zh-Hans": "加载更多",
       "zh-Hant": "載入更多",

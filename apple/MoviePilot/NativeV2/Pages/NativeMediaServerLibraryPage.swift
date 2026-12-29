@@ -141,6 +141,11 @@ struct NativeMediaServerLibraryPage: View {
 
   private let pageSize = 30
 
+  /// 大型本地库逐页展示，避免上万张海报长期占用客户端内存。
+  private var usesPageNavigation: Bool {
+    activeServer == LocalPlaybackOutbox.server && totalCount > pageSize * 6
+  }
+
   /// 按浏览条件隔离索引任务，搜索、风格及排序变化自动取消旧请求。
   private struct IndexRequest: Equatable {
     var params: [URLQueryItem]
@@ -618,6 +623,12 @@ struct NativeMediaServerLibraryPage: View {
   /// 网格主内容区域（骨架 / 失败 / 空态 / 分页网格）。
   @ViewBuilder
   private var contentBody: some View {
+    if firstStartIndex > 0 && !isLoading {
+      Button(L10n.text("加载上一页")) { Task { await loadPreviousPage() } }
+        .disabled(isLoadingMore)
+        .buttonStyle(.bordered)
+        .frame(maxWidth: .infinity)
+    }
     if isLoading && items.isEmpty {
       NativePosterGridSkeletonView(
         columns: gridColumns.count,
@@ -672,12 +683,6 @@ struct NativeMediaServerLibraryPage: View {
       }
       .padding(.horizontal, CinematicStyle.margin)
     } else {
-      if firstStartIndex > 0 {
-        Button(L10n.text("加载上一页")) { Task { await loadPreviousPage() } }
-          .disabled(isLoadingMore)
-          .buttonStyle(.bordered)
-          .frame(maxWidth: .infinity)
-      }
       LazyVGrid(columns: gridColumns, spacing: 16) {
         ForEach(items) { item in
           let zoomSourceID = "ms-library|\(item.id)"
@@ -701,7 +706,7 @@ struct NativeMediaServerLibraryPage: View {
           .id(item.itemId)
           .accessibilityIdentifier("native-mediaserver-item-\(item.itemId)")
           .onAppear {
-            if item.id == items.last?.id, hasMore, !isLoadingMore {
+            if !usesPageNavigation, item.id == items.last?.id, hasMore, !isLoadingMore {
               Task { await loadNextPage() }
             }
           }
@@ -715,6 +720,11 @@ struct NativeMediaServerLibraryPage: View {
           .frame(maxWidth: .infinity)
           .padding(.vertical, 16)
       }
+    }
+    if usesPageNavigation && hasMore && !isLoading && !isLoadingMore {
+      Button(L10n.text("加载下一页")) { Task { await loadNextPage() } }
+        .buttonStyle(.bordered)
+        .frame(maxWidth: .infinity)
     }
   }
 
@@ -876,8 +886,10 @@ struct NativeMediaServerLibraryPage: View {
     activeLibraryID = library.libraryID
     activeLibraryName = library.displayName
     activeLibraryType = library.type
-    UserDefaults.standard.set(library.libraryID, forKey: NativeMediaLibraryPreferences.lastLibraryKey(
-      scope: session.scope, server: activeServer))
+    UserDefaults.standard.set(
+      library.libraryID,
+      forKey: NativeMediaLibraryPreferences.lastLibraryKey(
+        scope: session.scope, server: activeServer))
     resetFiltersForSwitch()
   }
 
@@ -1005,8 +1017,9 @@ struct NativeMediaServerLibraryPage: View {
       ).value
     else {
       if selectFirstIfMissing, activeLibraryID == nil, !libraries.isEmpty {
-        let saved = UserDefaults.standard.string(forKey: NativeMediaLibraryPreferences.lastLibraryKey(
-          scope: session.scope, server: requestedServer))
+        let saved = UserDefaults.standard.string(
+          forKey: NativeMediaLibraryPreferences.lastLibraryKey(
+            scope: session.scope, server: requestedServer))
         if let library = libraries.first(where: { $0.libraryID == saved }) ?? libraries.first {
           selectLibrary(library)
         }
@@ -1017,8 +1030,9 @@ struct NativeMediaServerLibraryPage: View {
     libraries = list.filter { policyStore.policy.allowsMediaType($0.type) }
     NativePageDataCache.shared.set(list, for: cacheKey, session: session)
     if selectFirstIfMissing, activeLibraryID == nil {
-      let saved = UserDefaults.standard.string(forKey: NativeMediaLibraryPreferences.lastLibraryKey(
-        scope: session.scope, server: requestedServer))
+      let saved = UserDefaults.standard.string(
+        forKey: NativeMediaLibraryPreferences.lastLibraryKey(
+          scope: session.scope, server: requestedServer))
       if let library = libraries.first(where: { $0.libraryID == saved }) ?? libraries.first {
         selectLibrary(library)
       }
@@ -1130,10 +1144,14 @@ struct NativeMediaServerLibraryPage: View {
     do {
       let page = try await fetchBrowsePage(startIndex: start)
       guard !Task.isCancelled, queryGeneration == gen else { return }
-      applyBrowsePage(page, startIndex: start, append: true)
+      let replace =
+        usesPageNavigation
+        || (activeServer == LocalPlaybackOutbox.server && page.totalCount > pageSize * 6)
+      applyBrowsePage(page, startIndex: start, append: !replace)
+      if replace { jumpItemID = items.first?.itemId }
     } catch {
       guard !Task.isCancelled, queryGeneration == gen else { return }
-      hasMore = false
+      if !usesPageNavigation { hasMore = false }
     }
   }
 
@@ -1170,6 +1188,11 @@ struct NativeMediaServerLibraryPage: View {
     guard let page = try? await fetchBrowsePage(startIndex: start),
       !Task.isCancelled, queryGeneration == gen
     else { return }
+    if usesPageNavigation {
+      applyBrowsePage(page, startIndex: start, append: false)
+      jumpItemID = items.first?.itemId
+      return
+    }
     var ids = Set<String>()
     items = (page.items + items).filter {
       policyStore.policy.allowsMediaType($0.itemType) && ids.insert($0.itemId).inserted

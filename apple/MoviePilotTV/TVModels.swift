@@ -205,12 +205,20 @@ struct TVMediaServerHomeItemDTO: Decodable, Sendable {
   }
 }
 
+/// 媒体库分页元数据，原始服务端偏移不受卡片去重影响。
 struct TVMediaServerBrowsePayloadDTO: Decodable, Sendable {
   let items: [MediaServerBrowseItemDTO]
   let totalCount: Int?
   let total: Int?
   let nextStartIndex: Int?
   let hasMore: Bool?
+
+  /// 旧后端使用响应的原始条数推进，服务端游标优先，并拒绝没有前进的游标。
+  func nextOffset(after start: Int) -> Int? {
+    let next = nextStartIndex ?? (start + items.count)
+    let total = totalCount ?? total ?? items.count
+    return (hasMore ?? (next < total)) && next > start ? next : nil
+  }
 
   enum CodingKeys: String, CodingKey {
     case items, total

@@ -300,6 +300,7 @@ export const moviePilotStringResources: Map<string, string> = new Map<string, st
   ["剩余 %@", 'mp_348e7686'],
   ["剩余时间 %@", 'mp_a5f8c930'],
   ["加载上一页", 'mp_2765af1b'],
+  ["加载下一页", 'mp_30af644f'],
   ["加载更多", 'mp_3a0fab49'],
   ["动作", 'mp_d9d98278'],
   ["动作冒险", 'mp_368edb50'],

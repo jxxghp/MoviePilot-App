@@ -17,13 +17,23 @@ struct TVLibraryView: View {
 
   @State private var items: [TVMediaCard] = []
   @State private var totalCount: Int = 0
-  @State private var hasMore: Bool = false
+  @State private var nextOffset: Int?
+  @State private var currentOffset = 0
+  @State private var requestID = UUID()
   @State private var focusedBackdropURL: String?
   @State private var isLoading: Bool = true
   @State private var isLoadingMore: Bool = false
   @State private var errorMessage: String?
 
-  private let columns = Array(repeating: GridItem(.flexible(), spacing: 28, alignment: .top), count: 6)
+  private let pageSize = 42
+
+  /// 大型本地库保持单页海报，前后翻页由遥控器明确触发。
+  private var usesPageNavigation: Bool {
+    selectedServer == LocalPlaybackOutbox.server && totalCount > pageSize * 6
+  }
+
+  private let columns = Array(
+    repeating: GridItem(.flexible(), spacing: 28, alignment: .top), count: 6)
 
   var body: some View {
     ZStack {
@@ -55,7 +65,8 @@ struct TVLibraryView: View {
                     ? "folder.fill" : "server.rack"
                 )
               }
-              .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 10))
+              .buttonStyle(
+                TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 10))
             } else if !selectedServer.isEmpty {
               HStack(spacing: 8) {
                 Circle()
@@ -67,7 +78,8 @@ struct TVLibraryView: View {
               }
               .padding(.horizontal, 16)
               .padding(.vertical, 10)
-              .tvLiquidGlass(cornerRadius: 999, tintOpacity: 0.06, rimOpacity: 0.18, shadowOpacity: 0.2)
+              .tvLiquidGlass(
+                cornerRadius: 999, tintOpacity: 0.06, rimOpacity: 0.18, shadowOpacity: 0.2)
             }
 
             if !libraries.isEmpty {
@@ -89,7 +101,9 @@ struct TVLibraryView: View {
                 }
                 .padding(5)
               }
-              .tvLiquidGlass(cornerRadius: 999, tintOpacity: 0.06, rimOpacity: 0.20, shadowOpacity: 0.26)
+              .tvLiquidGlass(
+                cornerRadius: 999, tintOpacity: 0.06, rimOpacity: 0.20, shadowOpacity: 0.26
+              )
               .frame(maxWidth: .infinity, alignment: .leading)
             } else {
               Spacer()
@@ -105,7 +119,9 @@ struct TVLibraryView: View {
               } label: {
                 Text("状态 · \(selectedPlayed.title)")
               }
-              .buttonStyle(TVTabItemButtonStyle(isSelected: selectedPlayed != .all, horizontalPadding: 18, verticalPadding: 9))
+              .buttonStyle(
+                TVTabItemButtonStyle(
+                  isSelected: selectedPlayed != .all, horizontalPadding: 18, verticalPadding: 9))
 
               Button {
                 let all = MediaServerBrowseSort.allCases
@@ -115,10 +131,12 @@ struct TVLibraryView: View {
               } label: {
                 Text("排序 · \(selectedSort.title)")
               }
-              .buttonStyle(TVTabItemButtonStyle(isSelected: false, horizontalPadding: 18, verticalPadding: 9))
+              .buttonStyle(
+                TVTabItemButtonStyle(isSelected: false, horizontalPadding: 18, verticalPadding: 9))
             }
             .padding(5)
-            .tvLiquidGlass(cornerRadius: 999, tintOpacity: 0.06, rimOpacity: 0.20, shadowOpacity: 0.26)
+            .tvLiquidGlass(
+              cornerRadius: 999, tintOpacity: 0.06, rimOpacity: 0.20, shadowOpacity: 0.26)
 
             Text("\(TVFormatters.count(totalCount)) 项")
               .font(.system(size: 18, weight: .medium))
@@ -143,13 +161,19 @@ struct TVLibraryView: View {
             ) {
               Task { await loadLibrariesAndFirstPage() }
             }
-          } else if items.isEmpty {
+          } else if items.isEmpty && nextOffset == nil && currentOffset == 0 {
             TVEmptyStateView(
               icon: "film.stack",
               title: "当前筛选下暂无内容",
               message: "尝试切换分库或将观看状态改回「全部」。"
             )
           } else {
+            if usesPageNavigation && currentOffset > 0 {
+              Button("加载上一页") {
+                Task { await loadPage(reset: false, offset: max(0, currentOffset - pageSize)) }
+              }
+              .disabled(isLoadingMore)
+            }
             LazyVGrid(columns: columns, spacing: 38) {
               ForEach(items) { card in
                 TVPosterCardView(
@@ -164,7 +188,9 @@ struct TVLibraryView: View {
                   onOpenDetail(card)
                 }
                 .onAppear {
-                  if card.id == items.last?.id, hasMore, !isLoadingMore {
+                  if !usesPageNavigation, card.id == items.last?.id, nextOffset != nil,
+                    !isLoadingMore
+                  {
                     Task { await loadPage(reset: false) }
                   }
                 }
@@ -172,6 +198,9 @@ struct TVLibraryView: View {
             }
             .padding(.top, 8)
 
+            if nextOffset != nil && (usesPageNavigation || items.isEmpty) && !isLoadingMore {
+              Button("加载下一页") { Task { await loadPage(reset: false) } }
+            }
             if isLoadingMore {
               HStack {
                 Spacer()
@@ -193,7 +222,9 @@ struct TVLibraryView: View {
     }
     .onChange(of: initialLibrary?.id) { _, _ in
       if let initialLibrary {
-        if let targetServer = initialLibrary.server, !targetServer.isEmpty, targetServer != selectedServer {
+        if let targetServer = initialLibrary.server, !targetServer.isEmpty,
+          targetServer != selectedServer
+        {
           selectedServer = targetServer
           selectedLibrary = initialLibrary
           Task { await loadLibrariesAndFirstPage() }
@@ -230,7 +261,9 @@ struct TVLibraryView: View {
     do {
       let libs = try await api.fetchLibraries(server: selectedServer)
       libraries = libs
-      if let initialLibrary, let matched = libs.first(where: { $0.libraryID == initialLibrary.libraryID }) {
+      if let initialLibrary,
+        let matched = libs.first(where: { $0.libraryID == initialLibrary.libraryID })
+      {
         selectedLibrary = matched
       } else if selectedLibrary == nil {
         selectedLibrary = libs.first
@@ -242,40 +275,56 @@ struct TVLibraryView: View {
     }
   }
 
-  private func loadPage(reset: Bool) async {
+  /// 使用服务端原始偏移续页，切换分库或筛选时忽略旧请求的结果。
+  private func loadPage(reset: Bool, offset: Int? = nil) async {
     guard let api = TVMediaAPI.current(), !selectedServer.isEmpty else { return }
+    let start: Int
     if reset {
+      requestID = UUID()
+      start = 0
+      currentOffset = 0
+      nextOffset = nil
       isLoading = true
+      isLoadingMore = false
       errorMessage = nil
     } else {
+      guard !isLoading, !isLoadingMore, let target = offset ?? nextOffset else { return }
+      start = target
       isLoadingMore = true
     }
+    let id = requestID
+    let server = selectedServer
+    let library = selectedLibrary
+    let sort = selectedSort
+    let played = selectedPlayed
     defer {
-      isLoading = false
-      isLoadingMore = false
+      if requestID == id {
+        isLoading = false
+        isLoadingMore = false
+      }
     }
     do {
-      let start = reset ? 0 : items.count
-      let itemType = MediaServerItemKind.libraryBrowseItemType(for: selectedLibrary?.type)
       let res = try await api.browseMediaServer(
-        server: selectedServer,
-        libraryID: selectedLibrary?.libraryID,
-        itemType: itemType,
-        sort: selectedSort,
-        played: selectedPlayed,
+        server: server,
+        libraryID: library?.libraryID,
+        itemType: MediaServerItemKind.libraryBrowseItemType(for: library?.type),
+        sort: sort,
+        played: played,
         startIndex: start,
-        limit: 42
+        limit: pageSize
       )
-      if reset {
-        items = res.items
-      } else {
-        let seen = Set(items.map(\.id))
-        items.append(contentsOf: res.items.filter { !seen.contains($0.id) })
-      }
+      guard !Task.isCancelled, requestID == id, selectedServer == server,
+        selectedLibrary?.id == library?.id, selectedSort == sort, selectedPlayed == played
+      else { return }
+      let replace = reset || (server == LocalPlaybackOutbox.server && res.total > pageSize * 6)
+      if replace { items = [] }
+      var seen = Set(items.map(\.id))
+      items.append(contentsOf: res.items.filter { seen.insert($0.id).inserted })
+      currentOffset = start
+      nextOffset = res.nextOffset
       totalCount = res.total
-      hasMore = res.hasMore
     } catch {
-      if reset { errorMessage = error.localizedDescription }
+      if reset, requestID == id, !Task.isCancelled { errorMessage = error.localizedDescription }
     }
   }
 }
