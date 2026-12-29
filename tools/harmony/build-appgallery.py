@@ -24,9 +24,6 @@ BUNDLE = 'com.moviepilot.client'
 
 def verify_market_payload(package: Path, version: str) -> None:
     """在签名前校验商店 HAP 的手机/折叠屏/平板范围、身份、App Linking 与 WebAuthn 字节码。"""
-    spec = importlib.util.spec_from_file_location('verify_hap', Path(__file__).with_name('verify-hap.py'))
-    verifier = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(verifier)
     with zipfile.ZipFile(package) as archive:
         haps = [name for name in archive.namelist() if name.endswith('.hap')]
         if len(haps) != 1:
@@ -37,13 +34,20 @@ def verify_market_payload(package: Path, version: str) -> None:
                 raise ValueError('商店入口 HAP 身份或版本不匹配')
             if sorted(meta['module'].get('deviceTypes', [])) != ['phone', 'tablet']:
                 raise ValueError('商店入口 HAP 必须仅声明手机与平板设备（phone、tablet）')
-            skills = [skill for ability in meta['module'].get('abilities', [])
-                      for skill in ability.get('skills', [])]
-            if not any(skill.get('domainVerify') is True
-                       and any(uri.get('scheme') == 'https' and uri.get('host') == 'movie-pilot.org'
-                               for uri in skill.get('uris', [])) for skill in skills):
-                raise ValueError('商店入口 HAP 缺少固定 RP 的域名验证声明')
-            verifier.verify_native_passkey_abc(hap.read('ets/modules.abc'))
+            verify_mobile_entry(hap, meta)
+
+
+def verify_mobile_entry(hap: zipfile.ZipFile, meta: dict) -> None:
+    """检查手机入口 HAP 的 App Linking 和 WebAuthn 字节码。"""
+    spec = importlib.util.spec_from_file_location('verify_hap', Path(__file__).with_name('verify-hap.py'))
+    verifier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verifier)
+    skills = [skill for ability in meta['module'].get('abilities', []) for skill in ability.get('skills', [])]
+    if not any(skill.get('domainVerify') is True
+               and any(uri.get('scheme') == 'https' and uri.get('host') == 'movie-pilot.org'
+                       for uri in skill.get('uris', [])) for skill in skills):
+        raise ValueError('商店入口 HAP 缺少固定 RP 的域名验证声明')
+    verifier.verify_native_passkey_abc(hap.read('ets/modules.abc'))
 
 
 def verify_release_hap(hap: Path, checksums: Path, version: str) -> bytes:
@@ -59,12 +63,13 @@ def verify_release_hap(hap: Path, checksums: Path, version: str) -> bytes:
         return archive.read('libs/arm64-v8a/libmoviepilot_core_ohos.so')
 
 
-def sign_app(java: str, jar: Path, source: Path, output: Path, private: Path) -> None:
+def sign_app(java: str, jar: Path, source: Path, output: Path, private: Path, *,
+             key_alias: str | None = None, password: bytes | None = None) -> None:
     """只通过关闭回显的签名工具交互输入密码，原始工具日志不进入 CI 输出。"""
-    secret = os.environ['HARMONY_RELEASE_STORE_PASSWORD'].encode()
+    secret = password if password is not None else os.environ['HARMONY_RELEASE_STORE_PASSWORD'].encode()
     output.unlink(missing_ok=True)
     args = [java, '-jar', str(jar), 'sign-app', '-mode', 'localSign',
-            '-keyAlias', os.environ['HARMONY_RELEASE_KEY_ALIAS'],
+            '-keyAlias', key_alias if key_alias is not None else os.environ['HARMONY_RELEASE_KEY_ALIAS'],
             '-keystoreFile', str(private/'release.p12'), '-appCertFile', str(private/'release.cer'),
             '-profileFile', str(private/'release.p7b'), '-profileSigned', '1',
             '-inFile', str(source), '-outFile', str(output), '-signAlg', 'SHA256withECDSA',

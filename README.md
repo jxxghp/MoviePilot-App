@@ -64,6 +64,29 @@ MoviePilot-App/
 
 ## 本地构建与验证指南
 
+### 本地签名打包
+
+在仓库根目录运行。脚本从 `origin/v2` 拉取最新代码，在外置盘的临时工作树打包，保留当前工作区。
+
+```zsh
+# 打包 iOS、tvOS 和 HarmonyOS，鸿蒙默认包含手机、平板和智慧屏
+tools/build-signed-installers.sh
+
+# 仅打包 HarmonyOS 手机、平板和智慧屏合包
+tools/build-signed-installers.sh --platform harmony
+
+# 仅打包 HarmonyOS 手机和平板
+tools/build-signed-installers.sh --platform harmony --harmony-devices mobile
+
+# 仅打包 tvOS，并指定版本和构建号
+tools/build-signed-installers.sh --platform tvos --version 2.2.2 --build-number 63
+```
+
+- **运行环境**需要 macOS、Python 3.11 或更新版本和 `/Volumes/DISK/TmpBuild`。Apple 打包使用 Xcode。HarmonyOS 打包使用正式版 DevEco 命令行工具与 Rust，可通过 `HARMONY_CLI_HOME` 指定 DevEco 工具目录。
+- **Apple 签名**从系统钥匙串读取 Apple Distribution 证书及私钥，从 Xcode 读取主应用和扩展的描述文件。在 `~/Documents/MoviePilot-Signing/Apple/team-id` 保存 Team ID，或用 `--apple-team` 指定。
+- **HarmonyOS 签名**默认从 `~/Documents/MoviePilot-Signing/HarmonyOS/` 读取 `moviepilot-client-release.{cer,p12,p7b}` 和 `.storepass`。可用 `--harmony-signing-dir` 和 `--harmony-key-alias` 指定签名目录和密钥别名。签名材料留在仓库外，私钥和口令文件仅当前用户可读写。
+- **打包结果**保存在 `/Volumes/DISK/TmpBuild/MoviePilot-Packages/`，包含 iOS 和 tvOS 的 IPA、Xcode 归档、HarmonyOS 的 APP，以及源码提交和校验记录。运行 `tools/build-signed-installers.sh --help` 可查看全部参数。
+
 ### 1. SSOT 同步与 Rust 共享内核
 
 ```zsh
