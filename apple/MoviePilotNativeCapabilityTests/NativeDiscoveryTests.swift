@@ -1,4 +1,5 @@
 import Foundation
+import MoviePilotCore
 import XCTest
 
 @testable import MoviePilot
@@ -35,14 +36,24 @@ final class NativeDiscoveryTests: XCTestCase {
     XCTAssertFalse(grid.appendingPage((Array(rows.suffix(20)), true)).hasMore)
   }
 
-  /// 主界面可以自行展开底栏，再次向下滚动不必先回滚。底部回弹不产生折叠指令。
+  /// 主界面手动展开后过冷却期仍可再次慢折叠，向上轻滑或惯性上滑快速展开，顶底边界强制展开。
   func testScrollCollapsesAgainAfterManualExpansion() {
-    var scroll = NativeLegacyTabScroll(offset: 0)
-    XCTAssertEqual(scroll.update(offset: 30, maximum: 300, dragging: true), true)
-    XCTAssertNil(scroll.update(offset: 40, maximum: 300, dragging: true))
-    XCTAssertEqual(scroll.update(offset: 60, maximum: 300, dragging: true), true)
-    XCTAssertEqual(scroll.update(offset: 41, maximum: 300, dragging: true), false)
-    XCTAssertNil(scroll.update(offset: 302, maximum: 300, dragging: true))
-    XCTAssertEqual(scroll.update(offset: 0, maximum: 300, dragging: false), false)
+    var scroll = BottomNavScrollCollapseState(offset: 0)
+    // 低于 56pt 慢折叠阈值保持展开，越过阈值后折叠
+    XCTAssertNil(scroll.update(offset: 40, maximum: 500, dragging: true, now: 1.0))
+    XCTAssertEqual(scroll.update(offset: 60, maximum: 500, dragging: true, now: 1.1), true)
+
+    // 手动展开后在冷却期内不立即吸回，过冷却期可再次慢折叠
+    scroll.reset(offset: 60, applyCooldown: true, now: 2.0)
+    XCTAssertNil(scroll.update(offset: 130, maximum: 500, dragging: true, now: 2.1))
+    XCTAssertEqual(scroll.update(offset: 200, maximum: 500, dragging: true, now: 2.5), true)
+
+    // 向上轻滑（含惯性）达到 12pt 快速展开
+    XCTAssertEqual(scroll.update(offset: 186, maximum: 500, dragging: false, now: 2.6), false)
+
+    // 底部边界与回弹不产生折叠指令，且折叠态触底与触顶强制展开
+    XCTAssertEqual(scroll.update(offset: 250, maximum: 500, dragging: true, now: 3.0), true)
+    XCTAssertEqual(scroll.update(offset: 502, maximum: 500, dragging: true, now: 3.1), false)
+    XCTAssertEqual(scroll.update(offset: 0, maximum: 500, dragging: false, now: 3.2), false)
   }
 }
