@@ -129,7 +129,9 @@
 "主导航" = "Main navigation";
 "主屏幕通知" = "Home Screen notifications";
 "主机" = "Host";
+"主页面始终展开；开启后仅二级页面向下浏览时折叠导航栏" = "Always expanded on main tabs; collapse only when scrolling down on subpages";
 "主题与外观" = "Theme & Appearance";
+"二级页面滚动折叠底栏" = "Collapse bottom bar on subpages";
 "五段顺序：分、时、日、月、周。" = "Five fields: minute, hour, day, month, weekday.";
 "人物" = "People";
 "仅 qBittorrent 支持" = "qBittorrent only";
@@ -589,6 +591,7 @@
 "应用" = "Apps";
 "应用市场有可用更新" = "An update is available in AppGallery";
 "底层代理、并发与高级系统参数请在 Web 管理台配置。" = "Configure proxy, concurrency and advanced system settings in Web UI.";
+"底部导航栏" = "Bottom Navigation";
 "底部弹幕" = "Bottom Fixed";
 "开关显隐并调整发现页内置与插件推荐模块的展示顺序" = "Show, hide, and reorder built-in and plugin modules";
 "开关显隐并调整首页模块展示顺序" = "Show, hide, and reorder Discover modules";

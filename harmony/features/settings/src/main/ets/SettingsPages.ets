@@ -155,7 +155,8 @@ import {
   HarmonyFormSearchBar,
   mpPrimaryText,
   mpSecondaryText,
-  mpMutedText
+  mpMutedText,
+  HarmonyBottomNavScrollBridge
 } from '@moviepilot/design_system';
 import {
   CommunityMedal3DComponent,
@@ -1092,6 +1093,7 @@ export struct HarmonyPluginsPage {
 
   private syncDetailBackFlag(isOpen: boolean): void {
     AppStorage.setOrCreate('mp_plugin_detail_open', isOpen);
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_IMMERSIVE_CANVAS_ACTIVE, isOpen);
   }
 
   onExternalCloseDetailReq(): void {
@@ -2355,8 +2357,22 @@ export struct HarmonyPluginsPage {
       .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
       .columnsGap(10)
       .rowsGap(10)
-      .padding({ left: 16, right: 16, top: 2, bottom: 44 })
+      .padding({ left: 16, right: 16, top: 2, bottom: 112 })
       .scrollBar(BarState.Off)
+      .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
+        HarmonyBottomNavScrollBridge.reportScrollDelta(
+          'plugins',
+          scrollOffset,
+          scrollState === ScrollState.Scroll,
+          scrollState === ScrollState.Fling
+        );
+      })
+      .onReachStart(() => {
+        HarmonyBottomNavScrollBridge.reportReachBoundary('plugins', 'start');
+      })
+      .onReachEnd(() => {
+        HarmonyBottomNavScrollBridge.reportReachBoundary('plugins', 'end');
+      })
       .width('100%')
       .height('100%')
       }
@@ -2685,6 +2701,7 @@ export struct HarmonySettingsHubPage {
   @StorageLink(HarmonyAppearanceStore.KEY_ANIMATE_BG) animateBg: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT) showAiMascot: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_COLLAPSE_BOTTOM_NAV_SUBPAGE) collapseBottomNavOnSubpageScroll: boolean = true;
   @StorageProp(MoviePilotRepository.KEY_APP_AGENT_ENABLE) @Watch('onAppAgentPolicyChanged') appAgentEnabled: boolean = false;
   @StorageProp(HarmonyAgentPetManager.KEY_FLOATING_AVAILABLE) agentFloatingAvailable: boolean = false;
   @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) @Watch('onResourceSearchPolicyChanged') resourceSearchEnable: boolean = true;
@@ -5523,6 +5540,21 @@ export struct HarmonySettingsHubPage {
                   .selectedColor(this.accentHex)
                   .onChange((v: boolean) => {
                     this.dynamicLight = v;
+                    this.persistAppearanceToDisk();
+                  })
+              }.width('100%')
+
+              Divider().color(HarmonyThemeColors.divider(this.isDark))
+
+              Row() {
+                Column({ space: 2 }) {
+                  Text(this.settingsText('二级页面滚动折叠底栏')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+                  Text(this.settingsText('主页面始终展开；开启后仅二级页面向下浏览时折叠导航栏')).fontSize(12).fontColor(mpSecondaryText(this.isDark))
+                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.collapseBottomNavOnSubpageScroll })
+                  .selectedColor(this.accentHex)
+                  .onChange((v: boolean) => {
+                    this.collapseBottomNavOnSubpageScroll = v;
                     this.persistAppearanceToDisk();
                   })
               }.width('100%')
@@ -10245,13 +10277,28 @@ export struct HarmonySettingsHubPage {
           }
           .width('100%')
           .constraintSize({ maxWidth: 820 })
-          .padding({ left: 16, right: 16, top: 6, bottom: 44 })
+          .padding({ left: 16, right: 16, top: 6, bottom: 112 })
         }
         .width('100%')
         .alignItems(HorizontalAlign.Center)
       }
       .align(Alignment.Top)
       .scrollBar(BarState.Off)
+      .onDidScroll((_xOffset: number, yOffset: number, scrollState: ScrollState) => {
+        HarmonyBottomNavScrollBridge.reportScrollDelta(
+          'settings',
+          yOffset,
+          scrollState === ScrollState.Scroll,
+          scrollState === ScrollState.Fling
+        );
+      })
+      .onScrollEdge((side: Edge) => {
+        if (side === Edge.Top) {
+          HarmonyBottomNavScrollBridge.reportReachBoundary('settings', 'start');
+        } else if (side === Edge.Bottom) {
+          HarmonyBottomNavScrollBridge.reportReachBoundary('settings', 'end');
+        }
+      })
       .layoutWeight(1)
       .width('100%')
 

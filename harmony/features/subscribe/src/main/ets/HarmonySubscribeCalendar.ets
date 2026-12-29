@@ -10,7 +10,8 @@ import {
   NativeAdaptivePill,
   mpPrimaryText,
   mpSecondaryText,
-  HarmonyDynamicLight
+  HarmonyDynamicLight,
+  HarmonyBottomNavScrollBridge
 } from '@moviepilot/design_system';
 
 import { calendarDateAfter, calendarDateKey, SubscribeCalendarDay, subscribeCalendarWeek } from './SubscribeCalendarDates';
@@ -293,6 +294,20 @@ export struct HarmonySubscribeCalendar {
           .rowsGap(12)
           .padding({ left: 16, right: 16, top: 4, bottom: this.bottomPadding })
           .scrollBar(BarState.Off)
+          .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
+            HarmonyBottomNavScrollBridge.reportScrollDelta(
+              'calendar',
+              scrollOffset,
+              scrollState === ScrollState.Scroll,
+              scrollState === ScrollState.Fling
+            );
+          })
+          .onReachStart(() => {
+            HarmonyBottomNavScrollBridge.reportReachBoundary('calendar', 'start');
+          })
+          .onReachEnd(() => {
+            HarmonyBottomNavScrollBridge.reportReachBoundary('calendar', 'end');
+          })
           .width('100%')
           .height('100%')
         }

@@ -2609,6 +2609,10 @@
       "value": "Hide search"
     },
     {
+      "name": "mp_73ba57e4",
+      "value": "Always expanded on main tabs; collapse only when scrolling down on subpages"
+    },
+    {
       "name": "mp_73f8f537",
       "value": "Every hour"
     },
@@ -5237,6 +5241,10 @@
       "value": "Identify and rename video, audio, and subtitle files using the current naming rules."
     },
     {
+      "name": "mp_dfbb76c0",
+      "value": "Collapse bottom bar on subpages"
+    },
+    {
       "name": "mp_dns_daec2d0d",
       "value": "Unable to resolve the server address. Check the hostname and DNS settings."
     },
@@ -5491,6 +5499,10 @@
     {
       "name": "mp_eb1924df",
       "value": "App update"
+    },
+    {
+      "name": "mp_eb3b558a",
+      "value": "Bottom Navigation"
     },
     {
       "name": "mp_eb4289d8",

@@ -651,10 +651,20 @@
       "zh-Hant": "主機",
       "en": "Host"
     },
+    "主页面始终展开；开启后仅二级页面向下浏览时折叠导航栏": {
+      "zh-Hans": "主页面始终展开；开启后仅二级页面向下浏览时折叠导航栏",
+      "zh-Hant": "主頁面始終展開；開啟後僅二級頁面向下瀏覽時折疊導覽列",
+      "en": "Always expanded on main tabs; collapse only when scrolling down on subpages"
+    },
     "主题与外观": {
       "zh-Hans": "主题与外观",
       "zh-Hant": "主題與外觀",
       "en": "Theme & Appearance"
+    },
+    "二级页面滚动折叠底栏": {
+      "zh-Hans": "二级页面滚动折叠底栏",
+      "zh-Hant": "二級頁面滾動折疊底欄",
+      "en": "Collapse bottom bar on subpages"
     },
     "五段顺序：分、时、日、月、周。": {
       "zh-Hans": "五段顺序：分、时、日、月、周。",
@@ -1821,6 +1831,11 @@
       "zh-Hant": "在 Safari 開啟通知網頁，加入主畫面，再從主畫面開啟並輸入綁定碼。通知由主畫面網頁接收，點擊後可返回 App。",
       "en": "Open the notification page in Safari and add it to the Home Screen. Open it there and enter the pairing code. Tap a notification to return to the App."
     },
+    "在此继续": {
+      "zh-Hans": "在此继续",
+      "zh-Hant": "在此繼續",
+      "en": "Continue here"
+    },
     "在线搜片指定": {
       "zh-Hans": "在线搜片指定",
       "zh-Hant": "搜尋並指定媒體",
@@ -2945,6 +2960,11 @@
       "zh-Hans": "底层代理、并发与高级系统参数请在 Web 管理台配置。",
       "zh-Hant": "底層代理、並行與進階系統參數請在 Web 管理台設定。",
       "en": "Configure proxy, concurrency and advanced system settings in Web UI."
+    },
+    "底部导航栏": {
+      "zh-Hans": "底部导航栏",
+      "zh-Hant": "底部導覽列",
+      "en": "Bottom Navigation"
     },
     "底部弹幕": {
       "zh-Hans": "底部弹幕",
@@ -4651,6 +4671,11 @@
       "zh-Hant": "暫時無法打開 MoviePilot",
       "en": "Unable to open MoviePilot"
     },
+    "暂时无法接续此对话，请重新读取后重试。": {
+      "zh-Hans": "暂时无法接续此对话，请重新读取后重试。",
+      "zh-Hant": "暫時無法接續此對話，請重新讀取後重試。",
+      "en": "Couldn’t continue this conversation. Reload it and try again."
+    },
     "暂时无法检查客户端更新": {
       "zh-Hans": "暂时无法检查客户端更新",
       "zh-Hant": "暫時無法檢查用戶端更新",
@@ -5445,16 +5470,6 @@
       "zh-Hans": "此下载器暂不支持高级设置",
       "zh-Hant": "此下載器暫不支援進階設定",
       "en": "This download client doesn’t support advanced settings."
-    },
-    "在此继续": {
-      "zh-Hans": "在此继续",
-      "zh-Hant": "在此繼續",
-      "en": "Continue here"
-    },
-    "暂时无法接续此对话，请重新读取后重试。": {
-      "zh-Hans": "暂时无法接续此对话，请重新读取后重试。",
-      "zh-Hant": "暫時無法接續此對話，請重新讀取後重試。",
-      "en": "Couldn’t continue this conversation. Reload it and try again."
     },
     "此会话仅供查看，请新建对话后发送消息。": {
       "zh-Hans": "此会话仅供查看，请新建对话后发送消息。",

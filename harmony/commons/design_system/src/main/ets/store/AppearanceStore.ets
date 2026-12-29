@@ -155,6 +155,10 @@ export class HarmonyAppearanceStore {
   static readonly KEY_DYNAMIC_LIGHT = 'mp_dynamic_light';
   static readonly KEY_PURE_BLACK = 'mp_pure_black';
   static readonly KEY_SHOW_AI_MASCOT = 'mp_show_ai_mascot';
+  /** 是否开启二级页面向下滚动时自动折叠底部导航栏（主页面始终展开）。 */
+  static readonly KEY_COLLAPSE_BOTTOM_NAV_SUBPAGE = 'mp_collapse_bottom_nav_subpage';
+  /** 当前是否处于工作流节点画布等全屏沉浸态，用于在共享路由内同步隐藏底栏。 */
+  static readonly KEY_IMMERSIVE_CANVAS_ACTIVE = 'mp_immersive_canvas_active';
   static readonly KEY_LOCALE = 'mp_locale';
   static readonly KEY_PENDING_LOCALE = 'mp_locale_pending';
   private static readonly KEY_SYSTEM_LOCALE = 'mp_locale_system';
@@ -201,6 +205,8 @@ export class HarmonyAppearanceStore {
     ensure<boolean>(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT, true);
     ensure<boolean>(HarmonyAppearanceStore.KEY_PURE_BLACK, false);
     ensure<boolean>(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT, true);
+    ensure<boolean>(HarmonyAppearanceStore.KEY_COLLAPSE_BOTTOM_NAV_SUBPAGE, true);
+    ensure<boolean>(HarmonyAppearanceStore.KEY_IMMERSIVE_CANVAS_ACTIVE, false);
     ensure<string>(HarmonyAppearanceStore.KEY_LOCALE, 'zh-CN');
     ensure<string>(HarmonyAppearanceStore.KEY_PENDING_LOCALE, '');
     ensure<string>(HarmonyAppearanceStore.KEY_SYSTEM_LOCALE, 'zh-CN');
@@ -242,6 +248,8 @@ export class HarmonyAppearanceStore {
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT, true);
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_PURE_BLACK, false);
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT, true);
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_COLLAPSE_BOTTOM_NAV_SUBPAGE, true);
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_IMMERSIVE_CANVAS_ACTIVE, false);
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_ALLOW_SELF_SIGNED, false);
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP, 412);
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP, 892);
@@ -433,6 +441,7 @@ export class HarmonyAppearanceStore {
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT, true);
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_ANIMATE_BG, true);
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT, true);
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_COLLAPSE_BOTTOM_NAV_SUBPAGE, true);
     HarmonyAppearanceStore.applyPalette('harmony_blue', true);
   }
 
@@ -447,6 +456,8 @@ export class HarmonyAppearanceStore {
     snap['dynamicLight'] = AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) ?? true;
     snap['animateBg'] = AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_ANIMATE_BG) ?? true;
     snap['showAiMascot'] = AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT) ?? true;
+    snap['collapseBottomNavOnSubpageScroll'] =
+      AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_COLLAPSE_BOTTOM_NAV_SUBPAGE) ?? true;
     snap['instanceLocales'] = AppStorage.get<string>(HarmonyAppearanceStore.KEY_SAVED_LOCALES) ?? '{}';
     const pendingLocale = AppStorage.get<string>(HarmonyAppearanceStore.KEY_PENDING_LOCALE) ?? '';
     if (pendingLocale.length > 0) { snap['pendingLocale'] = pendingLocale; }
@@ -527,6 +538,12 @@ export class HarmonyAppearanceStore {
       }
       if (typeof rec['showAiMascot'] === 'boolean') {
         AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT, rec['showAiMascot'] as boolean);
+      }
+      if (typeof rec['collapseBottomNavOnSubpageScroll'] === 'boolean') {
+        AppStorage.setOrCreate(
+          HarmonyAppearanceStore.KEY_COLLAPSE_BOTTOM_NAV_SUBPAGE,
+          rec['collapseBottomNavOnSubpageScroll'] as boolean
+        );
       }
       if (typeof rec['instanceLocales'] === 'string') {
         AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_SAVED_LOCALES, rec['instanceLocales'] as string);

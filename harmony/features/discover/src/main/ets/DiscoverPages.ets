@@ -51,7 +51,8 @@ import {
   harmonyText,
   mpPrimaryText,
   mpSecondaryText,
-  HarmonyDynamicLight
+  HarmonyDynamicLight,
+  HarmonyBottomNavScrollBridge
 } from '@moviepilot/design_system';
 import {
   HarmonyPlaybackRequest,
@@ -2873,8 +2874,24 @@ export struct HarmonyMediaServerLibraryPage {
         .columnsTemplate(this.gridColumnsTemplate())
         .columnsGap(10)
         .rowsGap(14)
-        .padding({ left: 16, right: 16, bottom: 40 })
+        .padding({ left: 16, right: 16, bottom: 112 })
         .scrollBar(BarState.Off)
+        .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
+          HarmonyBottomNavScrollBridge.reportScrollDelta(
+            'media_library',
+            scrollOffset,
+            scrollState === ScrollState.Scroll,
+            scrollState === ScrollState.Fling
+          );
+        })
+        .onReachStart(() => {
+          HarmonyBottomNavScrollBridge.reportReachBoundary('media_library', 'start');
+        })
+        .onScrollIndex((_first: number, last: number) => {
+          if (this.items.length > 0 && last >= this.items.length - 1) {
+            HarmonyBottomNavScrollBridge.reportReachBoundary('media_library', 'end');
+          }
+        })
         .onReachEnd(() => { this.loadNextPage(); })
       }
       .width('100%')
@@ -3416,11 +3433,23 @@ export struct HarmonyExplorePage {
         .columnsTemplate(this.gridColumnsTemplate())
         .columnsGap(10)
         .rowsGap(14)
-        .padding({ left: 16, right: 16, bottom: 44 })
+        .padding({ left: 16, right: 16, bottom: 112 })
         .scrollBar(BarState.Off)
         .width('100%')
         .height('100%')
+        .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
+          HarmonyBottomNavScrollBridge.reportScrollDelta(
+            'explore',
+            scrollOffset,
+            scrollState === ScrollState.Scroll,
+            scrollState === ScrollState.Fling
+          );
+        })
+        .onReachStart(() => {
+          HarmonyBottomNavScrollBridge.reportReachBoundary('explore', 'start');
+        })
         .onReachEnd(() => {
+          HarmonyBottomNavScrollBridge.reportReachBoundary('explore', 'end');
           this.loadNextPage();
         })
         }
@@ -4046,7 +4075,21 @@ export struct HarmonyGlobalSearchPage {
         .columnsTemplate(this.gridColumnsTemplate())
         .columnsGap(10)
         .rowsGap(14)
-        .padding({ left: 16, right: 16, bottom: 40 })
+        .padding({ left: 16, right: 16, bottom: 112 })
+        .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
+          HarmonyBottomNavScrollBridge.reportScrollDelta(
+            'search',
+            scrollOffset,
+            scrollState === ScrollState.Scroll,
+            scrollState === ScrollState.Fling
+          );
+        })
+        .onReachStart(() => {
+          HarmonyBottomNavScrollBridge.reportReachBoundary('search', 'start');
+        })
+        .onReachEnd(() => {
+          HarmonyBottomNavScrollBridge.reportReachBoundary('search', 'end');
+        })
         .layoutWeight(1)
       } else if (!this.hasSearched) {
         if (this.history.length > 0) {

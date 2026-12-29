@@ -351,6 +351,7 @@ struct NativeMusicAlbumDetailPage: View {
     .navigationTitle("专辑详情")
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
+    .nativeImmersiveHiddenTabBar()
     .task { await load() }
     .alert("取消音乐订阅", isPresented: $showsCancelConfirm) {
       Button("取消订阅", role: .destructive) { Task { await cancelSubscribe() } }
@@ -829,6 +830,7 @@ struct NativeMusicArtistDetailPage: View {
     .navigationTitle(artist?.displayName ?? artistName)
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
+    .nativeImmersiveHiddenTabBar()
     .task { await load() }
   }
 

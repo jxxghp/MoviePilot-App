@@ -83,4 +83,38 @@ class RoutePermissionTest {
         assertNull(checkRoutePermission(AppRoute.SettingsHub, admin, musicEnabled = false))
     }
 
+    /** 仅沉浸、详情、画布与对话类页面隐藏底栏，主页面与常规二级列表页均保留底栏。 */
+    @Test fun bottomNavHiddenOnlyForImmersiveDetailCanvasAndChatRoutes() {
+        val hiddenRoutes = listOf(
+            AppRoute.MediaDetail(com.moviepilot.rustbridge.MediaCardItem(title = "Dune")),
+            AppRoute.MediaServerDetail(itemId = "1", server = "emby"),
+            AppRoute.BlurayMenu(title = "BD"),
+            AppRoute.PersonDetail(com.moviepilot.rustbridge.MediaPersonDto(id = "1", name = "Actor")),
+            AppRoute.MusicAlbumDetail(com.moviepilot.rustbridge.MusicAlbumDto(id = "1", title = "Album")),
+            AppRoute.MusicArtistDetail(artistId = "1", artistName = "Artist"),
+            AppRoute.WorkflowCanvas(com.moviepilot.rustbridge.WorkflowItemDto(id = 1, name = "Flow")),
+            AppRoute.Agent(),
+            AppRoute.PluginDetail(com.moviepilot.rustbridge.PluginItemDto(id = "p1", name = "P1")),
+        )
+        val visibleRoutes = listOf(
+            AppRoute.TabRoot,
+            AppRoute.Explore(),
+            AppRoute.GlobalSearch(),
+            AppRoute.Calendar,
+            AppRoute.SubscribeCommunity,
+            AppRoute.Downloads,
+            AppRoute.Files(),
+            AppRoute.Workflows,
+            AppRoute.SettingsHub,
+            AppRoute.Appearance,
+            AppRoute.Plugins(),
+        )
+        hiddenRoutes.forEach { route ->
+            org.junit.Assert.assertTrue("应隐藏底栏: $route", shouldHideBottomNavForRoute(route))
+        }
+        visibleRoutes.forEach { route ->
+            org.junit.Assert.assertFalse("应保留底栏: $route", shouldHideBottomNavForRoute(route))
+        }
+    }
+
 }

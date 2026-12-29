@@ -5,6 +5,10 @@ import {
   CinematicAmbientGradient,
   HarmonyBottomNavBar,
   HarmonyBottomNavScrollTracker,
+  HarmonyBottomNavScrollBridge,
+  HarmonyBottomNavScrollEvent,
+  HarmonyBottomNavScrollBoundary,
+  HarmonyBottomNavScrollListener,
   HarmonySideNavRail,
   HarmonyAppearanceStore,
   HarmonyThemeColors,
@@ -130,6 +134,8 @@ struct Index {
   @StorageLink(HarmonyAppearanceStore.KEY_CREASE_TOP_VP) creaseTopVp: number = 0;
   @StorageLink(HarmonyAppearanceStore.KEY_CREASE_BOTTOM_VP) creaseBottomVp: number = 0;
   @StorageLink(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT) showAiMascot: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_COLLAPSE_BOTTOM_NAV_SUBPAGE) @Watch('onCollapseBottomNavPrefChanged') collapseBottomNavOnSubpageScroll: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_IMMERSIVE_CANVAS_ACTIVE) @Watch('onImmersiveCanvasChanged') immersiveCanvasActive: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_ALLOW_SELF_SIGNED) allowSelfSigned: boolean = false;
   @StorageProp(MoviePilotRepository.KEY_APP_AGENT_ENABLE) @Watch('onAgentPolicyChanged') appAgentEnabled: boolean = false;
   @StorageProp(HarmonyAgentPetManager.KEY_ENABLED) @Watch('onAgentPolicyChanged') agentEnabled: boolean = false;
@@ -155,6 +161,14 @@ struct Index {
   @State private selectedTab: HarmonyMainTab = 'discover';
   @State private bottomNavCollapsed: boolean = false;
   private bottomNavScrollTracker: HarmonyBottomNavScrollTracker = new HarmonyBottomNavScrollTracker();
+  private readonly subpageScrollListener: HarmonyBottomNavScrollListener = {
+    onScrollDelta: (event: HarmonyBottomNavScrollEvent): void => {
+      this.handleSubpageScrollDelta(event);
+    },
+    onReachBoundary: (routeKey: string, boundary: HarmonyBottomNavScrollBoundary): void => {
+      this.handleSubpageScrollBoundary(routeKey, boundary);
+    }
+  };
   @State private routeStack: string[] = [];
   private tabRouteStates: Map<HarmonyMainTab, HarmonyTabRouteState> = new Map();
   @State private fileOpenRequest: string = '';
@@ -244,6 +258,7 @@ struct Index {
       AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, true);
     }
     HarmonyAgentPetManager.shared();
+    HarmonyBottomNavScrollBridge.register(this.subpageScrollListener);
     HarmonyAudioSession.shared().subscribe(this.audioSyncListener);
     MoviePilotRepository.shared().setOnSessionExpired(() => {
       this.handleLogout(true);
@@ -253,6 +268,7 @@ struct Index {
 
   aboutToDisappear(): void {
     HarmonyPluginScanManager.shared().interrupt('主窗口已关闭');
+    HarmonyBottomNavScrollBridge.unregister(this.subpageScrollListener);
     HarmonyAudioSession.shared().unsubscribe(this.audioSyncListener);
   }
 
@@ -801,19 +817,106 @@ struct Index {
     return '';
   }
 
-  private resetBottomNavCollapse(): void {
-    this.bottomNavScrollTracker.reset();
+  private onCollapseBottomNavPrefChanged(): void {
+    if (!this.collapseBottomNavOnSubpageScroll) {
+      this.bottomNavCollapsed = false;
+      if (this.bottomNavScrollTracker) {
+        this.bottomNavScrollTracker.reset();
+      }
+    }
+  }
+
+  private onImmersiveCanvasChanged(): void {
+    if (this.immersiveCanvasActive) {
+      this.bottomNavCollapsed = false;
+      if (this.bottomNavScrollTracker) {
+        this.bottomNavScrollTracker.reset();
+      }
+    }
+  }
+
+  /** 仅沉浸、详情、画布与对话类二级页面隐藏底部导航栏；主页面与常规二级浏览/工具页保留底栏。 */
+  private shouldHideBottomNavForRoute(route: string): boolean {
+    if (route === 'detail' || route === 'season_detail' || route === 'mediaserver_detail'
+      || route === 'person' || route === 'agent') {
+      return true;
+    }
+    if ((route === 'workflows' || route === 'plugins') && this.immersiveCanvasActive) {
+      return true;
+    }
+    return false;
+  }
+
+  /** 当前窄屏页面是否应显示底部导航栏。 */
+  private shouldShowBottomNav(): boolean {
+    return !this.isWideLayout() && !this.shouldHideBottomNavForRoute(this.currentRoute());
+  }
+
+  /** 主页面永不折叠；仅在保留底栏的二级页面且用户开启开关时允许滚动折叠。 */
+  private canCollapseBottomNav(): boolean {
+    return this.shouldShowBottomNav() && this.routeStack.length > 0 && this.collapseBottomNavOnSubpageScroll;
+  }
+
+  private resetBottomNavCollapse(applyCooldown: boolean = false): void {
+    this.bottomNavScrollTracker.reset(applyCooldown);
     this.bottomNavCollapsed = false;
   }
 
-  private handleMainTabScrollOffset(offsetY: number): void {
-    if (this.isWideLayout() || this.routeStack.length > 0) {
+  /** 主页面保持底栏常驻展开，不响应一级标签页滚动折叠。 */
+  private handleMainTabScrollOffset(_offsetY: number): void {
+    if (this.bottomNavCollapsed) {
+      this.bottomNavScrollTracker.reset();
+      this.bottomNavCollapsed = false;
+    }
+  }
+
+  /** 仅响应当前活动二级页面的纵向滚动增量，驱动慢折叠、快展开与边界展开。 */
+  private handleSubpageScrollDelta(event: HarmonyBottomNavScrollEvent): void {
+    if (!this.canCollapseBottomNav()) {
       return;
     }
-    const next = this.bottomNavScrollTracker.onOffsetY(offsetY);
+    const activeRoute = this.currentRoute();
+    if (!this.matchesScrollRouteKey(event.routeKey, activeRoute)) {
+      return;
+    }
+    const next = this.bottomNavScrollTracker.onScrollDelta(
+      event.deltaY,
+      event.isUserDrag,
+      event.isFling,
+      event.offsetY
+    );
     if (next !== this.bottomNavCollapsed) {
       this.bottomNavCollapsed = next;
     }
+  }
+
+  /** 活动二级页面触及顶部或底部边界时无条件展开底栏。 */
+  private handleSubpageScrollBoundary(routeKey: string, boundary: HarmonyBottomNavScrollBoundary): void {
+    if (!this.canCollapseBottomNav()) {
+      return;
+    }
+    if (!this.matchesScrollRouteKey(routeKey, this.currentRoute())) {
+      return;
+    }
+    const next = this.bottomNavScrollTracker.onReachBoundary(boundary);
+    if (next !== this.bottomNavCollapsed) {
+      this.bottomNavCollapsed = next;
+    }
+  }
+
+  /** 校验上报滚动的二级页面键是否对应当前前台路由，避免后台路由串扰。 */
+  private matchesScrollRouteKey(routeKey: string, activeRoute: string): boolean {
+    if (routeKey === activeRoute) {
+      return true;
+    }
+    if (routeKey === 'diagnostics' && activeRoute.startsWith('diag_')) {
+      return true;
+    }
+    if (routeKey === 'settings' && (activeRoute === 'settings' || activeRoute === 'systemSettings'
+      || activeRoute === 'users' || activeRoute === 'authorizations' || activeRoute === 'appearance')) {
+      return true;
+    }
+    return false;
   }
 
   /** 普通页面入口恢复默认文件位置，不复用上一次深链的账号路径。 */
@@ -1824,9 +1927,9 @@ struct Index {
               this.subRouteOverlayBuilder()
             }
 
-            if (!this.isWideLayout() && this.routeStack.length === 0) {
+            if (this.shouldShowBottomNav()) {
               Column({ space: 8 }) {
-                if (this.miniMusic) {
+                if (this.miniMusic && this.currentRoute() !== 'agent') {
                   FloatingMiniMusicBar({
                     request: this.miniMusic,
                     isPlaying: this.audioIsPlaying,
@@ -1840,15 +1943,19 @@ struct Index {
                 }
                 HarmonyBottomNavBar({
                   selectedTab: this.selectedTab,
-                  collapsed: this.bottomNavCollapsed,
+                  collapsed: this.bottomNavCollapsed && this.canCollapseBottomNav(),
                   userInitial: this.userName.substring(0, 1).toUpperCase(),
                   userAvatar: this.safeNavAvatarUrl(),
                   canDiscover: this.canUsePermissionCategory('discovery'),
                   canSubscribe: this.canUsePermissionCategory('subscribe'),
                   canSearch: this.canUsePermissionCategory('search'),
                   onTabClick: (tab: HarmonyMainTab) => this.switchTab(tab),
-                  onExpandClick: () => this.resetBottomNavCollapse(),
-                  onSearchClick: () => this.pushRoute('search')
+                  onExpandClick: () => this.resetBottomNavCollapse(true),
+                  onSearchClick: () => {
+                    if (this.currentRoute() !== 'search') {
+                      this.pushRoute('search');
+                    }
+                  }
                 })
               }
             } else if (this.miniMusic && this.currentRoute() !== 'agent') {

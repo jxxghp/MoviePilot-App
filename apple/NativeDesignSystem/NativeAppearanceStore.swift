@@ -149,6 +149,8 @@ final class NativeAppearanceStore: ObservableObject {
     static let lightTextHex = "nativeV2.appearance.lightTextHex"
     static let animateBackground = "nativeV2.appearance.animateBackground"
     static let pureBlackDark = "nativeV2.appearance.pureBlackDark"
+    static let collapseBottomNavOnSubpageScroll =
+      "nativeV2.appearance.collapseBottomNavOnSubpageScroll"
   }
 
   private let defaults: UserDefaults
@@ -203,6 +205,16 @@ final class NativeAppearanceStore: ObservableObject {
     didSet { defaults.set(pureBlackDark, forKey: Keys.pureBlackDark) }
   }
 
+  /// 是否开启二级页面向下滚动时自动折叠底部导航栏（主页面始终展开）。
+  @Published var collapseBottomNavOnSubpageScroll: Bool {
+    didSet {
+      defaults.set(
+        collapseBottomNavOnSubpageScroll,
+        forKey: Keys.collapseBottomNavOnSubpageScroll
+      )
+    }
+  }
+
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
     mode =
@@ -223,6 +235,9 @@ final class NativeAppearanceStore: ObservableObject {
       defaults.object(forKey: Keys.animateBackground) == nil
       ? true : defaults.bool(forKey: Keys.animateBackground)
     pureBlackDark = defaults.bool(forKey: Keys.pureBlackDark)
+    collapseBottomNavOnSubpageScroll =
+      defaults.object(forKey: Keys.collapseBottomNavOnSubpageScroll) == nil
+      ? true : defaults.bool(forKey: Keys.collapseBottomNavOnSubpageScroll)
     // 导航栏默认入口与返回按钮统一采用系统文本色，避免被主题强调色染成彩色。
     let navBar = UINavigationBar.appearance()
     navBar.tintColor = .label
@@ -359,6 +374,7 @@ final class NativeAppearanceStore: ObservableObject {
     customLightTextHex = "#1C1A24"
     animateBackground = true
     pureBlackDark = false
+    collapseBottomNavOnSubpageScroll = true
   }
 
   /// 将十六进制色值解析为 `Color`。
@@ -420,5 +436,51 @@ extension View {
   /// 为原生页面或独立弹层应用全局主题外观（深/浅色、强调前景色与可选自定义文字前景色）。
   func nativeAppearanceRoot() -> some View {
     modifier(NativeAppearanceRootModifier())
+  }
+
+  /// 声明当前页面为沉浸/详情/画布/对话页，在全版本 iOS 上统一隐藏底部导航栏。
+  func nativeImmersiveHiddenTabBar() -> some View {
+    modifier(NativeImmersiveHiddenTabBarModifier())
+  }
+}
+
+/// 跟踪当前处于沉浸/详情/画布/对话页的深度，供 iOS 26 以下自定义悬浮底栏同步隐藏与恢复。
+@MainActor
+final class NativeImmersiveTabBarRegistry: ObservableObject {
+  static let shared = NativeImmersiveTabBarRegistry()
+
+  @Published private(set) var activeImmersivePageCount: Int = 0
+
+  /// 当前是否应隐藏底部导航栏。
+  var hidesBottomTabBar: Bool { activeImmersivePageCount > 0 }
+
+  /// 进入沉浸类页面时递增引用计数。
+  func enter() {
+    activeImmersivePageCount += 1
+  }
+
+  /// 离开沉浸类页面时递减引用计数。
+  func leave() {
+    activeImmersivePageCount = max(0, activeImmersivePageCount - 1)
+  }
+}
+
+/// 沉浸/详情/画布/对话页面统一修饰器：iOS 26+ 隐藏系统底栏，iOS 26 以下同步隐藏自定义悬浮底栏。
+private struct NativeImmersiveHiddenTabBarModifier: ViewModifier {
+  @State private var entered = false
+
+  func body(content: Content) -> some View {
+    content
+      .toolbar(.hidden, for: .tabBar)
+      .onAppear {
+        guard !entered else { return }
+        entered = true
+        NativeImmersiveTabBarRegistry.shared.enter()
+      }
+      .onDisappear {
+        guard entered else { return }
+        entered = false
+        NativeImmersiveTabBarRegistry.shared.leave()
+      }
   }
 }

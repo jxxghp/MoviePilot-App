@@ -53,7 +53,8 @@ import {
   mpPrimaryText,
   mpSecondaryText,
   mpMutedText,
-  HarmonyDynamicLight
+  HarmonyDynamicLight,
+  HarmonyBottomNavScrollBridge
 } from '@moviepilot/design_system';
 import {
   NativeCommunityMedalsWidget,
@@ -3403,8 +3404,22 @@ export struct HarmonyDiagnosticsPage {
           .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
           .columnsGap(10)
           .rowsGap(10)
-          .padding({ left: 16, right: 16, bottom: 44 })
+          .padding({ left: 16, right: 16, bottom: 112 })
           .scrollBar(BarState.Off)
+          .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
+            HarmonyBottomNavScrollBridge.reportScrollDelta(
+              'diagnostics',
+              scrollOffset,
+              scrollState === ScrollState.Scroll,
+              scrollState === ScrollState.Fling
+            );
+          })
+          .onReachStart(() => {
+            HarmonyBottomNavScrollBridge.reportReachBoundary('diagnostics', 'start');
+          })
+          .onReachEnd(() => {
+            HarmonyBottomNavScrollBridge.reportReachBoundary('diagnostics', 'end');
+          })
           .width('100%')
           .height('100%')
           }
@@ -3476,8 +3491,22 @@ export struct HarmonyDiagnosticsPage {
           .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
           .columnsGap(10)
           .rowsGap(10)
-          .padding({ left: 16, right: 16, bottom: 44 })
+          .padding({ left: 16, right: 16, bottom: 112 })
           .scrollBar(BarState.Off)
+          .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
+            HarmonyBottomNavScrollBridge.reportScrollDelta(
+              'diagnostics',
+              scrollOffset,
+              scrollState === ScrollState.Scroll,
+              scrollState === ScrollState.Fling
+            );
+          })
+          .onReachStart(() => {
+            HarmonyBottomNavScrollBridge.reportReachBoundary('diagnostics', 'start');
+          })
+          .onReachEnd(() => {
+            HarmonyBottomNavScrollBridge.reportReachBoundary('diagnostics', 'end');
+          })
           .width('100%')
           .height('100%')
           }

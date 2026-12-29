@@ -35,7 +35,8 @@ import {
   HarmonyFormSearchBar,
   mpPrimaryText,
   mpSecondaryText,
-  HarmonyDynamicLight
+  HarmonyDynamicLight,
+  HarmonyBottomNavScrollBridge
 } from '@moviepilot/design_system';
 
 interface WorkflowBoolParamItem {
@@ -150,7 +151,7 @@ export struct HarmonyWorkflowCanvasPage {
   @State private wfEditSaving: boolean = false;
 
   // 全屏可编辑画布态
-  @State private canvasMode: boolean = false;
+  @State @Watch('onCanvasModeChanged') private canvasMode: boolean = false;
   @State private canvasWorkflow: MpWorkflowItem | null = null;
   @State private canvasNodes: MpWorkflowActionNode[] = [];
   @State private canvasEdges: MpWorkflowFlowEdge[] = [];
@@ -197,8 +198,13 @@ export struct HarmonyWorkflowCanvasPage {
     if (this.wfTabIdx === 1) { this.loadSharePage(true); }
   }
 
-  /** 离开页面时使仍在读取的社区工作流失效。 */
+  private onCanvasModeChanged(): void {
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_IMMERSIVE_CANVAS_ACTIVE, this.canvasMode);
+  }
+
+  /** 离开页面时使仍在读取的社区工作流失效，并复位全屏画布底栏隐藏标记。 */
   aboutToDisappear(): void {
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_IMMERSIVE_CANVAS_ACTIVE, false);
     this.shareGeneration += 1;
     this.loadingShares = false;
     this.loadingMoreShares = false;
@@ -1631,8 +1637,24 @@ export struct HarmonyWorkflowCanvasPage {
                 .rowsGap(12)
                 .width('100%')
               }
-            }.padding({ left: 16, right: 16, bottom: 44 })
-          }.align(Alignment.Top).scrollBar(BarState.Off).width('100%').height('100%')
+            }.padding({ left: 16, right: 16, bottom: 112 })
+          }.align(Alignment.Top).scrollBar(BarState.Off)
+          .onDidScroll((_xOffset: number, yOffset: number, scrollState: ScrollState) => {
+            HarmonyBottomNavScrollBridge.reportScrollDelta(
+              'workflows',
+              yOffset,
+              scrollState === ScrollState.Scroll,
+              scrollState === ScrollState.Fling
+            );
+          })
+          .onScrollEdge((side: Edge) => {
+            if (side === Edge.Top) {
+              HarmonyBottomNavScrollBridge.reportReachBoundary('workflows', 'start');
+            } else if (side === Edge.Bottom) {
+              HarmonyBottomNavScrollBridge.reportReachBoundary('workflows', 'end');
+            }
+          })
+          .width('100%').height('100%')
           }
           .onRefreshing(() => {
             this.loadWorkflows().finally(() => { this.refreshingWorkflows = false; });
@@ -2852,8 +2874,22 @@ export struct HarmonySitesPage {
         .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
         .columnsGap(12)
         .rowsGap(12)
-        .padding({ left: 16, right: 16, bottom: 44 })
+        .padding({ left: 16, right: 16, bottom: 112 })
         .scrollBar(BarState.Off)
+        .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
+          HarmonyBottomNavScrollBridge.reportScrollDelta(
+            'sites',
+            scrollOffset,
+            scrollState === ScrollState.Scroll,
+            scrollState === ScrollState.Fling
+          );
+        })
+        .onReachStart(() => {
+          HarmonyBottomNavScrollBridge.reportReachBoundary('sites', 'start');
+        })
+        .onReachEnd(() => {
+          HarmonyBottomNavScrollBridge.reportReachBoundary('sites', 'end');
+        })
         .width('100%')
         .height('100%')
         }

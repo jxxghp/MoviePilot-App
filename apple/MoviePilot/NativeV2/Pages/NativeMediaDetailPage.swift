@@ -660,7 +660,7 @@ struct NativeMediaDetailPage: View {
       .nativeHeroNavigationBar(scrollProgress: eased, scrolledTitle: detail?.title ?? "")
     }
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar(.hidden, for: .tabBar)
+    .nativeImmersiveHiddenTabBar()
     .task(id: attempt) { await loadAll(forceRefresh: attempt > 0) }
     .navigationDestination(
       isPresented: Binding(
@@ -2679,6 +2679,7 @@ struct NativeMediaSeasonDetailPage: View {
     } message: {
       Text("确认取消《\(seriesDetail.title ?? "该剧集")》\(seasonInfo.displayTitle)的订阅吗？")
     }
+    .nativeImmersiveHiddenTabBar()
   }
 
   // MARK: - 本季媒体信息头卡
@@ -4043,6 +4044,7 @@ struct NativePersonDetailPage: View {
     .navigationTitle(person?.displayName ?? fallbackName)
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
+    .nativeImmersiveHiddenTabBar()
     .task(id: attempt) { await load() }
   }
 

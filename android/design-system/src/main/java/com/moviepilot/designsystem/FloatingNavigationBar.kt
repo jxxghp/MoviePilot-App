@@ -246,52 +246,110 @@ private fun FloatingNavGlassCapsule(
 }
 
 /**
- * 底部导航滚动折叠状态机：基于真实纵向消费距离累积迟滞阈值，防止轻触抖动、短页不可滚动或横向滑动误触发折叠。
+ * 底部导航滚动折叠状态机（慢折叠、快展开、边界必展开）：
+ * - 向下主动拖动累计越过较高阈值（默认 56dp）才折叠，避免轻触、惯性下滑或不可滚动短页误触发；
+ * - 向上回滚（含松手后的惯性上滑）只需较小距离（默认 12dp）即快速展开，并在 `onPreVerticalScroll` 中抢在下拉刷新之前生效；
+ * - 抵达列表顶部边界或底部边界时无条件展开；手动点击展开后自带短暂冷却，防止惯性残余立即吸回。
  */
 class BottomNavCollapseState(
     private val collapseThresholdPx: Float,
     private val expandThresholdPx: Float,
+    private val manualExpandCooldownMs: Long = 350L,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private var accumulatedY = 0f
+    private var cooldownUntilMs = 0L
 
-    /** 清空累积位移（切换标签、进入子页或点击展开时调用）。 */
-    fun reset() {
+    /** 清空累积位移（切换标签、切换页面或点击展开时调用；手动展开可启用短暂防回吸冷却）。 */
+    fun reset(applyCooldown: Boolean = false) {
         accumulatedY = 0f
+        cooldownUntilMs = if (applyCooldown) clockMs() + manualExpandCooldownMs else 0L
+    }
+
+    /**
+     * 在子容器及 `PullToRefreshBox` 消费前预览纵向滑动增量，用于已折叠时抢先响应向上回滚与顶部轻拉展开。
+     *
+     * @param availableY 本帧即将分发的纵向像素（向上回滚/下拉时为正值）。
+     * @param currentlyCollapsed 当前是否处于折叠态。
+     * @return 更新后的折叠态。
+     */
+    fun onPreVerticalScroll(
+        availableY: Float,
+        currentlyCollapsed: Boolean,
+    ): Boolean {
+        if (!currentlyCollapsed) return false
+        if (availableY > 0.5f) {
+            if (accumulatedY < 0f) accumulatedY = 0f
+            accumulatedY += availableY
+            if (accumulatedY >= expandThresholdPx) {
+                accumulatedY = 0f
+                return false
+            }
+        } else if (availableY < -0.5f && accumulatedY > 0f) {
+            accumulatedY = 0f
+        }
+        return true
     }
 
     /**
      * 处理一次来自 `NestedScrollConnection.onPostScroll` 的纵向滚动增量。
      *
      * @param consumedY 内容容器实际消费的纵向像素（上滑浏览下方内容时为负值）。
-     * @param availableY 内容容器未消费的剩余纵向像素（已在顶部继续下拉时为正值）。
+     * @param availableY 内容容器未消费的剩余纵向像素（触顶继续下拉为正值，触底继续上滑为负值）。
      * @param currentlyCollapsed 当前是否处于折叠态。
+     * @param isUserInput 是否来自手指直接拖动（`UserInput`）；惯性滑动（`SideEffect`）仅用于展开，不触发折叠。
      * @return 更新后的折叠态。
      */
     fun onVerticalScroll(
         consumedY: Float,
         availableY: Float,
         currentlyCollapsed: Boolean,
+        isUserInput: Boolean = true,
     ): Boolean {
-        if (currentlyCollapsed && consumedY == 0f && availableY > 1f) {
+        // 顶部边界或底部边界：已折叠时无条件展开
+        if (currentlyCollapsed && consumedY == 0f && (availableY > 1f || availableY < -1f)) {
             accumulatedY = 0f
             return false
         }
         if (kotlin.math.abs(consumedY) < 0.5f) {
             return currentlyCollapsed
         }
-        if ((consumedY < 0f && accumulatedY > 0f) || (consumedY > 0f && accumulatedY < 0f)) {
-            accumulatedY = 0f
+        if (consumedY > 0f) {
+            // 向上回滚（无论拖动或惯性）快速展开
+            if (accumulatedY < 0f) accumulatedY = 0f
+            if (!currentlyCollapsed) {
+                accumulatedY = 0f
+                return false
+            }
+            accumulatedY += consumedY
+            if (accumulatedY >= expandThresholdPx) {
+                accumulatedY = 0f
+                return false
+            }
+            return true
         }
-        accumulatedY += consumedY
-        if (!currentlyCollapsed && accumulatedY <= -collapseThresholdPx) {
+        // consumedY < 0f：向下浏览内容
+        if (currentlyCollapsed) {
+            // 若本次滚动顺带触到底部边界，仍应立即展开
+            if (availableY < -1f) {
+                accumulatedY = 0f
+                return false
+            }
             accumulatedY = 0f
             return true
         }
-        if (currentlyCollapsed && accumulatedY >= expandThresholdPx) {
+        // 未折叠：仅允许非冷却期内的主动拖拽且未触底时累积慢折叠
+        if (!isUserInput || clockMs() < cooldownUntilMs || availableY < -1f) {
             accumulatedY = 0f
             return false
         }
-        return currentlyCollapsed
+        if (accumulatedY > 0f) accumulatedY = 0f
+        accumulatedY += consumedY
+        if (accumulatedY <= -collapseThresholdPx) {
+            accumulatedY = 0f
+            return true
+        }
+        return false
     }
 }
 

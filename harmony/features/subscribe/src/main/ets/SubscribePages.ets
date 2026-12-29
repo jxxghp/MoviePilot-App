@@ -45,7 +45,8 @@ import {
   mpPrimaryText,
   mpSecondaryText,
   mpMutedText,
-  HarmonyDynamicLight
+  HarmonyDynamicLight,
+  HarmonyBottomNavScrollBridge
 } from '@moviepilot/design_system';
 
 /** 从路径中提取文件分辨率标签。 */
@@ -1856,10 +1857,30 @@ export struct HarmonySubscriptionsPage {
     .columnsTemplate(this.posterColumnsTemplate())
     .columnsGap(10)
     .rowsGap(14)
-    .padding({ left: 16, right: 16, top: 6, bottom: this.showBack ? 40 : 128 })
+    .padding({ left: 16, right: 16, top: 6, bottom: 120 })
     .scrollBar(BarState.Off)
     .height('100%')
-    .onReachEnd(() => { this.loadPopularPage(false); })
+    .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
+      if (this.showBack) {
+        HarmonyBottomNavScrollBridge.reportScrollDelta(
+          'subscribe_square',
+          scrollOffset,
+          scrollState === ScrollState.Scroll,
+          scrollState === ScrollState.Fling
+        );
+      }
+    })
+    .onReachStart(() => {
+      if (this.showBack) {
+        HarmonyBottomNavScrollBridge.reportReachBoundary('subscribe_square', 'start');
+      }
+    })
+    .onReachEnd(() => {
+      if (this.showBack) {
+        HarmonyBottomNavScrollBridge.reportReachBoundary('subscribe_square', 'end');
+      }
+      this.loadPopularPage(false);
+    })
   }
 
   /** 订阅入口与深链共享可翻周的日历，并沿用同一个媒体详情跳转。 */
@@ -1867,7 +1888,7 @@ export struct HarmonySubscriptionsPage {
   calendarListBuilder() {
     HarmonySubscribeCalendar({
       refreshRevision: this.calendarRefreshRevision,
-      bottomPadding: this.showBack ? 44 : 128,
+      bottomPadding: 120,
       onOpenSubscription: (subscription: MpSubscribeItem) => this.openSubMediaDetail(subscription)
     })
     .layoutWeight(1)
@@ -2070,11 +2091,29 @@ export struct HarmonySubscriptionsPage {
         .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
         .columnsGap(12)
         .rowsGap(12)
-        .padding({ left: 16, right: 16, top: 4, bottom: 44 })
+        .padding({ left: 16, right: 16, top: 4, bottom: 112 })
         .scrollBar(BarState.Off)
         .width('100%')
         .height('100%')
+        .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
+          if (this.showBack) {
+            HarmonyBottomNavScrollBridge.reportScrollDelta(
+              'subscribe_history',
+              scrollOffset,
+              scrollState === ScrollState.Scroll,
+              scrollState === ScrollState.Fling
+            );
+          }
+        })
+        .onReachStart(() => {
+          if (this.showBack) {
+            HarmonyBottomNavScrollBridge.reportReachBoundary('subscribe_history', 'start');
+          }
+        })
         .onReachEnd(() => {
+          if (this.showBack) {
+            HarmonyBottomNavScrollBridge.reportReachBoundary('subscribe_history', 'end');
+          }
           this.loadMoreHistoryIfNeeded();
         })
         }
@@ -2449,11 +2488,31 @@ export struct HarmonySubscriptionsPage {
             .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
             .columnsGap(12)
             .rowsGap(10)
-            .padding({ left: 16, right: 16, top: 6, bottom: this.showBack ? 40 : 128 })
+            .padding({ left: 16, right: 16, top: 6, bottom: 120 })
             .scrollBar(BarState.Off)
             .width('100%')
             .height('100%')
-            .onReachEnd(() => { this.loadSharePage(false); })
+            .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
+              if (this.showBack) {
+                HarmonyBottomNavScrollBridge.reportScrollDelta(
+                  'subscribe_square',
+                  scrollOffset,
+                  scrollState === ScrollState.Scroll,
+                  scrollState === ScrollState.Fling
+                );
+              }
+            })
+            .onReachStart(() => {
+              if (this.showBack) {
+                HarmonyBottomNavScrollBridge.reportReachBoundary('subscribe_square', 'start');
+              }
+            })
+            .onReachEnd(() => {
+              if (this.showBack) {
+                HarmonyBottomNavScrollBridge.reportReachBoundary('subscribe_square', 'end');
+              }
+              this.loadSharePage(false);
+            })
             }
             .onRefreshing(() => {
               this.loadSharePage(true).finally(() => { this.refreshingShares = false; });

@@ -305,6 +305,22 @@ internal data class BackStackEntry(
     },
 )
 
+/** 仅沉浸、详情、画布与对话类页面隐藏底部导航栏；主页面与其余二级列表/工具页面保留底栏。 */
+internal fun shouldHideBottomNavForRoute(route: AppRoute): Boolean = when (route) {
+    is AppRoute.MediaDetail,
+    is AppRoute.MediaSeasonDetail,
+    is AppRoute.MediaServerDetail,
+    is AppRoute.BlurayMenu,
+    is AppRoute.PersonDetail,
+    is AppRoute.MusicAlbumDetail,
+    is AppRoute.MusicArtistDetail,
+    is AppRoute.WorkflowCanvas,
+    is AppRoute.Agent,
+    is AppRoute.PluginDetail,
+    -> true
+    else -> false
+}
+
 /** 判断目标路由是否受后端 `APP_RESOURCE_SEARCH_ENABLE` 开关管控。 */
 internal fun isResourceSearchGatedRoute(route: AppRoute): Boolean = when (route) {
     is AppRoute.Resources,
@@ -1692,39 +1708,56 @@ fun MoviePilotRootShell(
         }
     }
     val isTopLevelTab = currentRoute == AppRoute.TabRoot
+    val hideBottomNavForRoute = shouldHideBottomNavForRoute(currentRoute)
     val showWideRail = isWideCanvas && authSession != null && !isSwitchingServer && activeMedalShowcase == null && activePlayerRequest == null && !isInPipMode
-    val showBottomNav = authSession != null && !isSwitchingServer && isTopLevelTab && !isWideCanvas && activeMedalShowcase == null && activePlayerRequest == null && !isInPipMode
+    val showBottomNav = authSession != null && !isSwitchingServer && !hideBottomNavForRoute && !isWideCanvas && activeMedalShowcase == null && activePlayerRequest == null && !isInPipMode
+    val canCollapseBottomNav = showBottomNav && !isTopLevelTab && appearanceStore.collapseBottomNavOnSubpageScroll
     val density = LocalDensity.current
     val navCollapseState = remember(density) {
         with(density) {
             BottomNavCollapseState(
-                collapseThresholdPx = 28.dp.toPx(),
-                expandThresholdPx = 18.dp.toPx(),
+                collapseThresholdPx = 56.dp.toPx(),
+                expandThresholdPx = 12.dp.toPx(),
             )
         }
     }
     var isBottomNavCollapsed by remember { mutableStateOf(false) }
     val currentBottomNavCollapsed by rememberUpdatedState(isBottomNavCollapsed)
-    LaunchedEffect(selectedTab, currentRoute, showBottomNav) {
+    LaunchedEffect(selectedTab, currentRoute, showBottomNav, canCollapseBottomNav) {
         navCollapseState.reset()
         isBottomNavCollapsed = false
     }
     val navCollapseConnection = remember(navCollapseState) {
         object : NestedScrollConnection {
+            override fun onPreScroll(
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (currentBottomNavCollapsed) {
+                    val next = navCollapseState.onPreVerticalScroll(
+                        availableY = available.y,
+                        currentlyCollapsed = true,
+                    )
+                    if (!next) {
+                        isBottomNavCollapsed = false
+                    }
+                }
+                return Offset.Zero
+            }
+
             override fun onPostScroll(
                 consumed: Offset,
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
-                if (source == NestedScrollSource.UserInput) {
-                    val next = navCollapseState.onVerticalScroll(
-                        consumedY = consumed.y,
-                        availableY = available.y,
-                        currentlyCollapsed = currentBottomNavCollapsed,
-                    )
-                    if (next != currentBottomNavCollapsed) {
-                        isBottomNavCollapsed = next
-                    }
+                val next = navCollapseState.onVerticalScroll(
+                    consumedY = consumed.y,
+                    availableY = available.y,
+                    currentlyCollapsed = currentBottomNavCollapsed,
+                    isUserInput = source == NestedScrollSource.UserInput,
+                )
+                if (next != currentBottomNavCollapsed) {
+                    isBottomNavCollapsed = next
                 }
                 return Offset.Zero
             }
@@ -1805,7 +1838,7 @@ fun MoviePilotRootShell(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .then(if (showBottomNav) Modifier.nestedScroll(navCollapseConnection) else Modifier)
+                            .then(if (canCollapseBottomNav) Modifier.nestedScroll(navCollapseConnection) else Modifier)
                             .then(if (showBottomNav) Modifier.hazeSource(state = navHazeState) else Modifier),
                     ) {
                         CinematicAmbientGradient()
@@ -2591,10 +2624,14 @@ fun MoviePilotRootShell(
                                 MoviePilotBottomNavigationBar(
                                     selectedTab = selectedTab,
                                     onTabClick = { onTabBarClick(it) },
-                                    onSearchClick = { pushRoute(AppRoute.GlobalSearch()) },
-                                    collapsed = isBottomNavCollapsed,
+                                    onSearchClick = {
+                                        if (currentRoute !is AppRoute.GlobalSearch) {
+                                            pushRoute(AppRoute.GlobalSearch())
+                                        }
+                                    },
+                                    collapsed = isBottomNavCollapsed && canCollapseBottomNav,
                                     onExpandClick = {
-                                        navCollapseState.reset()
+                                        navCollapseState.reset(applyCooldown = true)
                                         isBottomNavCollapsed = false
                                     },
                                     userAvatarUrl = repository.resolveImageUrl(authed.identity.avatar),

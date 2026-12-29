@@ -369,7 +369,7 @@ struct NativeMediaServerDetailPage: View {
       }
       .nativeAdaptiveSheetSizing()
     }
-    .toolbar(.hidden, for: .tabBar)
+    .nativeImmersiveHiddenTabBar()
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotPlaybackDidStop)) { _ in
       Task { await loadAll() }
     }

@@ -532,6 +532,12 @@ class NativeAppearanceStore(context: Context? = null) {
     var showAgentMascot by mutableStateOf(prefs?.getBoolean("show_agent_mascot", true) ?: true)
         private set
 
+    /** 是否开启二级页面向下滚动时自动折叠底部导航栏（主页面始终展开）。 */
+    var collapseBottomNavOnSubpageScroll by mutableStateOf(
+        prefs?.getBoolean("collapse_bottom_nav_on_subpage_scroll", true) ?: true,
+    )
+        private set
+
     // 兼容旧属性读取
     val backgroundPresetId: String get() = paletteId
     val accentPresetId: String get() = paletteId
@@ -610,6 +616,12 @@ class NativeAppearanceStore(context: Context? = null) {
         prefs?.edit()?.putBoolean("show_agent_mascot", enabled)?.apply()
     }
 
+    /** 更新二级页面滚动折叠底部导航栏开关。 */
+    fun updateCollapseBottomNavOnSubpageScroll(enabled: Boolean) {
+        collapseBottomNavOnSubpageScroll = enabled
+        prefs?.edit()?.putBoolean("collapse_bottom_nav_on_subpage_scroll", enabled)?.apply()
+    }
+
     fun updateBackgroundPreset(id: String) = updatePalette(id)
     fun updateAccentPreset(id: String) = updatePalette(id)
 
@@ -623,6 +635,7 @@ class NativeAppearanceStore(context: Context? = null) {
         updateNavBarStyle(ExpressiveNavBarStyle.FloatingPill)
         updateAnimateBackground(false)
         updateShowAgentMascot(true)
+        updateCollapseBottomNavOnSubpageScroll(true)
     }
 
     val currentPreset: ExpressivePalettePreset

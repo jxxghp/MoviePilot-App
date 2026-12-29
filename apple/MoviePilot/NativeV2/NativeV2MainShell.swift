@@ -51,6 +51,7 @@ struct NativeV2MainShell: View {
     NativeDashboardScheduleRefreshCoordinator
   @ObservedObject private var playbackLauncher = NativeMediaPlaybackLauncher.shared
   @ObservedObject private var pluginCapsuleManager = PluginCapsuleManager.shared
+  @ObservedObject private var immersiveTabBarRegistry = NativeImmersiveTabBarRegistry.shared
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.verticalSizeClass) private var verticalSizeClass
   @Environment(\.nativeVerticalBarEdge) private var verticalBarEdge
@@ -101,6 +102,8 @@ struct NativeV2MainShell: View {
   @State private var hasLoadedDiscoveryOnce = false
   @State private var launchSplashTimedOut = false
   @State private var isLegacyTabBarCollapsed = false
+  @State private var legacyTabScrollResetToken = 0
+  @State private var legacyTabManualExpandToken = 0
 
   /// 首次进入发现页前保持与系统 LaunchScreen 一致的居中 Logo 启动屏，彻底消除首屏加载空窗与浮动控件闪烁。
   private var showsLaunchSplash: Bool {
@@ -145,7 +148,7 @@ struct NativeV2MainShell: View {
         page
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .transition(.opacity)
-        if usesLegacyFloatingTabBar {
+        if shouldShowLegacyFloatingTabBar {
           legacyFloatingTabBarOverlay
             .ignoresSafeArea(.keyboard, edges: .bottom)
             .zIndex(40)
@@ -235,13 +238,18 @@ struct NativeV2MainShell: View {
       }
     }
     .onChange(of: selectedTab) { next in
-      if isLegacyTabBarCollapsed {
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-          isLegacyTabBarCollapsed = false
-        }
-      }
+      resetLegacyTabBarCollapse()
       dashboardScheduleCoordinator.setActive(
         next == .mine && UIApplication.shared.applicationState == .active)
+    }
+    .onChange(of: currentTabSubpageDepth) { _ in
+      resetLegacyTabBarCollapse()
+    }
+    .onChange(of: currentTabHidesBottomBar) { _ in
+      resetLegacyTabBarCollapse()
+    }
+    .onChange(of: appearance.collapseBottomNavOnSubpageScroll) { _ in
+      resetLegacyTabBarCollapse()
     }
     .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in
       policyStore.refresh()
@@ -580,11 +588,82 @@ struct NativeV2MainShell: View {
     return !NativeDeviceLayout.isIPad && !usesDuoSideOperationBar
   }
 
+  /// 当前激活主标签内的二级页面栈深度（为 0 表示停留在主页面）。
+  private var currentTabSubpageDepth: Int {
+    switch selectedTab {
+    case .discover: discoverPath.count
+    case .subscriptions: subscriptionsPath.count
+    case .mine: minePath.count
+    case .more: morePath.count
+    case .search: searchPath.count
+    case .sidebarWorkspace: 1
+    }
+  }
+
+  /// 当前是否停留在二级页面。
+  private var currentTabHasSubpage: Bool {
+    currentTabSubpageDepth > 0
+  }
+
+  /// 当前页面是否属于沉浸、详情、画布或对话类路由（应统一隐藏底栏）。
+  private var currentTabHidesBottomBar: Bool {
+    if immersiveTabBarRegistry.hidesBottomTabBar {
+      return true
+    }
+    switch selectedTab {
+    case .discover:
+      guard let top = discoverPath.last else { return false }
+      switch top {
+      case .media, .music:
+        return true
+      case .mediaServer(let target, _):
+        if case .detail = target { return true }
+        return false
+      case .workspace(.agent):
+        return true
+      case .rail, .explore, .workspace:
+        return false
+      }
+    case .subscriptions:
+      return subscriptionsPath.last == .agent
+    case .mine:
+      return minePath.last == .agent
+    case .more:
+      return morePath.last == .agent
+    case .search:
+      return !searchPath.isEmpty
+    case .sidebarWorkspace:
+      return false
+    }
+  }
+
+  /// iOS 26 以下当前是否展示自定义悬浮底栏（沉浸/详情/画布/对话页隐藏）。
+  private var shouldShowLegacyFloatingTabBar: Bool {
+    usesLegacyFloatingTabBar && !currentTabHidesBottomBar
+  }
+
+  /// iOS 26 以下是否允许当前页面响应滚动折叠（主页面永不折叠，仅保留底栏的二级页且开关开启时允许）。
+  private var canCollapseLegacyTabBar: Bool {
+    shouldShowLegacyFloatingTabBar
+      && appearance.collapseBottomNavOnSubpageScroll
+      && currentTabHasSubpage
+  }
+
+  /// 复位旧版底栏折叠状态，并通知当前滚动观察器重新同步基准位置。
+  private func resetLegacyTabBarCollapse() {
+    legacyTabScrollResetToken &+= 1
+    guard isLegacyTabBarCollapsed else { return }
+    withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+      isLegacyTabBarCollapsed = false
+    }
+  }
+
   /// 统一以弹性动画更新 iOS 26 以下自定义底栏折叠态，避免重复触发重绘。
   private func setLegacyTabBarCollapsed(_ collapsed: Bool) {
-    guard usesLegacyFloatingTabBar, isLegacyTabBarCollapsed != collapsed else { return }
+    let target = canCollapseLegacyTabBar ? collapsed : false
+    guard usesLegacyFloatingTabBar, isLegacyTabBarCollapsed != target else { return }
     withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-      isLegacyTabBarCollapsed = collapsed
+      isLegacyTabBarCollapsed = target
     }
   }
 
@@ -673,8 +752,9 @@ struct NativeV2MainShell: View {
       trailingSymbol: trailingButtonSymbol,
       isTrailingActive: selectedTab == .search || hasTrailingCustomAction,
       isCompactLandscape: isCompactPhoneLandscape,
-      isCollapsed: isLegacyTabBarCollapsed,
+      isCollapsed: isLegacyTabBarCollapsed && canCollapseLegacyTabBar,
       onExpand: {
+        legacyTabManualExpandToken &+= 1
         withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
           isLegacyTabBarCollapsed = false
         }
@@ -1112,7 +1192,11 @@ struct NativeV2MainShell: View {
       }
     }
     if #available(iOS 26.0, *) {
-      tabView.tabBarMinimizeBehavior(.onScrollDown)
+      let shouldMinimize =
+        appearance.collapseBottomNavOnSubpageScroll
+        && currentTabHasSubpage
+        && !currentTabHidesBottomBar
+      tabView.tabBarMinimizeBehavior(shouldMinimize ? .onScrollDown : .never)
     } else {
       tabView
     }
@@ -1198,8 +1282,11 @@ struct NativeV2MainShell: View {
     }
     .modifier(
       NativeLegacyBottomClearanceModifier(
-        enabled: usesLegacyFloatingTabBar,
+        enabled: shouldShowLegacyFloatingTabBar,
         height: legacyTabBarReservedHeight,
+        collapseEnabled: canCollapseLegacyTabBar && selectedTab == .subscriptions,
+        resetToken: legacyTabScrollResetToken,
+        manualExpandToken: legacyTabManualExpandToken,
         onCollapseChange: setLegacyTabBarCollapsed)
     )
     .background(tabReselectInterceptor)
@@ -1240,8 +1327,11 @@ struct NativeV2MainShell: View {
     }
     .modifier(
       NativeLegacyBottomClearanceModifier(
-        enabled: usesLegacyFloatingTabBar,
+        enabled: shouldShowLegacyFloatingTabBar,
         height: legacyTabBarReservedHeight,
+        collapseEnabled: canCollapseLegacyTabBar && selectedTab == .mine,
+        resetToken: legacyTabScrollResetToken,
+        manualExpandToken: legacyTabManualExpandToken,
         onCollapseChange: setLegacyTabBarCollapsed)
     )
     .background(tabReselectInterceptor)
@@ -1349,8 +1439,11 @@ struct NativeV2MainShell: View {
     }
     .modifier(
       NativeLegacyBottomClearanceModifier(
-        enabled: usesLegacyFloatingTabBar,
+        enabled: shouldShowLegacyFloatingTabBar,
         height: legacyTabBarReservedHeight,
+        collapseEnabled: canCollapseLegacyTabBar && selectedTab == .more,
+        resetToken: legacyTabScrollResetToken,
+        manualExpandToken: legacyTabManualExpandToken,
         onCollapseChange: setLegacyTabBarCollapsed)
     )
     .background(tabReselectInterceptor)
@@ -1395,7 +1488,12 @@ struct NativeV2MainShell: View {
     }
     .modifier(
       NativeLegacyBottomClearanceModifier(
-        enabled: usesLegacyFloatingTabBar, height: legacyTabBarReservedHeight)
+        enabled: shouldShowLegacyFloatingTabBar,
+        height: legacyTabBarReservedHeight,
+        collapseEnabled: canCollapseLegacyTabBar && selectedTab == .search,
+        resetToken: legacyTabScrollResetToken,
+        manualExpandToken: legacyTabManualExpandToken,
+        onCollapseChange: setLegacyTabBarCollapsed)
     )
     .background(tabReselectInterceptor)
   }
@@ -1593,8 +1691,11 @@ struct NativeV2MainShell: View {
     }
     .modifier(
       NativeLegacyBottomClearanceModifier(
-        enabled: usesLegacyFloatingTabBar,
+        enabled: shouldShowLegacyFloatingTabBar,
         height: legacyTabBarReservedHeight,
+        collapseEnabled: canCollapseLegacyTabBar && selectedTab == .discover,
+        resetToken: legacyTabScrollResetToken,
+        manualExpandToken: legacyTabManualExpandToken,
         onCollapseChange: setLegacyTabBarCollapsed)
     )
     .background(tabReselectInterceptor)
@@ -5108,10 +5209,13 @@ private struct NativeLegacyHideSystemTabBarModifier: ViewModifier {
   }
 }
 
-/// iOS 26 以下 iPhone 为自定义悬浮胶囊底栏预留页面滚动安全高度，并在绑定回调时监听当前主标签主纵向滚动视图驱动底栏折叠。
+/// iOS 26 以下 iPhone 为自定义悬浮胶囊底栏预留页面滚动安全高度，并仅在二级页面开启折叠时监听顶层纵向滚动视图。
 private struct NativeLegacyBottomClearanceModifier: ViewModifier {
   let enabled: Bool
   let height: CGFloat
+  let collapseEnabled: Bool
+  let resetToken: Int
+  let manualExpandToken: Int
   var onCollapseChange: ((Bool) -> Void)? = nil
 
   /// 仅为旧版自定义导航预留底部空间。
@@ -5127,10 +5231,15 @@ private struct NativeLegacyBottomClearanceModifier: ViewModifier {
         }
         .background {
           if let onCollapseChange {
-            NativeLegacyScrollCollapseObserver(onCollapseChange: onCollapseChange)
-              .frame(width: 0, height: 0)
-              .allowsHitTesting(false)
-              .accessibilityHidden(true)
+            NativeLegacyScrollCollapseObserver(
+              collapseEnabled: collapseEnabled,
+              resetToken: resetToken,
+              manualExpandToken: manualExpandToken,
+              onCollapseChange: onCollapseChange
+            )
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
           }
         }
     } else {
@@ -5139,36 +5248,12 @@ private struct NativeLegacyBottomClearanceModifier: ViewModifier {
   }
 }
 
-/// 旧版底栏仅记录滚动距离，手动展开后仍可再次响应同向滚动。
-struct NativeLegacyTabScroll {
-  private var lastOffset: CGFloat
-  private var accumulated: CGFloat = 0
-
-  /// 切换滚动容器时以新容器的实际位置为起点。
-  init(offset: CGFloat) {
-    lastOffset = offset
-  }
-
-  /// 返回主界面应应用的状态，过滤回弹、程序滚动和微小抖动。
-  mutating func update(offset: CGFloat, maximum: CGFloat, dragging: Bool) -> Bool? {
-    let delta = offset - lastOffset
-    lastOffset = offset
-    if offset <= 12 {
-      accumulated = 0
-      return false
-    }
-    guard offset < maximum, dragging, abs(delta) >= 0.5 else { return nil }
-    if delta * accumulated < 0 { accumulated = 0 }
-    accumulated += delta
-    guard accumulated >= 28 || accumulated <= -18 else { return nil }
-    let collapse = accumulated > 0
-    accumulated = 0
-    return collapse
-  }
-}
-
-/// 仅在 iOS 26 以下自定义悬浮底栏启用：监听所属主标签内可纵向滚动的主 `UIScrollView`，向下浏览折叠左侧胶囊、回滚或回到顶部展开。
+/// 仅在 iOS 26 以下自定义悬浮底栏启用：仅在二级页面且用户开启开关时监听当前最顶层可见纵向 `UIScrollView`，
+/// 复用 `BottomNavScrollCollapseState` 实现慢折叠、快展开、惯性上滑放行、顶底边界必展开与手动展开冷却。
 private struct NativeLegacyScrollCollapseObserver: UIViewControllerRepresentable {
+  let collapseEnabled: Bool
+  let resetToken: Int
+  let manualExpandToken: Int
   let onCollapseChange: (Bool) -> Void
 
   /// 为当前标签创建滚动监听器。
@@ -5176,7 +5261,7 @@ private struct NativeLegacyScrollCollapseObserver: UIViewControllerRepresentable
     Coordinator(onCollapseChange: onCollapseChange)
   }
 
-  /// 通过布局回调查找 SwiftUI 持有的滚动容器。
+  /// 通过布局回调查找 SwiftUI 持有的顶层滚动容器。
   func makeUIViewController(context: Context) -> ObserverHostController {
     let controller = ObserverHostController()
     controller.onLayout = { [weak coordinator = context.coordinator] vc in
@@ -5185,10 +5270,16 @@ private struct NativeLegacyScrollCollapseObserver: UIViewControllerRepresentable
     return controller
   }
 
-  /// 页面更新时同步回调并检查滚动容器是否已替换。
+  /// 页面、路由深度或开关变化时同步状态并重新匹配当前顶层滚动容器。
   func updateUIViewController(_ uiViewController: ObserverHostController, context: Context) {
-    context.coordinator.onCollapseChange = onCollapseChange
-    context.coordinator.attachIfNeeded(from: uiViewController)
+    let coordinator = context.coordinator
+    coordinator.onCollapseChange = onCollapseChange
+    coordinator.updateConfiguration(
+      collapseEnabled: collapseEnabled,
+      resetToken: resetToken,
+      manualExpandToken: manualExpandToken,
+      host: uiViewController
+    )
   }
 
   /// 监听页面显示及布局变化，避免依赖固定的视图层级。
@@ -5201,34 +5292,78 @@ private struct NativeLegacyScrollCollapseObserver: UIViewControllerRepresentable
       onLayout?(self)
     }
 
-    /// 内容首次载入后寻找主滚动容器。
+    /// 内容布局刷新后寻找主滚动容器。
     override func viewDidLayoutSubviews() {
       super.viewDidLayoutSubviews()
       onLayout?(self)
     }
   }
 
-  /// 只跟踪当前滚动距离，折叠状态由主界面统一管理。
+  /// 追踪当前顶层滚动容器的纵向位移，并把慢折叠/快展开状态回传主界面。
   @MainActor
   final class Coordinator {
     var onCollapseChange: (Bool) -> Void
+    private var collapseEnabled = false
+    private var lastResetToken = -1
+    private var lastManualExpandToken = -1
     private weak var observedScrollView: UIScrollView?
     private var offsetObservation: NSKeyValueObservation?
-    private var scroll = NativeLegacyTabScroll(offset: 0)
+    private var scroll = BottomNavScrollCollapseState(offset: 0)
 
     /// 保留主界面的折叠回调。
     init(onCollapseChange: @escaping (Bool) -> Void) {
       self.onCollapseChange = onCollapseChange
     }
 
+    /// 路由切换、开关变更或手动展开时同步监听策略与冷却状态。
+    func updateConfiguration(
+      collapseEnabled: Bool,
+      resetToken: Int,
+      manualExpandToken: Int,
+      host: UIViewController
+    ) {
+      let enabledChanged = self.collapseEnabled != collapseEnabled
+      self.collapseEnabled = collapseEnabled
+
+      if !collapseEnabled {
+        offsetObservation = nil
+        observedScrollView = nil
+        scroll.reset(offset: 0, applyCooldown: false, now: ProcessInfo.processInfo.systemUptime)
+        return
+      }
+
+      let didReset = resetToken != lastResetToken
+      if didReset {
+        lastResetToken = resetToken
+        offsetObservation = nil
+        observedScrollView = nil
+      }
+
+      attachIfNeeded(from: host, forceRescan: enabledChanged || didReset)
+
+      if manualExpandToken != lastManualExpandToken {
+        lastManualExpandToken = manualExpandToken
+        let currentOffset =
+          observedScrollView.map {
+            Double($0.contentOffset.y + $0.adjustedContentInset.top)
+          } ?? 0
+        scroll.reset(
+          offset: currentOffset,
+          applyCooldown: true,
+          now: ProcessInfo.processInfo.systemUptime
+        )
+      }
+    }
+
     /// 滚动容器切换时重置偏移量并替换监听。
-    func attachIfNeeded(from host: UIViewController) {
+    func attachIfNeeded(from host: UIViewController, forceRescan: Bool = false) {
+      guard collapseEnabled else { return }
       guard let rootView = host.parent?.view ?? host.view.superview else { return }
       guard let candidate = Self.findPrimaryVerticalScrollView(in: rootView) else { return }
-      guard candidate !== observedScrollView else { return }
+      guard forceRescan || candidate !== observedScrollView else { return }
       observedScrollView = candidate
-      scroll = NativeLegacyTabScroll(
-        offset: candidate.contentOffset.y + candidate.adjustedContentInset.top)
+      let initialOffset = Double(candidate.contentOffset.y + candidate.adjustedContentInset.top)
+      scroll = BottomNavScrollCollapseState(offset: initialOffset)
       offsetObservation = candidate.observe(\.contentOffset, options: [.new]) {
         [weak self] scrollView, _ in
         Task { @MainActor [weak self] in
@@ -5237,43 +5372,49 @@ private struct NativeLegacyScrollCollapseObserver: UIViewControllerRepresentable
       }
     }
 
-    /// 忽略旧容器和底部回弹，累计同向拖动后通知主界面。
+    /// 实时检查内容高度与滚动偏移，执行慢折叠、快展开与顶底边界展开。
     private func handleScrollOffsetChange(_ scrollView: UIScrollView) {
-      guard scrollView === observedScrollView else { return }
+      guard collapseEnabled, scrollView === observedScrollView else { return }
       let maxOffsetY = max(
         0,
         scrollView.contentSize.height + scrollView.adjustedContentInset.top
           + scrollView.adjustedContentInset.bottom - scrollView.bounds.height)
-      guard maxOffsetY > 40 else { return }
       let offsetY = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
       if let collapsed = scroll.update(
-        offset: offsetY, maximum: maxOffsetY,
-        dragging: scrollView.isTracking || scrollView.isDragging)
+        offset: Double(offsetY),
+        maximum: Double(maxOffsetY),
+        dragging: scrollView.isTracking || scrollView.isDragging,
+        now: ProcessInfo.processInfo.systemUptime)
       {
         onCollapseChange(collapsed)
       }
     }
 
-    /// 从当前标签内选择可滚动区域最大的主列表，忽略横栏和已隐藏的视图。
+    /// 从当前可见视图子树中优先选择最顶层、可纵向滚动的大尺寸主列表，避免被下层旧栈或横向栏干扰。
     private static func findPrimaryVerticalScrollView(in root: UIView) -> UIScrollView? {
       var best: UIScrollView?
-      var bestArea: CGFloat = 0
-      var queue: [UIView] = [root]
-      while !queue.isEmpty {
-        let view = queue.removeFirst()
+      var bestScore: CGFloat = -1
+      var stack: [(UIView, Int)] = [(root, 0)]
+      while !stack.isEmpty {
+        let (view, depth) = stack.removeLast()
+        if view.isHidden || view.alpha < 0.05 { continue }
         if let scroll = view as? UIScrollView,
-          !scroll.isHidden,
           scroll.bounds.width >= 200,
           scroll.bounds.height >= 200,
-          scroll.contentSize.height > scroll.bounds.height + 40
+          scroll.contentSize.width <= scroll.bounds.width + 20 || scroll.alwaysBounceVertical
         {
           let area = scroll.bounds.width * scroll.bounds.height
-          if area > bestArea {
-            bestArea = area
+          let scrollableBonus: CGFloat =
+            scroll.contentSize.height > scroll.bounds.height + 40 ? 1_000_000 : 0
+          let score = scrollableBonus + CGFloat(depth) * 10_000 + area
+          if score > bestScore {
+            bestScore = score
             best = scroll
           }
         }
-        queue.append(contentsOf: view.subviews)
+        for subview in view.subviews {
+          stack.append((subview, depth + 1))
+        }
       }
       return best
     }

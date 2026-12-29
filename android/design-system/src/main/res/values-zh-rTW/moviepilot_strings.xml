@@ -653,6 +653,7 @@
     <string name="mp_73394ea6" formatted="false">編輯發現模組</string>
     <string name="mp_7346c035" formatted="false">關閉設定</string>
     <string name="mp_73660eda" formatted="false">收合搜尋</string>
+    <string name="mp_73ba57e4" formatted="false">主頁面始終展開；開啟後僅二級頁面向下瀏覽時折疊導覽列</string>
     <string name="mp_73f8f537" formatted="false">每小時</string>
     <string name="mp_7404d6d7" formatted="false">無法存取應用程式快取資料夾</string>
     <string name="mp_740edb82" formatted="false">暫無已啟用的媒體伺服器</string>
@@ -1310,6 +1311,7 @@
     <string name="mp_de82a284" formatted="false">新增項目</string>
     <string name="mp_df16deba" formatted="false">整理記錄</string>
     <string name="mp_df2f162d" formatted="false">依目前的命名規則辨識並重新命名資料夾內的影音和字幕檔案</string>
+    <string name="mp_dfbb76c0" formatted="false">二級頁面滾動折疊底欄</string>
     <string name="mp_dns_daec2d0d" formatted="false">無法解析服務地址，請檢查主機名及當前網路的 DNS 設置。</string>
     <string name="mp_e0498999" formatted="false">複製來源路徑</string>
     <string name="mp_e0508b9a" formatted="false">目前已是最新版本</string>
@@ -1374,6 +1376,7 @@
     <string name="mp_ea3281a4" formatted="false">頁面尚未恢復繪制，請重新打開。未確認的操作不會自動重試。</string>
     <string name="mp_ea8443d8" formatted="false">解除本機及配對網頁綁定</string>
     <string name="mp_eb1924df" formatted="false">用戶端更新</string>
+    <string name="mp_eb3b558a" formatted="false">底部導覽列</string>
     <string name="mp_eb4289d8" formatted="false">媒體伺服器直連優先</string>
     <string name="mp_eb88ff57" formatted="false">已安裝</string>
     <string name="mp_ebef74a0" formatted="false">媒體鏈路</string>

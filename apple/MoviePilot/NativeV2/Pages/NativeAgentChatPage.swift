@@ -1243,6 +1243,7 @@ struct NativeAgentChatPage: View {
     .navigationTitle(petStore.effectivePet?.name ?? "智能助手")
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
+    .nativeImmersiveHiddenTabBar()
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if petStore.canShowFloatingAssistant {

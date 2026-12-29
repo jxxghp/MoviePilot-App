@@ -53,7 +53,7 @@ struct NativeWorkflowCanvasPage: View {
     .navigationTitle(detail?.name ?? workflowTitle)
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
-    .toolbar(.hidden, for: .tabBar)
+    .nativeImmersiveHiddenTabBar()
     .onAppear {
       NativeAgentPetWindowCoordinator.shared.setCanvasOccluded(true)
     }

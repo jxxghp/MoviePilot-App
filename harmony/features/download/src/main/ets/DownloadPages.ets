@@ -39,7 +39,8 @@ import {
   harmonyText,
   mpPrimaryText,
   mpSecondaryText,
-  HarmonyDynamicLight
+  HarmonyDynamicLight,
+  HarmonyBottomNavScrollBridge
 } from '@moviepilot/design_system';
 
 const SORT_MODES: string[][] = [
@@ -1473,8 +1474,22 @@ export struct HarmonyResourceSearchPage {
         .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
         .columnsGap(12)
         .rowsGap(10)
-        .padding({ left: 16, right: 16, bottom: 40 })
+        .padding({ left: 16, right: 16, bottom: 112 })
         .scrollBar(BarState.Off)
+        .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
+          HarmonyBottomNavScrollBridge.reportScrollDelta(
+            'resources',
+            scrollOffset,
+            scrollState === ScrollState.Scroll,
+            scrollState === ScrollState.Fling
+          );
+        })
+        .onReachStart(() => {
+          HarmonyBottomNavScrollBridge.reportReachBoundary('resources', 'start');
+        })
+        .onReachEnd(() => {
+          HarmonyBottomNavScrollBridge.reportReachBoundary('resources', 'end');
+        })
         .layoutWeight(1)
       }
 
@@ -1953,8 +1968,22 @@ export struct HarmonyDownloadsPage {
             .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
             .columnsGap(12)
             .rowsGap(12)
-            .padding({ left: 16, right: 16, bottom: 40 })
+            .padding({ left: 16, right: 16, bottom: 112 })
             .scrollBar(BarState.Off)
+            .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
+              HarmonyBottomNavScrollBridge.reportScrollDelta(
+                'downloads',
+                scrollOffset,
+                scrollState === ScrollState.Scroll,
+                scrollState === ScrollState.Fling
+              );
+            })
+            .onReachStart(() => {
+              HarmonyBottomNavScrollBridge.reportReachBoundary('downloads', 'start');
+            })
+            .onReachEnd(() => {
+              HarmonyBottomNavScrollBridge.reportReachBoundary('downloads', 'end');
+            })
             .width('100%')
             .height('100%')
         }

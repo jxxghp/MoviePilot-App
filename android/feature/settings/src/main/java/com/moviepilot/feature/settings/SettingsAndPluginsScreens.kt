@@ -918,6 +918,33 @@ fun AppearanceSettingsScreen(onBack: () -> Unit) {
                     }
                 }
             }
+
+            // 5. 底部导航栏行为（主页面始终展开，二级页面可按需滚动折叠）
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("底部导航栏", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+                    CinematicPanel(padding = 16.dp) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("二级页面滚动折叠底栏", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text("主页面始终展开；开启后仅二级页面向下浏览时折叠导航栏", color = colors.textMuted, fontSize = 12.sp)
+                            }
+                            Switch(
+                                checked = store.collapseBottomNavOnSubpageScroll,
+                                onCheckedChange = { store.updateCollapseBottomNavOnSubpageScroll(it) },
+                                colors = SwitchDefaults.colors(
+                                    checkedTrackColor = colors.accent,
+                                    checkedThumbColor = colors.primaryButtonFg,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
             }
         }
     }

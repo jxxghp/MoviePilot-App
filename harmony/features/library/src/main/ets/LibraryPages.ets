@@ -44,7 +44,8 @@ import {
   mpSecondaryText,
   mpMutedText,
   harmonyText,
-  HarmonyDynamicLight
+  HarmonyDynamicLight,
+  HarmonyBottomNavScrollBridge
 } from '@moviepilot/design_system';
 import {
   HarmonyPlaybackRequest,
@@ -3147,13 +3148,26 @@ export struct HarmonyLibraryPage {
             }
           }
         }
+        .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
+          const routeKey = this.activeTabIdx === 0 ? 'files' : 'history';
+          HarmonyBottomNavScrollBridge.reportScrollDelta(
+            routeKey,
+            scrollOffset,
+            scrollState === ScrollState.Scroll,
+            scrollState === ScrollState.Fling
+          );
+        })
+        .onReachStart(() => {
+          HarmonyBottomNavScrollBridge.reportReachBoundary(this.activeTabIdx === 0 ? 'files' : 'history', 'start');
+        })
         .onReachEnd(() => {
+          HarmonyBottomNavScrollBridge.reportReachBoundary(this.activeTabIdx === 0 ? 'files' : 'history', 'end');
           if (!this.historyReadError && !this.historyNextError) { this.loadHistoryPage(false); }
         })
         .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
         .columnsGap(10)
         .rowsGap(10)
-        .padding({ left: 16, right: 16, bottom: 40 })
+        .padding({ left: 16, right: 16, bottom: 112 })
         .scrollBar(BarState.Off)
         .width('100%')
         .height('100%')

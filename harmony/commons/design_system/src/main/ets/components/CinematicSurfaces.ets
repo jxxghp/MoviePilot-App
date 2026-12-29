@@ -802,35 +802,175 @@ export struct HarmonySheetHeader {
   }
 }
 
+/** 二级页面纵向滚动事件载荷，供主壳按当前活动路由精确隔离并驱动底栏折叠。 */
+export interface HarmonyBottomNavScrollEvent {
+  routeKey: string;
+  deltaY: number;
+  isUserDrag: boolean;
+  isFling: boolean;
+  offsetY?: number;
+}
+
+/** 二级页面滚动边界类型。 */
+export type HarmonyBottomNavScrollBoundary = 'start' | 'end';
+
+/** 主壳订阅二级页面滚动与边界事件的监听器契约。 */
+export interface HarmonyBottomNavScrollListener {
+  onScrollDelta: (event: HarmonyBottomNavScrollEvent) => void;
+  onReachBoundary: (routeKey: string, boundary: HarmonyBottomNavScrollBoundary) => void;
+}
+
 /**
- * 鸿蒙底部导航滚动折叠状态机：基于真实纵向滚动偏移量累积迟滞阈值，
- * 避免轻触抖动或回到顶部时反复闪烁；上滑浏览内容（offset 增加）时折叠，回滚或回到顶部时展开。
+ * 二级页面底部导航滚动桥接通道：
+ * 保留底栏的二级页面向主壳上报主列表的增量滚动与顶底边界，主壳严格校验 `routeKey === currentRoute()` 后才更新折叠态，
+ * 避免后台保活页面或嵌套子列表串扰前台导航栏。
+ */
+export class HarmonyBottomNavScrollBridge {
+  private static listener: HarmonyBottomNavScrollListener | null = null;
+
+  /** 注册主壳滚动监听器。 */
+  static register(listener: HarmonyBottomNavScrollListener): void {
+    HarmonyBottomNavScrollBridge.listener = listener;
+  }
+
+  /** 注销主壳滚动监听器。 */
+  static unregister(listener: HarmonyBottomNavScrollListener): void {
+    if (HarmonyBottomNavScrollBridge.listener === listener) {
+      HarmonyBottomNavScrollBridge.listener = null;
+    }
+  }
+
+  /** 上报一次二级页面纵向增量滚动（向下浏览为正，向上回滚为负）。 */
+  static reportScrollDelta(
+    routeKey: string,
+    deltaY: number,
+    isUserDrag: boolean,
+    isFling: boolean = false,
+    offsetY?: number
+  ): void {
+    if (!HarmonyBottomNavScrollBridge.listener) {
+      return;
+    }
+    HarmonyBottomNavScrollBridge.listener.onScrollDelta({
+      routeKey: routeKey,
+      deltaY: deltaY,
+      isUserDrag: isUserDrag,
+      isFling: isFling,
+      offsetY: offsetY
+    });
+  }
+
+  /** 上报二级页面到达滚动顶部或底部边界。 */
+  static reportReachBoundary(routeKey: string, boundary: HarmonyBottomNavScrollBoundary): void {
+    if (!HarmonyBottomNavScrollBridge.listener) {
+      return;
+    }
+    HarmonyBottomNavScrollBridge.listener.onReachBoundary(routeKey, boundary);
+  }
+}
+
+/**
+ * 鸿蒙底部导航滚动折叠状态机（慢折叠、快展开、边界必展开）：
+ * - 仅响应用户主动向下拖动（`isUserDrag = true`）且累计达到较高阈值（默认 56vp）才折叠，避免惯性下滑或弹簧回弹误折；
+ * - 向上回滚（含松手后的惯性上滑）只需较小距离（默认 12vp）即快速展开；
+ * - 抵达列表顶部（`offsetY <= 16` 或 `start` 边界）与底部（`end` 边界）时无条件展开；
+ * - 手动点击展开后进入短暂防回吸冷却期，避免残余惯性再次收起。
  */
 export class HarmonyBottomNavScrollTracker {
   private readonly collapseThresholdVp: number;
   private readonly expandThresholdVp: number;
+  private readonly manualExpandCooldownMs: number;
   private lastOffsetY: number = 0;
   private hasBaseline: boolean = false;
   private accumulatedDelta: number = 0;
   private collapsed: boolean = false;
+  private cooldownUntilMs: number = 0;
 
-  constructor(collapseThresholdVp: number = 28, expandThresholdVp: number = 18) {
+  constructor(
+    collapseThresholdVp: number = 56,
+    expandThresholdVp: number = 12,
+    manualExpandCooldownMs: number = 350
+  ) {
     this.collapseThresholdVp = collapseThresholdVp;
     this.expandThresholdVp = expandThresholdVp;
+    this.manualExpandCooldownMs = manualExpandCooldownMs;
   }
 
-  /** 重置累积位移与折叠状态（切换标签、点击展开或进入/退出子页时调用）。 */
-  reset(): void {
+  /** 重置累积位移与折叠状态；手动点击展开时可启用短暂冷却防止惯性回吸。 */
+  reset(applyCooldown: boolean = false, nowMs: number = Date.now()): void {
     this.hasBaseline = false;
     this.lastOffsetY = 0;
     this.accumulatedDelta = 0;
     this.collapsed = false;
+    this.cooldownUntilMs = applyCooldown ? nowMs + this.manualExpandCooldownMs : 0;
   }
 
-  /** 接收当前滚动容器的纵向偏移（vp），返回更新后的折叠状态。 */
-  onOffsetY(rawOffsetY: number): boolean {
+  /** 抵达顶部或底部边界时立即展开底栏。 */
+  onReachBoundary(_boundary: HarmonyBottomNavScrollBoundary): boolean {
+    this.accumulatedDelta = 0;
+    this.collapsed = false;
+    return false;
+  }
+
+  /** 接收一帧增量滚动事件（向下浏览为正、向上回滚为负），返回更新后的折叠状态。 */
+  onScrollDelta(
+    deltaY: number,
+    isUserDrag: boolean,
+    isFling: boolean = false,
+    offsetY?: number,
+    nowMs: number = Date.now()
+  ): boolean {
+    if (offsetY !== undefined && offsetY <= 16) {
+      this.accumulatedDelta = 0;
+      this.collapsed = false;
+      return false;
+    }
+    if (Math.abs(deltaY) < 0.5) {
+      return this.collapsed;
+    }
+    if (deltaY < 0) {
+      // 向上回滚（拖动或惯性上滑）快速展开；非拖动非惯性的弹簧回弹不强行改写展开态以外的状态
+      if (!isUserDrag && !isFling) {
+        return this.collapsed;
+      }
+      if (!this.collapsed) {
+        this.accumulatedDelta = 0;
+        return false;
+      }
+      if (this.accumulatedDelta > 0) {
+        this.accumulatedDelta = 0;
+      }
+      this.accumulatedDelta += deltaY;
+      if (this.accumulatedDelta <= -this.expandThresholdVp) {
+        this.accumulatedDelta = 0;
+        this.collapsed = false;
+      }
+      return this.collapsed;
+    }
+    // deltaY > 0：向下浏览，仅在主动拖拽且非冷却期才累计慢折叠
+    if (this.collapsed) {
+      this.accumulatedDelta = 0;
+      return true;
+    }
+    if (!isUserDrag || nowMs < this.cooldownUntilMs) {
+      this.accumulatedDelta = 0;
+      return false;
+    }
+    if (this.accumulatedDelta < 0) {
+      this.accumulatedDelta = 0;
+    }
+    this.accumulatedDelta += deltaY;
+    if (this.accumulatedDelta >= this.collapseThresholdVp) {
+      this.accumulatedDelta = 0;
+      this.collapsed = true;
+    }
+    return this.collapsed;
+  }
+
+  /** 兼容绝对偏移量上报接口，内部复用慢折叠/快展开规则。 */
+  onOffsetY(rawOffsetY: number, isUserDrag: boolean = true, nowMs: number = Date.now()): boolean {
     const offsetY = Math.max(0, rawOffsetY);
-    if (offsetY <= 12) {
+    if (offsetY <= 16) {
       this.lastOffsetY = offsetY;
       this.hasBaseline = true;
       this.accumulatedDelta = 0;
@@ -844,21 +984,7 @@ export class HarmonyBottomNavScrollTracker {
     }
     const delta = offsetY - this.lastOffsetY;
     this.lastOffsetY = offsetY;
-    if (Math.abs(delta) < 0.5) {
-      return this.collapsed;
-    }
-    if ((delta > 0 && this.accumulatedDelta < 0) || (delta < 0 && this.accumulatedDelta > 0)) {
-      this.accumulatedDelta = 0;
-    }
-    this.accumulatedDelta += delta;
-    if (!this.collapsed && this.accumulatedDelta >= this.collapseThresholdVp) {
-      this.accumulatedDelta = 0;
-      this.collapsed = true;
-    } else if (this.collapsed && this.accumulatedDelta <= -this.expandThresholdVp) {
-      this.accumulatedDelta = 0;
-      this.collapsed = false;
-    }
-    return this.collapsed;
+    return this.onScrollDelta(delta, isUserDrag, !isUserDrag, offsetY, nowMs);
   }
 }
 

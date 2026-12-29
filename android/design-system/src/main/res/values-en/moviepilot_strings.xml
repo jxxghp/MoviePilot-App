@@ -653,6 +653,7 @@
     <string name="mp_73394ea6" formatted="false">Edit Discover modules</string>
     <string name="mp_7346c035" formatted="false">Close settings</string>
     <string name="mp_73660eda" formatted="false">Hide search</string>
+    <string name="mp_73ba57e4" formatted="false">Always expanded on main tabs; collapse only when scrolling down on subpages</string>
     <string name="mp_73f8f537" formatted="false">Every hour</string>
     <string name="mp_7404d6d7" formatted="false">Couldn’t access the app cache folder</string>
     <string name="mp_740edb82" formatted="false">No enabled media servers</string>
@@ -1310,6 +1311,7 @@
     <string name="mp_de82a284" formatted="false">Additions</string>
     <string name="mp_df16deba" formatted="false">Transfer History</string>
     <string name="mp_df2f162d" formatted="false">Identify and rename video, audio, and subtitle files using the current naming rules.</string>
+    <string name="mp_dfbb76c0" formatted="false">Collapse bottom bar on subpages</string>
     <string name="mp_dns_daec2d0d" formatted="false">Unable to resolve the server address. Check the hostname and DNS settings.</string>
     <string name="mp_e0498999" formatted="false">Copy source path</string>
     <string name="mp_e0508b9a" formatted="false">The installed version is up to date</string>
@@ -1374,6 +1376,7 @@
     <string name="mp_ea3281a4" formatted="false">The page has not finished restoring. Reopen it. Unconfirmed actions will not be retried automatically.</string>
     <string name="mp_ea8443d8" formatted="false">Unpair this installation and paired web pages</string>
     <string name="mp_eb1924df" formatted="false">App update</string>
+    <string name="mp_eb3b558a" formatted="false">Bottom Navigation</string>
     <string name="mp_eb4289d8" formatted="false">Prefer Direct Media Server Streaming</string>
     <string name="mp_eb88ff57" formatted="false">Installed</string>
     <string name="mp_ebef74a0" formatted="false">Media Pipeline</string>

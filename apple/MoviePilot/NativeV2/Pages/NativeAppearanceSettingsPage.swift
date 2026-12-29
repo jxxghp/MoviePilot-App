@@ -14,6 +14,7 @@ struct NativeAppearanceSettingsPage: View {
           themeModeSection
           backgroundGradientSection
           foregroundColorSection
+          navigationBarSection
           resetSection
         }
         .frame(maxWidth: 760)
@@ -205,6 +206,26 @@ struct NativeAppearanceSettingsPage: View {
             Spacer(minLength: 0)
           }
         }
+      }
+    }
+  }
+
+  /// 底部导航栏行为分区：主页面始终保持展开，二级页面可按需开启滚动自动折叠。
+  private var navigationBarSection: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      sectionHeader("底部导航栏")
+      CinematicPanel(padding: 14, cornerRadius: 20, style: .subtle) {
+        Toggle(isOn: $appearance.collapseBottomNavOnSubpageScroll) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("二级页面滚动折叠底栏")
+              .font(.subheadline.weight(.medium))
+            Text("主页面始终展开；开启后仅二级页面向下浏览时折叠导航栏")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+          }
+        }
+        .tint(appearance.accentColor)
+        .accessibilityIdentifier("native-appearance-subpage-collapse-tabbar")
       }
     }
   }
