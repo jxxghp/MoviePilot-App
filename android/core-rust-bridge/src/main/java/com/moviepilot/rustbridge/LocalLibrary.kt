@@ -34,8 +34,13 @@ data class LibraryFolder(
     val revision: String = "",
     val action: String = "",
     val storage: String? = null,
+    @SerialName("cover_url") val coverUrl: String? = null,
+    @SerialName("cover_data") val coverData: String? = null,
     val enabled: Boolean? = null,
 ) {
+    /** 查询地址只用于预览，非保存操作不提交尚未确认的图片。 */
+    fun forSubmission(): LibraryFolder = copy(coverUrl = null, coverData = coverData.takeIf { action == "save" })
+
     /** 旧版配置不携带实例编号，仍然使用服务端的本地目录。 */
     val storageKey: String get() = storage ?: "local"
 

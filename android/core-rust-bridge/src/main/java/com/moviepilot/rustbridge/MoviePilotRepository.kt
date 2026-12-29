@@ -6141,7 +6141,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val response = authedRequest(
             listOf("mediaserver", "local-libraries"),
             method = if (command == null) "GET" else "POST",
-            body = command?.let { json.encodeToString(LibraryFolder.serializer(), it) },
+            body = command?.let { json.encodeToString(LibraryFolder.serializer(), it.forSubmission()) },
             expectedSettingsOwner = owner,
         ).getOrThrow()
         require(canManageMediaServers(owner))
@@ -8476,7 +8476,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             extractArray(resp?.body).forEach { el ->
                 val obj = el.asObj() ?: return@forEach
                 val libId = obj.str("item_id") ?: obj.str("id") ?: return@forEach
-                val rawImg = obj.str("image")
+                val cover = obj.str("image")?.takeIf { it.isNotBlank() }
+                val rawImg = cover
                     ?: obj["image_list"].asArr()?.firstOrNull()?.asPrim()?.content
                 result += MediaServerLibraryDto(
                     id = libId,
@@ -8486,6 +8487,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     server = srvName,
                     serverType = obj.str("server_type")?.takeIf { it.isNotBlank() } ?: srvType,
                     imageUrl = resolveImageUrl(rawImg, maxWidth = 640, useCookies = obj.bool("use_cookies") == true),
+                    hasLocalCover = cover != null && obj.str("server_type") == "local",
                     link = obj.str("link"),
                 )
             }

@@ -1,5 +1,11 @@
 package com.moviepilot.feature.settings
 
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,7 +65,11 @@ import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.rustbridge.LibraryFolder
 import com.moviepilot.rustbridge.LibrarySnapshot
 import com.moviepilot.rustbridge.MoviePilotRepository
+import coil.compose.AsyncImage
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 使用当前登录会话管理服务器上的本地媒体库目录，草稿在账号切换时自动释放。 */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -322,6 +334,12 @@ internal fun LocalLibrarySheet(repository: MoviePilotRepository, owner: Any, clo
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        LibraryCoverEditor(
+                            repository, activeDraft, snapshot?.enabled != false, busy,
+                            onBusy = { busy = it },
+                            onError = { error = it },
+                            onCover = { draft = draft?.copy(coverData = it) },
+                        )
                         if (storageNames.size > 1 || remote) {
                             Text("媒体库存储", color = colors.textSecondary, fontSize = 12.sp)
                             FlowRow(
@@ -516,5 +534,73 @@ private fun LibrarySwitchRow(
             }
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+    }
+}
+
+
+/** 使用系统照片选择器，在后台按方向和尺寸解码，保存前仅修改当前草稿。 */
+@Composable
+private fun LibraryCoverEditor(
+    repository: MoviePilotRepository,
+    row: LibraryFolder,
+    enabled: Boolean,
+    busy: Boolean,
+    onBusy: (Boolean) -> Unit,
+    onError: (String) -> Unit,
+    onCover: (String) -> Unit,
+) {
+    val resolver = LocalContext.current.contentResolver
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            onBusy(true)
+            try {
+                val encoded = withContext(Dispatchers.IO) {
+                    val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
+                        val scale = maxOf(info.size.width, info.size.height) / 1600.0
+                        if (scale > 1) decoder.setTargetSize(
+                            (info.size.width / scale).toInt().coerceAtLeast(1),
+                            (info.size.height / scale).toInt().coerceAtLeast(1),
+                        )
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    }
+                    val output = ByteArrayOutputStream()
+                    check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output) && output.size() <= 5 * 1024 * 1024)
+                    Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+                }
+                onCover(encoded)
+                onError("")
+            } catch (failure: Exception) {
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                onError("无法读取封面，请选择其他图片。")
+            } finally {
+                onBusy(false)
+            }
+        }
+    }
+    val hasCover = row.coverData?.isNotEmpty() ?: !row.coverUrl.isNullOrBlank()
+    val preview = remember(row.coverData, row.coverUrl, enabled) {
+        when {
+            !row.coverData.isNullOrEmpty() -> Base64.decode(row.coverData, Base64.DEFAULT)
+            row.coverData == null && enabled -> repository.resolveImageUrl(row.coverUrl)
+            else -> null
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (preview != null) {
+            AsyncImage(
+                model = preview, contentDescription = "封面", contentScale = ContentScale.Crop,
+                modifier = Modifier.size(84.dp, 56.dp).clip(RoundedCornerShape(8.dp)),
+            )
+        }
+        OutlinedButton(enabled = !busy, onClick = {
+            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }) { Text(if (hasCover) "更换封面" else "上传封面") }
+        if (hasCover) {
+            androidx.compose.material3.IconButton(enabled = !busy, onClick = { onCover("") }) {
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = "移除封面")
+            }
+        }
     }
 }

@@ -3774,7 +3774,7 @@ struct NativeMediaArtwork: View {
     .accessibilityHidden(true)
   }
 
-  /// 只接受当前实例的本地库海报、背景图与剧照路径，重建受限端点，不转发任意查询或登录凭据。
+  /// 只接受当前实例的本地库海报、背景图、剧照与分库封面路径，重建受限端点，不转发任意查询或登录凭据。
   private var localPoster: APIEndpoint? {
     guard let raw = reference?.trimmingCharacters(in: .whitespacesAndNewlines),
       raw.hasPrefix("/api/v1/mediaserver/chapter-image?"),
@@ -3782,7 +3782,7 @@ struct NativeMediaArtwork: View {
       let query = parts.queryItems, query.count == 3,
       query.contains(URLQueryItem(name: "server", value: "MoviePilot Local")),
       let indexVal = query.first(where: { $0.name == "index" })?.value,
-      ["-1", "-2", "-3"].contains(indexVal),
+      ["-1", "-2", "-3", "-4"].contains(indexVal),
       let id = query.first(where: { $0.name == "itemid" })?.value,
       id.utf8.count == 32, id.allSatisfy({ $0.isASCII && $0.isHexDigit })
     else { return nil }

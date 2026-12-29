@@ -348,13 +348,21 @@ struct TVHomeView: View {
       onOpenLibrary(lib)
     } label: {
       HStack(spacing: 18) {
-        ZStack {
-          Circle()
-            .fill(iconAndTint.1.opacity(0.22))
-            .frame(width: 54, height: 54)
-          Image(systemName: iconAndTint.0)
-            .font(.system(size: 22, weight: .semibold))
-            .foregroundStyle(iconAndTint.1)
+        if lib.serverType == "local", let url = TVMediaAPI.imageURL(raw: lib.image) {
+          TVRemoteImage(
+            url: url, authToken: session.activeToken, instanceOrigin: session.activeOrigin,
+            fallbackIcon: iconAndTint.0
+          )
+          .frame(width: 81, height: 54).clipShape(RoundedRectangle(cornerRadius: 10))
+        } else {
+          ZStack {
+            Circle()
+              .fill(iconAndTint.1.opacity(0.22))
+              .frame(width: 54, height: 54)
+            Image(systemName: iconAndTint.0)
+              .font(.system(size: 22, weight: .semibold))
+              .foregroundStyle(iconAndTint.1)
+          }
         }
         VStack(alignment: .leading, spacing: 4) {
           Text(lib.displayName)

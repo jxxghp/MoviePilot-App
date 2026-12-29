@@ -51,6 +51,18 @@ function response(data) {
   return { status: 200, body: JSON.stringify({ success: true, data }) }
 }
 
+test('本地分库优先使用管理员封面，移除后用作品海报且不覆盖电视背景', async () => {
+  const { repo } = harness()
+  const cover = '/api/v1/mediaserver/chapter-image?server=MoviePilot+Local&itemid=a&index=-4'
+  const row = { id: 'a', name: '电影', server_type: 'local', image_list: ['/poster.jpg'] }
+  repo.get = async () => response([{ ...row, image: cover }, { ...row, id: 'b', image: null }])
+  const [custom, automatic] = await repo.fetchMediaServerLibraries(['MoviePilot Local'])
+  assert.equal(custom.imageUrl, cover)
+  assert.equal(custom.hasLocalCover, true)
+  assert.equal(automatic.imageUrl, '/poster.jpg')
+  assert.equal(automatic.hasLocalCover, false)
+})
+
 /** 只替换网络和播放器边界，真实执行曲目筛选、状态更新及点播。 */
 function albumPage() {
   const { repo, Repository } = harness()

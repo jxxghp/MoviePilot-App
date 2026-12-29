@@ -173,7 +173,7 @@ final class TVMediaAPI {
       guard let resolved = URL(string: raw, relativeTo: address.url)?.absoluteURL,
         let resolvedOrigin = WebOrigin(url: resolved), resolvedOrigin == address.origin
       else { return nil }
-      return resolved
+      return address.rebasingInstanceAPIURL(resolved)
     }
     // TMDB 相对路径自动补全
     let resolvedRaw: String

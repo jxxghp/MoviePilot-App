@@ -50,4 +50,13 @@ class LocalLibraryStorageTest {
         assertFalse(updated.convert)
         assertFalse(Json.encodeToString(LibraryFolder.serializer(), updated).contains("storage_type"))
     }
+
+    /** 草稿回传不携带预览地址，空串与省略字段含义不同。 */
+    @Test fun coverSubmission() {
+        val row = LibraryFolder(action = "save", coverUrl = "/api/preview")
+        assertFalse(Json.encodeToString(LibraryFolder.serializer(), row.forSubmission()).contains("cover"))
+        assertEquals("", row.copy(coverData = "").forSubmission().coverData)
+        assertEquals("abc", row.copy(coverData = "abc").forSubmission().coverData)
+        assertEquals(null, row.copy(coverData = "abc", action = "remove").forSubmission().coverData)
+    }
 }

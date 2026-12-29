@@ -1227,6 +1227,8 @@ data class MediaServerLibraryDto(
     val serverType: String = "",
     val imageUrl: String? = null,
     val link: String? = null,
+    /** 电视端只用管理员设置的分库封面替代首项背景。 */
+    val hasLocalCover: Boolean = false,
 )
 
 /** 媒体服务器浏览网格、季列表与单集列表通用条目（对应 `/mediaserver/browse`、`/seasons`、`/season-episodes`）。 */

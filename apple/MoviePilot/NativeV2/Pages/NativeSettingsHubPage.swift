@@ -1,7 +1,9 @@
 import Foundation
+import ImageIO
 import MoviePilotAPI
 import MoviePilotCore
 import MoviePilotSession
+import PhotosUI
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -4926,6 +4928,8 @@ struct LocalFolderDraft: Codable, Identifiable, Sendable {
   var root = ""
   var storage: String?
   var users: [Int] = []
+  var coverURL: String?
+  var coverData: String?
   var mergeGroup = ""
   var convert = false
   var allowedRatings: [String: [String]] = [:]
@@ -4935,6 +4939,8 @@ struct LocalFolderDraft: Codable, Identifiable, Sendable {
   /// 服务器沿用原有目录文件的下划线字段名。
   private enum CodingKeys: String, CodingKey {
     case id, name, root, storage, users, convert, revision, action
+    case coverURL = "cover_url"
+    case coverData = "cover_data"
     case mergeGroup = "merge_group"
     case allowedRatings = "allowed_ratings"
   }
@@ -4977,6 +4983,8 @@ private struct NativeLocalLibraries: View {
   @State private var snapshot: LocalFolderSnapshot?
   @State private var pendingEnabled: Bool?
   @State private var draft = LocalFolderDraft()
+  @State private var coverSelection: PhotosPickerItem?
+  @State private var coverPreview: UIImage?
   @State private var editing = false
   @State private var busy = false
   @State private var confirm = false
@@ -5009,7 +5017,7 @@ private struct NativeLocalLibraries: View {
 
   /// 保存前确保存储、名称和目录都已选择。
   private var canSaveDraft: Bool {
-    !busy && storageAvailable
+    !busy && coverSelection == nil && storageAvailable
       && !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && !draft.root.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
@@ -5046,6 +5054,7 @@ private struct NativeLocalLibraries: View {
           if editing {
             Section {
               TextField("库名称", text: $draft.name)
+              coverEditor
               if !isLocal || snapshot.storages?.isEmpty == false {
                 Picker("媒体库存储", selection: storageSelection) {
                   Text("本地").tag("local")
@@ -5230,8 +5239,64 @@ private struct NativeLocalLibraries: View {
     .task { await perform() }
   }
 
+  /// 仅修改草稿。选图任务随编辑表单一起销毁，取消时不影响原封面。
+  private var coverEditor: some View {
+    let hasCover = coverPreview != nil || (draft.coverData == nil && draft.coverURL != nil)
+    return HStack {
+      if let coverPreview {
+        Image(uiImage: coverPreview).resizable().scaledToFill()
+          .frame(width: 84, height: 56).clipped().clipShape(RoundedRectangle(cornerRadius: 8))
+      } else if hasCover, snapshot?.enabled != false {
+        NativeMediaArtwork(
+          session: session, reference: draft.coverURL, role: .provider, maximumWidth: 320
+        )
+        .frame(width: 84, height: 56).clipShape(RoundedRectangle(cornerRadius: 8))
+      }
+      PhotosPicker(selection: $coverSelection, matching: .images) {
+        Label(hasCover ? "更换封面" : "上传封面", systemImage: "photo.badge.plus")
+      }
+      Spacer()
+      if coverSelection != nil {
+        ProgressView()
+      } else if hasCover {
+        Button("移除封面", systemImage: "xmark.circle", role: .destructive) {
+          coverPreview = nil
+          draft.coverData = ""
+        }.labelStyle(.iconOnly)
+      }
+    }
+    .buttonStyle(.borderless)
+    .task(id: coverSelection) {
+      guard let selection = coverSelection else { return }
+      let source = try? await selection.loadTransferable(type: Data.self)
+      let jpeg = await Task.detached(priority: .userInitiated) {
+        guard let source, let input = CGImageSourceCreateWithData(source as CFData, nil),
+          let thumb = CGImageSourceCreateThumbnailAtIndex(
+            input, 0,
+            [
+              kCGImageSourceCreateThumbnailFromImageAlways: true,
+              kCGImageSourceCreateThumbnailWithTransform: true,
+              kCGImageSourceThumbnailMaxPixelSize: 1600,
+            ] as CFDictionary)
+        else { return Data?.none }
+        return UIImage(cgImage: thumb).jpegData(compressionQuality: 0.9)
+      }.value
+      guard !Task.isCancelled, selection == coverSelection else { return }
+      coverSelection = nil
+      guard let jpeg, jpeg.count <= 5 * 1024 * 1024, let preview = UIImage(data: jpeg) else {
+        message = "无法读取封面，请选择其他图片。"
+        return
+      }
+      message = nil
+      coverPreview = preview
+      draft.coverData = jpeg.base64EncodedString()
+    }
+  }
+
   /// 复制原始名单，保留“启用但无允许分级”的限制。
   private func edit(_ row: LocalFolderDraft) {
+    coverPreview = nil
+    coverSelection = nil
     draft = row
     ratings = row.allowedRatings.mapValues { $0.joined(separator: ", ") }
     message = nil
@@ -5272,6 +5337,8 @@ private struct NativeLocalLibraries: View {
         var row = action == "refresh" ? LocalFolderDraft() : draft
         row.name = row.name.trimmingCharacters(in: .whitespacesAndNewlines)
         row.root = row.root.trimmingCharacters(in: .whitespacesAndNewlines)
+        row.coverURL = nil
+        if action != "save" { row.coverData = nil }
         row.mergeGroup = row.mergeGroup.trimmingCharacters(in: .whitespacesAndNewlines)
         row.action = action
         row.revision = snapshot.revision

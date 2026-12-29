@@ -2585,6 +2585,25 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 分库封面走当前实例带子路径的资源接口，未配置时沿用作品海报。 */
+    @Test fun localLibraryCoverPriority() = runBlocking {
+        ApiFixture().use { api ->
+            val cover = "/api/v1/mediaserver/chapter-image?server=MoviePilot+Local&itemid=a&index=-4"
+            val poster = "/api/v1/mediaserver/chapter-image?server=MoviePilot+Local&itemid=b&index=-1"
+            api.route = { exchange ->
+                exchange.reply(200, """[{"id":"a","server_type":"local","image":"$cover","image_list":["$poster"]},
+                    {"id":"b","server_type":"local","image":null,"image_list":["$poster"]}]""")
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val (custom, automatic) = repo.fetchMediaServerLibraries(LOCAL_LIBRARY)
+            assertEquals("${api.base}/a$cover", custom.imageUrl)
+            assertTrue(custom.hasLocalCover)
+            assertEquals("${api.base}/a$poster", automatic.imageUrl)
+            assertFalse(automatic.hasLocalCover)
+        }
+    }
+
     /** 媒体库、最近入库和继续观看均保留 Cookie 代理标记，缓存开关不改变鉴权需求。 */
     @Test fun mediaServerArtworkPreservesCookieProxyRequirement() = runBlocking {
         ApiFixture().use { api ->

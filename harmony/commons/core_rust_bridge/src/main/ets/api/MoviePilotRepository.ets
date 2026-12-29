@@ -948,6 +948,8 @@ export interface MpMessageItem {
 
 /** 媒体库入口保留服务器、内容类型与可选计数，用于限定浏览范围。 */
 export interface MpMediaServerLibrary {
+  /** 电视端区分分库封面和自动选取的首张海报。 */
+  hasLocalCover?: boolean;
   id: string;
   name: string;
   type: string;
@@ -1281,6 +1283,9 @@ export function downloaderOptions(row: Record<string, Object>): MpDownloaderOpti
 
 /** 本地目录的配置快照，不传输服务器登录凭据。 */
 export interface MpLocalFolder {
+  /** 服务端预览地址只读，保存仅传新图片或表示移除的空串。 */
+  cover_url?: string;
+  cover_data?: string;
   id: string;
   enabled?: boolean;
   storage?: string;
@@ -7404,6 +7409,7 @@ export class MoviePilotRepository {
           serverName: servers[s],
           serverType: strVal(r, 'server_type') || typeByName.get(servers[s]) || servers[s],
           imageUrl: this.resolveImageUrl(rawImg, useCookies),
+          hasLocalCover: strVal(r, 'server_type') === 'local' && !!strVal(r, 'image'),
           itemCount: Number.isFinite(parsedCount) && parsedCount >= 0 ? Math.round(parsedCount) : undefined
         });
       }

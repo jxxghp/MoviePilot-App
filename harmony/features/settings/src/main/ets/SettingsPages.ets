@@ -43,6 +43,8 @@ import { util } from '@kit.ArkTS';
 import { mergeInstalledPluginOrder, replaceInstalledPluginSlots } from './InstalledPluginOrder';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
+import { fileIo } from '@kit.CoreFileKit';
+import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import {
   RustCoreBridge,
   MoviePilotRepository,
@@ -5693,11 +5695,61 @@ export struct HarmonySettingsHubPage {
     this.localError = '';
   }
 
+  /** 只读取系统选择器授权的图片，缩放并转换为 JPEG 后随分库草稿提交。 */
+  private async pickLocalCover(): Promise<void> {
+    if (!this.localDraft || this.localBusy) { return; }
+    const owner = this.localOwner;
+    const draft = this.localDraft;
+    this.localBusy = true;
+    this.localError = '';
+    let file: fileIo.File | undefined = undefined;
+    let source: image.ImageSource | undefined = undefined;
+    let pixels: image.PixelMap | undefined = undefined;
+    let packer: image.ImagePacker | undefined = undefined;
+    try {
+      const photos = await new photoAccessHelper.PhotoViewPicker().select({
+        MIMEType: photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE, maxSelectNumber: 1
+      });
+      if (!photos.photoUris.length || owner !== this.localOwner || this.localDraft !== draft) { return; }
+      file = await fileIo.open(photos.photoUris[0], fileIo.OpenMode.READ_ONLY);
+      source = image.createImageSource(file.fd);
+      const size = (await source.getImageInfo()).size;
+      const scale = Math.max(1, Math.max(size.width, size.height) / 1600);
+      pixels = await source.createPixelMap({ desiredSize: {
+        width: Math.max(1, Math.round(size.width / scale)), height: Math.max(1, Math.round(size.height / scale))
+      } });
+      packer = image.createImagePacker();
+      const jpeg = await packer.packing(pixels, { format: 'image/jpeg', quality: 90 });
+      if (!jpeg.byteLength || jpeg.byteLength > 5 * 1024 * 1024) { throw new Error('封面大小无效'); }
+      if (owner === this.localOwner && this.localDraft === draft) {
+        this.patchLocalDraft({ cover_data: new util.Base64Helper().encodeToStringSync(new Uint8Array(jpeg)) });
+      }
+    } catch {
+      if (owner === this.localOwner && this.localDraft === draft) { this.localError = '无法读取封面，请选择其他图片。'; }
+    } finally {
+      if (owner === this.localOwner) { this.localBusy = false; }
+      if (packer) { await packer.release(); }
+      if (pixels) { await pixels.release(); }
+      if (source) { await source.release(); }
+      if (file) { await fileIo.close(file); }
+    }
+  }
+
+  /** 选择新图后即时预览，显式清空时不再显示已保存的封面。 */
+  private localCoverPreview(): string {
+    const data = this.localDraft?.cover_data;
+    if (data !== undefined) { return data ? 'data:image/jpeg;base64,' + data : ''; }
+    if (this.localSettings?.enabled === false) { return ''; }
+    return MoviePilotRepository.shared().resolveImageUrl(this.localDraft?.cover_url ?? '');
+  }
+
   /** 以不可变替换更新本地库草稿，确保 ArkUI @State 立即触发重绘。 */
   private patchLocalDraft(patch: Partial<MpLocalFolder>): void {
     if (!this.localDraft) { return; }
     this.localDraft = {
       id: patch.id !== undefined ? patch.id : this.localDraft.id,
+      cover_url: this.localDraft.cover_url,
+      cover_data: patch.cover_data !== undefined ? patch.cover_data : this.localDraft.cover_data,
       name: patch.name !== undefined ? patch.name : this.localDraft.name,
       root: patch.root !== undefined ? patch.root : this.localDraft.root,
       storage: patch.storage !== undefined ? patch.storage : this.localDraft.storage,
@@ -5769,6 +5821,7 @@ export struct HarmonySettingsHubPage {
         root: source.root.trim(),
         storage: source.storage,
         merge_group: source.merge_group.trim(),
+        cover_data: action === 'save' ? source.cover_data : undefined,
         users: users,
         allowed_ratings: values,
         convert: source.convert,
@@ -5899,6 +5952,18 @@ export struct HarmonySettingsHubPage {
                   .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                   .borderRadius(12)
                   .onChange((s: string) => { this.patchLocalDraft({ name: s }); })
+                Row({ space: 8 }) {
+                  if (this.localCoverPreview()) {
+                    MpRemoteImage({ src: this.localCoverPreview(), imgWidth: 84, imgHeight: 56, imgRadius: 8 })
+                  }
+                  if (this.localDraft.cover_data ?? this.localDraft.cover_url) {
+                    Button('更换封面').fontSize(14).onClick(() => { this.pickLocalCover(); })
+                    Button('移除封面').fontSize(14).fontColor('#E84855').backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                      .onClick(() => { this.patchLocalDraft({ cover_data: '' }); })
+                  } else {
+                    Button('上传封面').fontSize(14).onClick(() => { this.pickLocalCover(); })
+                  }
+                }.width('100%')
                 if (this.localStorageKeys().length > 1 || !this.localPathDraft()) {
                   Text('媒体库存储').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
                   Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {

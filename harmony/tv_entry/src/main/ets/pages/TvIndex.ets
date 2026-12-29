@@ -384,8 +384,10 @@ struct TvIndex {
       this.nextOffset = page.hasMore && page.nextStartIndex > offset ? page.nextStartIndex : 0;
       this.libraryTotalCount = page.totalCount;
       this.libraryItems = page.items;
-      if (this.libraryItems.length > 0 && this.activeTab === 'library') {
-        this.backdropUrl = this.libraryItems[0].backdropUrl || this.libraryItems[0].posterUrl;
+      if (this.activeTab === 'library') {
+        const folder = this.libraries.find((lib: MpMediaServerLibrary) => lib.serverName === serverName && lib.id === libId);
+        this.backdropUrl = folder?.hasLocalCover ? folder.imageUrl :
+          (this.libraryItems[0]?.backdropUrl || this.libraryItems[0]?.posterUrl || '');
       }
     } catch {
       if (epoch === this.libraryGeneration) { this.getUIContext().getPromptAction().showToast({ message: '媒体库加载失败，请重试' }); }

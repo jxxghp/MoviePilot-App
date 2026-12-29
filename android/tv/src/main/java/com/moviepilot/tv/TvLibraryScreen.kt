@@ -123,7 +123,7 @@ fun TvLibraryScreen(
         totalCount = page?.totalCount
         items = page?.items.orEmpty()
         val firstBg = items.firstOrNull()?.let { it.backdrop ?: it.poster ?: it.imageUrl }
-        onBackdropChanged(firstBg)
+        onBackdropChanged(lib.imageUrl?.takeIf { lib.hasLocalCover } ?: firstBg)
         loadingItems = false
     }
 
