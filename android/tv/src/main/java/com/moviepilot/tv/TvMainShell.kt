@@ -25,7 +25,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -48,12 +50,58 @@ import com.moviepilot.media.NativeMediaPlayerOverlay
 import com.moviepilot.media.QueueTrackSpec
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
+import com.moviepilot.rustbridge.CalendarEntryDto
+import com.moviepilot.rustbridge.ContinueWatchingItem
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MediaServerBrowseItemDto
+import com.moviepilot.rustbridge.MediaServerLibraryDto
 import com.moviepilot.rustbridge.MoviePilotRepository
+import com.moviepilot.rustbridge.MusicAlbumDto
 import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.SubscribeItemDto
 import kotlinx.coroutines.launch
+
+/** Android TV 首页内存快照，避免 Tab 切换或详情返回时整页重拉与白屏转圈。 */
+class TvHomeCacheSnapshot(
+    val continueWatching: List<ContinueWatchingItem>,
+    val latestItems: List<MediaCardItem>,
+    val favoriteItems: List<MediaCardItem>,
+    val subscriptions: List<SubscribeItemDto>,
+    val heroMedia: MediaCardItem?,
+)
+
+/** Android TV 媒体库/合集分页快照。 */
+class TvLibraryCacheSnapshot(
+    val allLibraries: List<MediaServerLibraryDto>,
+    val selectedServer: String,
+    val selectedLib: MediaServerLibraryDto?,
+    val items: List<MediaServerBrowseItemDto>,
+    val totalCount: Int?,
+    val sortIndex: Int,
+    val playedIndex: Int,
+    val offset: Int,
+    val next: Int,
+    val previous: List<Int>,
+)
+
+/** Android TV 音乐页内存快照。 */
+class TvMusicCacheSnapshot(
+    val mode: String,
+    val libraryItems: List<MediaServerBrowseItemDto>,
+    val discoverAlbums: List<MusicAlbumDto>,
+)
+
+/** 绑定当前 TV 登录会话的 Tab 级内存缓存；登出或切换实例/令牌后自动重建并清空。 */
+class TvSessionTabCache {
+    var home: TvHomeCacheSnapshot? = null
+    var library: TvLibraryCacheSnapshot? = null
+    var collections: TvLibraryCacheSnapshot? = null
+    var subscriptions: List<SubscribeItemDto>? = null
+    var subscribeFilter: String = "全部"
+    var subscribeLoadedNonce: Int = -1
+    val calendarByWeek: MutableMap<Int, List<CalendarEntryDto>> = mutableMapOf()
+    var music: TvMusicCacheSnapshot? = null
+}
 
 /** Android TV 独立主入口 Activity（横屏沉浸客厅影院体验）。 */
 class TvMainActivity : ComponentActivity() {
@@ -153,9 +201,9 @@ private fun TvMainShell(
                 username = autoUser,
                 password = autoPass,
             )
-            repository.hydrateAuthenticatedSession()
+            repository.hydrateAuthenticatedSession(skipFreshProfile = true)
         } else if (session is SessionState.Authenticated) {
-            repository.hydrateAuthenticatedSession()
+            repository.hydrateAuthenticatedSession(skipFreshProfile = true)
         }
     }
 
@@ -251,17 +299,21 @@ private fun TvMainShell(
             repository = repository,
             onConnected = {
                 showConnectModal = false
-                scope.launch { repository.hydrateAuthenticatedSession() }
+                scope.launch { repository.hydrateAuthenticatedSession(skipFreshProfile = true) }
             },
         )
         return
     }
 
-    var hasMediaServer by remember(auth) { mutableStateOf(false) }
+    // 仅在实例地址或令牌真正变更时重建媒体服务器探测与 Tab 缓存，避免资料水合触发重复请求
+    val authSessionKey = "${auth.serverUrl}|${auth.token}"
+    val tabCache = remember(authSessionKey) { TvSessionTabCache() }
+    var hasMediaServer by remember(authSessionKey) { mutableStateOf(false) }
     val foreground = rememberForegroundRevision()
-    LaunchedEffect(auth, foreground) {
+    LaunchedEffect(authSessionKey, foreground) {
         val clients = repository.fetchMediaServerClients()
-        if (!isActive || repository.session.value !== auth) return@LaunchedEffect
+        val currentKey = (repository.session.value as? SessionState.Authenticated)?.let { "${it.serverUrl}|${it.token}" }
+        if (!isActive || currentKey != authSessionKey) return@LaunchedEffect
         hasMediaServer = clients.any { it.name.isNotBlank() }
         if (!hasMediaServer && selectedTab == TvNavTab.Library) selectedTab = TvNavTab.Home
     }
@@ -272,6 +324,115 @@ private fun TvMainShell(
     Box(modifier = Modifier.fillMaxSize()) {
         // 全局 100% 全出血动态海报氛围背景（首页/详情使用零模糊高清剧照 + 平滑羽化，浏览页使用柔和暗夜光晕）
         TvCinematicBackdrop(imageUrl = backdropUrl, sharpHero = useSharpHero)
+
+        // 保持主 Tab 导航与内容存活于组合树中；打开详情或设置浮层时隐藏并禁用底层焦点，返回后零转圈、秒恢复
+        val hasOverlay = currentOverlay != null
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = if (hasOverlay) 0f else 1f }
+                .focusProperties { canFocus = !hasOverlay },
+        ) {
+            TvTopNavigationBar(
+                selectedTab = selectedTab,
+                hasMediaServer = hasMediaServer,
+                userName = auth.identity.name,
+                onSelectTab = { selectedTab = it },
+                onOpenSearch = { initialSearchDomain = "媒体库"; selectedTab = TvNavTab.Search },
+                onOpenProfile = { backStack.add(TvRoute.ProfileSettings) },
+            )
+
+            Box(modifier = Modifier.weight(1f)) {
+                when (selectedTab) {
+                    TvNavTab.Home -> TvHomeScreen(
+                        repository = repository,
+                        cache = tabCache,
+                        onBackdropChanged = { if (!hasOverlay) backdropUrl = it },
+                        onOpenMedia = { card ->
+                            backStack.add(
+                                TvRoute.MediaDetail(
+                                    itemId = card.serverItemId,
+                                    server = card.serverName.orEmpty(),
+                                    fallbackMedia = card,
+                                ),
+                            )
+                        },
+                        onOpenServerItem = { id, srv, title, poster ->
+                            backStack.add(
+                                TvRoute.MediaDetail(
+                                    itemId = id,
+                                    server = srv,
+                                    fallbackMedia = MediaCardItem(title = title, posterPath = poster, serverItemId = id, serverName = srv),
+                                ),
+                            )
+                        },
+                        onQuickPlayServerItem = ::launchServerPlayback,
+                        onOpenSubscriptionAction = { sub -> pendingSubSheet = sub },
+                    )
+                    TvNavTab.Library, TvNavTab.Collections -> TvLibraryScreen(
+                        collections = selectedTab == TvNavTab.Collections,
+                        repository = repository,
+                        cache = tabCache,
+                        onBackdropChanged = { if (!hasOverlay) backdropUrl = it },
+                        onOpenServerItem = { id, srv, title, poster ->
+                            backStack.add(
+                                TvRoute.MediaDetail(
+                                    itemId = id,
+                                    server = srv,
+                                    fallbackMedia = MediaCardItem(title = title, posterPath = poster, serverItemId = id, serverName = srv),
+                                ),
+                            )
+                        },
+                    )
+                    TvNavTab.Subscribe -> TvSubscribeScreen(
+                        repository = repository,
+                        cache = tabCache,
+                        refreshNonce = subscribeRefreshNonce,
+                        onDiscover = { initialSearchDomain = "影视"; selectedTab = TvNavTab.Search },
+                        onBackdropChanged = { if (!hasOverlay) backdropUrl = it },
+                        onSelectSubscription = { sub -> pendingSubSheet = sub },
+                    )
+                    TvNavTab.Calendar -> TvCalendarScreen(
+                        repository = repository,
+                        cache = tabCache,
+                        onBackdropChanged = { if (!hasOverlay) backdropUrl = it },
+                        onOpenMedia = { card ->
+                            backStack.add(TvRoute.MediaDetail(fallbackMedia = card))
+                        },
+                    )
+                    TvNavTab.Music -> TvMusicScreen(
+                        repository = repository,
+                        cache = tabCache,
+                        onBackdropChanged = { if (!hasOverlay) backdropUrl = it },
+                        onPlayAudioTrack = ::playTarget,
+                    )
+                    TvNavTab.Search -> TvSearchScreen(
+                        repository = repository,
+                        initialQuery = initialSearchQuery.orEmpty(),
+                        initialDomain = initialSearchDomain,
+                        onBackdropChanged = { if (!hasOverlay) backdropUrl = it },
+                        onOpenMedia = { card ->
+                            backStack.add(
+                                TvRoute.MediaDetail(
+                                    itemId = card.serverItemId,
+                                    server = card.serverName.orEmpty(),
+                                    fallbackMedia = card,
+                                ),
+                            )
+                        },
+                        onOpenServerItem = { id, srv, title, poster ->
+                            backStack.add(
+                                TvRoute.MediaDetail(
+                                    itemId = id,
+                                    server = srv,
+                                    fallbackMedia = MediaCardItem(title = title, posterPath = poster, serverItemId = id, serverName = srv),
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
+        }
 
         if (currentOverlay != null) {
             when (currentOverlay) {
@@ -311,103 +472,6 @@ private fun TvMainShell(
                         repository.logout()
                     },
                 )
-            }
-        } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                TvTopNavigationBar(
-                    selectedTab = selectedTab,
-                    hasMediaServer = hasMediaServer,
-                    userName = auth.identity.name,
-                    onSelectTab = { selectedTab = it },
-                    onOpenSearch = { initialSearchDomain = "媒体库"; selectedTab = TvNavTab.Search },
-                    onOpenProfile = { backStack.add(TvRoute.ProfileSettings) },
-                )
-
-                Box(modifier = Modifier.weight(1f)) {
-                    when (selectedTab) {
-                        TvNavTab.Home -> TvHomeScreen(
-                            repository = repository,
-                            onBackdropChanged = { backdropUrl = it },
-                            onOpenMedia = { card ->
-                                backStack.add(
-                                    TvRoute.MediaDetail(
-                                        itemId = card.serverItemId,
-                                        server = card.serverName.orEmpty(),
-                                        fallbackMedia = card,
-                                    ),
-                                )
-                            },
-                            onOpenServerItem = { id, srv, title, poster ->
-                                backStack.add(
-                                    TvRoute.MediaDetail(
-                                        itemId = id,
-                                        server = srv,
-                                        fallbackMedia = MediaCardItem(title = title, posterPath = poster, serverItemId = id, serverName = srv),
-                                    ),
-                                )
-                            },
-                            onQuickPlayServerItem = ::launchServerPlayback,
-                            onOpenSubscriptionAction = { sub -> pendingSubSheet = sub },
-                        )
-                        TvNavTab.Library, TvNavTab.Collections -> TvLibraryScreen(
-                            collections = selectedTab == TvNavTab.Collections,
-                            repository = repository,
-                            onBackdropChanged = { backdropUrl = it },
-                            onOpenServerItem = { id, srv, title, poster ->
-                                backStack.add(
-                                    TvRoute.MediaDetail(
-                                        itemId = id,
-                                        server = srv,
-                                        fallbackMedia = MediaCardItem(title = title, posterPath = poster, serverItemId = id, serverName = srv),
-                                    ),
-                                )
-                            },
-                        )
-                        TvNavTab.Subscribe -> TvSubscribeScreen(
-                            repository = repository,
-                            refreshNonce = subscribeRefreshNonce,
-                            onDiscover = { initialSearchDomain = "影视"; selectedTab = TvNavTab.Search },
-                            onBackdropChanged = { backdropUrl = it },
-                            onSelectSubscription = { sub -> pendingSubSheet = sub },
-                        )
-                        TvNavTab.Calendar -> TvCalendarScreen(
-                            repository = repository,
-                            onBackdropChanged = { backdropUrl = it },
-                            onOpenMedia = { card ->
-                                backStack.add(TvRoute.MediaDetail(fallbackMedia = card))
-                            },
-                        )
-                        TvNavTab.Music -> TvMusicScreen(
-                            repository = repository,
-                            onBackdropChanged = { backdropUrl = it },
-                            onPlayAudioTrack = ::playTarget,
-                        )
-                        TvNavTab.Search -> TvSearchScreen(
-                            repository = repository,
-                            initialQuery = initialSearchQuery.orEmpty(),
-                            initialDomain = initialSearchDomain,
-                            onBackdropChanged = { backdropUrl = it },
-                            onOpenMedia = { card ->
-                                backStack.add(
-                                    TvRoute.MediaDetail(
-                                        itemId = card.serverItemId,
-                                        server = card.serverName.orEmpty(),
-                                        fallbackMedia = card,
-                                    ),
-                                )
-                            },
-                            onOpenServerItem = { id, srv, title, poster ->
-                                backStack.add(
-                                    TvRoute.MediaDetail(
-                                        itemId = id,
-                                        server = srv,
-                                        fallbackMedia = MediaCardItem(title = title, posterPath = poster, serverItemId = id, serverName = srv),
-                                    ),
-                                )
-                            },
-                        )
-                    }
-                }
             }
         }
 

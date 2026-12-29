@@ -33,11 +33,14 @@ import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.security.MessageDigest
 import kotlin.math.roundToInt
@@ -291,6 +294,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     val appAgentEnabled: StateFlow<Boolean> = _appAgentEnabled.asStateFlow()
 
     private val siteIconCache = ConcurrentHashMap<Int, String>()
+    private val siteIconNegativeCache = ConcurrentHashMap.newKeySet<Int>()
     private val mediaLogoCache = ConcurrentHashMap<String, String>()
     private val multiRatingsCache = ConcurrentHashMap<String, List<MediaRatingBadgeDto>>()
     private val resourceRawCache = ConcurrentHashMap<String, JsonObject>()
@@ -299,6 +303,36 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     @Volatile
     var globalImageConfig: GlobalImageConfigSnapshot = GlobalImageConfigSnapshot()
         private set
+    private val _globalImageConfigVersion = MutableStateFlow(0L)
+    /** 全局图片缓存开关或图源域名配置发生变化时递增，供首屏页面重新解析图片地址。 */
+    val globalImageConfigVersion: StateFlow<Long> = _globalImageConfigVersion.asStateFlow()
+
+    /** 带认证代次与时间戳的短效会话内存缓存。 */
+    private data class TimedSessionCache<T>(
+        val generation: Long,
+        val value: T,
+        val fetchedAtMs: Long,
+    )
+
+    private var profileFreshGeneration: Long = -1L
+    private var cachedAgentPolicy: TimedSessionCache<AgentGlobalPolicyDto>? = null
+    private var inFlightAgentPolicy: Pair<Long, CompletableDeferred<AgentGlobalPolicyDto?>>? = null
+    private var cachedDiscoveryServers: TimedSessionCache<List<Pair<String, String>>>? = null
+    private var inFlightDiscoveryServers: Pair<Long, CompletableDeferred<List<Pair<String, String>>>>? = null
+    private var cachedMediaServers: TimedSessionCache<List<ServiceConfigDto>>? = null
+    private var inFlightMediaServers: Pair<Long, CompletableDeferred<List<ServiceConfigDto>>>? = null
+
+    /** 将较重的 JSON 解析、URL 编码与模型映射切换到默认计算线程，避免阻塞 Compose 主线程。 */
+    private suspend inline fun <T> parseOnDefault(crossinline block: () -> T): T =
+        withContext(Dispatchers.Default) { block() }
+
+    /** 清空媒体服务器发现与配置缓存（在登出、切服或修改媒体服务器/账号绑定后调用）。 */
+    private fun invalidateMediaServerDiscoveryCache() = synchronized(sessionLock) {
+        cachedDiscoveryServers = null
+        inFlightDiscoveryServers = null
+        cachedMediaServers = null
+        inFlightMediaServers = null
+    }
 
     /** 发现页、探索页、订阅页、工作台与仪表盘的内存会话缓存（切 Tab 与详情返回时零重拉、保留滚动位置）。 */
     @Volatile
@@ -334,9 +368,19 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         cachedInstalledPlugins = null
         cachedMarketPlugins = null
         siteIconCache.clear()
+        siteIconNegativeCache.clear()
         mediaLogoCache.clear()
         multiRatingsCache.clear()
         resourceRawCache.clear()
+        synchronized(sessionLock) {
+            profileFreshGeneration = -1L
+            cachedAgentPolicy = null
+            inFlightAgentPolicy = null
+            cachedDiscoveryServers = null
+            inFlightDiscoveryServers = null
+            cachedMediaServers = null
+            inFlightMediaServers = null
+        }
         _resourceSearchEnabled.value = true
         _liteEdition.value = false
         _appAgentEnabled.value = true
@@ -406,7 +450,15 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 pendingLoginCookies = null
             }
             sessionGeneration++
+            profileFreshGeneration = -1L
+            cachedAgentPolicy = null
+            inFlightAgentPolicy = null
+            cachedDiscoveryServers = null
+            inFlightDiscoveryServers = null
+            cachedMediaServers = null
+            inFlightMediaServers = null
             siteIconCache.clear()
+            siteIconNegativeCache.clear()
             // 这里只排队撤销，不在认证锁内跨调度器等待；固定 service 资格立即失效。
             cachedAgentConversation?.second?.revokeScope()
             cachedAgentConversation = null
@@ -576,38 +628,59 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         setSession(SessionState.NeedsLogin(activeUrl, notice))
     }
 
-    /** 恢复会话后异步刷新 `/user/current`（拿真实头像与权限）、同步全局图片与用户策略并预热短效资源 Cookie。 */
-    suspend fun hydrateAuthenticatedSession() {
-        val auth = synchronized(sessionLock) { _session.value as? SessionState.Authenticated } ?: return
-        refreshGlobalImageSettings(auth.serverUrl, expectedSession = auth)
-        if (_session.value !== auth) return
-        primeResourceCookie(auth)
-        if (_session.value !== auth) return
-        fetchGlobalAgentPolicy(auth)
-        if (_session.value !== auth) return
-        val meResp = authedRequest(listOf("user", "current"), expectedSession = auth, cancellable = true).getOrNull() ?: return
-        if (meResp.status in 200..299) {
-            val dataObj = extractObject(meResp.body) ?: return
-            val isSu = dataObj.bool("is_superuser") ?: auth.identity.isSuperuser
-            val refreshed = auth.identity.copy(
-                id = dataObj.int("id") ?: auth.identity.id,
-                name = dataObj.str("name") ?: auth.identity.name,
-                email = dataObj.str("email") ?: auth.identity.email,
-                isSuperuser = isSu,
-                isActive = dataObj.bool("is_active") ?: true,
-                isOtp = dataObj.bool("is_otp") ?: false,
-                level = dataObj.int("level") ?: parseJwtLevel(auth.token) ?: auth.identity.level,
-                avatar = dataObj.str("avatar") ?: auth.identity.avatar,
-                permissions = dataObj["permissions"].asObj().orEmpty(),
-            )
-            val perms = RustCoreBridge.evaluatePermissions(
-                dataObj["permissions"]?.toString() ?: "{}",
-                isSu,
-            )
-            synchronized(sessionLock) {
-                // 只刷新发起 hydration 的会话，旧响应不能重新装回已切走的实例。
-                if (_session.value === auth) setSession(auth.copy(identity = refreshed, permissions = perms), advancesGeneration = false)
-            }
+    /**
+     * 恢复会话后并发刷新全局图片配置、短效资源 Cookie、全局用户策略与 `/user/current`（拿真实头像与权限）。
+     *
+     * @param skipFreshProfile 为 true 且当前会话刚经交互式登录拉取过用户资料时，跳过重复的 `/user/current` 请求。
+     */
+    suspend fun hydrateAuthenticatedSession(skipFreshProfile: Boolean = false) {
+        val (auth, generation, shouldFetchProfile) = synchronized(sessionLock) {
+            val current = _session.value as? SessionState.Authenticated ?: return
+            val skipProfile = skipFreshProfile && profileFreshGeneration == sessionGeneration
+            Triple(current, sessionGeneration, !skipProfile)
+        }
+        coroutineScope {
+            val imageJob = async { refreshGlobalImageSettings(auth.serverUrl, expectedSession = auth) }
+            val cookieJob = async { primeResourceCookie(auth) }
+            val policyJob = async { fetchGlobalAgentPolicy(expectedSession = auth, allowCache = false) }
+            val profileJob = if (shouldFetchProfile) {
+                async {
+                    val meResp = authedRequest(listOf("user", "current"), expectedSession = auth, cancellable = true).getOrNull()
+                        ?: return@async
+                    if (meResp.status !in 200..299) return@async
+                    val parsed = parseOnDefault {
+                        val dataObj = extractObject(meResp.body) ?: return@parseOnDefault null
+                        val isSu = dataObj.bool("is_superuser") ?: auth.identity.isSuperuser
+                        val refreshed = auth.identity.copy(
+                            id = dataObj.int("id") ?: auth.identity.id,
+                            name = dataObj.str("name") ?: auth.identity.name,
+                            email = dataObj.str("email") ?: auth.identity.email,
+                            isSuperuser = isSu,
+                            isActive = dataObj.bool("is_active") ?: true,
+                            isOtp = dataObj.bool("is_otp") ?: false,
+                            level = dataObj.int("level") ?: parseJwtLevel(auth.token) ?: auth.identity.level,
+                            avatar = dataObj.str("avatar") ?: auth.identity.avatar,
+                            permissions = dataObj["permissions"].asObj().orEmpty(),
+                        )
+                        val perms = RustCoreBridge.evaluatePermissions(
+                            dataObj["permissions"]?.toString() ?: "{}",
+                            isSu,
+                        )
+                        refreshed to perms
+                    } ?: return@async
+                    synchronized(sessionLock) {
+                        // 只刷新发起 hydration 的会话，旧响应不能重新装回已切走的实例。
+                        if (sessionGeneration == generation && _session.value === auth) {
+                            profileFreshGeneration = generation
+                            setSession(auth.copy(identity = parsed.first, permissions = parsed.second), advancesGeneration = false)
+                        }
+                    }
+                }
+            } else null
+            imageJob.await()
+            cookieJob.await()
+            policyJob.await()
+            profileJob?.await()
         }
     }
 
@@ -665,7 +738,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             if (!secretStore.setActiveServerUrl(entry.url)) return false
             beforeActivate()
             NativeWidgetSessionStore.clearPrivateData(appContext)
+            val prevImgCfg = globalImageConfig
             globalImageConfig = secretStore.loadGlobalImageConfig(entry.url) ?: GlobalImageConfigSnapshot()
+            if (globalImageConfig != prevImgCfg) {
+                _globalImageConfigVersion.value = _globalImageConfigVersion.value + 1L
+            }
             resourceCookiePrimed = false
             clearSessionCaches()
             val existingToken = secretStore.loadToken(entry.url)
@@ -836,7 +913,14 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 if (!persistLoginSecretsLocked(attempt, token, identity, username.trim() to password) { commitContext.ensureActive() }) {
                     return LoginOutcome.Failure(secretStore.authenticationRecoveryNotice ?: "保存登录状态失败，请重试")
                 }
-                commitLoginSessionLocked(serverUrl, token, identity, permissions, attempt.cookies)
+                commitLoginSessionLocked(
+                    serverUrl = serverUrl,
+                    token = token,
+                    identity = identity,
+                    permissions = permissions,
+                    loginCookies = attempt.cookies,
+                    profileFresh = identityResp != null && identityResp.status in 200..299,
+                )
             }
             return LoginOutcome.Success(identity)
         }
@@ -1159,7 +1243,14 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             if (!persistLoginSecretsLocked(attempt, token, identity) { commitContext.ensureActive() }) {
                 return LoginOutcome.Failure(secretStore.authenticationRecoveryNotice ?: "保存登录状态失败，请重试")
             }
-            commitLoginSessionLocked(cleanUrl, token, identity, permissions, attempt.cookies)
+            commitLoginSessionLocked(
+                serverUrl = cleanUrl,
+                token = token,
+                identity = identity,
+                permissions = permissions,
+                loginCookies = attempt.cookies,
+                profileFresh = identityResp != null && identityResp.status in 200..299,
+            )
         }
         return LoginOutcome.Success(identity)
     }
@@ -1194,6 +1285,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         identity: UserIdentity,
         permissions: PermissionsFfi,
         loginCookies: NativeCookieRequest,
+        profileFresh: Boolean = false,
     ) {
         _savedServers.value = secretStore.loadServers()
         clearSessionCaches()
@@ -1202,8 +1294,15 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         _liteEdition.value = false
         _appAgentEnabled.value = true
         _musicEnabled.value = true
+        val prevImageConfig = globalImageConfig
         globalImageConfig = secretStore.loadGlobalImageConfig(serverUrl) ?: GlobalImageConfigSnapshot()
+        if (globalImageConfig != prevImageConfig) {
+            _globalImageConfigVersion.value = _globalImageConfigVersion.value + 1L
+        }
         setSession(SessionState.Authenticated(serverUrl, token, identity, permissions), invalidatesLoginAttempt = false)
+        if (profileFresh) {
+            profileFreshGeneration = sessionGeneration
+        }
         transport.promoteLoginCookies(loginCookies, serverUrl, token)
         if (pendingLoginCookies === loginCookies) pendingLoginCookies = null
     }
@@ -1405,7 +1504,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 cachedDiscover = null
                 cachedExplore.clear()
                 siteIconCache.clear()
+                siteIconNegativeCache.clear()
                 mediaLogoCache.clear()
+                _globalImageConfigVersion.value = _globalImageConfigVersion.value + 1L
             }
             return updated
         }
@@ -1674,19 +1775,21 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     /** 拉取后端已启用的媒体搜索数据源目录（`GET /api/v1/media/source`）。 */
     suspend fun fetchMediaSearchSources(owner: Any? = null): List<MediaSearchSourceDto> {
-        val resp = authedRequest(listOf("media", "source"), expectedSettingsOwner = owner).getOrNull() ?: return emptyList()
+        val resp = authedRequest(listOf("media", "source"), expectedSettingsOwner = owner, cancellable = true).getOrNull() ?: return emptyList()
         if (resp.status !in 200..299) return emptyList()
         resourceCookiePrimed = true
-        return extractArray(resp.body).mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            val src = obj.str("media_source")?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val name = obj.str("name")?.trim()?.takeIf { it.isNotBlank() } ?: src
-            val types = obj["media_types"].asArr()
-                ?.mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" && s.isNotBlank() } }
-                ?.takeIf { it.isNotEmpty() }
-                ?: listOf("电影", "电视剧")
-            MediaSearchSourceDto(id = src, name = name, mediaTypes = types)
-        }.sortedBy { it.displayName.lowercase() }
+        return parseOnDefault {
+            extractArray(resp.body).mapNotNull { el ->
+                val obj = el.asObj() ?: return@mapNotNull null
+                val src = obj.str("media_source")?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val name = obj.str("name")?.trim()?.takeIf { it.isNotBlank() } ?: src
+                val types = obj["media_types"].asArr()
+                    ?.mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" && s.isNotBlank() } }
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: listOf("电影", "电视剧")
+                MediaSearchSourceDto(id = src, name = name, mediaTypes = types)
+            }.sortedBy { it.displayName.lowercase() }
+        }
     }
 
     /**
@@ -1709,21 +1812,23 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 add("limit" to "40")
                 libraryTypes.filter { it.isNotBlank() }.forEach { add("type" to it) }
             }
-            val resp = authedRequest(listOf("mediaserver", "search"), query = query)
+            val resp = authedRequest(listOf("mediaserver", "search"), query = query, cancellable = true)
                 .getOrElse { return Result.failure(it) }
             if (resp.status !in 200..299) {
                 return Result.failure(IllegalStateException("媒体库搜索失败（HTTP ${resp.status}）"))
             }
-            val list = extractArray(resp.body).mapNotNull { el ->
-                parseMediaCard(el)?.let { parsed ->
-                    val obj = el.asObj()
-                    val fallbackItemId = parsed.serverItemId
-                        ?: obj?.str("item_id")?.takeIf { it.isNotBlank() }
-                        ?: obj?.str("id")?.takeIf { it.isNotBlank() }
-                    parsed.copy(
-                        inLibrary = true,
-                        serverItemId = fallbackItemId,
-                    )
+            val list = parseOnDefault {
+                extractArray(resp.body).mapNotNull { el ->
+                    parseMediaCard(el)?.let { parsed ->
+                        val obj = el.asObj()
+                        val fallbackItemId = parsed.serverItemId
+                            ?: obj?.str("item_id")?.takeIf { it.isNotBlank() }
+                            ?: obj?.str("id")?.takeIf { it.isNotBlank() }
+                        parsed.copy(
+                            inLibrary = true,
+                            serverItemId = fallbackItemId,
+                        )
+                    }
                 }
             }
             return Result.success(list)
@@ -1737,12 +1842,12 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 add("media_source" to src)
             }
         }
-        val resp = authedRequest(listOf("media", "search"), query = query)
+        val resp = authedRequest(listOf("media", "search"), query = query, cancellable = true)
             .getOrElse { return Result.failure(it) }
         if (resp.status !in 200..299) {
             return Result.failure(IllegalStateException("搜索失败（HTTP ${resp.status}）"))
         }
-        val list = extractArray(resp.body).mapNotNull { parseMediaCard(it) }
+        val list = parseOnDefault { extractArray(resp.body).mapNotNull { parseMediaCard(it) } }
         return Result.success(list)
     }
 
@@ -1776,14 +1881,17 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val resp = authedRequest(
             segments = listOf("tmdb", "collection", cleanId),
             query = listOf("page" to page.toString(), "count" to count.toString()),
+            cancellable = true,
         ).getOrNull() ?: return emptyList()
         if (resp.status !in 200..299) return emptyList()
-        val root = runCatching { json.parseToJsonElement(resp.body) }.getOrNull() ?: return emptyList()
-        val arr = extractArrayPayload(root)
-            ?: root.asObj()?.get("parts").asArr()
-            ?: root.asObj()?.get("data")?.asObj()?.get("parts").asArr()
-            ?: emptyList()
-        return arr.mapNotNull { parseMediaCard(it) }
+        return parseOnDefault {
+            val root = runCatching { json.parseToJsonElement(resp.body) }.getOrNull() ?: return@parseOnDefault emptyList()
+            val arr = extractArrayPayload(root)
+                ?: root.asObj()?.get("parts").asArr()
+                ?: root.asObj()?.get("data")?.asObj()?.get("parts").asArr()
+                ?: emptyList()
+            arr.mapNotNull { parseMediaCard(it) }
+        }
     }
 
     /** 拉取 `/api/v1/media/{id}?media_source=...&type_name=...` 完整媒体详情（含透明片名 Logo、时长、分季、分级等）。 */
@@ -1802,10 +1910,13 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val resp = authedRequest(
             segments = listOf("media", lookupId),
             query = listOf("media_source" to src, "type_name" to typeName),
+            cancellable = true,
         ).getOrNull() ?: return null
         if (resp.status !in 200..299) return null
-        val obj = extractObject(resp.body) ?: return null
-        val parsed = parseMediaCard(obj) ?: return null
+        val parsed = parseOnDefault {
+            val obj = extractObject(resp.body) ?: return@parseOnDefault null
+            parseMediaCard(obj)
+        } ?: return null
         if (!parsed.logoPath.isNullOrBlank()) {
             mediaLogoCache["$src:$lookupId"] = parsed.logoPath
         }
@@ -1921,8 +2032,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             val resp = authedRequest(
                 segments = listOf("media", tmdbId),
                 query = listOf("media_source" to "themoviedb", "type_name" to typeName),
+                cancellable = true,
             ).getOrNull()
-            val obj = if (resp != null && resp.status in 200..299) extractObject(resp.body) else null
+            val obj = if (resp != null && resp.status in 200..299) parseOnDefault { extractObject(resp.body) } else null
             if (obj != null) {
                 val v = obj.dbl("vote_average") ?: 0.0
                 if (v > 0.0 && !scores.containsKey("tmdb")) {
@@ -1932,7 +2044,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 if (doubanId.isNullOrBlank()) doubanId = obj.str("douban_id")?.takeIf { it.isNotBlank() }
                 if (title.isBlank()) title = obj.str("title").orEmpty()
                 if (year.isBlank()) year = obj.str("year").orEmpty()
-                if (genres.isEmpty()) genres = parseMediaCard(obj)?.genres.orEmpty()
+                if (genres.isEmpty()) genres = parseOnDefault { parseMediaCard(obj)?.genres.orEmpty() }
             }
         }
 
@@ -1946,8 +2058,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     val r = authedRequest(
                         segments = listOf("media", id),
                         query = listOf("media_source" to "imdb", "type_name" to typeName),
+                        cancellable = true,
                     ).getOrNull()
-                    val v = if (r != null && r.status in 200..299) extractObject(r.body)?.dbl("vote_average") ?: 0.0 else 0.0
+                    val v = if (r != null && r.status in 200..299) parseOnDefault { extractObject(r.body)?.dbl("vote_average") ?: 0.0 } else 0.0
                     if (v > 0.0) String.format(java.util.Locale.US, "%.1f", v.coerceAtMost(10.0)) else null
                 } else null
             }
@@ -1958,8 +2071,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     val r = authedRequest(
                         segments = listOf("media", id),
                         query = listOf("media_source" to "douban", "type_name" to typeName),
+                        cancellable = true,
                     ).getOrNull()
-                    val v = if (r != null && r.status in 200..299) extractObject(r.body)?.dbl("vote_average") ?: 0.0 else 0.0
+                    val v = if (r != null && r.status in 200..299) parseOnDefault { extractObject(r.body)?.dbl("vote_average") ?: 0.0 } else 0.0
                     return@async if (v > 0.0) String.format(java.util.Locale.US, "%.1f", v.coerceAtMost(10.0)) else null
                 }
                 if (title.isBlank()) return@async null
@@ -1972,8 +2086,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     val r = authedRequest(
                         segments = listOf("media", id),
                         query = listOf("media_source" to "bangumi", "type_name" to typeName),
+                        cancellable = true,
                     ).getOrNull()
-                    val v = if (r != null && r.status in 200..299) extractObject(r.body)?.dbl("vote_average") ?: 0.0 else 0.0
+                    val v = if (r != null && r.status in 200..299) parseOnDefault { extractObject(r.body)?.dbl("vote_average") ?: 0.0 } else 0.0
                     return@async if (v > 0.0) String.format(java.util.Locale.US, "%.1f", v.coerceAtMost(10.0)) else null
                 }
                 if (!isAnime || title.isBlank()) return@async null
@@ -2017,17 +2132,20 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val resp = authedRequest(
             segments = listOf("media", "recognize"),
             query = listOf("title" to queryTitle, "media_source" to mediaSource),
+            cancellable = true,
         ).getOrNull() ?: return null
         if (resp.status !in 200..299) return null
-        val media = extractObject(resp.body)?.get("media_info").asObj() ?: return null
-        val vote = media.dbl("vote_average") ?: 0.0
-        if (vote <= 0.0) return null
-        val gotType = media.str("type")?.let { canonicalMediaType(it) }
-        if (!gotType.isNullOrBlank() && gotType != expectedType) return null
-        val reqY = year.take(4).toIntOrNull()
-        val gotY = media.str("year")?.take(4)?.toIntOrNull()
-        if (reqY != null && gotY != null && kotlin.math.abs(reqY - gotY) > 1) return null
-        return String.format(java.util.Locale.US, "%.1f", vote.coerceAtMost(10.0))
+        return parseOnDefault {
+            val media = extractObject(resp.body)?.get("media_info").asObj() ?: return@parseOnDefault null
+            val vote = media.dbl("vote_average") ?: 0.0
+            if (vote <= 0.0) return@parseOnDefault null
+            val gotType = media.str("type")?.let { canonicalMediaType(it) }
+            if (!gotType.isNullOrBlank() && gotType != expectedType) return@parseOnDefault null
+            val reqY = year.take(4).toIntOrNull()
+            val gotY = media.str("year")?.take(4)?.toIntOrNull()
+            if (reqY != null && gotY != null && kotlin.math.abs(reqY - gotY) > 1) return@parseOnDefault null
+            String.format(java.util.Locale.US, "%.1f", vote.coerceAtMost(10.0))
+        }
     }
 
     /** 拉取影视演职员列表（自动路由 TMDB / 豆瓣 / Bangumi）。 */
@@ -2050,25 +2168,27 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             !item.doubanId.isNullOrBlank() -> listOf("douban", "credits", item.doubanId, typeName)
             else -> return emptyList()
         }
-        val resp = authedRequest(segs).getOrNull() ?: return emptyList()
-        return extractArray(resp.body).mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            val name = obj.str("name") ?: obj.str("title") ?: return@mapNotNull null
-            MediaPersonDto(
-                id = obj.str("id") ?: "",
-                name = name,
-                character = obj.str("character") ?: obj.str("roles") ?: obj.str("job") ?: "",
-                department = obj.str("known_for_department") ?: "",
-                profilePath = resolveImageUrl(obj.str("profile_path") ?: obj.str("avatar") ?: obj.str("image"), maxWidth = 300),
-                source = if (segs.first() == "douban") "douban" else "themoviedb",
-            )
+        val resp = authedRequest(segs, cancellable = true).getOrNull() ?: return emptyList()
+        return parseOnDefault {
+            extractArray(resp.body).mapNotNull { el ->
+                val obj = el.asObj() ?: return@mapNotNull null
+                val name = obj.str("name") ?: obj.str("title") ?: return@mapNotNull null
+                MediaPersonDto(
+                    id = obj.str("id") ?: "",
+                    name = name,
+                    character = obj.str("character") ?: obj.str("roles") ?: obj.str("job") ?: "",
+                    department = obj.str("known_for_department") ?: "",
+                    profilePath = resolveImageUrl(obj.str("profile_path") ?: obj.str("avatar") ?: obj.str("image"), maxWidth = 300),
+                    source = if (segs.first() == "douban") "douban" else "themoviedb",
+                )
+            }
         }
     }
 
     /** 拉取电视剧分季列表（`/api/v1/tmdb/seasons/{tmdb_id}`）。 */
     suspend fun fetchMediaSeasons(tmdbId: Int): List<MediaSeasonDto> {
-        val resp = authedRequest(listOf("tmdb", "seasons", tmdbId.toString())).getOrNull() ?: return emptyList()
-        return parseSeasonArray(resp.body)
+        val resp = authedRequest(listOf("tmdb", "seasons", tmdbId.toString()), cancellable = true).getOrNull() ?: return emptyList()
+        return parseOnDefault { parseSeasonArray(resp.body) }
     }
 
     /** 按任意数据源身份拉取剧集全部季信息（优先 TMDB，回落 `/api/v1/media/seasons`）。 */
@@ -2096,9 +2216,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             }
         }
         if (query.isEmpty()) return emptyList()
-        val resp = authedRequest(listOf("media", "seasons"), query = query).getOrNull() ?: return emptyList()
+        val resp = authedRequest(listOf("media", "seasons"), query = query, cancellable = true).getOrNull() ?: return emptyList()
         if (resp.status !in 200..299) return emptyList()
-        return parseSeasonArray(resp.body)
+        return parseOnDefault { parseSeasonArray(resp.body) }
     }
 
     /** 从接口数组中读取季信息，保留编号为零的特别篇。 */
@@ -2122,8 +2242,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     /** 拉取电视剧单季分集列表（`/api/v1/tmdb/{tmdb_id}/{season}`）。 */
     suspend fun fetchSeasonEpisodes(tmdbId: Int, seasonNumber: Int): List<MediaEpisodeDto> {
-        val resp = authedRequest(listOf("tmdb", tmdbId.toString(), seasonNumber.toString())).getOrNull() ?: return emptyList()
-        return parseEpisodeArray(resp.body)
+        val resp = authedRequest(listOf("tmdb", tmdbId.toString(), seasonNumber.toString()), cancellable = true).getOrNull() ?: return emptyList()
+        return parseOnDefault { parseEpisodeArray(resp.body) }
     }
 
     /** 下拉刷新订阅列表时清空上线排期缓存。 */
@@ -2317,19 +2437,22 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             segments = listOf("mediaserver", "exists_remote"),
             method = "POST",
             body = JsonObject(payload).toString(),
+            cancellable = true,
         ).getOrNull() ?: return emptyMap()
         if (resp.status !in 200..299) return emptyMap()
-        val dataObj = extractObject(resp.body) ?: return emptyMap()
-        val out = mutableMapOf<Int, Set<Int>>()
-        dataObj.forEach { (sKey, arrEl) ->
-            val sNum = sKey.toIntOrNull() ?: return@forEach
-            val eps = arrEl.asArr()?.mapNotNull { it.asPrim()?.intOrNull }?.toSet().orEmpty()
-            if (eps.isNotEmpty()) out[sNum] = eps
+        return parseOnDefault {
+            val dataObj = extractObject(resp.body) ?: return@parseOnDefault emptyMap()
+            val out = mutableMapOf<Int, Set<Int>>()
+            dataObj.forEach { (sKey, arrEl) ->
+                val sNum = sKey.toIntOrNull() ?: return@forEach
+                val eps = arrEl.asArr()?.mapNotNull { it.asPrim()?.intOrNull }?.toSet().orEmpty()
+                if (eps.isNotEmpty()) out[sNum] = eps
+            }
+            out
         }
-        return out
     }
 
-    /** 拉取人物详情与代表作（支持 tmdb / douban / bangumi / anilist）。 */
+    /** 并发拉取人物详情与代表作（支持 tmdb / douban / bangumi / anilist）。 */
     suspend fun fetchPersonDetail(person: MediaPersonDto): Pair<MediaPersonDto, List<MediaCardItem>> {
         val prefix = when (person.source.trim().lowercase()) {
             "douban" -> "douban"
@@ -2338,31 +2461,39 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             else -> "tmdb"
         }
         if (person.id.isBlank()) return person to emptyList()
-        val detailObj = extractObject(authedRequest(listOf(prefix, "person", person.id)).getOrNull()?.body)
-        val enriched = if (detailObj != null) {
-            val rawPortrait = extractCardImageUrl(detailObj)
-            person.copy(
-                name = detailObj.str("name") ?: detailObj.str("title") ?: person.name,
-                biography = detailObj.str("biography") ?: detailObj.str("summary") ?: detailObj.str("description") ?: person.biography,
-                birthday = detailObj.str("birthday") ?: person.birthday,
-                placeOfBirth = detailObj.str("place_of_birth") ?: person.placeOfBirth,
-                department = detailObj.str("known_for_department") ?: detailObj.str("career") ?: person.department,
-                profilePath = resolveImageUrl(rawPortrait, maxWidth = 400) ?: person.profilePath,
-            )
-        } else person
-        val credits = fetchMediaList(listOf(prefix, "person", "credits", person.id), listOf("page" to "1"))
-        return enriched to credits
+        return coroutineScope {
+            val detailDef = async { authedRequest(listOf(prefix, "person", person.id), cancellable = true).getOrNull()?.body }
+            val creditsDef = async { fetchMediaList(listOf(prefix, "person", "credits", person.id), listOf("page" to "1")) }
+            val detailBody = detailDef.await()
+            val enriched = parseOnDefault {
+                val detailObj = extractObject(detailBody)
+                if (detailObj != null) {
+                    val rawPortrait = extractCardImageUrl(detailObj)
+                    person.copy(
+                        name = detailObj.str("name") ?: detailObj.str("title") ?: person.name,
+                        biography = detailObj.str("biography") ?: detailObj.str("summary") ?: detailObj.str("description") ?: person.biography,
+                        birthday = detailObj.str("birthday") ?: person.birthday,
+                        placeOfBirth = detailObj.str("place_of_birth") ?: person.placeOfBirth,
+                        department = detailObj.str("known_for_department") ?: detailObj.str("career") ?: person.department,
+                        profilePath = resolveImageUrl(rawPortrait, maxWidth = 400) ?: person.profilePath,
+                    )
+                } else person
+            }
+            enriched to creditsDef.await()
+        }
     }
 
     /** 拉取音乐发现四大榜单（豆瓣音乐 / 本周榜单 / 热门专辑 / 近期新发）。 */
     suspend fun fetchMusicFeed(feed: String, page: Int = 1): List<MusicAlbumDto> {
         val (segments, query) = buildMusicFeedEndpoint(feed, page)
-        val resp = authedRequest(segments, query = query).getOrNull() ?: return emptyList()
+        val resp = authedRequest(segments, query = query, cancellable = true).getOrNull() ?: return emptyList()
         if (resp.status !in 200..299) return emptyList()
         val fallbackSource = if (feed == "popular" || feed == "latest") "musicbrainz" else "douban"
-        return extractArray(resp.body).mapNotNull { el ->
-            parseMusicAlbumObj(el.asObj(), fallbackSource = fallbackSource)
-        }.distinctMusicAlbums()
+        return parseOnDefault {
+            extractArray(resp.body).mapNotNull { el ->
+                parseMusicAlbumObj(el.asObj(), fallbackSource = fallbackSource)
+            }.distinctMusicAlbums()
+        }
     }
 
     /** 兼容旧音乐响应的标题后备值，并显式保留真实 ID 的有无供列表身份使用。 */
@@ -2413,45 +2544,47 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 add("musicbrainz_release_id" to releaseId)
             }
         }
-        val resp = authedRequest(listOf("music", "album", cleanId), query = query).getOrNull() ?: return null
+        val resp = authedRequest(listOf("music", "album", cleanId), query = query, cancellable = true).getOrNull() ?: return null
         if (resp.status !in 200..299) return null
-        val obj = extractObject(resp.body) ?: return null
-        val artists = obj["artists"].asArr()?.mapNotNull {
-            it.asPrim()?.content?.takeIf { s -> s.isNotBlank() && s != "null" }
-        }.orEmpty()
-        val artistIds = obj["artist_ids"].asArr()?.mapNotNull {
-            it.asPrim()?.content?.takeIf { s -> s.isNotBlank() && s != "null" }
-        }.orEmpty()
-        val primaryArtist = obj.str("artist") ?: artists.firstOrNull().orEmpty()
-        val tracks = obj["tracks"].asArr().orEmpty().mapIndexedNotNull { idx, trEl ->
-            val tr = trEl.asObj() ?: return@mapIndexedNotNull null
-            val trTitle = tr.str("title") ?: tr.str("name") ?: return@mapIndexedNotNull null
-            val trArtists = tr["artists"].asArr()?.mapNotNull {
+        return parseOnDefault {
+            val obj = extractObject(resp.body) ?: return@parseOnDefault null
+            val artists = obj["artists"].asArr()?.mapNotNull {
                 it.asPrim()?.content?.takeIf { s -> s.isNotBlank() && s != "null" }
             }.orEmpty()
-            MusicTrackDto(
-                id = tr.str("media_id") ?: tr.str("id") ?: "$cleanId-${idx + 1}",
-                title = trTitle,
-                artist = tr.str("artist") ?: trArtists.firstOrNull() ?: primaryArtist,
-                discNumber = (tr.int("disc_number") ?: tr.int("medium_number") ?: 1).coerceAtLeast(1),
-                trackNumber = tr.int("track_number") ?: (idx + 1),
-                durationSeconds = (tr.int("duration") ?: ((tr.lng("duration_ms") ?: 0L) / 1000L).toInt()).coerceAtLeast(0),
+            val artistIds = obj["artist_ids"].asArr()?.mapNotNull {
+                it.asPrim()?.content?.takeIf { s -> s.isNotBlank() && s != "null" }
+            }.orEmpty()
+            val primaryArtist = obj.str("artist") ?: artists.firstOrNull().orEmpty()
+            val tracks = obj["tracks"].asArr().orEmpty().mapIndexedNotNull { idx, trEl ->
+                val tr = trEl.asObj() ?: return@mapIndexedNotNull null
+                val trTitle = tr.str("title") ?: tr.str("name") ?: return@mapIndexedNotNull null
+                val trArtists = tr["artists"].asArr()?.mapNotNull {
+                    it.asPrim()?.content?.takeIf { s -> s.isNotBlank() && s != "null" }
+                }.orEmpty()
+                MusicTrackDto(
+                    id = tr.str("media_id") ?: tr.str("id") ?: "$cleanId-${idx + 1}",
+                    title = trTitle,
+                    artist = tr.str("artist") ?: trArtists.firstOrNull() ?: primaryArtist,
+                    discNumber = (tr.int("disc_number") ?: tr.int("medium_number") ?: 1).coerceAtLeast(1),
+                    trackNumber = tr.int("track_number") ?: (idx + 1),
+                    durationSeconds = (tr.int("duration") ?: ((tr.lng("duration_ms") ?: 0L) / 1000L).toInt()).coerceAtLeast(0),
+                )
+            }
+            MusicAlbumDetailDto(
+                id = obj.str("media_id") ?: obj.str("album_id") ?: cleanId,
+                title = obj.str("title") ?: obj.str("name").orEmpty(),
+                artist = primaryArtist,
+                artists = artists,
+                artistIds = artistIds,
+                albumType = obj.str("album_type").orEmpty(),
+                year = obj.str("year") ?: obj.int("year")?.toString() ?: obj.str("release_date")?.take(4).orEmpty(),
+                totalTracks = obj.int("total_tracks") ?: tracks.size,
+                coverUrl = resolveImageUrl(obj.str("cover_url") ?: obj.str("poster_path") ?: obj.str("cover") ?: obj.str("image"), maxWidth = 600),
+                overview = obj.str("overview").orEmpty(),
+                source = obj.str("media_source")?.takeIf { it.isNotBlank() } ?: resolvedSource,
+                tracks = tracks,
             )
         }
-        return MusicAlbumDetailDto(
-            id = obj.str("media_id") ?: obj.str("album_id") ?: cleanId,
-            title = obj.str("title") ?: obj.str("name").orEmpty(),
-            artist = primaryArtist,
-            artists = artists,
-            artistIds = artistIds,
-            albumType = obj.str("album_type").orEmpty(),
-            year = obj.str("year") ?: obj.int("year")?.toString() ?: obj.str("release_date")?.take(4).orEmpty(),
-            totalTracks = obj.int("total_tracks") ?: tracks.size,
-            coverUrl = resolveImageUrl(obj.str("cover_url") ?: obj.str("poster_path") ?: obj.str("cover") ?: obj.str("image"), maxWidth = 600),
-            overview = obj.str("overview").orEmpty(),
-            source = obj.str("media_source")?.takeIf { it.isNotBlank() } ?: resolvedSource,
-            tracks = tracks,
-        )
     }
 
     /** 并发拉取音乐艺人资料及其专辑作品网格（`GET /api/v1/music/artist/{id}` + `/albums`）。 */
@@ -2465,40 +2598,42 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val resolvedSource = source.ifBlank { "musicbrainz" }
         val q = listOf("media_source" to resolvedSource)
         val infoDeferred = async {
-            authedRequest(listOf("music", "artist", cleanId), query = q).getOrNull()
+            authedRequest(listOf("music", "artist", cleanId), query = q, cancellable = true).getOrNull()
         }
         val albumsDeferred = async {
-            authedRequest(listOf("music", "artist", cleanId, "albums"), query = q).getOrNull()
+            authedRequest(listOf("music", "artist", cleanId, "albums"), query = q, cancellable = true).getOrNull()
         }
         val infoResp = infoDeferred.await()
         val albumsResp = albumsDeferred.await()
-        val infoObj = if (infoResp != null && infoResp.status in 200..299) extractObject(infoResp.body) else null
-        val parsedAlbums = if (albumsResp != null && albumsResp.status in 200..299) {
-            extractArray(albumsResp.body).mapNotNull { el ->
-                parseMusicAlbumObj(el.asObj(), fallbackSource = resolvedSource)
-            }.distinctMusicAlbums()
-        } else {
-            emptyList()
+        parseOnDefault {
+            val infoObj = if (infoResp != null && infoResp.status in 200..299) extractObject(infoResp.body) else null
+            val parsedAlbums = if (albumsResp != null && albumsResp.status in 200..299) {
+                extractArray(albumsResp.body).mapNotNull { el ->
+                    parseMusicAlbumObj(el.asObj(), fallbackSource = resolvedSource)
+                }.distinctMusicAlbums()
+            } else {
+                emptyList()
+            }
+            if (infoObj == null && parsedAlbums.isEmpty()) return@parseOnDefault null
+            MusicArtistDetailDto(
+                id = cleanId,
+                name = infoObj?.str("name") ?: infoObj?.str("title") ?: fallbackName,
+                country = infoObj?.str("country").orEmpty(),
+                area = infoObj?.str("area").orEmpty(),
+                lifeSpan = infoObj?.str("life_span").orEmpty(),
+                imageUrl = resolveImageUrl(infoObj?.str("image_url") ?: infoObj?.str("poster_path") ?: infoObj?.str("image"), maxWidth = 480),
+                overview = infoObj?.str("overview").orEmpty(),
+                source = resolvedSource,
+                albums = parsedAlbums,
+            )
         }
-        if (infoObj == null && parsedAlbums.isEmpty()) return@coroutineScope null
-        MusicArtistDetailDto(
-            id = cleanId,
-            name = infoObj?.str("name") ?: infoObj?.str("title") ?: fallbackName,
-            country = infoObj?.str("country").orEmpty(),
-            area = infoObj?.str("area").orEmpty(),
-            lifeSpan = infoObj?.str("life_span").orEmpty(),
-            imageUrl = resolveImageUrl(infoObj?.str("image_url") ?: infoObj?.str("poster_path") ?: infoObj?.str("image"), maxWidth = 480),
-            overview = infoObj?.str("overview").orEmpty(),
-            source = resolvedSource,
-            albums = parsedAlbums,
-        )
     }
 
     /** 查询指定音乐专辑是否处于已订阅状态（`POST /api/v1/media/status`）。 */
     suspend fun checkMusicAlbumSubscribed(mediaSource: String, mediaId: String): Boolean {
         if (mediaId.isBlank()) return false
         val body = """[{"media_source":"${esc(mediaSource.ifBlank { "musicbrainz" })}","media_id":"${esc(mediaId)}","mtype":"音乐"}]"""
-        val resp = authedRequest(listOf("media", "status"), method = "POST", body = body).getOrNull() ?: return false
+        val resp = authedRequest(listOf("media", "status"), method = "POST", body = body, cancellable = true).getOrNull() ?: return false
         if (resp.status !in 200..299) return false
         val first = extractArray(resp.body).firstOrNull()?.asObj() ?: return false
         return first.bool("subscribed") ?: false
@@ -2553,84 +2688,146 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return (resp.status in 200..299) to msg
     }
 
-    /** 每次刷新按成员可见的服务器列表聚合，旧后端没有客户端接口时才查管理配置。 */
+    /**
+     * 按成员可见的媒体服务器与账号绑定优先级聚合服务器列表，旧后端没有客户端接口时才回退管理配置。
+     * 内置 30 秒会话级 TTL 缓存与并发在途去重，并在登出、切服或修改媒体服务器/绑定后即时失效。
+     */
     private suspend fun orderedDiscoveryServers(): List<Pair<String, String>> {
-        val clients = fetchMediaServerClients().filter { it.name.isNotBlank() }
-        val servers = clients.map { it.name to it.type.ifBlank { it.name } }.ifEmpty {
-            fetchMediaServers().filter { it.enabled }.map { it.name to it.type }
+        var joinDeferred: CompletableDeferred<List<Pair<String, String>>>? = null
+        var ownedDeferred: CompletableDeferred<List<Pair<String, String>>>? = null
+        var startingGen = 0L
+        synchronized(sessionLock) {
+            startingGen = sessionGeneration
+            val cached = cachedDiscoveryServers
+            if (cached != null && cached.generation == startingGen &&
+                System.currentTimeMillis() - cached.fetchedAtMs < MEDIA_SERVER_DISCOVERY_CACHE_TTL_MS
+            ) {
+                return cached.value
+            }
+            val inFlight = inFlightDiscoveryServers
+            if (inFlight != null && inFlight.first == startingGen) {
+                joinDeferred = inFlight.second
+            } else {
+                ownedDeferred = CompletableDeferred<List<Pair<String, String>>>().also {
+                    inFlightDiscoveryServers = startingGen to it
+                }
+            }
         }
-        val bound = fetchMediaServerAccountBindings().getOrDefault(emptyList())
-            .filter { it.bound }.map { it.server }.toSet()
-        return servers.distinctBy { it.first }.sortedByDescending { it.first in bound }
+        joinDeferred?.let { return it.await() }
+        val deferred = ownedDeferred!!
+        var resolved: List<Pair<String, String>> = emptyList()
+        try {
+            val (clients, bindingsResult) = coroutineScope {
+                val clientsDef = async { fetchMediaServerClients().filter { it.name.isNotBlank() } }
+                val bindingsDef = async { fetchMediaServerAccountBindings() }
+                clientsDef.await() to bindingsDef.await()
+            }
+            val servers = clients.map { it.name to it.type.ifBlank { it.name } }.ifEmpty {
+                fetchMediaServers().filter { it.enabled }.map { it.name to it.type }
+            }
+            val bound = bindingsResult.getOrDefault(emptyList())
+                .filter { it.bound }.map { it.server }.toSet()
+            val ordered = servers.distinctBy { it.first }.sortedByDescending { it.first in bound }
+            resolved = ordered
+            synchronized(sessionLock) {
+                if (sessionGeneration == startingGen) {
+                    cachedDiscoveryServers = TimedSessionCache(startingGen, ordered, System.currentTimeMillis())
+                }
+            }
+            return ordered
+        } finally {
+            synchronized(sessionLock) {
+                if (inFlightDiscoveryServers?.second === deferred) {
+                    inFlightDiscoveryServers = null
+                }
+            }
+            deferred.complete(resolved)
+        }
     }
 
-    /** 拉取所有已启用媒体服务器的真实「继续观看」列表（优先展示当前用户已绑定账号所在服务器，兼容非管理员读取客户端列表）。 */
+    /** 并发拉取所有已启用媒体服务器的真实「继续观看」列表（优先展示当前用户已绑定账号所在服务器，兼容非管理员读取客户端列表）。 */
     suspend fun fetchContinueWatching(): List<ContinueWatchingItem> {
         val servers = orderedDiscoveryServers()
-        val result = mutableListOf<ContinueWatchingItem>()
-        for ((srv, srvType) in servers) {
-            val resp = authedRequest(listOf("mediaserver", "playing"), query = listOf("server" to srv)).getOrNull()
-            val arr = extractArray(resp?.body)
-            arr.forEach { el ->
-                val obj = el.asObj() ?: return@forEach
-                result += ContinueWatchingItem(
-                    id = obj.str("id") ?: obj.str("item_id") ?: "",
-                    title = obj.str("title") ?: obj.str("name") ?: "",
-                    subtitle = obj.str("subtitle") ?: obj.str("episode_title") ?: "",
-                    image = resolveImageUrl(
-                        obj.str("image") ?: obj.str("backdrop_path"),
-                        maxWidth = 720,
-                        useCookies = obj.bool("use_cookies") == true,
-                    ),
-                    percent = (obj.dbl("percent") ?: 0.0).roundToInt().coerceIn(0, 100),
-                    server = obj.str("server") ?: srv,
-                    serverType = obj.str("server_type")?.takeIf { it.isNotBlank() } ?: srvType,
-                    type = obj.str("type") ?: "电视剧",
-                    link = obj.str("link"),
-                    played = obj.strictBoolean("played"),
-                    favorite = obj.strictBoolean("favorite"),
-                )
-            }
+        if (servers.isEmpty()) return emptyList()
+        return coroutineScope {
+            servers.map { (srv, srvType) ->
+                async {
+                    val resp = authedRequest(
+                        listOf("mediaserver", "playing"),
+                        query = listOf("server" to srv),
+                        cancellable = true,
+                    ).getOrNull()
+                    parseOnDefault {
+                        extractArray(resp?.body).mapNotNull { el ->
+                            val obj = el.asObj() ?: return@mapNotNull null
+                            ContinueWatchingItem(
+                                id = obj.str("id") ?: obj.str("item_id") ?: "",
+                                title = obj.str("title") ?: obj.str("name") ?: "",
+                                subtitle = obj.str("subtitle") ?: obj.str("episode_title") ?: "",
+                                image = resolveImageUrl(
+                                    obj.str("image") ?: obj.str("backdrop_path"),
+                                    maxWidth = 720,
+                                    useCookies = obj.bool("use_cookies") == true,
+                                ),
+                                percent = (obj.dbl("percent") ?: 0.0).roundToInt().coerceIn(0, 100),
+                                server = obj.str("server") ?: srv,
+                                serverType = obj.str("server_type")?.takeIf { it.isNotBlank() } ?: srvType,
+                                type = obj.str("type") ?: "电视剧",
+                                link = obj.str("link"),
+                                played = obj.strictBoolean("played"),
+                                favorite = obj.strictBoolean("favorite"),
+                            )
+                        }
+                    }
+                }
+            }.awaitAll().flatten().distinctBy { "${it.server}:${it.id}:${it.title}" }
         }
-        return result.distinctBy { "${it.server}:${it.id}:${it.title}" }
     }
 
-    /** 拉取所有已启用媒体服务器的「最近入库」列表（优先展示当前用户已绑定账号所在服务器，兼容非管理员读取客户端列表）。 */
+    /** 并发拉取所有已启用媒体服务器的「最近入库」列表（优先展示当前用户已绑定账号所在服务器，兼容非管理员读取客户端列表）。 */
     suspend fun fetchMediaServerLatest(): List<MediaCardItem> {
         val servers = orderedDiscoveryServers()
-        val result = mutableListOf<MediaCardItem>()
-        for ((srv, srvType) in servers) {
-            val resp = authedRequest(listOf("mediaserver", "latest"), query = listOf("server" to srv)).getOrNull()
-            val arr = extractArray(resp?.body)
-            arr.forEach { el ->
-                val obj = el.asObj() ?: return@forEach
-                val title = obj.str("title") ?: return@forEach
-                val itemId = obj.str("item_id") ?: obj.str("id")
-                val serverName = obj.str("server") ?: srv
-                val serverType = obj.str("server_type")?.takeIf { it.isNotBlank() } ?: srvType
-                val useCookies = obj.bool("use_cookies") == true
-                result += MediaCardItem(
-                    title = title,
-                    year = obj.str("year") ?: obj.str("subtitle")?.take(4) ?: "",
-                    type = canonicalMediaType(obj.str("type")),
-                    overview = obj.str("subtitle") ?: "",
-                    posterPath = resolveImageUrl(obj.str("image"), maxWidth = 450, useCookies = useCookies),
-                    backdropPath = resolveImageUrl(obj.str("image"), maxWidth = 900, useCookies = useCookies),
-                    mediaId = itemId,
-                    serverItemId = itemId,
-                    serverName = serverName,
-                    serverType = serverType,
-                    source = serverName,
-                    inLibrary = true,
-                    serverItemType = obj.str("item_type") ?: obj.str("type"),
-                    played = obj.bool("played"),
-                    unplayedCount = obj.int("unplayed_count")?.takeIf { it >= 0 },
-                    favorite = obj.strictBoolean("favorite"),
-                    rawJson = obj.toString(),
-                )
-            }
+        if (servers.isEmpty()) return emptyList()
+        return coroutineScope {
+            servers.map { (srv, srvType) ->
+                async {
+                    val resp = authedRequest(
+                        listOf("mediaserver", "latest"),
+                        query = listOf("server" to srv),
+                        cancellable = true,
+                    ).getOrNull()
+                    parseOnDefault {
+                        extractArray(resp?.body).mapNotNull { el ->
+                            val obj = el.asObj() ?: return@mapNotNull null
+                            val title = obj.str("title") ?: return@mapNotNull null
+                            val itemId = obj.str("item_id") ?: obj.str("id")
+                            val serverName = obj.str("server") ?: srv
+                            val serverType = obj.str("server_type")?.takeIf { it.isNotBlank() } ?: srvType
+                            val useCookies = obj.bool("use_cookies") == true
+                            MediaCardItem(
+                                title = title,
+                                year = obj.str("year") ?: obj.str("subtitle")?.take(4) ?: "",
+                                type = canonicalMediaType(obj.str("type")),
+                                overview = obj.str("subtitle") ?: "",
+                                posterPath = resolveImageUrl(obj.str("image"), maxWidth = 450, useCookies = useCookies),
+                                backdropPath = resolveImageUrl(obj.str("image"), maxWidth = 900, useCookies = useCookies),
+                                mediaId = itemId,
+                                serverItemId = itemId,
+                                serverName = serverName,
+                                serverType = serverType,
+                                source = serverName,
+                                inLibrary = true,
+                                serverItemType = obj.str("item_type") ?: obj.str("type"),
+                                played = obj.bool("played"),
+                                unplayedCount = obj.int("unplayed_count")?.takeIf { it >= 0 },
+                                favorite = obj.strictBoolean("favorite"),
+                                rawJson = obj.toString(),
+                            )
+                        }
+                    }
+                }
+            }.awaitAll().flatten().distinctBy { "${it.serverName ?: it.source}:${it.serverItemId ?: it.resolvedId}" }
         }
-        return result.distinctBy { "${it.serverName ?: it.source}:${it.serverItemId ?: it.resolvedId}" }
     }
 
     /** 拉取当前用户收藏的媒体库条目列表（`GET /api/v1/mediaserver/favorites`），含实时剧集未看集数。 */
@@ -2722,11 +2919,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return Result.success(confirmed)
     }
 
-    /** 统一读取媒体列表并转换为卡片模型。 */
+    /** 统一读取媒体列表并切换到默认计算线程转换为卡片模型。 */
     private suspend fun fetchMediaList(segments: List<String>, query: List<Pair<String, String>>): List<MediaCardItem> {
-        val resp = authedRequest(segments, query = query).getOrNull() ?: return emptyList()
+        val resp = authedRequest(segments, query = query, cancellable = true).getOrNull() ?: return emptyList()
         if (resp.status !in 200..299) return emptyList()
-        return extractArray(resp.body).mapNotNull { parseMediaCard(it) }
+        return parseOnDefault { extractArray(resp.body).mapNotNull { parseMediaCard(it) } }
     }
 
     /** 从媒体/人物/音乐 JSON 对象中按优先级提取主海报、封面或头像地址（兼容嵌套 `avatar` 与 `images` 对象）。 */
@@ -2928,8 +3125,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     suspend fun fetchSubscriptions(forceRefresh: Boolean = true, strictWidget: Boolean = false): List<SubscribeItemDto> {
         if (strictWidget) {
             val resp = widgetResponseOrThrow(listOf("subscribe"), trailingSlash = true)
-            require(hasArrayPayload(resp.body)) { "订阅响应格式无效" }
-            val parsed = extractArray(resp.body).mapNotNull { el -> el.asObj()?.let(::parseSubscribeItem) }
+            val parsed = parseOnDefault {
+                require(hasArrayPayload(resp.body)) { "订阅响应格式无效" }
+                extractArray(resp.body).mapNotNull { el -> el.asObj()?.let(::parseSubscribeItem) }
+            }
             cachedSubscriptions = parsed
             cachedSubscriptionsAtMs = System.currentTimeMillis()
             return parsed
@@ -2937,10 +3136,13 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         if (!forceRefresh) {
             cachedSubscriptions?.let { return it }
         }
-        val resp = authedRequest(listOf("subscribe"), trailingSlash = true).getOrNull() ?: return cachedSubscriptions ?: emptyList()
+        val resp = authedRequest(listOf("subscribe"), trailingSlash = true, cancellable = true).getOrNull()
+            ?: return cachedSubscriptions ?: emptyList()
         if (resp.status !in 200..299) return cachedSubscriptions ?: emptyList()
-        val parsed = extractArray(resp.body).mapNotNull { el ->
-            el.asObj()?.let(::parseSubscribeItem)
+        val parsed = parseOnDefault {
+            extractArray(resp.body).mapNotNull { el ->
+                el.asObj()?.let(::parseSubscribeItem)
+            }
         }
         cachedSubscriptions = parsed
         cachedSubscriptionsAtMs = System.currentTimeMillis()
@@ -3284,41 +3486,50 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         var page = 1
         var consumed = 0
         do {
-            val resp = authedRequest(listOf("subscribe", "calendar"), query = listOf(
-                "start" to start.toString(), "end" to end.toString(), "page" to page.toString(), "count" to "200",
-            )).getOrThrow()
+            val resp = authedRequest(
+                listOf("subscribe", "calendar"),
+                query = listOf(
+                    "start" to start.toString(), "end" to end.toString(), "page" to page.toString(), "count" to "200",
+                ),
+                cancellable = true,
+            ).getOrThrow()
             check(resp.status in 200..299) { "加载日历失败（HTTP ${resp.status}）" }
-            val root = extractObject(resp.body) ?: error("日历响应格式无效")
-            val events = root["items"].asArr() ?: error("日历响应缺少 items")
-            for (value in events) {
-                val event = value.asObj() ?: continue
-                val sub = event["subscribe"].asObj() ?: continue
-                val id = sub.int("id") ?: continue
-                val details = subscriptions[id]
-                val media = normalizeCanonicalMediaIdentity(details?.mediaSource, details?.mediaId)
-                val date = event.str("date").orEmpty()
-                val episodes = event["episodes"].asArr().orEmpty()
-                // 电影没有分集，仍需保留其上映日历项。
-                val rows = if (episodes.isEmpty()) listOf<JsonElement?>(null) else episodes
-                for (episode in rows) {
-                    val ep = episode.asObj()
-                    result += CalendarEntryDto(
-                        id = "${id}_${date}_${ep?.int("episode_number") ?: 0}", subscribeId = id,
-                        title = sub.str("name").orEmpty(), year = sub.str("year").orEmpty(),
-                        type = sub.str("type") ?: "电视剧", season = sub.int("season"),
-                        episode = ep?.int("episode_number"), episodeTitle = ep?.str("name").orEmpty(),
-                        airDate = date, poster = resolveImageUrl(sub.str("poster"), maxWidth = 400),
-                        source = media?.first ?: details?.mediaSource ?: "themoviedb", mediaId = media?.second,
-                        tmdbId = media?.takeIf { it.first == "themoviedb" }?.second?.toIntOrNull(),
-                        doubanId = media?.takeIf { it.first == "douban" }?.second,
-                        bangumiId = media?.takeIf { it.first == "bangumi" }?.second?.toIntOrNull(),
-                    )
+            val (pageItems, eventCount, total) = parseOnDefault {
+                val root = extractObject(resp.body) ?: error("日历响应格式无效")
+                val events = root["items"].asArr() ?: error("日历响应缺少 items")
+                val totalCount = root.int("total") ?: error("日历响应缺少 total")
+                val mapped = mutableListOf<CalendarEntryDto>()
+                for (value in events) {
+                    val event = value.asObj() ?: continue
+                    val sub = event["subscribe"].asObj() ?: continue
+                    val id = sub.int("id") ?: continue
+                    val details = subscriptions[id]
+                    val media = normalizeCanonicalMediaIdentity(details?.mediaSource, details?.mediaId)
+                    val date = event.str("date").orEmpty()
+                    val episodes = event["episodes"].asArr().orEmpty()
+                    // 电影没有分集，仍需保留其上映日历项。
+                    val rows = if (episodes.isEmpty()) listOf<JsonElement?>(null) else episodes
+                    for (episode in rows) {
+                        val ep = episode.asObj()
+                        mapped += CalendarEntryDto(
+                            id = "${id}_${date}_${ep?.int("episode_number") ?: 0}", subscribeId = id,
+                            title = sub.str("name").orEmpty(), year = sub.str("year").orEmpty(),
+                            type = sub.str("type") ?: "电视剧", season = sub.int("season"),
+                            episode = ep?.int("episode_number"), episodeTitle = ep?.str("name").orEmpty(),
+                            airDate = date, poster = resolveImageUrl(sub.str("poster"), maxWidth = 400),
+                            source = media?.first ?: details?.mediaSource ?: "themoviedb", mediaId = media?.second,
+                            tmdbId = media?.takeIf { it.first == "themoviedb" }?.second?.toIntOrNull(),
+                            doubanId = media?.takeIf { it.first == "douban" }?.second,
+                            bangumiId = media?.takeIf { it.first == "bangumi" }?.second?.toIntOrNull(),
+                        )
+                    }
                 }
+                Triple(mapped, events.size, totalCount)
             }
-            consumed += events.size
+            result += pageItems
+            consumed += eventCount
             page++
-            val total = root.int("total") ?: error("日历响应缺少 total")
-        } while (events.isNotEmpty() && consumed < total)
+        } while (eventCount > 0 && consumed < total)
         return result
     }
 
@@ -3429,9 +3640,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             segments = listOf("media", "status"),
             method = "POST",
             body = JsonArray(listOf(JsonObject(queryMap))).toString(),
+            cancellable = true,
         ).getOrNull()
+        var statusHasSubscribedField = false
         if (resp != null && resp.status in 200..299) {
-            val statusObj = extractArray(resp.body).firstOrNull()?.asObj() ?: extractObject(resp.body)
+            val statusObj = parseOnDefault { extractArray(resp.body).firstOrNull()?.asObj() ?: extractObject(resp.body) }
             if (statusObj != null) {
                 val resItemId = statusObj.str("item_id") ?: statusObj.str("itemid").orEmpty()
                 val resServer = statusObj.str("server").orEmpty()
@@ -3442,7 +3655,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 if (resServer.isNotBlank()) {
                     server = resServer
                 }
-                subscribed = statusObj.bool("subscribed") ?: false
+                val parsedSubscribed = statusObj.bool("subscribed")
+                if (parsedSubscribed != null) {
+                    statusHasSubscribedField = true
+                    subscribed = parsedSubscribed
+                }
                 statusObj["seasons"].asObj()?.forEach { (k, v) ->
                     val sNum = k.toIntOrNull() ?: return@forEach
                     when (v) {
@@ -3491,8 +3708,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             }
         }
 
-        // 若 `POST /api/v1/media/status` 未命中或服务端为旧版本，回退调用规范 `GET /api/v1/subscribe/media/{rawMediaId}?media_source=...`
-        if (identity != null && (!subscribed || (matchedSubId == null && subscribed))) {
+        // 仅在 `/media/status` 未成功返回明确订阅状态，或已订阅但缺少 subscribeId 时回退查询 `/subscribe/media/{id}`
+        if (identity != null && (!statusHasSubscribedField || (subscribed && matchedSubId == null))) {
             val q = buildList {
                 add("media_source" to identity.first)
                 add("mtype" to mtype)
@@ -3500,9 +3717,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 if (item.title.isNotBlank()) add("title" to item.title)
                 if (item.year.isNotBlank()) add("year" to item.year)
             }
-            val subResp = authedRequest(listOf("subscribe", "media", identity.second), query = q).getOrNull()
+            val subResp = authedRequest(listOf("subscribe", "media", identity.second), query = q, cancellable = true).getOrNull()
             if (subResp != null && subResp.status in 200..299) {
-                val subObj = extractObject(subResp.body)
+                val subObj = parseOnDefault { extractObject(subResp.body) }
                 val subId = subObj?.int("id") ?: 0
                 if (subId > 0) {
                     subscribed = true
@@ -3529,9 +3746,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 segments = listOf("mediaserver", "exists_remote"),
                 method = "POST",
                 body = JsonObject(existsBody).toString(),
+                cancellable = true,
             ).getOrNull()
             if (existsResp != null && existsResp.status in 200..299) {
-                extractObject(existsResp.body)?.forEach { (k, v) ->
+                parseOnDefault { extractObject(existsResp.body) }?.forEach { (k, v) ->
                     val sNum = k.toIntOrNull() ?: return@forEach
                     val eps = v.asArr()?.mapNotNull { it.asPrim()?.intOrNull }.orEmpty()
                     if (eps.isNotEmpty()) seasonsEpisodesMap[sNum] = eps
@@ -3539,30 +3757,39 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             }
         }
 
-        // 补充媒体服务器类型与缺失 itemId 定位
-        val mediaServers = fetchMediaServers().filter { it.enabled }
-        if (server.isNotBlank() && serverType.isBlank()) {
-            serverType = mediaServers.firstOrNull { it.name.equals(server, ignoreCase = true) }?.type.orEmpty()
-        }
-        if (itemId.isBlank() && !item.mediaId.isNullOrBlank() && mediaServers.any { it.name.equals(item.source, ignoreCase = true) }) {
-            val matchedSrv = mediaServers.first { it.name.equals(item.source, ignoreCase = true) }
-            inLib = true
-            server = matchedSrv.name
-            serverType = matchedSrv.type
-            itemId = item.mediaId
-        } else if (itemId.isBlank() && inLib && item.title.isNotBlank() && mediaServers.isNotEmpty()) {
-            for (srv in mediaServers) {
-                val page = fetchMediaServerBrowse(server = srv.name, keyword = item.title, limit = 6)
-                val hit = page.items.firstOrNull { cand ->
-                    (item.tmdbId != null && cand.tmdbId == item.tmdbId) ||
-                        (cand.title.equals(item.title, ignoreCase = true) && (item.year.isBlank() || cand.year.isBlank() || cand.year == item.year))
+        // 仅在缺失 serverType 或缺失 itemId 且可能已入库时按缓存的可见服务器列表补充定位，避免非管理员触发 403
+        val needsServerLookup = (server.isNotBlank() && serverType.isBlank()) ||
+            (itemId.isBlank() && (inLib || !item.mediaId.isNullOrBlank()))
+        if (needsServerLookup) {
+            val discoveryServers = orderedDiscoveryServers()
+            if (server.isNotBlank() && serverType.isBlank()) {
+                serverType = discoveryServers.firstOrNull { it.first.equals(server, ignoreCase = true) }?.second.orEmpty()
+            }
+            if (itemId.isBlank() && !item.mediaId.isNullOrBlank() && discoveryServers.any { it.first.equals(item.source, ignoreCase = true) }) {
+                val matchedSrv = discoveryServers.first { it.first.equals(item.source, ignoreCase = true) }
+                inLib = true
+                server = matchedSrv.first
+                serverType = matchedSrv.second
+                itemId = item.mediaId
+            } else if (itemId.isBlank() && inLib && item.title.isNotBlank() && discoveryServers.isNotEmpty()) {
+                val hit = coroutineScope {
+                    discoveryServers.map { (srvName, srvType) ->
+                        async {
+                            val page = fetchMediaServerBrowse(server = srvName, keyword = item.title, limit = 6)
+                            val matched = page.items.firstOrNull { cand ->
+                                (item.tmdbId != null && cand.tmdbId == item.tmdbId) ||
+                                    (cand.title.equals(item.title, ignoreCase = true) && (item.year.isBlank() || cand.year.isBlank() || cand.year == item.year))
+                            }
+                            matched?.let { Triple(it, srvName, srvType) }
+                        }
+                    }.awaitAll().firstOrNull { it != null }
                 }
                 if (hit != null) {
+                    val (matched, srvName, srvType) = hit
                     inLib = true
-                    server = hit.server.ifBlank { srv.name }
-                    serverType = hit.serverType.ifBlank { srv.type }
-                    itemId = hit.itemId
-                    break
+                    server = matched.server.ifBlank { srvName }
+                    serverType = matched.serverType.ifBlank { srvType }
+                    itemId = matched.itemId
                 }
             }
         }
@@ -4380,43 +4607,47 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val path = listOf("history", "transfer")
         val resp = if (strictWidget) widgetResponseOrThrow(path, query = query)
         else {
-            val result = authedRequest(path, query = query, expectedSession = expectedSession, cancellable = expectedSession != null)
+            val result = authedRequest(path, query = query, expectedSession = expectedSession, cancellable = true)
             if (expectedSession != null) result.getOrThrow() else result.getOrNull() ?: return 0 to emptyList()
         }
-        val dataObj = extractObject(resp.body)
         if (expectedSession != null) {
             check(_session.value === expectedSession) { "请求所属会话已切换" }
-            check(resp.status in 200..299 && json.parseToJsonElement(resp.body).asObj()?.bool("success") == true &&
-                dataObj != null && dataObj.int("total")?.let { it >= 0 } == true && dataObj["list"] is JsonArray) { "整理历史读取失败" }
-        } else if (strictWidget) {
-            require(dataObj != null && hasArrayPayload(resp.body)) { "整理历史响应格式无效" }
         }
-        val total = dataObj?.int("total") ?: 0
-        val list = extractArray(resp.body).mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            val srcFile = obj["src_fileitem"].asObj()
-            val destFile = obj["dest_fileitem"].asObj()
-            TransferHistoryDto(
-                id = obj.int("id") ?: 0,
-                title = obj.str("title") ?: return@mapNotNull null,
-                type = obj.str("type") ?: "电影",
-                year = obj.str("year") ?: "",
-                seasons = obj.str("seasons") ?: "",
-                episodes = obj.str("episodes") ?: "",
-                status = obj.bool("status") ?: true,
-                mode = obj.str("mode") ?: "copy",
-                date = obj.str("date") ?: "",
-                errmsg = obj.str("errmsg"),
-                src = obj.str("src") ?: "",
-                dest = obj.str("dest") ?: "",
-                srcStorage = srcFile?.str("storage") ?: obj.str("src_storage") ?: "local",
-                destStorage = destFile?.str("storage") ?: obj.str("dest_storage") ?: "local",
-                sizeBytes = srcFile?.lng("size") ?: 0L,
-                image = resolveImageUrl(obj.str("image"), maxWidth = 320),
-                rawJson = obj.toString(),
-            )
+        return parseOnDefault {
+            val dataObj = extractObject(resp.body)
+            if (expectedSession != null) {
+                check(resp.status in 200..299 && json.parseToJsonElement(resp.body).asObj()?.bool("success") == true &&
+                    dataObj != null && dataObj.int("total")?.let { it >= 0 } == true && dataObj["list"] is JsonArray) { "整理历史读取失败" }
+            } else if (strictWidget) {
+                require(dataObj != null && hasArrayPayload(resp.body)) { "整理历史响应格式无效" }
+            }
+            val total = dataObj?.int("total") ?: 0
+            val list = extractArray(resp.body).mapNotNull { el ->
+                val obj = el.asObj() ?: return@mapNotNull null
+                val srcFile = obj["src_fileitem"].asObj()
+                val destFile = obj["dest_fileitem"].asObj()
+                TransferHistoryDto(
+                    id = obj.int("id") ?: 0,
+                    title = obj.str("title") ?: return@mapNotNull null,
+                    type = obj.str("type") ?: "电影",
+                    year = obj.str("year") ?: "",
+                    seasons = obj.str("seasons") ?: "",
+                    episodes = obj.str("episodes") ?: "",
+                    status = obj.bool("status") ?: true,
+                    mode = obj.str("mode") ?: "copy",
+                    date = obj.str("date") ?: "",
+                    errmsg = obj.str("errmsg"),
+                    src = obj.str("src") ?: "",
+                    dest = obj.str("dest") ?: "",
+                    srcStorage = srcFile?.str("storage") ?: obj.str("src_storage") ?: "local",
+                    destStorage = destFile?.str("storage") ?: obj.str("dest_storage") ?: "local",
+                    sizeBytes = srcFile?.lng("size") ?: 0L,
+                    image = resolveImageUrl(obj.str("image"), maxWidth = 320),
+                    rawJson = obj.toString(),
+                )
+            }
+            (if (total > 0) total else list.size) to list
         }
-        return (if (total > 0) total else list.size) to list
     }
 
     /**
@@ -4467,24 +4698,26 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         ).getOrThrow()
         currentCoroutineContext().ensureActive()
         check(_session.value === expectedSession) { "请求所属会话已切换" }
-        val root = json.parseToJsonElement(response.body)
-        check(response.status in 200..299 && root.asObj()?.bool("success") != false) { "整理队列读取失败" }
-        val jobs = requireNotNull(extractArrayPayload(root)) { "整理队列响应格式无效" }
-        return jobs.flatMap { item ->
-            val job = item.asObj() ?: return@flatMap emptyList()
-            val media = job["media"].asObj()
-            val groupedTasks = job["tasks"].asArr()
-            val tasks = groupedTasks?.mapNotNull { it.asObj() } ?: listOf(job)
-            tasks.map { task ->
-                val file = task["fileitem"].asObj()
-                TransferQueueItemDto(
-                    title = media?.str("title_year") ?: media?.str("title") ?: file?.str("name")
-                        ?: task.str("title") ?: file?.str("path") ?: task.str("src").orEmpty(),
-                    src = file?.str("path") ?: task.str("src").orEmpty(),
-                    dest = task.str("target") ?: task.str("dest").orEmpty(),
-                    state = task.str("state") ?: "waiting",
-                    size = file?.lng("size") ?: 0L,
-                )
+        return parseOnDefault {
+            val root = json.parseToJsonElement(response.body)
+            check(response.status in 200..299 && root.asObj()?.bool("success") != false) { "整理队列读取失败" }
+            val jobs = requireNotNull(extractArrayPayload(root)) { "整理队列响应格式无效" }
+            jobs.flatMap { item ->
+                val job = item.asObj() ?: return@flatMap emptyList()
+                val media = job["media"].asObj()
+                val groupedTasks = job["tasks"].asArr()
+                val tasks = groupedTasks?.mapNotNull { it.asObj() } ?: listOf(job)
+                tasks.map { task ->
+                    val file = task["fileitem"].asObj()
+                    TransferQueueItemDto(
+                        title = media?.str("title_year") ?: media?.str("title") ?: file?.str("name")
+                            ?: task.str("title") ?: file?.str("path") ?: task.str("src").orEmpty(),
+                        src = file?.str("path") ?: task.str("src").orEmpty(),
+                        dest = task.str("target") ?: task.str("dest").orEmpty(),
+                        state = task.str("state") ?: "waiting",
+                        size = file?.lng("size") ?: 0L,
+                    )
+                }
             }
         }
     }
@@ -4547,7 +4780,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
     }
 
-    /** 拉取仪表盘核心统计；普通页面允许局部降级，但只有关键响应全成功才发布桌面快照，失败保留原期限缓存。 */
+    /** 并发拉取仪表盘核心统计；普通页面允许局部降级，但只有关键响应全成功才发布桌面快照，失败保留原期限缓存。 */
     suspend fun fetchDashboardStats(
         includeDownloader: Boolean = _resourceSearchEnabled.value,
         strictWidget: Boolean = false,
@@ -4558,79 +4791,99 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val expectedWidgetGeneration = snapshotAuth?.let {
             NativeWidgetSessionStore.generationForAuthentication(appContext, it.serverUrl, it.token)
         }
-        val statisticResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "statistic"))
-            else authedRequest(listOf("dashboard", "statistic")).getOrNull()
-        val storageResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "storage"))
-            else authedRequest(listOf("dashboard", "storage")).getOrNull()
-        val statObj = extractObject(statisticResponse?.body)
-        val storageObj = extractObject(storageResponse?.body)
-        if (strictWidget) require(statObj != null && storageObj != null) { "仪表盘统计响应格式无效" }
-        val downloaderResponse = if (includeDownloader) {
-            if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "downloader"))
-                else authedRequest(listOf("dashboard", "downloader")).getOrNull()
-        } else null
-        val dlObj = extractObject(downloaderResponse?.body)
-        if (strictWidget && includeDownloader) require(dlObj != null) { "下载器统计响应格式无效" }
-        val transferResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "transfer"))
-            else authedRequest(listOf("dashboard", "transfer")).getOrNull()
-        val transferArr = extractArray(transferResponse?.body)
-        if (strictWidget) require(hasArrayPayload(transferResponse?.body)) { "流量统计响应格式无效" }
-        val cpuResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "cpu"))
-            else authedRequest(listOf("dashboard", "cpu")).getOrNull()
-        val cpuResp = cpuResponse?.body
-        if (strictWidget) {
-            val cpuRoot = runCatching { json.parseToJsonElement(cpuResp.orEmpty()) }.getOrNull()
-            require(cpuRoot is JsonPrimitive || (cpuRoot as? JsonObject)?.get("data") is JsonPrimitive) { "CPU 统计响应格式无效" }
+        suspend fun readEndpoint(metric: String): NativeHttpResponse? = if (strictWidget) {
+            widgetResponseOrThrow(listOf("dashboard", metric))
+        } else {
+            authedRequest(listOf("dashboard", metric), cancellable = true).getOrNull()
         }
-        val memoryResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "memory"))
-            else authedRequest(listOf("dashboard", "memory")).getOrNull()
-        val memObj = extractObject(memoryResponse?.body)
-        if (strictWidget) require(memObj != null) { "内存统计响应格式无效" }
+        val (statisticResponse, storageResponse, downloaderResponse, transferResponse, cpuResponse, memoryResponse) = coroutineScope {
+            val statDef = async { readEndpoint("statistic") }
+            val storageDef = async { readEndpoint("storage") }
+            val dlDef = if (includeDownloader) async { readEndpoint("downloader") } else null
+            val transferDef = async { readEndpoint("transfer") }
+            val cpuDef = async { readEndpoint("cpu") }
+            val memDef = async { readEndpoint("memory") }
+            listOf(
+                statDef.await(),
+                storageDef.await(),
+                dlDef?.await(),
+                transferDef.await(),
+                cpuDef.await(),
+                memDef.await(),
+            )
+        }.let { responses ->
+            DashboardResponseBundle(
+                statistic = responses[0],
+                storage = responses[1],
+                downloader = responses[2],
+                transfer = responses[3],
+                cpu = responses[4],
+                memory = responses[5],
+            )
+        }
 
-        val cpuVal = runCatching {
-            val root = json.parseToJsonElement(cpuResp ?: "{}")
-            when (root) {
-                is JsonPrimitive -> root.doubleOrNull
-                is JsonObject -> root["data"].asPrim()?.doubleOrNull
-                else -> null
+        val (stats, complete) = parseOnDefault {
+            val statObj = extractObject(statisticResponse?.body)
+            val storageObj = extractObject(storageResponse?.body)
+            if (strictWidget) require(statObj != null && storageObj != null) { "仪表盘统计响应格式无效" }
+            val dlObj = extractObject(downloaderResponse?.body)
+            if (strictWidget && includeDownloader) require(dlObj != null) { "下载器统计响应格式无效" }
+            val transferArr = extractArray(transferResponse?.body)
+            if (strictWidget) require(hasArrayPayload(transferResponse?.body)) { "流量统计响应格式无效" }
+            val cpuResp = cpuResponse?.body
+            if (strictWidget) {
+                val cpuRoot = runCatching { json.parseToJsonElement(cpuResp.orEmpty()) }.getOrNull()
+                require(cpuRoot is JsonPrimitive || (cpuRoot as? JsonObject)?.get("data") is JsonPrimitive) { "CPU 统计响应格式无效" }
             }
-        }.getOrNull() ?: 0.0
+            val memObj = extractObject(memoryResponse?.body)
+            if (strictWidget) require(memObj != null) { "内存统计响应格式无效" }
 
-        val memUsage = memObj?.dbl("usage")
-            ?: memObj?.let {
-                val u = it.dbl("used") ?: 0.0
-                val t = it.dbl("total") ?: 1.0
-                if (t > 0) u / t * 100.0 else 0.0
-            } ?: 0.0
+            val cpuVal = runCatching {
+                val root = json.parseToJsonElement(cpuResp ?: "{}")
+                when (root) {
+                    is JsonPrimitive -> root.doubleOrNull
+                    is JsonObject -> root["data"].asPrim()?.doubleOrNull
+                    else -> null
+                }
+            }.getOrNull() ?: 0.0
 
-        val days = transferArr.mapNotNull { it.asPrim()?.intOrNull }
+            val memUsage = memObj?.dbl("usage")
+                ?: memObj?.let {
+                    val u = it.dbl("used") ?: 0.0
+                    val t = it.dbl("total") ?: 1.0
+                    if (t > 0) u / t * 100.0 else 0.0
+                } ?: 0.0
 
-        val stats = DashboardStatsDto(
-            movieCount = statObj?.int("movie_count") ?: 0,
-            tvCount = statObj?.int("tv_count") ?: 0,
-            episodeCount = statObj?.int("episode_count"),
-            musicCount = statObj?.int("music_count") ?: 0,
-            movieCountMonth = statObj?.int("movie_count_month") ?: 0,
-            tvCountMonth = statObj?.int("tv_count_month") ?: 0,
-            episodeCountMonth = statObj?.int("episode_count_month") ?: 0,
-            musicCountMonth = statObj?.int("music_count_month") ?: 0,
-            usedBytes = storageObj?.dbl("used_storage") ?: 0.0,
-            totalBytes = storageObj?.dbl("total_storage") ?: 0.0,
-            downloadSpeed = dlObj?.dbl("download_speed") ?: 0.0,
-            uploadSpeed = dlObj?.dbl("upload_speed") ?: 0.0,
-            totalDownloadBytes = dlObj?.dbl("download_size") ?: 0.0,
-            cpuPercent = cpuVal,
-            memoryPercent = memUsage,
-            transfer7Days = days,
-        )
-        if (!strictWidget) {
+            val days = transferArr.mapNotNull { it.asPrim()?.intOrNull }
+
+            val parsedStats = DashboardStatsDto(
+                movieCount = statObj?.int("movie_count") ?: 0,
+                tvCount = statObj?.int("tv_count") ?: 0,
+                episodeCount = statObj?.int("episode_count"),
+                musicCount = statObj?.int("music_count") ?: 0,
+                movieCountMonth = statObj?.int("movie_count_month") ?: 0,
+                tvCountMonth = statObj?.int("tv_count_month") ?: 0,
+                episodeCountMonth = statObj?.int("episode_count_month") ?: 0,
+                musicCountMonth = statObj?.int("music_count_month") ?: 0,
+                usedBytes = storageObj?.dbl("used_storage") ?: 0.0,
+                totalBytes = storageObj?.dbl("total_storage") ?: 0.0,
+                downloadSpeed = dlObj?.dbl("download_speed") ?: 0.0,
+                uploadSpeed = dlObj?.dbl("upload_speed") ?: 0.0,
+                totalDownloadBytes = dlObj?.dbl("download_size") ?: 0.0,
+                cpuPercent = cpuVal,
+                memoryPercent = memUsage,
+                transfer7Days = days,
+            )
             val keyResponses = listOfNotNull(statisticResponse, storageResponse, transferResponse, cpuResponse, memoryResponse) +
                 listOfNotNull(downloaderResponse)
             val expectedCount = if (includeDownloader) 6 else 5
-            val complete = keyResponses.size == expectedCount && keyResponses.all { it.status in 200..299 } &&
+            val isComplete = keyResponses.size == expectedCount && keyResponses.all { it.status in 200..299 } &&
                 statObj != null && storageObj != null && (!includeDownloader || dlObj != null) &&
                 hasArrayPayload(transferResponse?.body) && memObj != null &&
                 DashboardResourceUsageParser.cpuPercent(cpuResp.orEmpty()) != null
+            parsedStats to isComplete
+        }
+        if (!strictWidget) {
             if (complete) {
                 persistWidgetSnapshot(stats, snapshotAuth, snapshotGeneration)
             } else if (expectedWidgetGeneration != null) {
@@ -4645,6 +4898,16 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
         return stats
     }
+
+    /** 仪表盘六项并发响应的内部解构容器。 */
+    private data class DashboardResponseBundle(
+        val statistic: NativeHttpResponse?,
+        val storage: NativeHttpResponse?,
+        val downloader: NativeHttpResponse?,
+        val transfer: NativeHttpResponse?,
+        val cpu: NativeHttpResponse?,
+        val memory: NativeHttpResponse?,
+    )
 
     /** 请求并严格校验小组件使用的 API 响应，避免传输或 HTTP 失败被转换成空业务数据。 */
     private suspend fun widgetResponseOrThrow(
@@ -5341,70 +5604,105 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     // ==================== 站点管理 + 实时流量聚合 + 单站历史趋势 + 图标 ====================
 
-    /** 音乐订阅编辑使用服务端过滤的启用站点，保留站点管理页的完整目录。 */
-    suspend fun fetchSites(musicSubscription: Boolean = false): List<SiteItemDto> =
-        loadSiteDirectory(musicSubscription, captureGlobalSearchSession(), managing = false).getOrDefault(emptyList())
+    /** 音乐订阅编辑使用服务端过滤的启用站点，保留站点管理页的完整目录；按需关闭 `includeUserData` 避免阻塞搜索。 */
+    suspend fun fetchSites(
+        musicSubscription: Boolean = false,
+        includeUserData: Boolean = true,
+    ): List<SiteItemDto> =
+        loadSiteDirectory(musicSubscription, captureGlobalSearchSession(), managing = false, includeUserData = includeUserData)
+            .getOrDefault(emptyList())
 
     /** 管理页面区分真实空目录、权限撤销和读取失败，拒绝无法安全定位的卡片。 */
     suspend fun fetchManagedSites(owner: Any): Result<List<SiteItemDto>> =
-        loadSiteDirectory(musicSubscription = false, owner = owner, managing = true)
+        loadSiteDirectory(musicSubscription = false, owner = owner, managing = true, includeUserData = true)
 
-    /** 站点摘要与最新流量绑定同一登录实例，流量请求单独失败不阻断管理。 */
-    private suspend fun loadSiteDirectory(musicSubscription: Boolean, owner: Any, managing: Boolean): Result<List<SiteItemDto>> = runCatching {
+    /** 并发拉取站点摘要与最新流量并绑定同一登录实例，流量请求单独失败不阻断管理。 */
+    private suspend fun loadSiteDirectory(
+        musicSubscription: Boolean,
+        owner: Any,
+        managing: Boolean,
+        includeUserData: Boolean = true,
+    ): Result<List<SiteItemDto>> = runCatching {
         require(!managing || canManageSites(owner))
-        val siteResp = if (musicSubscription) {
-            authedRequest(listOf("site", "rss"), query = listOf("media_type" to "music"), expectedSettingsOwner = owner).getOrThrow()
-        } else {
-            authedRequest(listOf("site"), trailingSlash = true, expectedSettingsOwner = owner).getOrThrow()
-        }
-        require(siteResp.status in 200..299 && owner === captureGlobalSearchSession())
-        val source = json.parseToJsonElement(siteResp.body)
-        val envelope = source.asObj()
-        require(envelope == null || "success" !in envelope || envelope.strictBoolean("success") == true)
-        val rows = if (managing) {
-            require(canManageSites(owner))
-            val data = requireNotNull((envelope?.get("data") ?: source).asArr())
-            val ids = mutableSetOf<Int>()
-            for (row in data) {
-                val item = requireNotNull(row.asObj())
-                val id = requireNotNull(item["id"].asPrim()?.takeUnless { it.isString }?.intOrNull)
-                require(id > 0 && ids.add(id) && item["name"].asPrim()?.isString == true)
+        val (siteResp, udResp) = coroutineScope {
+            val siteDef = async {
+                if (musicSubscription) {
+                    authedRequest(
+                        listOf("site", "rss"),
+                        query = listOf("media_type" to "music"),
+                        expectedSettingsOwner = owner,
+                        cancellable = true,
+                    ).getOrThrow()
+                } else {
+                    authedRequest(
+                        listOf("site"),
+                        trailingSlash = true,
+                        expectedSettingsOwner = owner,
+                        cancellable = true,
+                    ).getOrThrow()
+                }
             }
-            data
-        } else extractArray(siteResp.body)
-        val udResp = authedRequest(listOf("site", "userdata", "latest"), expectedSettingsOwner = owner).getOrNull()
-        require(owner === captureGlobalSearchSession() && (!managing || canManageSites(owner)))
-        val udMap = mutableMapOf<String, SiteUserDataPointDto>()
-        extractArray(udResp?.body).forEach { el ->
-            val obj = el.asObj() ?: return@forEach
-            val domain = obj.str("domain") ?: return@forEach
-            udMap[domain.lowercase()] = parseSiteUserDataPoint(obj)
+            val udDef = if (includeUserData) {
+                async {
+                    authedRequest(
+                        listOf("site", "userdata", "latest"),
+                        expectedSettingsOwner = owner,
+                        cancellable = true,
+                    ).getOrNull()
+                }
+            } else null
+            siteDef.await() to udDef?.await()
         }
-        rows.mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            val id = obj.int("id") ?: 0
-            val domain = obj.str("domain") ?: ""
-            val ud = udMap[domain.lowercase()]
-            SiteItemDto(
-                id = id,
-                name = obj.str("name") ?: return@mapNotNull null,
-                domain = domain,
-                url = obj.str("url") ?: "",
-                pri = obj.int("pri") ?: 0,
-                isActive = obj.bool("is_active") ?: true,
-                uploadBytes = ud?.uploadBytes ?: obj.dbl("upload") ?: 0.0,
-                downloadBytes = ud?.downloadBytes ?: obj.dbl("download") ?: 0.0,
-                ratio = ud?.ratio ?: obj.dbl("ratio") ?: 0.0,
-                seedingCount = ud?.seedingCount ?: obj.int("seeding") ?: 0,
-                seedingSizeBytes = ud?.seedingSizeBytes ?: 0.0,
-                bonus = ud?.bonus ?: 0.0,
-                userLevel = ud?.userLevel ?: "",
-                username = ud?.username ?: "",
-                joinAt = ud?.joinAt ?: "",
-                updatedDay = ud?.updatedDay ?: "",
-                iconUrl = siteIconCache[id],
-            )
-        }.sortedBy { it.pri }
+        require(siteResp.status in 200..299 && owner === captureGlobalSearchSession() && (!managing || canManageSites(owner)))
+        parseOnDefault {
+            val source = json.parseToJsonElement(siteResp.body)
+            val envelope = source.asObj()
+            require(envelope == null || "success" !in envelope || envelope.strictBoolean("success") == true)
+            val rows = if (managing) {
+                require(canManageSites(owner))
+                val data = requireNotNull((envelope?.get("data") ?: source).asArr())
+                val ids = mutableSetOf<Int>()
+                for (row in data) {
+                    val item = requireNotNull(row.asObj())
+                    val id = requireNotNull(item["id"].asPrim()?.takeUnless { it.isString }?.intOrNull)
+                    require(id > 0 && ids.add(id) && item["name"].asPrim()?.isString == true)
+                }
+                data
+            } else extractArray(siteResp.body)
+            val udMap = mutableMapOf<String, SiteUserDataPointDto>()
+            if (includeUserData) {
+                extractArray(udResp?.body).forEach { el ->
+                    val obj = el.asObj() ?: return@forEach
+                    val domain = obj.str("domain") ?: return@forEach
+                    udMap[domain.lowercase()] = parseSiteUserDataPoint(obj)
+                }
+            }
+            rows.mapNotNull { el ->
+                val obj = el.asObj() ?: return@mapNotNull null
+                val id = obj.int("id") ?: 0
+                val domain = obj.str("domain") ?: ""
+                val ud = udMap[domain.lowercase()]
+                SiteItemDto(
+                    id = id,
+                    name = obj.str("name") ?: return@mapNotNull null,
+                    domain = domain,
+                    url = obj.str("url") ?: "",
+                    pri = obj.int("pri") ?: 0,
+                    isActive = obj.bool("is_active") ?: true,
+                    uploadBytes = ud?.uploadBytes ?: obj.dbl("upload") ?: 0.0,
+                    downloadBytes = ud?.downloadBytes ?: obj.dbl("download") ?: 0.0,
+                    ratio = ud?.ratio ?: obj.dbl("ratio") ?: 0.0,
+                    seedingCount = ud?.seedingCount ?: obj.int("seeding") ?: 0,
+                    seedingSizeBytes = ud?.seedingSizeBytes ?: 0.0,
+                    bonus = ud?.bonus ?: 0.0,
+                    userLevel = ud?.userLevel ?: "",
+                    username = ud?.username ?: "",
+                    joinAt = ud?.joinAt ?: "",
+                    updatedDay = ud?.updatedDay ?: "",
+                    iconUrl = siteIconCache[id],
+                )
+            }.sortedBy { it.pri }
+        }
     }
 
     /** 站点管理页同时遵守资源搜索策略、当前登录代次及站点细分权限。 */
@@ -5780,15 +6078,25 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return canManageSites(owner) && siteOperationSucceeded(response)
     }
 
-    /** 读取站点图标。 */
+    /** 读取站点图标，对缺失图标的结果执行会话级负缓存，避免反复发起无效请求。 */
     suspend fun fetchSiteIcon(siteId: Int, owner: Any = captureGlobalSearchSession()): String? {
         if (owner !== captureGlobalSearchSession()) return null
         siteIconCache[siteId]?.let { return it }
-        val resp = authedRequest(listOf("site", "icon", siteId.toString()), expectedSettingsOwner = owner).getOrNull() ?: return null
-        val icon = extractObject(resp.body)?.str("icon") ?: return null
+        if (siteId in siteIconNegativeCache) return null
+        val resp = authedRequest(
+            listOf("site", "icon", siteId.toString()),
+            expectedSettingsOwner = owner,
+            cancellable = true,
+        ).getOrNull() ?: return null
+        val icon = extractObject(resp.body)?.str("icon")?.takeIf { it.isNotBlank() }
         synchronized(sessionLock) {
             if (owner !== _globalSearchSession.value) return null
-            siteIconCache[siteId] = icon
+            if (icon != null) {
+                siteIconNegativeCache.remove(siteId)
+                siteIconCache[siteId] = icon
+            } else if (resp.status in 200..299 || resp.status == 404) {
+                siteIconNegativeCache.add(siteId)
+            }
         }
         return icon
     }
@@ -6094,25 +6402,86 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             runCatching { json.parseToJsonElement(response.body).asObj()?.strictBoolean("success") }.getOrNull() == true
     }
 
-    /** 获取媒体服务器配置列表。 */
+    /** 获取媒体服务器配置列表（带 30 秒会话级 TTL 缓存与并发去重，在写操作/切服/登出后自动失效）。 */
     suspend fun fetchMediaServers(): List<ServiceConfigDto> = fetchMediaServers(auth = null)
 
-    /** 读取指定会话或当前会话的媒体服务器配置，供旧版详情补齐服务器类型。 */
+    /** 读取指定会话或当前会话的媒体服务器配置，供旧版详情补齐服务器类型并复用会话级缓存。 */
     private suspend fun fetchMediaServers(auth: SessionState.Authenticated?): List<ServiceConfigDto> {
-        val arr = fetchSettingValue("MediaServers", auth).asArr() ?: return emptyList()
-        return arr.mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            val cfg = obj["config"].asObj()
-            ServiceConfigDto(
-                name = obj.str("name") ?: return@mapNotNull null,
-                type = obj.str("type") ?: "emby",
-                enabled = obj.bool("enabled") ?: true,
-                host = cfg?.str("host") ?: "",
-                apikey = cfg?.str("apikey") ?: cfg?.str("token") ?: "",
-                playHost = cfg?.str("play_host") ?: "",
-                username = cfg?.str("username") ?: "",
-                rawJson = obj.toString(),
-            )
+        val useCurrentCache = auth == null || synchronized(sessionLock) { _session.value === auth }
+        if (!useCurrentCache) {
+            val arr = fetchSettingValue("MediaServers", auth).asArr() ?: return emptyList()
+            return parseOnDefault {
+                arr.mapNotNull { el ->
+                    val obj = el.asObj() ?: return@mapNotNull null
+                    val cfg = obj["config"].asObj()
+                    ServiceConfigDto(
+                        name = obj.str("name") ?: return@mapNotNull null,
+                        type = obj.str("type") ?: "emby",
+                        enabled = obj.bool("enabled") ?: true,
+                        host = cfg?.str("host") ?: "",
+                        apikey = cfg?.str("apikey") ?: cfg?.str("token") ?: "",
+                        playHost = cfg?.str("play_host") ?: "",
+                        username = cfg?.str("username") ?: "",
+                        rawJson = obj.toString(),
+                    )
+                }
+            }
+        }
+        var joinDeferred: CompletableDeferred<List<ServiceConfigDto>>? = null
+        var ownedDeferred: CompletableDeferred<List<ServiceConfigDto>>? = null
+        var startingGen = 0L
+        synchronized(sessionLock) {
+            startingGen = sessionGeneration
+            val cached = cachedMediaServers
+            if (cached != null && cached.generation == startingGen &&
+                System.currentTimeMillis() - cached.fetchedAtMs < MEDIA_SERVER_DISCOVERY_CACHE_TTL_MS
+            ) {
+                return cached.value
+            }
+            val inFlight = inFlightMediaServers
+            if (inFlight != null && inFlight.first == startingGen) {
+                joinDeferred = inFlight.second
+            } else {
+                ownedDeferred = CompletableDeferred<List<ServiceConfigDto>>().also {
+                    inFlightMediaServers = startingGen to it
+                }
+            }
+        }
+        joinDeferred?.let { return it.await() }
+        val deferred = ownedDeferred!!
+        var resolved: List<ServiceConfigDto> = emptyList()
+        try {
+            val arr = fetchSettingValue("MediaServers", auth).asArr()
+            val list = parseOnDefault {
+                arr.orEmpty().mapNotNull { el ->
+                    val obj = el.asObj() ?: return@mapNotNull null
+                    val cfg = obj["config"].asObj()
+                    ServiceConfigDto(
+                        name = obj.str("name") ?: return@mapNotNull null,
+                        type = obj.str("type") ?: "emby",
+                        enabled = obj.bool("enabled") ?: true,
+                        host = cfg?.str("host") ?: "",
+                        apikey = cfg?.str("apikey") ?: cfg?.str("token") ?: "",
+                        playHost = cfg?.str("play_host") ?: "",
+                        username = cfg?.str("username") ?: "",
+                        rawJson = obj.toString(),
+                    )
+                }
+            }
+            resolved = list
+            synchronized(sessionLock) {
+                if (sessionGeneration == startingGen) {
+                    cachedMediaServers = TimedSessionCache(startingGen, list, System.currentTimeMillis())
+                }
+            }
+            return list
+        } finally {
+            synchronized(sessionLock) {
+                if (inFlightMediaServers?.second === deferred) {
+                    inFlightMediaServers = null
+                }
+            }
+            deferred.complete(resolved)
         }
     }
 
@@ -6158,6 +6527,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         require(root.strictBoolean("success") == true) { detail ?: "操作失败，请检查后端版本、目录和授权。" }
         val snapshot = json.decodeFromJsonElement(LibrarySnapshot.serializer(), root.getValue("data"))
         if (command != null && command.action != "refresh") {
+            invalidateMediaServerDiscoveryCache()
             contentScopeKey?.let { ContentInvalidationTracker.mark(it, setOf(InvalidatedContentKind.Library)) }
         }
         snapshot
@@ -6181,8 +6551,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         if (!musicEnabled.value && (original.service.type == "navidrome" || draft?.service?.type == "navidrome")) return false
         val response = authedRequest(listOf("system", "setting", "MediaServers"), method = "POST",
             body = next.toString(), expectedSettingsOwner = owner).getOrNull() ?: return false
-        return response.status in 200..299 && canManageMediaServers(owner) &&
+        val ok = response.status in 200..299 && canManageMediaServers(owner) &&
             runCatching { json.parseToJsonElement(response.body).asObj()?.strictBoolean("success") }.getOrNull() == true
+        if (ok) invalidateMediaServerDiscoveryCache()
+        return ok
     }
 
     /** 按精确存储实例查询共同的整理方式，缺少能力与服务端读取失败分开处理。 */
@@ -7342,10 +7714,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         )
     }
 
-    /** 逐字段读取订阅与搜索设置，原值只包含成功且格式正确的字段。 */
+    /** 并发读取订阅与搜索设置，原值只包含成功且格式正确的字段。 */
     suspend fun fetchSubscribeSearchSettings(): SubscribeSearchSettingsDto {
         val owner = captureGlobalSearchSession()
-        val values = mutableMapOf<String, String>()
+        val values = ConcurrentHashMap<String, String>()
         /** 站点 ID 列表只有整列有效才具备保存基线。 */
         suspend fun siteIds(key: String): List<Int> {
             val value = fetchEditableSettingValue(key).getOrNull() ?: return emptyList()
@@ -7355,16 +7727,6 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             values[key] = JsonArray(ids.map { JsonPrimitive(it) }).toString()
             return ids
         }
-        val rss = siteIds("RssSites")
-        val indexer = siteIds("IndexerSites")
-        val musicRss = if (musicEnabled.value) siteIds("MusicRssSites") else emptyList()
-        val musicIndexer = if (musicEnabled.value) siteIds("MusicIndexerSites") else emptyList()
-        val policy = readSubscriptionPolicy()
-        values.putAll(policy.values())
-        val raw = fetchEditableSettingValue("SubscribeSearchStrategy").getOrNull()
-        val strategy = if (raw == JsonNull) "smart" else raw.asPrim()?.takeIf { it.isString && it.content.isNotBlank() }?.content
-        if (strategy != null) values["SubscribeSearchStrategy"] = JsonPrimitive(strategy).toString()
-        val groups = fetchSubscriptionRuleOptions()
         /** 规则组选择保留合法空值，同时拒绝部分无效列表。 */
         suspend fun selection(key: String): List<String> {
             val value = fetchEditableSettingValue(key).getOrNull() ?: return emptyList()
@@ -7374,17 +7736,45 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             values[key] = JsonArray(names.map { JsonPrimitive(it) }).toString()
             return names
         }
-        val subscribe = selection("SubscribeFilterRuleGroups")
-        val best = selection("BestVersionFilterRuleGroups")
-        val search = selection("SearchFilterRuleGroups")
-        if (!isGlobalSearchSessionCurrent(owner)) return SubscribeSearchSettingsDto()
-        return SubscribeSearchSettingsDto(
-            sessionOwner = owner, policy = policy, strategy = strategy,
-            rssSiteIds = rss, indexerSiteIds = indexer, musicIndexerSiteIds = musicIndexer,
-            musicRssSiteIds = musicRss, filterRuleGroups = groups.orEmpty(),
-            subscribeRuleGroups = subscribe, bestVersionRuleGroups = best, searchRuleGroups = search,
-            ruleGroupsLoaded = groups != null && listOf("SubscribeFilterRuleGroups", "BestVersionFilterRuleGroups", "SearchFilterRuleGroups").all { it in values }, loadedValues = values,
-        )
+        val musicOn = musicEnabled.value
+        return coroutineScope {
+            val rssDef = async { siteIds("RssSites") }
+            val indexerDef = async { siteIds("IndexerSites") }
+            val musicRssDef = async { if (musicOn) siteIds("MusicRssSites") else emptyList() }
+            val musicIndexerDef = async { if (musicOn) siteIds("MusicIndexerSites") else emptyList() }
+            val policyDef = async { readSubscriptionPolicy() }
+            val strategyDef = async {
+                val raw = fetchEditableSettingValue("SubscribeSearchStrategy").getOrNull()
+                val s = if (raw == JsonNull) "smart" else raw.asPrim()?.takeIf { it.isString && it.content.isNotBlank() }?.content
+                if (s != null) values["SubscribeSearchStrategy"] = JsonPrimitive(s).toString()
+                s
+            }
+            val groupsDef = async { fetchSubscriptionRuleOptions() }
+            val subscribeDef = async { selection("SubscribeFilterRuleGroups") }
+            val bestDef = async { selection("BestVersionFilterRuleGroups") }
+            val searchDef = async { selection("SearchFilterRuleGroups") }
+            val rss = rssDef.await()
+            val indexer = indexerDef.await()
+            val musicRss = musicRssDef.await()
+            val musicIndexer = musicIndexerDef.await()
+            val policy = policyDef.await()
+            val strategy = strategyDef.await()
+            val groups = groupsDef.await()
+            val subscribe = subscribeDef.await()
+            val best = bestDef.await()
+            val search = searchDef.await()
+            values.putAll(policy.values())
+            if (!isGlobalSearchSessionCurrent(owner)) return@coroutineScope SubscribeSearchSettingsDto()
+            val snapshotValues = values.toMap()
+            SubscribeSearchSettingsDto(
+                sessionOwner = owner, policy = policy, strategy = strategy,
+                rssSiteIds = rss, indexerSiteIds = indexer, musicIndexerSiteIds = musicIndexer,
+                musicRssSiteIds = musicRss, filterRuleGroups = groups.orEmpty(),
+                subscribeRuleGroups = subscribe, bestVersionRuleGroups = best, searchRuleGroups = search,
+                ruleGroupsLoaded = groups != null && listOf("SubscribeFilterRuleGroups", "BestVersionFilterRuleGroups", "SearchFilterRuleGroups").all { it in snapshotValues },
+                loadedValues = snapshotValues,
+            )
+        }
     }
 
     /** 只写回成功读取且真实修改的字段；逐字段推进成功原值以安全重试剩余草稿。 */
@@ -7943,7 +8333,13 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             return try {
                 currentCoroutineContext().ensureActive()
                 if (!isPluginFormSessionCurrent(expectedSession)) return null
-                val response = authedRequest(segments, query = query, trailingSlash = trailingSlash, expectedSession = auth).getOrThrow()
+                val response = authedRequest(
+                    segments,
+                    query = query,
+                    trailingSlash = trailingSlash,
+                    expectedSession = auth,
+                    cancellable = true,
+                ).getOrThrow()
                 currentCoroutineContext().ensureActive()
                 response.takeIf { isPluginFormSessionCurrent(expectedSession) }
             } catch (error: CancellationException) {
@@ -7985,102 +8381,104 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             return null
         }
         // 列表契约为裸数组；业务失败 envelope 或错误 JSON 不可被当成空成功列表。
-        val pluginRows = try {
-            PluginMenuProtocol.checked(resp.status, resp.body, envelope = false) as? JsonArray
-        } catch (_: PluginApiException) { null } ?: return null
         val statsResp = statsAndRatings.first
         val ratingsResp = statsAndRatings.second
-        val remoteVueIds = if (remotesResp != null) {
-            extractArray(remotesResp.body).flatMap { rem ->
-                val remObj = rem.asObj() ?: return@flatMap emptyList()
-                listOfNotNull(
-                    remObj.str("id")?.lowercase(),
-                    remObj.str("source_plugin_id")?.lowercase(),
-                )
-            }.toSet()
-        } else {
-            emptySet()
-        }
-        val statsMap: Map<String, Int> = if (statsResp != null && statsResp.status in 200..299) {
-            extractObject(statsResp.body)?.entries?.mapNotNull { (k, v) ->
-                val cnt = v.asPrim()?.intOrNull ?: return@mapNotNull null
-                k.lowercase() to cnt
-            }?.toMap().orEmpty()
-        } else {
-            emptyMap()
-        }
-        val ratingsMap: Map<String, Pair<Double, Int>> = if (ratingsResp != null && ratingsResp.status in 200..299) {
-            extractObject(ratingsResp.body)?.entries?.mapNotNull { (k, v) ->
-                val obj = v.asObj() ?: return@mapNotNull null
-                val avg = obj.dbl("average_rating") ?: 0.0
-                val count = obj.int("rating_count") ?: 0
-                if (avg <= 0.0 && count <= 0) return@mapNotNull null
-                k.lowercase() to (avg to count)
-            }?.toMap().orEmpty()
-        } else {
-            emptyMap()
-        }
-        val parsed = pluginRows.mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            val id = obj.str("id") ?: return@mapNotNull null
-            val rawSourceId = obj.str("source_plugin_id")
-                ?.trim()
-                ?.takeIf { it.isNotBlank() && !it.equals("none", ignoreCase = true) && !it.equals("null", ignoreCase = true) }
-                .orEmpty()
-            val sourceId = rawSourceId.takeIf { it.isNotBlank() }?.lowercase()
-            val rawRenderMode = obj.str("render_mode")
-            val resolvedRenderMode = if (
-                rawRenderMode.equals("vue", ignoreCase = true) ||
-                id.lowercase() in remoteVueIds ||
-                (sourceId != null && sourceId in remoteVueIds)
-            ) {
-                "vue"
+        val parsed = parseOnDefault {
+            val pluginRows = try {
+                PluginMenuProtocol.checked(resp.status, resp.body, envelope = false) as? JsonArray
+            } catch (_: PluginApiException) { null } ?: return@parseOnDefault null
+            val remoteVueIds = if (remotesResp != null) {
+                extractArray(remotesResp.body).flatMap { rem ->
+                    val remObj = rem.asObj() ?: return@flatMap emptyList()
+                    listOfNotNull(
+                        remObj.str("id")?.lowercase(),
+                        remObj.str("source_plugin_id")?.lowercase(),
+                    )
+                }.toSet()
             } else {
-                rawRenderMode ?: "vuetify"
+                emptySet()
             }
-            val labelRaw = obj.str("plugin_label").orEmpty()
-            val labels = labelRaw.split(",", "，", " ").map { it.trim() }.filter { it.isNotBlank() }
-            val rawDownloads = obj.int("install_count") ?: 0
-            val mergedDownloads = maxOf(
-                rawDownloads,
-                statsMap[id.lowercase()] ?: 0,
-                sourceId?.let { statsMap[it] } ?: 0,
-            )
-            val mergedRatingEntry = ratingsMap[id.lowercase()] ?: sourceId?.let { ratingsMap[it] }
-            val rawAvg = obj.dbl("average_rating")?.takeIf { it > 0.0 }
-            val rawRatingCount = obj.int("rating_count") ?: 0
-            PluginItemDto(
-                id = id,
-                name = obj.str("plugin_name") ?: id,
-                desc = obj.str("plugin_desc") ?: "",
-                version = obj.str("plugin_version") ?: "1.0.0",
-                author = obj.str("plugin_author") ?: "",
-                icon = resolvePluginIconUrl(obj.str("plugin_icon")),
-                color = obj.str("plugin_color"),
-                labels = labels,
-                installed = obj.bool("installed") ?: installedOnly,
-                state = obj.bool("state") ?: false,
-                hasPage = obj.bool("has_page") ?: false,
-                hasUpdate = obj.bool("has_update") ?: false,
-                renderMode = resolvedRenderMode,
-                repoUrl = obj.str("repo_url").orEmpty(),
-                sourcePluginId = rawSourceId,
-                installCount = mergedDownloads,
-                addTime = obj.int("add_time") ?: 0,
-                averageRating = rawAvg ?: mergedRatingEntry?.first ?: 0.0,
-                ratingCount = maxOf(rawRatingCount, mergedRatingEntry?.second ?: 0),
-                authorUrl = PluginMenuProtocol.safeUrl(obj.str("author_url")),
-                readmeUrl = PluginMenuProtocol.safeUrl(obj.str("plugin_readme")),
-                runtimeState = obj.str("runtime_status"),
-                runtimeMessage = obj.str("runtime_message"),
-                isInstance = obj.bool("is_instance") ?: false,
-                instanceMode = obj.str("instance_mode"),
-                isDefaultTarget = obj.bool("is_default_target") ?: false,
-                isEnabled = obj.bool("is_enabled") ?: true,
-                logLevelEffective = obj.str("log_level_effective"),
-                releaseSupported = obj.bool("release") ?: false,
-            )
-        }.distinctBy { it.id }
+            val statsMap: Map<String, Int> = if (statsResp != null && statsResp.status in 200..299) {
+                extractObject(statsResp.body)?.entries?.mapNotNull { (k, v) ->
+                    val cnt = v.asPrim()?.intOrNull ?: return@mapNotNull null
+                    k.lowercase() to cnt
+                }?.toMap().orEmpty()
+            } else {
+                emptyMap()
+            }
+            val ratingsMap: Map<String, Pair<Double, Int>> = if (ratingsResp != null && ratingsResp.status in 200..299) {
+                extractObject(ratingsResp.body)?.entries?.mapNotNull { (k, v) ->
+                    val obj = v.asObj() ?: return@mapNotNull null
+                    val avg = obj.dbl("average_rating") ?: 0.0
+                    val count = obj.int("rating_count") ?: 0
+                    if (avg <= 0.0 && count <= 0) return@mapNotNull null
+                    k.lowercase() to (avg to count)
+                }?.toMap().orEmpty()
+            } else {
+                emptyMap()
+            }
+            pluginRows.mapNotNull { el ->
+                val obj = el.asObj() ?: return@mapNotNull null
+                val id = obj.str("id") ?: return@mapNotNull null
+                val rawSourceId = obj.str("source_plugin_id")
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() && !it.equals("none", ignoreCase = true) && !it.equals("null", ignoreCase = true) }
+                    .orEmpty()
+                val sourceId = rawSourceId.takeIf { it.isNotBlank() }?.lowercase()
+                val rawRenderMode = obj.str("render_mode")
+                val resolvedRenderMode = if (
+                    rawRenderMode.equals("vue", ignoreCase = true) ||
+                    id.lowercase() in remoteVueIds ||
+                    (sourceId != null && sourceId in remoteVueIds)
+                ) {
+                    "vue"
+                } else {
+                    rawRenderMode ?: "vuetify"
+                }
+                val labelRaw = obj.str("plugin_label").orEmpty()
+                val labels = labelRaw.split(",", "，", " ").map { it.trim() }.filter { it.isNotBlank() }
+                val rawDownloads = obj.int("install_count") ?: 0
+                val mergedDownloads = maxOf(
+                    rawDownloads,
+                    statsMap[id.lowercase()] ?: 0,
+                    sourceId?.let { statsMap[it] } ?: 0,
+                )
+                val mergedRatingEntry = ratingsMap[id.lowercase()] ?: sourceId?.let { ratingsMap[it] }
+                val rawAvg = obj.dbl("average_rating")?.takeIf { it > 0.0 }
+                val rawRatingCount = obj.int("rating_count") ?: 0
+                PluginItemDto(
+                    id = id,
+                    name = obj.str("plugin_name") ?: id,
+                    desc = obj.str("plugin_desc") ?: "",
+                    version = obj.str("plugin_version") ?: "1.0.0",
+                    author = obj.str("plugin_author") ?: "",
+                    icon = resolvePluginIconUrl(obj.str("plugin_icon")),
+                    color = obj.str("plugin_color"),
+                    labels = labels,
+                    installed = obj.bool("installed") ?: installedOnly,
+                    state = obj.bool("state") ?: false,
+                    hasPage = obj.bool("has_page") ?: false,
+                    hasUpdate = obj.bool("has_update") ?: false,
+                    renderMode = resolvedRenderMode,
+                    repoUrl = obj.str("repo_url").orEmpty(),
+                    sourcePluginId = rawSourceId,
+                    installCount = mergedDownloads,
+                    addTime = obj.int("add_time") ?: 0,
+                    averageRating = rawAvg ?: mergedRatingEntry?.first ?: 0.0,
+                    ratingCount = maxOf(rawRatingCount, mergedRatingEntry?.second ?: 0),
+                    authorUrl = PluginMenuProtocol.safeUrl(obj.str("author_url")),
+                    readmeUrl = PluginMenuProtocol.safeUrl(obj.str("plugin_readme")),
+                    runtimeState = obj.str("runtime_status"),
+                    runtimeMessage = obj.str("runtime_message"),
+                    isInstance = obj.bool("is_instance") ?: false,
+                    instanceMode = obj.str("instance_mode"),
+                    isDefaultTarget = obj.bool("is_default_target") ?: false,
+                    isEnabled = obj.bool("is_enabled") ?: true,
+                    logLevelEffective = obj.str("log_level_effective"),
+                    releaseSupported = obj.bool("release") ?: false,
+                )
+            }.distinctBy { it.id }
+        } ?: return null
         return synchronized(sessionLock) {
             if (pluginFormAuth(expectedSession) == null) return@synchronized null
             if (installedOnly) {
@@ -8456,47 +8854,55 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     /** 媒体服务器客户端列表（`GET /api/v1/mediaserver/clients`）。 */
     suspend fun fetchMediaServerClients(): List<MediaServerClientDto> {
-        val resp = authedRequest(listOf("mediaserver", "clients")).getOrNull()
-        return extractArray(resp?.body).mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            val name = obj.str("name") ?: return@mapNotNull null
-            MediaServerClientDto(name = name, type = obj.str("type").orEmpty())
+        val resp = authedRequest(listOf("mediaserver", "clients"), cancellable = true).getOrNull()
+        return parseOnDefault {
+            extractArray(resp?.body).mapNotNull { el ->
+                val obj = el.asObj() ?: return@mapNotNull null
+                val name = obj.str("name") ?: return@mapNotNull null
+                MediaServerClientDto(name = name, type = obj.str("type").orEmpty())
+            }
         }
     }
 
-    /** 媒体服务器同步范围内的媒体库列表（`GET /api/v1/mediaserver/library?server=...&hidden=true`；未指定 server 时自动遍历已配置服务器聚合）。 */
+    /** 并发拉取媒体服务器同步范围内的媒体库列表（`GET /api/v1/mediaserver/library?server=...&hidden=true`；未指定 server 时自动并发遍历已配置服务器聚合）。 */
     suspend fun fetchMediaServerLibraries(server: String? = null): List<MediaServerLibraryDto> {
         val targetServers = if (!server.isNullOrBlank()) {
             listOf(server to "")
         } else {
             orderedDiscoveryServers()
         }
-        val result = mutableListOf<MediaServerLibraryDto>()
-        for ((srvName, srvType) in targetServers) {
-            val resp = authedRequest(
-                listOf("mediaserver", "library"),
-                query = listOf("server" to srvName, "hidden" to "true"),
-            ).getOrNull()
-            extractArray(resp?.body).forEach { el ->
-                val obj = el.asObj() ?: return@forEach
-                val libId = obj.str("item_id") ?: obj.str("id") ?: return@forEach
-                val cover = obj.str("image")?.takeIf { it.isNotBlank() }
-                val rawImg = cover
-                    ?: obj["image_list"].asArr()?.firstOrNull()?.asPrim()?.content
-                result += MediaServerLibraryDto(
-                    id = libId,
-                    name = obj.str("name") ?: "媒体库",
-                    type = obj.str("type").orEmpty(),
-                    itemCount = obj.int("item_count")?.takeIf { it >= 0 },
-                    server = srvName,
-                    serverType = obj.str("server_type")?.takeIf { it.isNotBlank() } ?: srvType,
-                    imageUrl = resolveImageUrl(rawImg, maxWidth = 640, useCookies = obj.bool("use_cookies") == true),
-                    hasLocalCover = cover != null && obj.str("server_type") == "local",
-                    link = obj.str("link"),
-                )
-            }
+        if (targetServers.isEmpty()) return emptyList()
+        return coroutineScope {
+            targetServers.map { (srvName, srvType) ->
+                async {
+                    val resp = authedRequest(
+                        listOf("mediaserver", "library"),
+                        query = listOf("server" to srvName, "hidden" to "true"),
+                        cancellable = true,
+                    ).getOrNull()
+                    parseOnDefault {
+                        extractArray(resp?.body).mapNotNull { el ->
+                            val obj = el.asObj() ?: return@mapNotNull null
+                            val libId = obj.str("item_id") ?: obj.str("id") ?: return@mapNotNull null
+                            val cover = obj.str("image")?.takeIf { it.isNotBlank() }
+                            val rawImg = cover
+                                ?: obj["image_list"].asArr()?.firstOrNull()?.asPrim()?.content
+                            MediaServerLibraryDto(
+                                id = libId,
+                                name = obj.str("name") ?: "媒体库",
+                                type = obj.str("type").orEmpty(),
+                                itemCount = obj.int("item_count")?.takeIf { it >= 0 },
+                                server = srvName,
+                                serverType = obj.str("server_type")?.takeIf { it.isNotBlank() } ?: srvType,
+                                imageUrl = resolveImageUrl(rawImg, maxWidth = 640, useCookies = obj.bool("use_cookies") == true),
+                                hasLocalCover = cover != null && obj.str("server_type") == "local",
+                                link = obj.str("link"),
+                            )
+                        }
+                    }
+                }
+            }.awaitAll().flatten()
         }
-        return result
     }
 
     /** 媒体服务器筛选候选项（`GET /api/v1/mediaserver/filters`）。 */
@@ -8505,11 +8911,13 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             if (server.isNotBlank()) add("server" to server)
             if (!libraryId.isNullOrBlank()) add("library_id" to libraryId)
         }
-        val resp = authedRequest(listOf("mediaserver", "filters"), query = q).getOrNull()
-        val obj = extractObject(resp?.body) ?: return MediaServerFilterOptionsDto()
-        val genres = obj["genres"].asArr()?.mapNotNull { it.asPrim()?.content?.takeIf { s -> s.isNotBlank() && s != "null" } }.orEmpty()
-        val years = obj["years"].asArr()?.mapNotNull { it.asPrim()?.intOrNull }.orEmpty().sortedDescending()
-        return MediaServerFilterOptionsDto(genres = genres, years = years)
+        val resp = authedRequest(listOf("mediaserver", "filters"), query = q, cancellable = true).getOrNull()
+        return parseOnDefault {
+            val obj = extractObject(resp?.body) ?: return@parseOnDefault MediaServerFilterOptionsDto()
+            val genres = obj["genres"].asArr()?.mapNotNull { it.asPrim()?.content?.takeIf { s -> s.isNotBlank() && s != "null" } }.orEmpty()
+            val years = obj["years"].asArr()?.mapNotNull { it.asPrim()?.intOrNull }.orEmpty().sortedDescending()
+            MediaServerFilterOptionsDto(genres = genres, years = years)
+        }
     }
 
     /** 媒体服务器分页浏览（`GET /api/v1/mediaserver/browse`）。 */
@@ -8541,18 +8949,20 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             if (playedFilter != "all") add("played_filter" to playedFilter)
             if (keyword.isNotBlank()) add("keyword" to keyword)
         }
-        val resp = authedRequest(listOf("mediaserver", "browse"), query = q).getOrNull()
-        val root = extractObject(resp?.body) ?: return MediaServerBrowsePageDto()
-        val rawItems = root["items"].asArr() ?: extractArray(resp?.body)
-        val total = root.int("total_count") ?: root.int("total") ?: rawItems.size
-        val hasMore = root.bool("has_more") ?: (startIndex + rawItems.size < total)
-        val items = rawItems.mapNotNull { el -> parseMediaServerBrowseItem(el, defaultServer = server) }
-        return MediaServerBrowsePageDto(
-            items = items,
-            totalCount = total,
-            hasMore = hasMore,
-            nextStartIndex = root.int("next_start_index") ?: (startIndex + rawItems.size),
-        )
+        val resp = authedRequest(listOf("mediaserver", "browse"), query = q, cancellable = true).getOrNull()
+        return parseOnDefault {
+            val root = extractObject(resp?.body) ?: return@parseOnDefault MediaServerBrowsePageDto()
+            val rawItems = root["items"].asArr() ?: extractArray(resp?.body)
+            val total = root.int("total_count") ?: root.int("total") ?: rawItems.size
+            val hasMore = root.bool("has_more") ?: (startIndex + rawItems.size < total)
+            val items = rawItems.mapNotNull { el -> parseMediaServerBrowseItem(el, defaultServer = server) }
+            MediaServerBrowsePageDto(
+                items = items,
+                totalCount = total,
+                hasMore = hasMore,
+                nextStartIndex = root.int("next_start_index") ?: (startIndex + rawItems.size),
+            )
+        }
     }
 
     /** 从服务端读取全库首字母位置，旧服务端继续使用普通网格浏览。 */
@@ -8564,13 +8974,15 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             listOf("mediaserver", "browse", "index"), query = query.indexParams(refresh),
             readTimeoutSeconds = 60, callTimeoutSeconds = 65, cancellable = true,
         ).getOrNull() ?: return emptyList()
-        val root = extractObject(response.body) ?: return emptyList()
-        return root["entries"].asArr().orEmpty().mapNotNull { item ->
-            val row = item.asObj() ?: return@mapNotNull null
-            val letter = row.str("letter") ?: return@mapNotNull null
-            val offset = row.int("offset")?.takeIf { it >= 0 } ?: return@mapNotNull null
-            val itemId = row.str("item_id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            MediaServerBrowseIndexEntry(letter, offset, itemId)
+        return parseOnDefault {
+            val root = extractObject(response.body) ?: return@parseOnDefault emptyList()
+            root["entries"].asArr().orEmpty().mapNotNull { item ->
+                val row = item.asObj() ?: return@mapNotNull null
+                val letter = row.str("letter") ?: return@mapNotNull null
+                val offset = row.int("offset")?.takeIf { it >= 0 } ?: return@mapNotNull null
+                val itemId = row.str("item_id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                MediaServerBrowseIndexEntry(letter, offset, itemId)
+            }
         }
     }
 
@@ -8669,7 +9081,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     /**
-     * 拉取媒体库条目详情。需要先显示媒体库资料的页面可关闭同步补全，再异步补充元数据。
+     * 拉取媒体库条目详情。需要先显示媒体库资料的页面可关闭同步补全，再异步调用 [enrichMediaServerItemDetail] 补充元数据。
      */
     suspend fun fetchMediaServerItemDetail(
         itemId: String,
@@ -8703,149 +9115,161 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             listOf("mediaserver", "detail"), query = q, expectedSession = auth, cancellable = true,
         ).getOrNull() ?: return null
         if (resp.status !in 200..299) return null
-        val obj = extractObject(resp.body) ?: return null
-        val useCookies = obj.bool("use_cookies") == true
+        var detail = parseOnDefault {
+            val obj = extractObject(resp.body) ?: return@parseOnDefault null
+            val useCookies = obj.bool("use_cookies") == true
 
-        val people = obj["people"].asArr().orEmpty().mapNotNull { pEl ->
-            val pObj = pEl.asObj() ?: return@mapNotNull null
-            val pName = pObj.str("name") ?: return@mapNotNull null
-            MediaServerPersonDto(
-                id = pObj.str("id").orEmpty(),
-                name = pName,
-                role = pObj.str("role").orEmpty(),
-                type = pObj.str("type").orEmpty(),
-                image = resolveImageUrl(pObj.str("image"), maxWidth = 320, useCookies = useCookies),
-            )
-        }
-
-        val mediaSources = obj["media_sources"].asArr().orEmpty().mapNotNull { srcEl ->
-            val srcObj = srcEl.asObj() ?: return@mapNotNull null
-            val streams = srcObj["streams"].asArr().orEmpty().mapNotNull { stEl ->
-                val stObj = stEl.asObj() ?: return@mapNotNull null
-                val rawFrameRate = stObj.str("frame_rate")
-                    ?: stObj.str("average_frame_rate")
-                    ?: stObj.str("real_frame_rate")
-                    ?: stObj.dbl("frame_rate")?.let { if (it > 0.0) it.toString() else null }
-                val rawLevel = stObj.str("level")
-                    ?: stObj.dbl("level")?.let { if (it > 0.0) it.toString() else null }
-                MediaServerStreamTrackDto(
-                    index = stObj.int("index"),
-                    type = stObj.str("type")?.lowercase() ?: "unknown",
-                    codec = stObj.str("codec")?.takeIf { it.isNotBlank() },
-                    language = stObj.str("language")?.takeIf { it.isNotBlank() },
-                    title = stObj.str("title")?.takeIf { it.isNotBlank() },
-                    displayTitle = stObj.str("display_title")?.takeIf { it.isNotBlank() },
-                    isDefault = stObj.bool("is_default") ?: false,
-                    isForced = stObj.bool("is_forced") ?: false,
-                    isExternal = stObj.bool("is_external") ?: false,
-                    subtitleId = stObj.str("subtitle_id")?.takeIf { it.isNotBlank() },
-                    channels = stObj.int("channels"),
-                    channelLayout = stObj.str("channel_layout")?.takeIf { it.isNotBlank() },
-                    bitrate = stObj.lng("bitrate"),
-                    width = stObj.int("width"),
-                    height = stObj.int("height"),
-                    videoRange = stObj.str("video_range")?.takeIf { it.isNotBlank() },
-                    frameRate = rawFrameRate?.takeIf { it.isNotBlank() && it != "0" && it != "0.0" },
-                    profile = stObj.str("profile")?.takeIf { it.isNotBlank() },
-                    level = rawLevel?.takeIf { it.isNotBlank() && it != "0" && it != "0.0" },
-                    aspectRatio = stObj.str("aspect_ratio")?.takeIf { it.isNotBlank() },
-                    isInterlaced = stObj.bool("is_interlaced"),
-                    colorPrimaries = stObj.str("color_primaries")?.takeIf { it.isNotBlank() },
-                    colorSpace = stObj.str("color_space")?.takeIf { it.isNotBlank() },
-                    bitDepth = stObj.int("bit_depth"),
-                    sampleRate = stObj.int("sample_rate"),
+            val people = obj["people"].asArr().orEmpty().mapNotNull { pEl ->
+                val pObj = pEl.asObj() ?: return@mapNotNull null
+                val pName = pObj.str("name") ?: return@mapNotNull null
+                MediaServerPersonDto(
+                    id = pObj.str("id").orEmpty(),
+                    name = pName,
+                    role = pObj.str("role").orEmpty(),
+                    type = pObj.str("type").orEmpty(),
+                    image = resolveImageUrl(pObj.str("image"), maxWidth = 320, useCookies = useCookies),
                 )
             }
-            MediaServerSourceDto(
-                id = srcObj.str("id").orEmpty(),
-                name = srcObj.str("name").orEmpty(),
-                container = srcObj.str("container").orEmpty(),
-                size = srcObj.lng("size"),
-                bitrate = srcObj.lng("bitrate"),
-                durationMs = srcObj.lng("duration_ms"),
-                streams = streams,
-            )
-        }
 
-        val resolvedServer = obj.str("server") ?: server.orEmpty()
-        var resolvedServerType = obj.str("server_type").orEmpty()
-        if (resolvedServer.isNotBlank() && resolvedServerType.isBlank()) {
-            resolvedServerType = fetchMediaServers(auth).firstOrNull { it.name.equals(resolvedServer, ignoreCase = true) }?.type.orEmpty()
-        }
-
-        val serverRatings = obj["ratings"].asArr().orEmpty().mapNotNull { rEl ->
-            val rObj = rEl.asObj() ?: return@mapNotNull null
-            val src = normalizeRatingSourceKey(rObj.str("source")) ?: return@mapNotNull null
-            val value = rObj.dbl("value") ?: 0.0
-            if (value <= 0.0) return@mapNotNull null
-            val scale = rObj.str("scale")?.lowercase() ?: "ten"
-            val label = if (scale == "percent") {
-                "${value.roundToInt().coerceIn(1, 100)}%"
-            } else {
-                String.format(java.util.Locale.US, "%.1f", value.coerceAtMost(10.0))
+            val mediaSources = obj["media_sources"].asArr().orEmpty().mapNotNull { srcEl ->
+                val srcObj = srcEl.asObj() ?: return@mapNotNull null
+                val streams = srcObj["streams"].asArr().orEmpty().mapNotNull { stEl ->
+                    val stObj = stEl.asObj() ?: return@mapNotNull null
+                    val rawFrameRate = stObj.str("frame_rate")
+                        ?: stObj.str("average_frame_rate")
+                        ?: stObj.str("real_frame_rate")
+                        ?: stObj.dbl("frame_rate")?.let { if (it > 0.0) it.toString() else null }
+                    val rawLevel = stObj.str("level")
+                        ?: stObj.dbl("level")?.let { if (it > 0.0) it.toString() else null }
+                    MediaServerStreamTrackDto(
+                        index = stObj.int("index"),
+                        type = stObj.str("type")?.lowercase() ?: "unknown",
+                        codec = stObj.str("codec")?.takeIf { it.isNotBlank() },
+                        language = stObj.str("language")?.takeIf { it.isNotBlank() },
+                        title = stObj.str("title")?.takeIf { it.isNotBlank() },
+                        displayTitle = stObj.str("display_title")?.takeIf { it.isNotBlank() },
+                        isDefault = stObj.bool("is_default") ?: false,
+                        isForced = stObj.bool("is_forced") ?: false,
+                        isExternal = stObj.bool("is_external") ?: false,
+                        subtitleId = stObj.str("subtitle_id")?.takeIf { it.isNotBlank() },
+                        channels = stObj.int("channels"),
+                        channelLayout = stObj.str("channel_layout")?.takeIf { it.isNotBlank() },
+                        bitrate = stObj.lng("bitrate"),
+                        width = stObj.int("width"),
+                        height = stObj.int("height"),
+                        videoRange = stObj.str("video_range")?.takeIf { it.isNotBlank() },
+                        frameRate = rawFrameRate?.takeIf { it.isNotBlank() && it != "0" && it != "0.0" },
+                        profile = stObj.str("profile")?.takeIf { it.isNotBlank() },
+                        level = rawLevel?.takeIf { it.isNotBlank() && it != "0" && it != "0.0" },
+                        aspectRatio = stObj.str("aspect_ratio")?.takeIf { it.isNotBlank() },
+                        isInterlaced = stObj.bool("is_interlaced"),
+                        colorPrimaries = stObj.str("color_primaries")?.takeIf { it.isNotBlank() },
+                        colorSpace = stObj.str("color_space")?.takeIf { it.isNotBlank() },
+                        bitDepth = stObj.int("bit_depth"),
+                        sampleRate = stObj.int("sample_rate"),
+                    )
+                }
+                MediaServerSourceDto(
+                    id = srcObj.str("id").orEmpty(),
+                    name = srcObj.str("name").orEmpty(),
+                    container = srcObj.str("container").orEmpty(),
+                    size = srcObj.lng("size"),
+                    bitrate = srcObj.lng("bitrate"),
+                    durationMs = srcObj.lng("duration_ms"),
+                    streams = streams,
+                )
             }
-            MediaRatingBadgeDto(src, label)
-        }
 
-        val parts = obj["parts"].asArr().orEmpty().mapNotNull { element ->
-            val part = element.asObj() ?: return@mapNotNull null
-            val id = part.str("item_id") ?: return@mapNotNull null
-            MediaServerPartDto(id, part.int("index") ?: 1, part.str("name").orEmpty(),
-                part.lng("duration_ms"), part.str("path"), part.str("media_source_id"))
-        }
+            val resolvedServer = obj.str("server") ?: server.orEmpty()
+            val resolvedServerType = obj.str("server_type").orEmpty()
 
-        return MediaServerItemDetailDto(
-            itemId = obj.str("item_id") ?: itemId,
-            server = resolvedServer,
-            serverType = resolvedServerType,
-            itemType = obj.str("item_type") ?: "Movie",
-            mediaType = obj.str("media_type").orEmpty(),
-            title = obj.str("title") ?: obj.str("name").orEmpty(),
-            originalTitle = obj.str("original_title").orEmpty(),
-            subtitle = obj.str("subtitle").orEmpty(),
-            tagline = obj.str("tagline").orEmpty(),
-            overview = obj.str("overview").orEmpty(),
-            year = obj.str("year").orEmpty(),
-            premiereDate = obj.str("premiere_date").orEmpty(),
-            officialRating = obj.str("official_rating").orEmpty(),
-            rating = obj.dbl("rating") ?: 0.0,
-            criticRating = obj.dbl("critic_rating") ?: 0.0,
-            ratings = serverRatings,
-            durationMs = obj.lng("duration_ms"),
-            poster = resolveImageUrl(obj.str("poster") ?: obj.str("image"), maxWidth = 600, useCookies = useCookies),
-            backdrop = resolveImageUrl(obj.str("backdrop") ?: obj.str("backdrop_path"), maxWidth = 1280, useCookies = useCookies),
-            thumb = resolveImageUrl(obj.str("thumb"), maxWidth = 780, useCookies = useCookies),
-            logoUrl = resolveImageUrl(obj.str("logo") ?: obj.str("logo_path"), maxWidth = 720, useCookies = useCookies),
-            genres = obj["genres"].asArr()?.mapNotNull { it.asPrim()?.content?.takeIf { s -> s.isNotBlank() && s != "null" } }.orEmpty(),
-            studios = obj["studios"].asArr()?.mapNotNull { it.asPrim()?.content?.takeIf { s -> s.isNotBlank() && s != "null" } }.orEmpty(),
-            people = people,
-            mediaSource = obj.str("media_source"),
-            mediaId = obj.str("media_id"),
-            imdbId = obj.str("imdb_id")?.takeIf { it.isNotBlank() },
-            tmdbId = obj.str("tmdb_id")?.takeIf { it.isNotBlank() } ?: obj.int("tmdb_id")?.toString(),
-            tvdbId = obj.str("tvdb_id")?.takeIf { it.isNotBlank() } ?: obj.int("tvdb_id")?.toString(),
-            doubanId = obj.str("douban_id")?.takeIf { it.isNotBlank() },
-            parentId = obj.str("parent_id"),
-            seriesId = obj.str("series_id"),
-            seriesName = obj.str("series_name").orEmpty(),
-            seasonId = obj.str("season_id"),
-            seasonName = obj.str("season_name").orEmpty(),
-            seasonNumber = obj.int("season_number"),
-            episodeNumber = obj.int("episode_number"),
-            seasonCount = obj.int("season_count"),
-            episodeCount = obj.int("episode_count"),
-            childCount = obj.int("child_count"),
-            played = obj.strictBoolean("played") ?: false,
-            playedKnown = obj.strictBoolean("played") != null,
-            playedPercentage = obj.dbl("played_percentage") ?: 0.0,
-            resumePositionMs = obj.lng("resume_position_ms") ?: 0L,
-            mediaSources = mediaSources,
-            partCount = obj.int("part_count"),
-            parts = parts,
-            playUrl = obj.str("play_url")?.takeIf { it.isNotBlank() },
-            canPlay = obj.bool("can_play") ?: false,
-            favorite = obj.strictBoolean("favorite"),
-        )
+            val serverRatings = obj["ratings"].asArr().orEmpty().mapNotNull { rEl ->
+                val rObj = rEl.asObj() ?: return@mapNotNull null
+                val src = normalizeRatingSourceKey(rObj.str("source")) ?: return@mapNotNull null
+                val value = rObj.dbl("value") ?: 0.0
+                if (value <= 0.0) return@mapNotNull null
+                val scale = rObj.str("scale")?.lowercase() ?: "ten"
+                val label = if (scale == "percent") {
+                    "${value.roundToInt().coerceIn(1, 100)}%"
+                } else {
+                    String.format(java.util.Locale.US, "%.1f", value.coerceAtMost(10.0))
+                }
+                MediaRatingBadgeDto(src, label)
+            }
+
+            val parts = obj["parts"].asArr().orEmpty().mapNotNull { element ->
+                val part = element.asObj() ?: return@mapNotNull null
+                val id = part.str("item_id") ?: return@mapNotNull null
+                MediaServerPartDto(id, part.int("index") ?: 1, part.str("name").orEmpty(),
+                    part.lng("duration_ms"), part.str("path"), part.str("media_source_id"))
+            }
+
+            MediaServerItemDetailDto(
+                itemId = obj.str("item_id") ?: itemId,
+                server = resolvedServer,
+                serverType = resolvedServerType,
+                itemType = obj.str("item_type") ?: "Movie",
+                mediaType = obj.str("media_type").orEmpty(),
+                title = obj.str("title") ?: obj.str("name").orEmpty(),
+                originalTitle = obj.str("original_title").orEmpty(),
+                subtitle = obj.str("subtitle").orEmpty(),
+                tagline = obj.str("tagline").orEmpty(),
+                overview = obj.str("overview").orEmpty(),
+                year = obj.str("year").orEmpty(),
+                premiereDate = obj.str("premiere_date").orEmpty(),
+                officialRating = obj.str("official_rating").orEmpty(),
+                rating = obj.dbl("rating") ?: 0.0,
+                criticRating = obj.dbl("critic_rating") ?: 0.0,
+                ratings = serverRatings,
+                durationMs = obj.lng("duration_ms"),
+                poster = resolveImageUrl(obj.str("poster") ?: obj.str("image"), maxWidth = 600, useCookies = useCookies),
+                backdrop = resolveImageUrl(obj.str("backdrop") ?: obj.str("backdrop_path"), maxWidth = 1280, useCookies = useCookies),
+                thumb = resolveImageUrl(obj.str("thumb"), maxWidth = 780, useCookies = useCookies),
+                logoUrl = resolveImageUrl(obj.str("logo") ?: obj.str("logo_path"), maxWidth = 720, useCookies = useCookies),
+                genres = obj["genres"].asArr()?.mapNotNull { it.asPrim()?.content?.takeIf { s -> s.isNotBlank() && s != "null" } }.orEmpty(),
+                studios = obj["studios"].asArr()?.mapNotNull { it.asPrim()?.content?.takeIf { s -> s.isNotBlank() && s != "null" } }.orEmpty(),
+                people = people,
+                mediaSource = obj.str("media_source"),
+                mediaId = obj.str("media_id"),
+                imdbId = obj.str("imdb_id")?.takeIf { it.isNotBlank() },
+                tmdbId = obj.str("tmdb_id")?.takeIf { it.isNotBlank() } ?: obj.int("tmdb_id")?.toString(),
+                tvdbId = obj.str("tvdb_id")?.takeIf { it.isNotBlank() } ?: obj.int("tvdb_id")?.toString(),
+                doubanId = obj.str("douban_id")?.takeIf { it.isNotBlank() },
+                parentId = obj.str("parent_id"),
+                seriesId = obj.str("series_id"),
+                seriesName = obj.str("series_name").orEmpty(),
+                seasonId = obj.str("season_id"),
+                seasonName = obj.str("season_name").orEmpty(),
+                seasonNumber = obj.int("season_number"),
+                episodeNumber = obj.int("episode_number"),
+                seasonCount = obj.int("season_count"),
+                episodeCount = obj.int("episode_count"),
+                childCount = obj.int("child_count"),
+                played = obj.strictBoolean("played") ?: false,
+                playedKnown = obj.strictBoolean("played") != null,
+                playedPercentage = obj.dbl("played_percentage") ?: 0.0,
+                resumePositionMs = obj.lng("resume_position_ms") ?: 0L,
+                mediaSources = mediaSources,
+                partCount = obj.int("part_count"),
+                parts = parts,
+                playUrl = obj.str("play_url")?.takeIf { it.isNotBlank() },
+                canPlay = obj.bool("can_play") ?: false,
+                favorite = obj.strictBoolean("favorite"),
+            )
+        } ?: return null
+
+        if (detail.server.isNotBlank() && detail.serverType.isBlank()) {
+            val resolvedType = fetchMediaServers(auth)
+                .firstOrNull { it.name.equals(detail.server, ignoreCase = true) }?.type.orEmpty()
+                .ifBlank {
+                    orderedDiscoveryServers()
+                        .firstOrNull { it.first.equals(detail.server, ignoreCase = true) }?.second.orEmpty()
+                }
+            if (resolvedType.isNotBlank()) {
+                detail = detail.copy(serverType = resolvedType)
+            }
+        }
+        return detail
     }
 
     /** 在已加载条目上补充父剧集和外部资料，无需重新请求当前条目。会话切换时舍弃补全结果。 */
@@ -8916,14 +9340,14 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 cancellable = true,
             ).getOrNull()
             if (mediaResp != null && mediaResp.status in 200..299) {
-                val mObj = extractObject(mediaResp.body)
-                if (mObj != null) {
+                val merged = parseOnDefault {
+                    val mObj = extractObject(mediaResp.body) ?: return@parseOnDefault null
                     val enrichedGenres = if (detail.genres.isEmpty()) {
                         parseMediaCard(mObj)?.genres.orEmpty()
                     } else {
                         detail.genres
                     }
-                    detail = detail.copy(
+                    detail.copy(
                         tmdbId = detail.tmdbId ?: mObj.int("tmdb_id")?.toString() ?: mObj.str("tmdb_id")?.takeIf { it.isNotBlank() },
                         imdbId = detail.imdbId ?: mObj.str("imdb_id")?.takeIf { it.isNotBlank() } ?: mObj.str("imdbid")?.takeIf { it.isNotBlank() },
                         tvdbId = detail.tvdbId ?: mObj.int("tvdb_id")?.toString() ?: mObj.str("tvdb_id")?.takeIf { it.isNotBlank() },
@@ -8933,6 +9357,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                         overview = detail.overview.ifBlank { mObj.str("overview").orEmpty() },
                     )
                 }
+                if (merged != null) detail = merged
             }
         }
         return synchronized(sessionLock) { if (sessionGeneration == generation) detail else original }
@@ -8944,9 +9369,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val resp = authedRequest(
             segments = listOf("mediaserver", "seasons"),
             query = listOf("itemid" to seriesId, "server" to server),
+            cancellable = true,
         ).getOrNull() ?: return emptyList()
         if (resp.status !in 200..299) return emptyList()
-        return extractArray(resp.body).mapNotNull { parseMediaServerBrowseItem(it, defaultServer = server) }
+        return parseOnDefault { extractArray(resp.body).mapNotNull { parseMediaServerBrowseItem(it, defaultServer = server) } }
     }
 
     /** 查询媒体服务器指定季的全部单集详情卡片（`GET /api/v1/mediaserver/season-episodes`）。 */
@@ -9593,18 +10019,18 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     /** 查询当前用户在全部已启用媒体服务器上的账号绑定状态与同步模式（`GET /api/v1/mediaserver/account-bindings`）。 */
     suspend fun fetchMediaServerAccountBindings(): Result<List<MediaServerAccountBindingDto>> {
-        val resp = authedRequest(listOf("mediaserver", "account-bindings")).getOrElse {
+        val resp = authedRequest(listOf("mediaserver", "account-bindings"), cancellable = true).getOrElse {
             return Result.failure(it)
         }
         if (resp.status !in 200..299) {
             val err = parseApiErrorDetail(resp.body) ?: "加载媒体服务器绑定状态失败 (HTTP ${resp.status})"
             return Result.failure(IllegalStateException(err))
         }
-        val arr = extractArray(resp.body)
-            ?: return Result.success(emptyList())
-        val items = arr.mapNotNull { el ->
-            val o = el.asObj() ?: return@mapNotNull null
-            parseMediaServerAccountBinding(o)
+        val items = parseOnDefault {
+            extractArray(resp.body).mapNotNull { el ->
+                val o = el.asObj() ?: return@mapNotNull null
+                parseMediaServerAccountBinding(o)
+            }
         }
         return Result.success(items)
     }
@@ -9636,6 +10062,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             ?: return Result.failure(IllegalStateException("绑定响应格式异常"))
         val dto = parseMediaServerAccountBinding(obj)
             ?: return Result.failure(IllegalStateException("绑定响应缺少服务器标识"))
+        invalidateMediaServerDiscoveryCache()
         return Result.success(dto)
     }
 
@@ -9655,6 +10082,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
         val msg = runCatching { json.parseToJsonElement(resp.body).asObj()?.str("message") }.getOrNull()
             ?: "已解除账号绑定"
+        invalidateMediaServerDiscoveryCache()
         return Result.success(msg)
     }
 
@@ -10291,49 +10719,98 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
     }
 
-    /** 读取智能助手、资源搜索和音乐策略，仅在原会话仍活跃时同步状态流。 */
-    suspend fun fetchGlobalAgentPolicy(expectedSession: SessionState.Authenticated? = null): AgentGlobalPolicyDto? {
-        val (startingAuth, startingGen) = synchronized(sessionLock) {
-            if (expectedSession != null && _session.value !== expectedSession) return null
-            (_session.value as? SessionState.Authenticated) to sessionGeneration
-        }
-        val resp = authedRequest(listOf("system", "global", "user"), expectedSession = startingAuth, cancellable = true).getOrNull() ?: return null
-        if (resp.status !in 200..299) return null
-        val obj = extractObject(resp.body)
-        val lite = obj?.str("APP_EDITION") == "lite"
-        val policy = if (obj == null) {
-            AgentGlobalPolicyDto()
-        } else {
-            AgentGlobalPolicyDto(
-                enabled = !lite && obj.bool("AI_AGENT_ENABLE") == true,
-                hideEntry = obj.bool("AI_AGENT_HIDE_ENTRY") == true,
-                defaultPetId = obj.str("AI_AGENT_PET")?.trim().orEmpty(),
-                resourceSearchEnabled = parseResourceSearchEnable(obj),
-                musicEnabled = parseDefaultEnabledFeature(obj, "MUSIC_ENABLE"),
-                appAgentEnabled = !lite && parseDefaultEnabledFeature(obj, "APP_AGENT_ENABLE"),
-            )
-        }
+    /**
+     * 读取智能助手、资源搜索和音乐策略，仅在原会话仍活跃时同步状态流。
+     * 支持同代并发在途去重（coalescing），启用 `allowCache = true` 时在 30 秒 TTL 内直接复用缓存，避免启动多点重复请求。
+     */
+    suspend fun fetchGlobalAgentPolicy(
+        expectedSession: SessionState.Authenticated? = null,
+        allowCache: Boolean = false,
+    ): AgentGlobalPolicyDto? {
+        var joinDeferred: CompletableDeferred<AgentGlobalPolicyDto?>? = null
+        var ownedDeferred: CompletableDeferred<AgentGlobalPolicyDto?>? = null
+        var startingAuth: SessionState.Authenticated? = null
+        var startingGen = 0L
         synchronized(sessionLock) {
-            val currentAuth = _session.value as? SessionState.Authenticated
-            if (
-                startingAuth != null &&
-                currentAuth != null &&
-                sessionGeneration == startingGen &&
-                currentAuth.serverUrl == startingAuth.serverUrl &&
-                currentAuth.token == startingAuth.token
-            ) {
-                _resourceSearchEnabled.value = policy.resourceSearchEnabled
-                _liteEdition.value = lite
-                _appAgentEnabled.value = policy.appAgentEnabled
-                _musicEnabled.value = policy.musicEnabled
+            if (expectedSession != null && _session.value !== expectedSession) return null
+            startingAuth = _session.value as? SessionState.Authenticated
+            startingGen = sessionGeneration
+            if (allowCache) {
+                val cached = cachedAgentPolicy
+                if (cached != null && cached.generation == startingGen &&
+                    System.currentTimeMillis() - cached.fetchedAtMs < GLOBAL_POLICY_CACHE_TTL_MS
+                ) {
+                    return cached.value
+                }
+            }
+            val inFlight = inFlightAgentPolicy
+            if (inFlight != null && inFlight.first == startingGen) {
+                joinDeferred = inFlight.second
+            } else {
+                ownedDeferred = CompletableDeferred<AgentGlobalPolicyDto?>().also {
+                    inFlightAgentPolicy = startingGen to it
+                }
             }
         }
-        return policy
+        joinDeferred?.let { return it.await() }
+        val deferred = ownedDeferred!!
+        var resolved: AgentGlobalPolicyDto? = null
+        try {
+            val resp = authedRequest(
+                listOf("system", "global", "user"),
+                expectedSession = startingAuth,
+                cancellable = true,
+            ).getOrNull()
+            if (resp != null && resp.status in 200..299) {
+                val (lite, policy) = parseOnDefault {
+                    val obj = extractObject(resp.body)
+                    val isLite = obj?.str("APP_EDITION") == "lite"
+                    val parsed = if (obj == null) {
+                        AgentGlobalPolicyDto()
+                    } else {
+                        AgentGlobalPolicyDto(
+                            enabled = !isLite && obj.bool("AI_AGENT_ENABLE") == true,
+                            hideEntry = obj.bool("AI_AGENT_HIDE_ENTRY") == true,
+                            defaultPetId = obj.str("AI_AGENT_PET")?.trim().orEmpty(),
+                            resourceSearchEnabled = parseResourceSearchEnable(obj),
+                            musicEnabled = parseDefaultEnabledFeature(obj, "MUSIC_ENABLE"),
+                            appAgentEnabled = !isLite && parseDefaultEnabledFeature(obj, "APP_AGENT_ENABLE"),
+                        )
+                    }
+                    isLite to parsed
+                }
+                synchronized(sessionLock) {
+                    val currentAuth = _session.value as? SessionState.Authenticated
+                    if (
+                        startingAuth != null &&
+                        currentAuth != null &&
+                        sessionGeneration == startingGen &&
+                        currentAuth.serverUrl == startingAuth!!.serverUrl &&
+                        currentAuth.token == startingAuth!!.token
+                    ) {
+                        _resourceSearchEnabled.value = policy.resourceSearchEnabled
+                        _liteEdition.value = lite
+                        _appAgentEnabled.value = policy.appAgentEnabled
+                        _musicEnabled.value = policy.musicEnabled
+                        cachedAgentPolicy = TimedSessionCache(startingGen, policy, System.currentTimeMillis())
+                    }
+                }
+                resolved = policy
+            }
+            return resolved
+        } finally {
+            synchronized(sessionLock) {
+                if (inFlightAgentPolicy?.second === deferred) {
+                    inFlightAgentPolicy = null
+                }
+            }
+            deferred.complete(resolved)
+        }
     }
 
-        /** 读取管理员配置的默认助手形象标识。 */
+    /** 读取管理员配置的默认助手形象标识（优先复用会话策略缓存）。 */
     suspend fun fetchGlobalAgentPetDefault(): String =
-        fetchGlobalAgentPolicy()?.defaultPetId.orEmpty()
+        fetchGlobalAgentPolicy(allowCache = true)?.defaultPetId.orEmpty()
 
     // ==================== 100% JsonNull-Safe 解析工具 ====================
 
@@ -10698,7 +11175,14 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 if (!persistLoginSecretsLocked(attempt, cleanToken, identity, null) { commitContext.ensureActive() }) {
                     return LoginOutcome.Failure(secretStore.authenticationRecoveryNotice ?: "保存配对登录态失败，请重试")
                 }
-                commitLoginSessionLocked(cleanUrl, cleanToken, identity, permissions, attempt.cookies)
+                commitLoginSessionLocked(
+                    serverUrl = cleanUrl,
+                    token = cleanToken,
+                    identity = identity,
+                    permissions = permissions,
+                    loginCookies = attempt.cookies,
+                    profileFresh = true,
+                )
             }
             LoginOutcome.Success(identity)
         }
@@ -10706,6 +11190,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     companion object {
         private const val AGENT_PREFERENCES = "mp_agent_state_v3"
+        /** 全局策略缓存有效期（30 秒）。 */
+        private const val GLOBAL_POLICY_CACHE_TTL_MS = 30_000L
+        /** 媒体服务器发现与配置缓存有效期（30 秒）。 */
+        private const val MEDIA_SERVER_DISCOVERY_CACHE_TTL_MS = 30_000L
         private val sharedRepositories = java.util.WeakHashMap<Context, MoviePilotRepository>()
 
         /** Activity、桌面配置和后台 Worker 共用进程会话，禁止旁路恢复旧令牌重置全局卡片归属。 */

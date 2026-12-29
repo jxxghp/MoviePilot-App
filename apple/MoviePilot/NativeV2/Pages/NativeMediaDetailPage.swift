@@ -1952,38 +1952,43 @@ struct NativeMediaDetailPage: View {
 
       let mediaType = MediaSummaryItem.normalizeMediaType(loaded.type) ?? normalizedType
 
-      async let statusTask = loadMediaStatus(loaded, fallbackType: mediaType)
+      // 主详情到达后立即并发拉取状态+分集可用性、演职员、推荐与多源评分，消除串行等待阶段。
+      let initialRatingQuery = makeRatingsQuery(loaded, statusSnapshot: status)
+      async let statusAndEpisodesTask: Void = loadStatusAndEpisodes(
+        for: loaded, mediaType: mediaType)
       async let creditsTask = loadCredits(for: loaded, type: mediaType)
       async let recommendTask = loadRecommendations(for: loaded, type: mediaType)
-      let (loadedStatus, loadedCredits, loadedRecommendations) = await (
-        statusTask, creditsTask, recommendTask
+      async let ratingsTask = NativeMediaRatingsStore.shared.resolveRatings(
+        session: session, query: initialRatingQuery, forceRefresh: forceRefresh)
+
+      let (_, loadedCredits, loadedRecommendations, resolvedRatings) = await (
+        statusAndEpisodesTask, creditsTask, recommendTask, ratingsTask
       )
       guard !Task.isCancelled else { return }
-      if let loadedStatus { status = loadedStatus }
       if !loadedCredits.isEmpty { credits = loadedCredits }
       recommendations = loadedRecommendations
-      syncDetailCache()
-
-      let ratingQuery = makeRatingsQuery(loaded, statusSnapshot: status)
-      let resolvedSeriesItemID = loadedStatus?.itemID ?? status.itemID
-      let resolvedSeriesServer = loadedStatus?.server ?? status.server
-      async let ratingsTask = NativeMediaRatingsStore.shared.resolveRatings(
-        session: session, query: ratingQuery, forceRefresh: forceRefresh)
-      if mediaType == "电视剧" {
-        await loadSeriesEpisodeAvailability(
-          loaded,
-          seriesItemID: resolvedSeriesItemID,
-          server: resolvedSeriesServer
-        )
-      }
-      let resolvedRatings = await ratingsTask
-      if !Task.isCancelled, !resolvedRatings.isEmpty {
+      if !resolvedRatings.isEmpty {
         multiRatings = resolvedRatings
       }
+      syncDetailCache()
     } catch is CancellationError {
       return
     } catch {
       if detail == nil { failed = true }
+    }
+  }
+
+  /// 在主演员隔离下更新入库/订阅状态并触发剧集分集可用性探测。
+  private func loadStatusAndEpisodes(for loaded: MediaDetailPayload, mediaType: String) async {
+    let loadedStatus = await loadMediaStatus(loaded, fallbackType: mediaType)
+    guard !Task.isCancelled else { return }
+    if let loadedStatus { status = loadedStatus }
+    if mediaType == "电视剧" {
+      await loadSeriesEpisodeAvailability(
+        loaded,
+        seriesItemID: loadedStatus?.itemID ?? status.itemID,
+        server: loadedStatus?.server ?? status.server
+      )
     }
   }
 
@@ -2007,18 +2012,21 @@ struct NativeMediaDetailPage: View {
         year: loaded.year)
     ]
     var snapshot: NativeMediaStatusSnapshot?
+    var statusSucceeded = false
     if let body = try? JSONEncoder().encode(payload),
-      let endpoint = try? APIEndpoint(path: ["media", "status"], method: .post, body: body)
-    {
-      snapshot = try? await session.request(
+      let endpoint = try? APIEndpoint(path: ["media", "status"], method: .post, body: body),
+      let result = try? await session.request(
         endpoint, as: [NativeMediaStatusSnapshot].self, requiring: .init(category: .discovery)
-      ).value.first
+      ).value
+    {
+      statusSucceeded = true
+      snapshot = result.first
     }
 
+    // 仅在 `/media/status` 不可用/失败（如旧版后端 404）时才回退 `GET /subscribe/media/{id}`；
+    // `/media/status` 已明确返回 `subscribed == false` 时不再发多余兜底请求。
     let isTV = resolvedType == "电视剧"
-    let needsFallbackProbe =
-      canSubscribe
-      && ((snapshot?.subscribed != true) || (isTV && (snapshot?.seasons.isEmpty ?? true)))
+    let needsFallbackProbe = canSubscribe && !statusSucceeded
     if needsFallbackProbe,
       let fallback = await probeSubscribeByMediaIdentity(
         mediaSource: resolvedSource,

@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,6 +96,7 @@ fun TvMediaDetailScreen(
     var similarItems by remember { mutableStateOf<List<MediaCardItem>>(emptyList()) }
     var selectedSeason by remember { mutableStateOf<MediaServerBrowseItemDto?>(null) }
     var seasonEpisodes by remember { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
+    val seasonEpisodesCache = remember(itemId, server) { mutableStateMapOf<String, List<MediaServerBrowseItemDto>>() }
     var loadingEpisodes by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var loadingChildren by remember { mutableStateOf(false) }
@@ -180,6 +182,8 @@ fun TvMediaDetailScreen(
                         if (repository.isGlobalSearchSessionCurrent(owner)) similarItems = items
                     }
                 }
+            } else {
+                loading = false
             }
         } else if (fallbackMedia != null) {
             val enriched = runCatching { repository.fetchMediaDetail(fallbackMedia) }.getOrNull() ?: fallbackMedia
@@ -193,8 +197,10 @@ fun TvMediaDetailScreen(
             }.getOrNull()
             libraryMatch = status?.tvLibraryTarget()
             isSubscribed = status?.subscribed ?: runCatching { repository.checkMediaSubscribed(enriched).first }.getOrDefault(false)
+            loading = false
+        } else {
+            loading = false
         }
-        loading = false
     }
 
     // 第二层：单季详情页（剧集名 › 第 X 季 + 3 列 16:9 分集网格）
@@ -203,6 +209,12 @@ fun TvMediaDetailScreen(
     if (activeSeason != null && detail != null) {
         val parentSeries = detail!!
         LaunchedEffect(repository, sessionOwner, parentSeries.itemId, activeSeason.itemId) {
+            val cachedEps = seasonEpisodesCache[activeSeason.itemId]
+            if (cachedEps != null) {
+                seasonEpisodes = cachedEps
+                loadingEpisodes = false
+                return@LaunchedEffect
+            }
             loadingEpisodes = true
             val loadedEpisodes = runCatching {
                 repository.fetchMediaServerSeasonEpisodes(
@@ -215,6 +227,9 @@ fun TvMediaDetailScreen(
             currentCoroutineContext().ensureActive()
             if (!repository.isGlobalSearchSessionCurrent(sessionOwner)) return@LaunchedEffect
             seasonEpisodes = loadedEpisodes
+            if (loadedEpisodes.isNotEmpty()) {
+                seasonEpisodesCache[activeSeason.itemId] = loadedEpisodes
+            }
             loadingEpisodes = false
         }
 

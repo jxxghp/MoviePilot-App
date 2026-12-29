@@ -11,6 +11,7 @@ public final class NativeSession {
   private let api: APIClient
   private let authentication: any NativeAuthenticating
   private let accessToken: String
+  private let tokenExpiresAt: Date?
   private let onInvalidated: (NativeSessionScope, NativeSessionFailure) -> Void
   private let onUserChanged: (NativeSessionScope) -> Void
   private var active = true
@@ -28,6 +29,7 @@ public final class NativeSession {
       instanceID: instance.id, userID: identity.user.id, generation: generation)
     user = identity.user
     accessToken = identity.accessToken
+    tokenExpiresAt = Self.parseTokenExpiration(identity.accessToken)
     self.api = api
     self.authentication = authentication
     self.onInvalidated = onInvalidated
@@ -145,18 +147,29 @@ public final class NativeSession {
     api.updateImageSettings(value)
   }
 
-  /// 本地检查 JWT 访问令牌是否已超过 `exp` 声明时间；非标准 JWT（如测试占位符）不误判。
+  /// 清空外部图源主机的直连熔断状态（供手动刷新或网络恢复后重新探测直连）。
+  public func resetDirectImageHostCircuitBreaker() {
+    api.resetDirectImageHostCircuitBreaker()
+  }
+
+  /// 本地检查 JWT 访问令牌是否已超过 `exp` 声明时间；初始化时已一次性解析 `exp`，避免每次请求重复 Base64 与 JSON 解码。
   public func isTokenExpired(now: Date = Date()) -> Bool {
-    let parts = accessToken.split(separator: ".", omittingEmptySubsequences: false)
-    guard parts.count == 3 else { return false }
+    guard let tokenExpiresAt else { return false }
+    return tokenExpiresAt <= now
+  }
+
+  /// 从标准三段 JWT 负载中一次性提取 `exp` 过期时间；非标准 JWT（如测试占位符）返回 `nil` 不误判。
+  private static func parseTokenExpiration(_ token: String) -> Date? {
+    let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count == 3 else { return nil }
     var payload = parts[1].replacingOccurrences(of: "-", with: "+")
       .replacingOccurrences(of: "_", with: "/")
     payload += String(repeating: "=", count: (4 - payload.utf8.count % 4) % 4)
     guard let data = Data(base64Encoded: payload),
       let claims = try? JSONDecoder().decode(JWTAccessClaims.self, from: data),
       claims.exp.isFinite
-    else { return false }
-    return Date(timeIntervalSince1970: claims.exp) <= now
+    else { return nil }
+    return Date(timeIntervalSince1970: claims.exp)
   }
 
   /// 弹窗确认后及异步回写前都可显式调用；旧实例句柄或已过期令牌不能继续操作新会话。

@@ -1659,12 +1659,21 @@ struct NativeMediaSearchPage: View {
       if sourceLoadAttempt == attempt { isLoadingSources = false }
     }
     do {
-      let endpoint = try APIEndpoint(path: ["media", "source"])
-      let response = try await session.request(
-        endpoint, as: [NativeMediaSourceOption].self, requiring: discoveryPermission)
+      try session.checkActive(requiring: discoveryPermission)
+      guard
+        let rawSources = await NativeSourceCatalogCache.shared.mediaSources(
+          session: session,
+          as: [NativeMediaSourceOption].self,
+          requiring: discoveryPermission
+        )
+      else {
+        guard !Task.isCancelled, sourceLoadAttempt == attempt else { return }
+        sourceFailure = true
+        return
+      }
       try session.checkActive(requiring: discoveryPermission)
       guard sourceLoadAttempt == attempt else { return }
-      let loaded = response.value.sorted {
+      let loaded = rawSources.sorted {
         $0.name.localizedStandardCompare($1.name) == .orderedAscending
       }
       sources = loaded

@@ -32,6 +32,8 @@ class MoviePilotTvApplication : Application(), ImageLoaderFactory {
                     .maxSizeBytes(192L * 1024L * 1024L)
                     .build()
             }
+            .respectCacheHeaders(false)
+            .allowRgb565(true)
             .crossfade(220)
             .build()
     }

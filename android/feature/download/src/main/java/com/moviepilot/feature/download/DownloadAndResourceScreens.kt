@@ -310,22 +310,30 @@ fun ResourceSearchScreen(
     }
 
     LaunchedEffect(Unit) {
-        val loadedSites = repository.fetchSites()
+        val loadedSites = repository.fetchSites(includeUserData = false)
         sites = loadedSites
+        if (searchJob == null) triggerSearch()
+        val iconSemaphore = kotlinx.coroutines.sync.Semaphore(4)
         loadedSites.forEach { s ->
             repository.resolveImageUrl(s.iconUrl)?.let {
                 siteIcons[s.id] = it
                 siteIconsByName[s.name] = it
             }
-            launch {
-                repository.fetchSiteIcon(s.id)?.let { raw ->
-                    val resolved = repository.resolveImageUrl(raw) ?: raw
-                    siteIcons[s.id] = resolved
-                    siteIconsByName[s.name] = resolved
+            if (!siteIcons.containsKey(s.id)) {
+                launch {
+                    iconSemaphore.acquire()
+                    try {
+                        repository.fetchSiteIcon(s.id)?.let { raw ->
+                            val resolved = repository.resolveImageUrl(raw) ?: raw
+                            siteIcons[s.id] = resolved
+                            siteIconsByName[s.name] = resolved
+                        }
+                    } finally {
+                        iconSemaphore.release()
+                    }
                 }
             }
         }
-        if (searchJob == null) triggerSearch()
     }
 
     val seasonOptions = remember(rawItems) {

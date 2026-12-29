@@ -343,7 +343,7 @@ struct NativeSiteIconView: View {
     "site|\(session.scope.instanceID.uuidString)|\(session.scope.userID)|\(siteID)"
   }
 
-  /// 按会话加载并缓存原始图片，取消后不再更新复用组件。
+  /// 按会话加载并缓存原始图片，通过缓存中心合并同一站点图标的并发请求，取消后不再更新复用组件。
   private func load() async {
     let key = cacheKey
     let scopeDir = NativeMediaArtworkCache.scopeDirectoryName(for: session)
@@ -362,18 +362,22 @@ struct NativeSiteIconView: View {
         disk, session: session, siteID: siteID, overwrite: false)
       return
     }
-    guard let endpoint = try? APIEndpoint(path: ["site", "icon", String(siteID)]) else { return }
-    guard
-      let payload = try? await session.request(endpoint, as: NativeSiteIconPayload.self).value,
-      let rawIcon = payload.icon?.trimmingCharacters(in: .whitespacesAndNewlines),
-      !rawIcon.isEmpty
-    else { return }
-    try? Task.checkCancellation()
-    if let decoded = await NativeEntityIconLoader.loadImage(
-      reference: rawIcon, session: session, maximumPixelSize: Int(size * 3))
-    {
+    let pixelLimit = Int(size * 3)
+    let targetSiteID = siteID
+    let targetSession = session
+    let decoded = await NativeEntityIconCache.shared.coalesce(key: key, scopeDir: scopeDir) {
+      guard let endpoint = try? APIEndpoint(path: ["site", "icon", String(targetSiteID)]),
+        let payload = try? await targetSession.request(
+          endpoint, as: NativeSiteIconPayload.self
+        ).value,
+        let rawIcon = payload.icon?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !rawIcon.isEmpty
+      else { return nil }
+      return await NativeEntityIconLoader.loadImage(
+        reference: rawIcon, session: targetSession, maximumPixelSize: pixelLimit)
+    }
+    if let decoded {
       guard !Task.isCancelled else { return }
-      NativeEntityIconCache.shared.store(decoded, for: key, scopeDir: scopeDir)
       image = decoded
       NativeNotificationIconMirror.mirrorSiteIcon(
         decoded, session: session, siteID: siteID, overwrite: true)
@@ -470,11 +474,13 @@ struct NativePluginIconView: View {
     if raw.hasPrefix("data:") || raw.lowercased().hasPrefix("http://")
       || raw.lowercased().hasPrefix("https://")
     {
-      if let loaded = await NativeEntityIconLoader.loadImage(
-        reference: raw, session: session, maximumPixelSize: pixelLimit)
-      {
+      let targetSession = session
+      let loaded = await NativeEntityIconCache.shared.coalesce(key: key, scopeDir: scopeDir) {
+        await NativeEntityIconLoader.loadImage(
+          reference: raw, session: targetSession, maximumPixelSize: pixelLimit)
+      }
+      if let loaded {
         guard !Task.isCancelled else { return }
-        NativeEntityIconCache.shared.store(loaded, for: key, scopeDir: scopeDir)
         image = loaded
         await resolveAccentIfNeeded(for: loaded, key: key)
       } else {
@@ -484,7 +490,7 @@ struct NativePluginIconView: View {
       return
     }
 
-    // 相对插件图标：先尝试当前服务实例 `/plugin_icon/<file>`，再回退官方插件仓库公开图标。
+    // 相对插件图标：先尝试当前服务实例 `/plugin_icon/<file>`（404 负缓存跳过重复探测），再回退官方插件仓库公开图标。
     let cleaned = raw.trimmingCharacters(in: CharacterSet(charactersIn: "./"))
     let fileName =
       cleaned.hasPrefix("plugin_icon/")
@@ -494,26 +500,41 @@ struct NativePluginIconView: View {
       return
     }
 
-    if let instanceURL = URL(
-      string: "plugin_icon/\(fileName)", relativeTo: session.instance.address.url)?.absoluteURL,
-      let loaded = await NativeEntityIconLoader.fetchEphemeralImage(
-        url: instanceURL, maximumPixelSize: pixelLimit)
-    {
-      guard !Task.isCancelled else { return }
-      NativeEntityIconCache.shared.store(loaded, for: key, scopeDir: scopeDir)
-      image = loaded
-      await resolveAccentIfNeeded(for: loaded, key: key)
-      return
-    }
+    let instanceBaseURL = session.instance.address.url
+    let loaded = await NativeEntityIconCache.shared.coalesce(key: key, scopeDir: scopeDir) {
+      if let instanceURL = URL(
+        string: "plugin_icon/\(fileName)", relativeTo: instanceBaseURL)?.absoluteURL,
+        !NativeEntityIconCache.shared.isNegativelyCached(url: instanceURL)
+      {
+        let attempt = await NativeEntityIconLoader.fetchEphemeralImageWithStatus(
+          url: instanceURL, maximumPixelSize: pixelLimit)
+        if let asset = attempt.asset {
+          return asset
+        }
+        if attempt.statusCode == 404 {
+          NativeEntityIconCache.shared.markNotFound(url: instanceURL)
+        }
+      }
 
-    if let encoded = fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-      let fallbackURL = URL(
-        string: "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/\(encoded)"),
-      let loaded = await NativeEntityIconLoader.fetchEphemeralImage(
-        url: fallbackURL, maximumPixelSize: pixelLimit)
-    {
+      if let encoded = fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+        let fallbackURL = URL(
+          string: "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/\(encoded)"
+        ),
+        !NativeEntityIconCache.shared.isNegativelyCached(url: fallbackURL)
+      {
+        let attempt = await NativeEntityIconLoader.fetchEphemeralImageWithStatus(
+          url: fallbackURL, maximumPixelSize: pixelLimit)
+        if let asset = attempt.asset {
+          return asset
+        }
+        if attempt.statusCode == 404 {
+          NativeEntityIconCache.shared.markNotFound(url: fallbackURL)
+        }
+      }
+      return nil
+    }
+    if let loaded {
       guard !Task.isCancelled else { return }
-      NativeEntityIconCache.shared.store(loaded, for: key, scopeDir: scopeDir)
       image = loaded
       await resolveAccentIfNeeded(for: loaded, key: key)
       return
@@ -721,7 +742,7 @@ struct NativePluginAuthorAvatarView: View {
     Self.resolveGitHubAvatarURL(authorURL: authorURL, authorName: authorName)
   }
 
-  /// 按会话加载并缓存原始图片，取消后不再更新复用组件。
+  /// 按会话加载并缓存作者头像，并发请求同一作者 URL 自动合并去重，取消后不再更新复用组件。
   private func load() async {
     image = nil
     guard let url = resolvedAvatarURL else { return }
@@ -730,11 +751,12 @@ struct NativePluginAuthorAvatarView: View {
       image = cached
       return
     }
-    if let loaded = await NativeEntityIconLoader.fetchEphemeralImage(
-      url: url, maximumPixelSize: Int(size * 3))
-    {
+    let pixelLimit = Int(size * 3)
+    let loaded = await NativeEntityIconCache.shared.coalesce(key: key, scopeDir: nil) {
+      await NativeEntityIconLoader.fetchEphemeralImage(url: url, maximumPixelSize: pixelLimit)
+    }
+    if let loaded {
       guard !Task.isCancelled else { return }
-      NativeEntityIconCache.shared.store(loaded, for: key)
       image = loaded
     }
   }
@@ -991,25 +1013,42 @@ enum NativeEntityIconLoader {
     return nil
   }
 
-  /// 使用无 Cookie、无凭据的临时会话拉取静态图标资源。
-  static func fetchEphemeralImage(url: URL, maximumPixelSize: Int) async -> NativeImageAsset? {
+  /// 共享无 Cookie、无凭据隔离会话：复用连接池与 TLS 会话，避免插件市场图标批量加载触发数十次重复握手。
+  private static let sharedEphemeralSession: URLSession = {
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
     config.httpShouldSetCookies = false
     config.urlCredentialStorage = nil
-    config.timeoutIntervalForRequest = 8
+    config.urlCache = nil
+    config.httpMaximumConnectionsPerHost = 12
+    config.timeoutIntervalForRequest = 6
     config.timeoutIntervalForResource = 12
-    let client = URLSession(configuration: config)
-    defer { client.invalidateAndCancel() }
+    config.waitsForConnectivity = false
+    return URLSession(configuration: config)
+  }()
+
+  /// 使用共享无 Cookie、无凭据隔离会话拉取静态图标资源。
+  static func fetchEphemeralImage(url: URL, maximumPixelSize: Int) async -> NativeImageAsset? {
+    await fetchEphemeralImageWithStatus(url: url, maximumPixelSize: maximumPixelSize).asset
+  }
+
+  /// 拉取静态图标资源并附带 HTTP 状态码，供上层对 404 插件图标做短时负缓存。
+  static func fetchEphemeralImageWithStatus(
+    url: URL, maximumPixelSize: Int
+  ) async -> (asset: NativeImageAsset?, statusCode: Int?) {
     var request = URLRequest(url: url)
     request.setValue("image/*", forHTTPHeaderField: "Accept")
-    guard let (data, response) = try? await client.data(for: request),
-      let http = response as? HTTPURLResponse,
-      (200..<300).contains(http.statusCode),
+    guard let (data, response) = try? await sharedEphemeralSession.data(for: request),
+      let http = response as? HTTPURLResponse
+    else { return (nil, nil) }
+    guard (200..<300).contains(http.statusCode),
       data.count > 16,
       data.count <= 2 * 1024 * 1024
-    else { return nil }
-    return decodeThumbnail(data, maximumPixelSize: maximumPixelSize)
+    else { return (nil, http.statusCode) }
+    let decoded = await Task.detached(priority: .userInitiated) {
+      decodeThumbnail(data, maximumPixelSize: maximumPixelSize)
+    }.value
+    return (decoded, http.statusCode)
   }
 
   /// 解码 `data:image/...;base64,...` 图标字符串。
@@ -1036,13 +1075,61 @@ enum NativeEntityIconLoader {
 final class NativeEntityIconCache {
   static let shared = NativeEntityIconCache()
   private let storage = NSCache<NSString, NativeImageAsset>()
+  private var inFlight: [String: Task<NativeImageAsset?, Never>] = [:]
+  private var notFoundUntil: [String: Date] = [:]
   private var accentStorage: [String: PluginCardAccentRGB?] = [:]
   private var accentOrder: [String] = []
   private let accentLimit = 256
+  private static let negativeCacheTTL: TimeInterval = 120
 
   /// 限制实体图标首帧与原始字节的总内存成本。
   private init() {
     storage.totalCostLimit = 24 * 1024 * 1024
+  }
+
+  /// 检查指定图标 URL 是否仍在 404 短时负缓存窗口内，避免未安装插件反复请求 404。
+  func isNegativelyCached(url: URL) -> Bool {
+    let key = url.absoluteString
+    guard let until = notFoundUntil[key] else { return false }
+    if until > Date() {
+      return true
+    }
+    notFoundUntil.removeValue(forKey: key)
+    return false
+  }
+
+  /// 将返回 404 的图标 URL 记入短时负缓存（120 秒），上限 512 条以防无限增长。
+  func markNotFound(url: URL) {
+    if notFoundUntil.count >= 512 {
+      let now = Date()
+      notFoundUntil = notFoundUntil.filter { $0.value > now }
+      if notFoundUntil.count >= 512 {
+        notFoundUntil.removeAll(keepingCapacity: true)
+      }
+    }
+    notFoundUntil[url.absoluteString] = Date().addingTimeInterval(Self.negativeCacheTTL)
+  }
+
+  /// 合并同一缓存键的并发图标加载请求，首个结果落地后同时回填内存与可选磁盘缓存。
+  func coalesce(
+    key: String,
+    scopeDir: String?,
+    loader: @escaping @MainActor () async -> NativeImageAsset?
+  ) async -> NativeImageAsset? {
+    if let cached = image(for: key) {
+      return cached
+    }
+    if let existing = inFlight[key] {
+      return await existing.value
+    }
+    let task = Task<NativeImageAsset?, Never> { @MainActor in
+      defer { self.inFlight.removeValue(forKey: key) }
+      guard let loaded = await loader() else { return nil }
+      self.store(loaded, for: key, scopeDir: scopeDir)
+      return loaded
+    }
+    inFlight[key] = task
+    return await task.value
   }
 
   /// 同步查询图标提色缓存；外层 `nil` 表示尚未提取，内层 `nil` 表示已提取但无有效品牌色。
@@ -1102,9 +1189,12 @@ final class NativeEntityIconCache {
     }
   }
 
-  /// 清除当前用户的磁盘缓存与共享内存引用。
+  /// 清除当前用户的磁盘缓存、在途去重任务、404 负缓存与共享内存引用。
   func clearSession(_ session: NativeSession) {
     storage.removeAllObjects()
+    for task in inFlight.values { task.cancel() }
+    inFlight.removeAll()
+    notFoundUntil.removeAll()
     accentStorage.removeAll()
     accentOrder.removeAll()
     let scopeDir = NativeMediaArtworkCache.scopeDirectoryName(for: session)

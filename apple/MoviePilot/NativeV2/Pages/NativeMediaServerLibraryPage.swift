@@ -332,9 +332,6 @@ struct NativeMediaServerLibraryPage: View {
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotFavoritesDidChange)) { _ in
       Task { await loadFavoriteKeys() }
     }
-    .onReceive(NotificationCenter.default.publisher(for: .moviePilotWatchStateDidChange)) { _ in
-      Task { await reloadItems() }
-    }
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotMediaServerItemDidDelete)) {
       note in
       guard let deletedID = note.userInfo?["item_id"] as? String else { return }

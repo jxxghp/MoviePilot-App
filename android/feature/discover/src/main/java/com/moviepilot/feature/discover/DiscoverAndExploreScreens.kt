@@ -516,6 +516,15 @@ fun DiscoverScreen(
     var showModulesSheet by remember { mutableStateOf(false) }
     var isInitialLoading by remember { mutableStateOf(initialSnapshot == null) }
     var isRefreshing by remember { mutableStateOf(false) }
+    var isLoadingAll by remember { mutableStateOf(false) }
+    val inFlightRails = remember { mutableSetOf<String>() }
+    val enrichedHeroIds = remember {
+        mutableSetOf<String>().apply {
+            initialSnapshot?.heroLogos?.keys?.let { addAll(it) }
+        }
+    }
+    val imageConfigVersion by repository.globalImageConfigVersion.collectAsState()
+    var seenImageConfigVersion by remember { mutableLongStateOf(imageConfigVersion) }
     val foregroundRevision = rememberForegroundRevision()
     val isResumed = rememberIsResumed()
     var mediaSyncedAtMs by remember { mutableLongStateOf(initialSnapshot?.mediaSyncedAtMs ?: 0L) }
@@ -665,72 +674,113 @@ fun DiscoverScreen(
         if (revision == favoriteRevision) favoriteItems = fresh.items
     }
 
-    /** 并行加载用户启用的栏目及媒体库内容。 */
+    /** 渐进式并发加载用户启用的栏目及媒体库内容：核心栏目就绪即解除首屏占位，不阻塞于慢速外部榜单或 Hero 补全。 */
     suspend fun loadAll() {
-        repository.fetchGlobalAgentPolicy()
-        coroutineScope {
-            val extraSourcesDef = async { repository.fetchRecommendSources() }
-            val trendingDef = async { repository.fetchDiscoverTrending(1) }
-            val moviesDef = async { repository.fetchExplore("tmdb_movies", 1) }
-            val tvsDef = async { repository.fetchExplore("tmdb_tvs", 1) }
-            val continueDef = async { repository.fetchContinueWatching() }
-            val latestDef = async { repository.fetchMediaServerLatest() }
-            val favoritesDef = async { refreshFavorites() }
-            val libsDef = async { repository.fetchMediaServerLibraries() }
+        isLoadingAll = true
+        try {
+            coroutineScope {
+                launch { runCatching { repository.fetchGlobalAgentPolicy(allowCache = true) } }
+                val extraSourcesDef = async { repository.fetchRecommendSources() }
+                val trendingDef = async { repository.fetchDiscoverTrending(1) }
+                val moviesDef = async { repository.fetchExplore("tmdb_movies", 1) }
+                val tvsDef = async { repository.fetchExplore("tmdb_tvs", 1) }
 
-            val loadedExtraSources = extraSourcesDef.await()
-            extraRecommendSources = loadedExtraSources
-            val mergedMods = mergeDiscoverModules(context, loadedExtraSources, musicEnabled = repository.musicEnabled.value)
-            modules.clear()
-            modules.addAll(mergedMods)
-
-            val enabledIds = modules.filter { it.enabled }.map { it.id }.toSet()
-            val musicDef = if (repository.musicEnabled.value && "douban_music" in enabledIds) async { repository.fetchMusicFeed("douban", 1) } else null
-            val showingDef = if ("douban_showing" in enabledIds) async { repository.fetchDoubanShowing(1) } else null
-            val top250Def = if ("douban_top250" in enabledIds) async { repository.fetchDoubanTop250(1) } else null
-            val pluginRailDefs = modules.filter { it.enabled && it.isPluginRecommend && repository.allowsMediaType(it.subtitle) }.map { mod ->
-                mod.id to async { repository.fetchRecommendByApiPath(mod.apiPath.orEmpty(), page = 1) }
-            }
-
-            val fetchedTrending = trendingDef.await()
-            trending = fetchedTrending
-            movies = moviesDef.await().ifEmpty { fetchedTrending }
-            tvs = tvsDef.await()
-            continueItems = continueDef.await()
-            latestItems = latestDef.await()
-            favoritesDef.await()
-            mediaLibraries = libsDef.await()
-            musicDef?.await()?.let { musicAlbums = it }
-            showingDef?.await()?.let { doubanShowing = it }
-            top250Def?.await()?.let { doubanTop250 = it }
-            pluginRailDefs.forEach { (modId, def) ->
-                val list = def.await()
-                if (list.isNotEmpty()) {
-                    pluginRailItems[modId] = list
+                val continueJob = launch {
+                    continueItems = repository.fetchContinueWatching()
+                    syncDiscoverCache()
                 }
+                val latestJob = launch {
+                    latestItems = repository.fetchMediaServerLatest()
+                    syncDiscoverCache()
+                }
+                val favoritesJob = launch {
+                    refreshFavorites()
+                    syncDiscoverCache()
+                }
+                val libsJob = launch {
+                    mediaLibraries = repository.fetchMediaServerLibraries()
+                    syncDiscoverCache()
+                }
+
+                // 核心趋势与影视栏目返回即渲染，不等待外部豆瓣/插件/媒体库全部完成
+                val fetchedTrending = trendingDef.await()
+                trending = fetchedTrending
+                movies = moviesDef.await().ifEmpty { fetchedTrending }
+                tvs = tvsDef.await()
+                isInitialLoading = false
+                syncDiscoverCache()
+
+                val loadedExtraSources = extraSourcesDef.await()
+                extraRecommendSources = loadedExtraSources
+                val mergedMods = mergeDiscoverModules(context, loadedExtraSources, musicEnabled = repository.musicEnabled.value)
+                modules.clear()
+                modules.addAll(mergedMods)
+
+                val enabledIds = modules.filter { it.enabled }.map { it.id }.toSet()
+                val musicJob = if (repository.musicEnabled.value && "douban_music" in enabledIds) {
+                    inFlightRails.add("douban_music")
+                    launch {
+                        try {
+                            musicAlbums = repository.fetchMusicFeed("douban", 1)
+                            syncDiscoverCache()
+                        } finally {
+                            inFlightRails.remove("douban_music")
+                        }
+                    }
+                } else null
+                val showingJob = if ("douban_showing" in enabledIds) {
+                    inFlightRails.add("douban_showing")
+                    launch {
+                        try {
+                            doubanShowing = repository.fetchDoubanShowing(1)
+                            syncDiscoverCache()
+                        } finally {
+                            inFlightRails.remove("douban_showing")
+                        }
+                    }
+                } else null
+                val top250Job = if ("douban_top250" in enabledIds) {
+                    inFlightRails.add("douban_top250")
+                    launch {
+                        try {
+                            doubanTop250 = repository.fetchDoubanTop250(1)
+                            syncDiscoverCache()
+                        } finally {
+                            inFlightRails.remove("douban_top250")
+                        }
+                    }
+                } else null
+                val pluginJobs = modules.filter { it.enabled && it.isPluginRecommend && repository.allowsMediaType(it.subtitle) }.map { mod ->
+                    inFlightRails.add(mod.id)
+                    launch {
+                        try {
+                            val list = repository.fetchRecommendByApiPath(mod.apiPath.orEmpty(), page = 1)
+                            if (list.isNotEmpty()) {
+                                pluginRailItems[mod.id] = list
+                                syncDiscoverCache()
+                            }
+                        } finally {
+                            inFlightRails.remove(mod.id)
+                        }
+                    }
+                }
+
+                continueJob.join()
+                latestJob.join()
+                favoritesJob.join()
+                libsJob.join()
+                musicJob?.join()
+                showingJob?.join()
+                top250Job?.join()
+                pluginJobs.forEach { it.join() }
+                isRefreshing = false
+                mediaSyncedAtMs = System.currentTimeMillis()
+                syncDiscoverCache()
             }
+        } finally {
             isInitialLoading = false
             isRefreshing = false
-            mediaSyncedAtMs = System.currentTimeMillis()
-            syncDiscoverCache()
-
-            // 异步并发补拉前 6 条 Hero 的透明片名 Logo 与免配置多元评分
-            fetchedTrending.take(6).forEach { hero ->
-                launch {
-                    val logo = repository.fetchHeroLogo(hero)
-                    if (!logo.isNullOrBlank()) {
-                        heroLogos[hero.resolvedId] = logo
-                        syncDiscoverCache()
-                    }
-                }
-                launch {
-                    val badges = repository.fetchMultiSourceRatings(hero)
-                    if (badges.isNotEmpty()) {
-                        heroRatings[hero.resolvedId] = badges
-                        syncDiscoverCache()
-                    }
-                }
-            }
+            isLoadingAll = false
         }
     }
 
@@ -850,27 +900,73 @@ fun DiscoverScreen(
         }
     }
 
-    // 开启按需榜单（如豆瓣热映 / 豆瓣 Top250 / 热门音乐）时自动懒加载数据
+    // 全局图片配置同步发生变化时刷新首屏已解析的图片 URL（如首次连接后拉到自定义 TMDB 域名或代理缓存开关）
+    LaunchedEffect(imageConfigVersion) {
+        if (imageConfigVersion != seenImageConfigVersion) {
+            seenImageConfigVersion = imageConfigVersion
+            heroLogos.clear()
+            enrichedHeroIds.clear()
+            if (!isLoadingAll && trending.isNotEmpty()) {
+                loadAll()
+            }
+        }
+    }
+
+    // 开启按需榜单（如豆瓣热映 / 豆瓣 Top250 / 热门音乐）时自动懒加载数据；与 loadAll 共享在途集合防重入
     val showingEnabled = modules.any { it.id == "douban_showing" && it.enabled }
     val top250Enabled = modules.any { it.id == "douban_top250" && it.enabled }
     val musicEnabled = musicFeatureEnabled && modules.any { it.id == "douban_music" && it.enabled }
-    LaunchedEffect(showingEnabled) {
-        if (showingEnabled && doubanShowing.isEmpty()) doubanShowing = repository.fetchDoubanShowing(1)
+    LaunchedEffect(showingEnabled, isLoadingAll) {
+        if (showingEnabled && doubanShowing.isEmpty() && !isLoadingAll && inFlightRails.add("douban_showing")) {
+            try {
+                doubanShowing = repository.fetchDoubanShowing(1)
+                syncDiscoverCache()
+            } finally {
+                inFlightRails.remove("douban_showing")
+            }
+        }
     }
-    LaunchedEffect(top250Enabled) {
-        if (top250Enabled && doubanTop250.isEmpty()) doubanTop250 = repository.fetchDoubanTop250(1)
+    LaunchedEffect(top250Enabled, isLoadingAll) {
+        if (top250Enabled && doubanTop250.isEmpty() && !isLoadingAll && inFlightRails.add("douban_top250")) {
+            try {
+                doubanTop250 = repository.fetchDoubanTop250(1)
+                syncDiscoverCache()
+            } finally {
+                inFlightRails.remove("douban_top250")
+            }
+        }
     }
-    LaunchedEffect(musicEnabled) {
-        if (musicEnabled && musicAlbums.isEmpty()) musicAlbums = repository.fetchMusicFeed("douban", 1)
+    LaunchedEffect(musicEnabled, isLoadingAll) {
+        if (musicEnabled && musicAlbums.isEmpty() && !isLoadingAll && inFlightRails.add("douban_music")) {
+            try {
+                musicAlbums = repository.fetchMusicFeed("douban", 1)
+                syncDiscoverCache()
+            } finally {
+                inFlightRails.remove("douban_music")
+            }
+        }
     }
     val enabledPluginSpec = modules.filter { it.enabled && it.isPluginRecommend && repository.allowsMediaType(it.subtitle) }.joinToString("|") { it.id }
-    LaunchedEffect(enabledPluginSpec) {
-        modules.filter { it.enabled && it.isPluginRecommend && repository.allowsMediaType(it.subtitle) }.forEach { mod ->
-            if (pluginRailItems[mod.id].isNullOrEmpty() && !mod.apiPath.isNullOrBlank()) {
-                val loaded = repository.fetchRecommendByApiPath(mod.apiPath, page = 1)
-                if (loaded.isNotEmpty()) {
-                    pluginRailItems[mod.id] = loaded
-                    syncDiscoverCache()
+    LaunchedEffect(enabledPluginSpec, isLoadingAll) {
+        if (isLoadingAll) return@LaunchedEffect
+        val pendingMods = modules.filter { mod ->
+            mod.enabled && mod.isPluginRecommend && repository.allowsMediaType(mod.subtitle) &&
+                pluginRailItems[mod.id].isNullOrEmpty() && !mod.apiPath.isNullOrBlank() &&
+                inFlightRails.add(mod.id)
+        }
+        if (pendingMods.isEmpty()) return@LaunchedEffect
+        coroutineScope {
+            pendingMods.forEach { mod ->
+                launch {
+                    try {
+                        val loaded = repository.fetchRecommendByApiPath(mod.apiPath.orEmpty(), page = 1)
+                        if (loaded.isNotEmpty()) {
+                            pluginRailItems[mod.id] = loaded
+                            syncDiscoverCache()
+                        }
+                    } finally {
+                        inFlightRails.remove(mod.id)
+                    }
                 }
             }
         }
@@ -919,6 +1015,31 @@ fun DiscoverScreen(
         }
     }
     val currentHero = heroItems.getOrNull(pagerState.currentPage)
+
+    // 按当前可见 Hero 懒加载透明片名 Logo 与多元评分，单次复用 fetchMediaDetail 结果避免重复请求 `/media/{id}`
+    LaunchedEffect(currentHero?.resolvedId) {
+        val hero = currentHero ?: return@LaunchedEffect
+        val key = hero.resolvedId
+        if (key in enrichedHeroIds) return@LaunchedEffect
+        enrichedHeroIds.add(key)
+        val detail = if (heroLogos[key].isNullOrBlank() || hero.imdbId.isNullOrBlank()) {
+            repository.fetchMediaDetail(hero)
+        } else {
+            null
+        }
+        val logo = detail?.logoPath?.takeIf { it.isNotBlank() } ?: hero.logoPath?.takeIf { it.isNotBlank() }
+        if (!logo.isNullOrBlank()) {
+            heroLogos[key] = logo
+            syncDiscoverCache()
+        }
+        if (heroRatings[key].isNullOrEmpty()) {
+            val badges = repository.fetchMultiSourceRatings(detail ?: hero)
+            if (badges.isNotEmpty()) {
+                heroRatings[key] = badges
+                syncDiscoverCache()
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {

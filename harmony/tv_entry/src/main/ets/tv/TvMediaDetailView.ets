@@ -127,8 +127,12 @@ export struct TvMediaDetailView {
         if (!this.isCurrentLoad(seq, owner) || media !== this.fallbackMedia) { return; }
         this.libraryItemId = status?.itemId.trim() || '';
         this.libraryServer = status?.server || '';
-        const subscribed = status?.subscribed || await repo.checkMediaSubscribed(media);
-        if (this.isCurrentLoad(seq, owner)) { this.isSubscribed = subscribed; }
+        if (status && status.ok === true) {
+          this.isSubscribed = status.subscribed || status.seasons.length > 0;
+        } else {
+          const subscribed = status?.subscribed || await repo.checkMediaSubscribed(media);
+          if (this.isCurrentLoad(seq, owner)) { this.isSubscribed = subscribed; }
+        }
       }
     } finally {
       if (this.isCurrentLoad(seq, owner)) { this.loading = false; }

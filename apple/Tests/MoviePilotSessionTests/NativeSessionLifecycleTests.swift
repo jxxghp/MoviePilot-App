@@ -657,4 +657,34 @@ struct NativeSessionLifecycleTests {
     #expect(manager2.currentSession == nil && store.values[instance.id] == nil)
     #expect(manager2.state == .loginRequired(instance, reason: .expired))
   }
+
+  /// 会话初始化时一次性缓存 JWT `exp`：已过期令牌立即判定过期，未来令牌与非 JWT 占位令牌保持活跃。
+  @Test func cachesJWTExpirationAtInitialization() async throws {
+    func syntheticJWT(exp: Int) -> String {
+      let header = Data(#"{"alg":"HS256","typ":"JWT"}"#.utf8)
+        .base64EncodedString().replacingOccurrences(of: "=", with: "")
+      let payload = Data(#"{"exp":\#(exp)}"#.utf8)
+        .base64EncodedString().replacingOccurrences(of: "=", with: "")
+      return "\(header).\(payload).signature"
+    }
+
+    let instance = try SessionLifecycleTestData.instance()
+    let store = SessionTestTokenStore()
+    let futureJWT = syntheticJWT(exp: 4_102_444_800)
+    let expiredJWT = syntheticJWT(exp: 1_000_000)
+
+    let futureAuth = try ControlledAuthentication(instance: instance, token: futureJWT)
+    let manager = SessionLifecycleTestData.manager(tokens: store, clients: [futureAuth])
+    let activeSession = try await manager.login(
+      to: instance, username: "reader", password: "synthetic-only", remember: false)
+    #expect(!activeSession.isTokenExpired(now: Date(timeIntervalSince1970: 1_700_000_000)))
+    #expect(activeSession.isTokenExpired(now: Date(timeIntervalSince1970: 4_102_444_801)))
+
+    let expiredAuth = try ControlledAuthentication(instance: instance, token: expiredJWT)
+    let manager2 = SessionLifecycleTestData.manager(tokens: store, clients: [expiredAuth])
+    let expiredSession = try await manager2.login(
+      to: instance, username: "reader", password: "synthetic-only", remember: false)
+    #expect(expiredSession.isTokenExpired(now: Date(timeIntervalSince1970: 1_700_000_000)))
+    #expect(throws: NativeSessionFailure.invalidated) { try expiredSession.checkActive() }
+  }
 }

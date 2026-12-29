@@ -3,6 +3,7 @@ import { LocalSearchHistory, MpMediaServerSource } from '@moviepilot/core_rust_b
 import {
   MoviePilotRepository,
   MpCalendarEpisodeItem,
+  MpImageLoader,
   MpMediaItem,
   MpMediaServerLibrary,
   MpMediaServerEpisode,
@@ -129,6 +130,14 @@ struct TvIndex {
   private searchGeneration: number = 0;
   private libraryGeneration: number = 0;
   private calendarGeneration: number = 0;
+  private allMediaServerLibraries: MpMediaServerLibrary[] = [];
+  private loadedLibrariesCatalog: boolean = false;
+  private loadedLibraryTab: boolean = false;
+  private loadedMusicTab: boolean = false;
+  private loadedCalendarTab: boolean = false;
+  private loadingLibraryTab: boolean = false;
+  private loadingMusicTab: boolean = false;
+  private loadingCalendarTab: boolean = false;
   private previousPages: number[] = [];
   private recentSearch: LocalSearchHistory = new LocalSearchHistory();
 
@@ -243,6 +252,13 @@ struct TvIndex {
         this.activeTab = 'search';
         await this.runSearch(launchSearchQuery);
       }
+      if (launchFirstDetail || launchFirstSeason || this.activeTab === 'library' || this.activeTab === 'collections') {
+        await this.ensureLibraryTabLoaded();
+      } else if (this.activeTab === 'music') {
+        await this.ensureMusicTabLoaded();
+      } else if (this.activeTab === 'calendar') {
+        await this.ensureCalendarTabLoaded();
+      }
       if ((launchFirstDetail || launchFirstSeason) && this.libraryItems.length > 0) {
         const first = this.libraryItems[0];
         this.detailRoute = {
@@ -261,24 +277,39 @@ struct TvIndex {
     }
   }
 
+  /** 重置按需懒加载的标签页缓存，供注销或切换服务器后重新初始化。 */
+  private resetTabCaches(): void {
+    this.allMediaServerLibraries = [];
+    this.loadedLibrariesCatalog = false;
+    this.loadedLibraryTab = false;
+    this.loadedMusicTab = false;
+    this.loadedCalendarTab = false;
+    this.loadingLibraryTab = false;
+    this.loadingMusicTab = false;
+    this.loadingCalendarTab = false;
+    this.libraries = [];
+    this.libraryItems = [];
+    this.musicLibraryItems = [];
+    this.musicAlbums = [];
+    this.calendarItems = [];
+  }
+
+  /** 首屏仅拉取首页必需数据（共享单次 `orderedMediaServers()`），媒体库、音乐与日历在首次访问对应标签页时按需懒加载。 */
   private async loadAllContent(): Promise<void> {
     this.loadingHome = true;
+    this.resetTabCaches();
     const repo = MoviePilotRepository.shared();
+    const ordered = await repo.orderedMediaServers().catch((): string[] => []);
     const results = await Promise.all([
-      repo.fetchContinueWatching().catch((): MpMediaItem[] => []),
-      repo.fetchMediaServerLatest().catch((): MpMediaItem[] => []),
+      repo.fetchContinueWatching(ordered).catch((): MpMediaItem[] => []),
+      repo.fetchMediaServerLatest(ordered).catch((): MpMediaItem[] => []),
       repo.fetchMediaServerFavorites(20, 1).catch((): MpMediaItem[] => []),
-      repo.fetchSubscriptions().catch((): MpSubscribeItem[] => []),
-      repo.fetchMediaServerLibraries().catch((): MpMediaServerLibrary[] => []),
-      repo.fetchMusicFeed('douban', 1).catch((): MpMusicAlbum[] => [])
+      repo.fetchSubscriptions().catch((): MpSubscribeItem[] => [])
     ]);
     this.continueWatching = results[0];
     this.latestItems = results[1];
     this.favoriteItems = results[2];
     this.subscriptions = results[3];
-    const allLibs = results[4];
-    this.libraries = allLibs.filter((l: MpMediaServerLibrary) => !['music', '音乐'].includes(l.type.toLowerCase()));
-    this.musicAlbums = results[5];
 
     const firstHero = this.latestItems.length > 0 ? this.latestItems[0]
       : (this.favoriteItems.length > 0 ? this.favoriteItems[0] : null);
@@ -289,28 +320,103 @@ struct TvIndex {
       this.backdropUrl = this.continueWatching[0].backdropUrl || this.continueWatching[0].posterUrl;
     }
 
-    if (this.libraries.length > 0) {
-      await this.selectLibrary(this.visibleLibraries()[0]);
-    }
-
-    const musicLib = allLibs.find((l: MpMediaServerLibrary) => ['music', '音乐'].includes(l.type.toLowerCase()));
-    if (musicLib) {
-      this.musicLibraryItems = await repo.browseMediaServerLibrary(musicLib.serverName, musicLib.id, 0, 36)
-        .catch((): MpMediaItem[] => []);
-      if (this.musicLibraryItems.length > 0) {
-        this.musicMode = 'library';
-      }
-    }
-
     this.restoreSearch();
-    const now = new Date();
-    const start = new Date(now.getTime() - 6 * 86400 * 1000);
-    const end = new Date(now.getTime() + 30 * 86400 * 1000);
-    this.calendarItems = await repo.fetchSubscribeCalendar(this.formatIso(start), this.formatIso(end))
-      .catch((): MpCalendarEpisodeItem[] => []);
-    this.selectedCalDate = this.formatIso(now);
-
+    this.selectedCalDate = this.formatIso(new Date());
     this.loadingHome = false;
+  }
+
+  /** 共享拉取全部媒体库目录（媒体库页与音乐页复用，避免重复请求 `/mediaserver/library`）。 */
+  private async ensureLibrariesCatalogLoaded(): Promise<MpMediaServerLibrary[]> {
+    if (this.loadedLibrariesCatalog) {
+      return this.allMediaServerLibraries;
+    }
+    const repo = MoviePilotRepository.shared();
+    const allLibs = await repo.fetchMediaServerLibraries().catch((): MpMediaServerLibrary[] => []);
+    this.allMediaServerLibraries = allLibs;
+    this.libraries = allLibs.filter((l: MpMediaServerLibrary) => !['music', '音乐'].includes(l.type.toLowerCase()));
+    this.loadedLibrariesCatalog = true;
+    return allLibs;
+  }
+
+  /** 首次进入媒体库/合集标签页时按需加载并缓存在内存中，后续来回切换标签页不再清空重拉。 */
+  private async ensureLibraryTabLoaded(): Promise<void> {
+    if (this.loadedLibraryTab || this.loadingLibraryTab) { return; }
+    this.loadingLibraryTab = true;
+    try {
+      await this.ensureLibrariesCatalogLoaded();
+      const visible = this.visibleLibraries();
+      if (visible.length > 0) {
+        await this.selectLibrary(visible[0]);
+      }
+      this.loadedLibraryTab = true;
+    } finally {
+      this.loadingLibraryTab = false;
+    }
+  }
+
+  /** 首次进入音乐标签页时并发加载推荐歌单与媒体库音乐，切走后保留内存状态。 */
+  private async ensureMusicTabLoaded(): Promise<void> {
+    if (this.loadedMusicTab || this.loadingMusicTab) { return; }
+    this.loadingMusicTab = true;
+    const repo = MoviePilotRepository.shared();
+    try {
+      const pair = await Promise.all([
+        repo.fetchMusicFeed('douban', 1).catch((): MpMusicAlbum[] => []),
+        this.ensureLibrariesCatalogLoaded()
+      ]);
+      this.musicAlbums = pair[0];
+      const allLibs = pair[1];
+      const musicLib = allLibs.find((l: MpMediaServerLibrary) => ['music', '音乐'].includes(l.type.toLowerCase()));
+      if (musicLib) {
+        this.musicLibraryItems = await repo.browseMediaServerLibrary(musicLib.serverName, musicLib.id, 0, 36)
+          .catch((): MpMediaItem[] => []);
+        if (this.musicLibraryItems.length > 0) {
+          this.musicMode = 'library';
+        }
+      }
+      this.loadedMusicTab = true;
+    } finally {
+      this.loadingMusicTab = false;
+    }
+  }
+
+  /** 首次进入追剧日历标签页时按需拉取日期窗口并保留内存缓存。 */
+  private async ensureCalendarTabLoaded(): Promise<void> {
+    if (this.loadedCalendarTab || this.loadingCalendarTab) { return; }
+    this.loadingCalendarTab = true;
+    const repo = MoviePilotRepository.shared();
+    try {
+      const now = new Date();
+      const start = new Date(now.getTime() - 6 * 86400 * 1000);
+      const end = new Date(now.getTime() + 30 * 86400 * 1000);
+      this.calendarItems = await repo.fetchSubscribeCalendar(this.formatIso(start), this.formatIso(end))
+        .catch((): MpCalendarEpisodeItem[] => []);
+      this.selectedCalDate = this.formatIso(now);
+      this.loadedCalendarTab = true;
+    } finally {
+      this.loadingCalendarTab = false;
+    }
+  }
+
+  /** 顶部导航切换入口：按需懒加载目标标签页并保留既有缓存。 */
+  private switchTab(tab: string): void {
+    if (this.activeTab === tab) { return; }
+    const prevTab = this.activeTab;
+    this.activeTab = tab;
+    if (tab === 'library' || tab === 'collections') {
+      if (!this.loadedLibraryTab) {
+        this.ensureLibraryTabLoaded().catch(() => {});
+      } else if (prevTab !== tab && this.libraries.length > 0) {
+        const visible = this.visibleLibraries();
+        if (visible.length > 0) {
+          this.selectLibrary(visible[0]).catch(() => {});
+        }
+      }
+    } else if (tab === 'music') {
+      this.ensureMusicTabLoaded().catch(() => {});
+    } else if (tab === 'calendar') {
+      this.ensureCalendarTabLoaded().catch(() => {});
+    }
   }
 
   /** 将内部保留名转换为智慧屏展示名称。 */
@@ -696,11 +802,7 @@ struct TvIndex {
             selected: this.activeTab === tab,
             ghost: true,
             onTap: () => {
-              if (this.activeTab === tab) { return; }
-              this.activeTab = tab;
-              if ((tab === 'library' || tab === 'collections') && this.libraries.length > 0) {
-                this.selectLibrary(this.visibleLibraries()[0]).catch(() => {});
-              }
+              this.switchTab(tab);
             }
           })
         }, (tab: string) => tab)
@@ -1473,6 +1575,8 @@ struct TvIndex {
             this.showProfile = false;
             this.authenticated = false;
             this.showConnect = true;
+            this.resetTabCaches();
+            MpImageLoader.clearCache();
             MoviePilotRepository.shared().clearSession();
           }
         })
@@ -1520,9 +1624,14 @@ struct TvIndex {
               destructive: true,
               onTap: () => {
                 if (this.pendingSubModal) {
-                  const item = this.subToMediaItem(this.pendingSubModal);
+                  const target = this.pendingSubModal;
+                  const item = this.subToMediaItem(target);
                   MoviePilotRepository.shared().deleteMediaSubscribe(item).then(() => {
-                    this.loadAllContent().catch(() => {});
+                    this.subscriptions = this.subscriptions.filter((s: MpSubscribeItem) => s.id !== target.id);
+                    this.loadedCalendarTab = false;
+                    MoviePilotRepository.shared().fetchSubscriptions(false, true).then((fresh: MpSubscribeItem[]) => {
+                      this.subscriptions = fresh;
+                    }).catch(() => {});
                   }).catch(() => {});
                 }
               }

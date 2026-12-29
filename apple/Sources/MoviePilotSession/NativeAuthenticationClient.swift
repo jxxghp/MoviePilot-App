@@ -326,20 +326,22 @@ public final class NativeAuthenticationClient: NativeAuthenticating {
     req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
     CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &req, for: address)
     do {
-      let (bytes, raw) = try await session.bytes(for: req)
-      defer { bytes.task.cancel() }
-      guard let response = raw as? HTTPURLResponse, response.url == url else {
-        throw PasskeyFailure.frontendOutdated
+      let fetched = try await BoundedHTTPTransfer.fetch(
+        session: session,
+        request: req,
+        refuseRedirects: true
+      ) { response in
+        guard response.url == url else {
+          return .reject(PasskeyFailure.frontendOutdated)
+        }
+        if CloudflareAccessProtocol.detectChallenge(response: response, requestURL: url).isChallenge
+        {
+          return .reject(APIError.cloudflareAccessRequired)
+        }
+        return .allowPrefix(maxBytes: 4_096)
       }
-      if CloudflareAccessProtocol.detectChallenge(response: response, requestURL: url).isChallenge {
-        throw APIError.cloudflareAccessRequired
-      }
-      var data = Data()
-      for try await byte in bytes {
-        try Task.checkCancellation()
-        if data.count >= 4_096 { break }
-        data.append(byte)
-      }
+      let response = fetched.response
+      let data = fetched.data
       if CloudflareAccessProtocol.detectChallenge(
         response: response, bodyData: data, requestURL: url
       ).isChallenge {
@@ -411,76 +413,73 @@ public final class NativeAuthenticationClient: NativeAuthenticating {
       request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
     }
     CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
+    let targetURL = url
     do {
-      let (bytes, raw) = try await session.bytes(for: request)
-      defer { bytes.task.cancel() }
-      guard let response = raw as? HTTPURLResponse, response.url == url else {
-        throw APIError.invalidResponse
+      let fetched = try await BoundedHTTPTransfer.fetch(
+        session: session,
+        request: request,
+        refuseRedirects: true
+      ) { response in
+        guard response.url == targetURL else {
+          return .reject(APIError.invalidResponse)
+        }
+        if CloudflareAccessProtocol.detectChallenge(response: response, requestURL: targetURL)
+          .isChallenge
+        {
+          return .reject(APIError.cloudflareAccessRequired)
+        }
+        switch response.statusCode {
+        case 200: break
+        case 401
+        where endpoint == .login
+          && response.value(forHTTPHeaderField: "X-MFA-Required")?.lowercased() == "true":
+          break
+        case 401:
+          if endpoint == .login { return .reject(NativeAuthenticationError.credentials) }
+          return .reject(APIError.unauthorized)
+        case 403:
+          return .allowPrefix(maxBytes: 4_096)
+        case let status where endpoint == .initialize && [400, 422].contains(status):
+          return .reject(NativeAuthenticationError.invalidInput)
+        case 404 where endpoint == .initialization || endpoint == .authProviders:
+          return .allowPrefix(maxBytes: 0)
+        case 429:
+          return .reject(
+            APIError.rateLimited(
+              retryAfter: APIClient.retryAfter(response.value(forHTTPHeaderField: "Retry-After"))))
+        case 300..<400:
+          return .reject(APIError.redirectRefused)
+        default:
+          return .reject(APIError.httpStatus(response.statusCode))
+        }
+        if response.mimeType?.lowercased() != "application/json" {
+          return .allowPrefix(maxBytes: 4_096)
+        }
+        return .allow(maxBytes: Self.maximumBytes)
       }
-      if CloudflareAccessProtocol.detectChallenge(response: response, requestURL: url).isChallenge {
-        throw APIError.cloudflareAccessRequired
-      }
-      switch response.statusCode {
-      case 200: break
-      case 401
-      where endpoint == .login
-        && response.value(forHTTPHeaderField: "X-MFA-Required")?.lowercased() == "true":
-        break
-      case 401:
-        if endpoint == .login { throw NativeAuthenticationError.credentials }
-        throw APIError.unauthorized
-      case 403:
-        var prefix = Data()
-        prefix.reserveCapacity(512)
-        do {
-          for try await byte in bytes {
-            if prefix.count >= 4_096 { break }
-            prefix.append(byte)
-          }
-        } catch {}
+      let response = fetched.response
+      let data = fetched.data
+      if response.statusCode == 403 {
         if CloudflareAccessProtocol.detectChallenge(
-          response: response, bodyData: prefix, requestURL: url
+          response: response, bodyData: data, requestURL: url
         ).isChallenge {
           throw APIError.cloudflareAccessRequired
         }
-        if APIClient.isTokenInvalidForbiddenBody(prefix) {
+        if APIClient.isTokenInvalidForbiddenBody(data) {
           throw APIError.unauthorized
         }
         throw APIError.forbidden
-      case let status where endpoint == .initialize && [400, 422].contains(status):
-        throw NativeAuthenticationError.invalidInput
-      case 404 where endpoint == .initialization || endpoint == .authProviders:
+      }
+      if response.statusCode == 404, endpoint == .initialization || endpoint == .authProviders {
         return (Data(), response)
-      case 429:
-        throw APIError.rateLimited(
-          retryAfter: APIClient.retryAfter(response.value(forHTTPHeaderField: "Retry-After")))
-      case 300..<400: throw APIError.redirectRefused
-      default: throw APIError.httpStatus(response.statusCode)
       }
       if response.mimeType?.lowercased() != "application/json" {
-        var htmlPrefix = Data()
-        htmlPrefix.reserveCapacity(1_024)
-        do {
-          for try await byte in bytes {
-            if htmlPrefix.count >= 4_096 { break }
-            htmlPrefix.append(byte)
-          }
-        } catch {}
         if CloudflareAccessProtocol.detectChallenge(
-          response: response, bodyData: htmlPrefix, requestURL: url
+          response: response, bodyData: data, requestURL: url
         ).isChallenge {
           throw APIError.cloudflareAccessRequired
         }
         throw APIError.invalidResponse
-      }
-      guard response.expectedContentLength <= Self.maximumBytes else {
-        throw APIError.responseTooLarge
-      }
-      var data = Data()
-      for try await byte in bytes {
-        try Task.checkCancellation()
-        guard data.count < Self.maximumBytes else { throw APIError.responseTooLarge }
-        data.append(byte)
       }
       try Task.checkCancellation()
       return (data, response)
@@ -488,6 +487,10 @@ public final class NativeAuthenticationClient: NativeAuthenticating {
       throw error
     } catch let error as NativeAuthenticationError {
       throw error
+    } catch BoundedHTTPError.responseTooLarge {
+      throw APIError.responseTooLarge
+    } catch BoundedHTTPError.invalidResponse {
+      throw APIError.invalidResponse
     } catch is CancellationError {
       throw CancellationError()
     } catch let error as URLError {

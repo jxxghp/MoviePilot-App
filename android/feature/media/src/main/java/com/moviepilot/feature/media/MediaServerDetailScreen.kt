@@ -655,11 +655,14 @@ private fun MediaServerDetailState.DetailContent(
         return sources
     }
 
-    /** 请求重新加载详情。手动刷新同时清除本地订阅覆盖值。 */
+    val seasonEpisodesCache = remember(this) { mutableStateMapOf<String, List<MediaServerBrowseItemDto>>() }
+
+    /** 请求重新加载详情。手动刷新同时清除本地订阅覆盖值与分季内存缓存。 */
     fun requestDetailReload(clearOverrides: Boolean = false) {
         if (clearOverrides) {
             userMovieOverride = null
             userSeasonOverrides.clear()
+            seasonEpisodesCache.clear()
             isRefreshing = true
         }
         detailReloadRequest++
@@ -783,35 +786,30 @@ private fun MediaServerDetailState.DetailContent(
                         val fetchedSeasons = repository.fetchMediaServerSeasons(seriesTargetId, activeSrv)
                         if (requestSeq != seasonLoadRequestSeq) return@launch
                         seasons = fetchedSeasons
-                        val requestedSeason = if (isSeason) {
+                        // 仅按需拉取选中的单季分集并缓存，不再预拉全部 N 季后丢弃 N-1 季
+                        val chosenSeason = if (isSeason) {
                             fetchedSeasons.firstOrNull { it.itemId == fetched.itemId || it.seasonNumber == fetched.seasonNumber }
                                 ?: fetchedSeasons.firstOrNull()
                         } else {
-                            null
+                            val regular = fetchedSeasons.filter { (it.seasonNumber ?: 1) > 0 }
+                                .ifEmpty { fetchedSeasons }
+                                .sortedBy { it.seasonNumber ?: 1 }
+                            regular.firstOrNull { (it.unplayedCount ?: 0) > 0 || (it.playedKnown && !it.played) }
+                                ?: regular.firstOrNull()
                         }
-                        val seasonSelection = loadMediaServerSeasonSelection(
-                            seasons = if (isSeason) listOfNotNull(requestedSeason) else fetchedSeasons,
-                        ) { season ->
-                            repository.fetchMediaServerSeasonEpisodes(
-                                seriesId = seriesTargetId,
-                                server = activeSrv,
-                                seasonId = season.itemId,
-                                seasonNumber = season.seasonNumber ?: fetched.seasonNumber ?: 1,
-                            )
-                        }
-                        if (requestSeq != seasonLoadRequestSeq) return@launch
-                        val chosenSeason = seasonSelection?.season
                         val sId = chosenSeason?.itemId ?: (if (isSeason) fetched.itemId else null)
                         val sNum = chosenSeason?.seasonNumber ?: fetched.seasonNumber ?: 1
                         selectedSeasonId = sId
                         selectedSeasonNum = sNum
 
-                        val fetchedEps = seasonSelection?.episodes ?: repository.fetchMediaServerSeasonEpisodes(
-                            seriesId = seriesTargetId,
-                            server = activeSrv,
-                            seasonId = sId,
-                            seasonNumber = sNum,
-                        )
+                        val seasonCacheKey = sId ?: "season:$sNum"
+                        val fetchedEps = seasonEpisodesCache[seasonCacheKey]
+                            ?: repository.fetchMediaServerSeasonEpisodes(
+                                seriesId = seriesTargetId,
+                                server = activeSrv,
+                                seasonId = sId,
+                                seasonNumber = sNum,
+                            ).also { seasonEpisodesCache[seasonCacheKey] = it }
                         if (requestSeq != seasonLoadRequestSeq) return@launch
                         episodes = fetchedEps
                         val smartIdx = MoviePilotRepository.smartNextPlayableEpisodeIndex(fetchedEps) ?: 0
@@ -856,6 +854,62 @@ private fun MediaServerDetailState.DetailContent(
         }
     }
 
+    /** 播放结束或手动标记观看状态后仅轻量刷新当前条目的已播/续播状态与当前季分集，避免重拉相似推荐与外部元数据。 */
+    suspend fun refreshPlaybackStateOnly() {
+        val current = detail ?: run {
+            requestDetailReload()
+            return
+        }
+        val activeSrv = current.server.ifBlank { server }
+        coroutineScope {
+            launch {
+                val fresh = repository.fetchMediaServerItemDetail(itemId, activeSrv.ifBlank { null }, enrichMetadata = false)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (fresh != null && detail?.itemId == fresh.itemId && repository.isGlobalSearchSessionCurrent(sessionOwner)) {
+                    detail = current.copy(
+                        played = fresh.played,
+                        playedKnown = fresh.playedKnown,
+                        playedPercentage = fresh.playedPercentage,
+                        resumePositionMs = fresh.resumePositionMs,
+                        favorite = fresh.favorite ?: current.favorite,
+                    )
+                    fresh.favorite?.let { isFavorited = it }
+                }
+            }
+            val isEpisodeItem = current.itemType.equals("Episode", ignoreCase = true)
+            val isSeriesOrSeason = !current.itemType.equals("MusicAlbum", ignoreCase = true) && (
+                current.itemType.equals("Series", ignoreCase = true) ||
+                    current.itemType.equals("Season", ignoreCase = true) ||
+                    (MoviePilotRepository.isTvType(current.mediaType) && !isEpisodeItem)
+                )
+            if (isSeriesOrSeason && activeSrv.isNotBlank()) {
+                launch {
+                    val seriesRootId = if (current.itemType.equals("Season", ignoreCase = true)) {
+                        current.seriesId?.takeIf { it.isNotBlank() } ?: current.parentId?.takeIf { it.isNotBlank() } ?: current.itemId
+                    } else {
+                        current.itemId
+                    }
+                    val sId = selectedSeasonId
+                    val sNum = selectedSeasonNum ?: current.seasonNumber ?: 1
+                    val refreshedEps = repository.fetchMediaServerSeasonEpisodes(
+                        seriesId = seriesRootId,
+                        server = activeSrv,
+                        seasonId = sId,
+                        seasonNumber = sNum,
+                    )
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (refreshedEps.isNotEmpty() && selectedSeasonId == sId && selectedSeasonNum == sNum &&
+                        repository.isGlobalSearchSessionCurrent(sessionOwner)
+                    ) {
+                        val cacheKey = sId ?: "season:$sNum"
+                        seasonEpisodesCache[cacheKey] = refreshedEps
+                        episodes = refreshedEps
+                    }
+                }
+            }
+        }
+    }
+
     val request = detailReloadRequest
     LaunchedEffect(this, request) {
         loadAll(request)
@@ -865,7 +919,7 @@ private fun MediaServerDetailState.DetailContent(
         kotlinx.coroutines.flow.merge(repository.playbackProgressReporter.playbackStoppedEvents, repository.watchStateChanges).collect { (stoppedServer, _) ->
             val currentSrv = detail?.server?.ifBlank { server } ?: server
             if (stoppedServer.isBlank() || currentSrv.isBlank() || stoppedServer == currentSrv) {
-                requestDetailReload()
+                refreshPlaybackStateOnly()
             }
         }
     }
@@ -936,7 +990,20 @@ private fun MediaServerDetailState.DetailContent(
         partDetail = loaded
     }
     val currentPartDetail = if (partTargetId == d?.itemId) d else partDetail
-    val canPrecheckBluray = BlurayNative.available && d?.let {
+    val mayBeBlurayDisc = d?.let { item ->
+        if (item.mediaSources.isEmpty()) {
+            true
+        } else {
+            item.mediaSources.any { src ->
+                val c = src.container.trim().lowercase()
+                val n = src.name.trim().lowercase()
+                c.isEmpty() ||
+                    c in setOf("bluray", "bdmv", "iso", "m2ts", "mts", "strm", "disc", "folder") ||
+                    n.endsWith(".iso") || n.endsWith(".strm") || n.contains("bdmv") || n.contains("bluray")
+            }
+        }
+    } ?: false
+    val canPrecheckBluray = BlurayNative.available && mayBeBlurayDisc && d?.let {
         !isMusicAlbum && !isTv && (
             it.itemType.equals("Movie", ignoreCase = true) ||
                 it.itemType.equals("Video", ignoreCase = true)
@@ -2064,36 +2131,57 @@ private fun MediaServerDetailState.DetailContent(
                                                             val requestSeq = ++seasonLoadRequestSeq
                                                             selectedSeasonId = sea.itemId
                                                             selectedSeasonNum = sNum
-                                                            isLoadingEpisodes = true
-                                                            scope.launch {
-                                                                try {
-                                                                    val seriesRootId = if (d.itemType.equals("Season", true)) {
-                                                                        d.seriesId ?: d.parentId ?: d.itemId
-                                                                    } else {
-                                                                        d.itemId
-                                                                    }
-                                                                    val newEps = repository.fetchMediaServerSeasonEpisodes(
-                                                                        seriesId = seriesRootId,
-                                                                        server = activeServerName,
-                                                                        seasonId = sea.itemId,
-                                                                        seasonNumber = sNum,
-                                                                    )
-                                                                    if (requestSeq != seasonLoadRequestSeq) return@launch
-                                                                    episodes = newEps
-                                                                    val smartIdx = MoviePilotRepository.smartNextPlayableEpisodeIndex(newEps) ?: 0
-                                                                    val firstEp = newEps.getOrNull(smartIdx)
-                                                                    selectedEpisodeId = firstEp?.itemId
-                                                                    isLoadingEpisodes = false
-                                                                    if (d.mediaSources.isEmpty()) {
-                                                                        prePlayState = prePlayState.withPreviewedEpisodeId(firstEp?.itemId)
+                                                            val seasonCacheKey = sea.itemId.ifBlank { "season:$sNum" }
+                                                            val cachedSeasonEps = seasonEpisodesCache[seasonCacheKey]
+                                                            if (cachedSeasonEps != null) {
+                                                                episodes = cachedSeasonEps
+                                                                val smartIdx = MoviePilotRepository.smartNextPlayableEpisodeIndex(cachedSeasonEps) ?: 0
+                                                                val firstEp = cachedSeasonEps.getOrNull(smartIdx)
+                                                                selectedEpisodeId = firstEp?.itemId
+                                                                isLoadingEpisodes = false
+                                                                if (d.mediaSources.isEmpty()) {
+                                                                    prePlayState = prePlayState.withPreviewedEpisodeId(firstEp?.itemId)
+                                                                    scope.launch {
                                                                         ensureEpisodeSourcesLoaded(
                                                                             epItemId = firstEp?.itemId,
                                                                             srv = activeServerName,
                                                                             activate = false,
                                                                         )
                                                                     }
-                                                                } finally {
-                                                                    if (requestSeq == seasonLoadRequestSeq) isLoadingEpisodes = false
+                                                                }
+                                                            } else {
+                                                                isLoadingEpisodes = true
+                                                                scope.launch {
+                                                                    try {
+                                                                        val seriesRootId = if (d.itemType.equals("Season", true)) {
+                                                                            d.seriesId ?: d.parentId ?: d.itemId
+                                                                        } else {
+                                                                            d.itemId
+                                                                        }
+                                                                        val newEps = repository.fetchMediaServerSeasonEpisodes(
+                                                                            seriesId = seriesRootId,
+                                                                            server = activeServerName,
+                                                                            seasonId = sea.itemId,
+                                                                            seasonNumber = sNum,
+                                                                        )
+                                                                        seasonEpisodesCache[seasonCacheKey] = newEps
+                                                                        if (requestSeq != seasonLoadRequestSeq) return@launch
+                                                                        episodes = newEps
+                                                                        val smartIdx = MoviePilotRepository.smartNextPlayableEpisodeIndex(newEps) ?: 0
+                                                                        val firstEp = newEps.getOrNull(smartIdx)
+                                                                        selectedEpisodeId = firstEp?.itemId
+                                                                        isLoadingEpisodes = false
+                                                                        if (d.mediaSources.isEmpty()) {
+                                                                            prePlayState = prePlayState.withPreviewedEpisodeId(firstEp?.itemId)
+                                                                            ensureEpisodeSourcesLoaded(
+                                                                                epItemId = firstEp?.itemId,
+                                                                                srv = activeServerName,
+                                                                                activate = false,
+                                                                            )
+                                                                        }
+                                                                    } finally {
+                                                                        if (requestSeq == seasonLoadRequestSeq) isLoadingEpisodes = false
+                                                                    }
                                                                 }
                                                             }
                                                         }

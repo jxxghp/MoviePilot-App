@@ -136,7 +136,7 @@ fun WorkspaceHubScreen(
         val allowSites = repository.canManageSites(siteOwner) && resourceSearchEnabled
         val previous = repository.cachedSettingsSummary
         coroutineScope {
-            val sitesDef = if (allowSites) async { runCatching { repository.fetchSites().count { it.isActive } }.getOrNull() } else null
+            val sitesDef = if (allowSites) async { runCatching { repository.fetchSites(includeUserData = false).count { it.isActive } }.getOrNull() } else null
             val usersDef = async { runCatching { repository.fetchUsers().size }.getOrNull() }
             sitesDef?.await()?.let { activeSitesCount = it }
             usersDef.await()?.let { usersCount = it }

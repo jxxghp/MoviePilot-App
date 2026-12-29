@@ -95,21 +95,45 @@ function harness() {
     writeSync: (fd, buffer) => { writes.push({ fd, data: Array.from(new Uint8Array(buffer)) }) },
     unlinkSync: dest => removed.push(dest),
   }
+  const sessions = []
   vm.runInNewContext(compiled.outputText, {
     exports, Uint8Array, ArrayBuffer,
     require: name => {
       if (name === '@kit.RemoteCommunicationKit') return { rcp: {
-        /** 保留系统收到的 PATCH 参数供断言。 */
+        /** 保留系统收到的 RCP 请求参数供断言。 */
         Request: class {
           /** 请求构造后仍可设置超时和重定向策略。 */
           constructor(url, method, headers, content) { Object.assign(this, { url, method, headers, content }) }
         },
-        /** 复用可控的异步完成时机，单独记录 RCP 资源释放。 */
-        createSession() {
-          const client = http.createHttp()
-          client.fetch = request => client.request(request.url, request)
-          client.close = () => client.destroy()
-          return client
+        /** 模拟可复用的持久化 RCP 会话，记录每次 fetch 的独立完成时机与会话关闭状态。 */
+        createSession(config) {
+          const issued = []
+          const session = {
+            config,
+            closed: false,
+            fetch(request) {
+              const completion = deferred()
+              const entry = {
+                url: request.url,
+                options: {
+                  ...request,
+                  header: request.headers ?? {},
+                  readTimeout: request.configuration?.transfer?.timeout?.transferMs,
+                },
+                completion,
+                destroyed: false,
+              }
+              issued.push(entry)
+              clients.push(entry)
+              return completion.promise
+            },
+            close() {
+              this.closed = true
+              for (const entry of issued) { entry.destroyed = true }
+            },
+          }
+          sessions.push(session)
+          return session
         },
       } }
       if (name === '@kit.NetworkKit') return { http }
@@ -125,12 +149,22 @@ function harness() {
   transport.setSessionToken(oldToken)
   let expired = 0
   transport.onAuthExpired = () => { expired++ }
-  return { transport, clients, writes, removed, expired: () => expired }
+  return { transport, clients, sessions, writes, removed, expired: () => expired }
 }
 
-/** 构造无真实凭据的服务响应。 */
+/** 构造无真实凭据的服务响应，同时兼容 RCP 与 NetworkKit 响应形态。 */
 function response(status = 200, result = '{}', cookie = '') {
-  return { responseCode: status, result, header: cookie ? { 'set-cookie': cookie } : {}, cookies: '' }
+  const hdr = cookie ? { 'set-cookie': cookie } : {}
+  return {
+    responseCode: status,
+    statusCode: status,
+    result,
+    body: result instanceof ArrayBuffer ? result : undefined,
+    header: hdr,
+    headers: hdr,
+    cookies: '',
+    toString: () => typeof result === 'string' ? result : '',
+  }
 }
 
 /** 推进已释放的异步回调链，不使用实际等待。 */

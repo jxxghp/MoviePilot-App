@@ -44,11 +44,21 @@ interface TransportSessionSnapshot {
   onAuthExpired: (() => void) | null;
 }
 
+/** 外部直连图片主机熔断状态。 */
+interface DirectHostCircuitState {
+  failures: number;
+  blockedUntil: number;
+}
+
 /**
  * 系统 HTTP 传输层：同源凭据与请求代次共同保护 Cookie、图片、下载及 SSE；
+ * 复用持久化 `rcp.Session` 连接池（HTTP/2 + TCP/TLS 复用），并提供资源 Cookie 401 单飞刷新与外站直连熔断；
  * 过期响应不得修改新会话，普通权限不足仍交由 Rust 统一分类。
  */
 export class NativeRcpTransport {
+  private static readonly DIRECT_IMAGE_FAIL_THRESHOLD: number = 2;
+  private static readonly DIRECT_IMAGE_BLOCK_MS: number = 5 * 60 * 1000;
+  private static readonly COOKIE_REFRESH_COOLDOWN_MS: number = 2000;
   private baseUrl: string = '';
   private requestLanguage: string = 'zh-CN';
   private sessionGeneration: number = 0;
@@ -57,6 +67,13 @@ export class NativeRcpTransport {
   private nextSsePostID: number = 0;
   private activeSsePosts: Map<number, () => void> = new Map<number, () => void>();
   private cookieJar: Map<string, string> = new Map<string, string>();
+  private sharedRcpSession: rcp.Session | null = null;
+  private sharedRcpAllowSelfSigned: boolean = false;
+  private cookieRefreshInflight: Promise<boolean> | null = null;
+  private cookieRefreshInflightKey: string = '';
+  private lastCookieRefreshKey: string = '';
+  private lastCookieRefreshMs: number = 0;
+  private blockedDirectImageHosts: Map<string, DirectHostCircuitState> = new Map<string, DirectHostCircuitState>();
   onAuthExpired: (() => void) | null = null;
   cfAccessTokenProvider: ((requestUrl: string) => string) | null = null;
 
@@ -65,10 +82,134 @@ export class NativeRcpTransport {
     this.requestLanguage = tag === 'zh-TW' || tag === 'en-US' ? tag : 'zh-CN';
   }
 
+  /** 关闭并释放当前持久化的 RCP 会话，确保会话切换或 TLS 策略变更后重建干净连接池。 */
+  private closeSharedRcpSession(): void {
+    const current = this.sharedRcpSession;
+    this.sharedRcpSession = null;
+    if (current) {
+      try { current.close(); } catch { /* 已关闭会话无需重复处理 */ }
+    }
+  }
+
+  /** 重置与当前会话绑定的单飞刷新锁及外站直连熔断表。 */
+  private resetSessionAuxiliaryState(): void {
+    this.cookieRefreshInflight = null;
+    this.cookieRefreshInflightKey = '';
+    this.lastCookieRefreshKey = '';
+    this.lastCookieRefreshMs = 0;
+    this.blockedDirectImageHosts.clear();
+  }
+
+  /** 懒创建并复用支持 HTTP/2 与连接池的持久化 `rcp.Session`，环境不支持时安全回退到 `NetworkKit`。 */
+  private getOrCreateRcpSession(): rcp.Session | null {
+    if (this.sharedRcpSession && this.sharedRcpAllowSelfSigned === this.allowSelfSigned) {
+      return this.sharedRcpSession;
+    }
+    this.closeSharedRcpSession();
+    try {
+      const cfg: rcp.SessionConfiguration = {
+        requestConfiguration: {
+          transfer: {
+            autoRedirect: true,
+            maxAutoRedirects: 10
+          },
+          security: {
+            remoteValidation: this.allowSelfSigned ? 'skip' : 'system'
+          }
+        },
+        connectionConfiguration: {
+          maxTotalConnections: 24,
+          maxConnectionsPerHost: 8
+        }
+      };
+      const created = rcp.createSession(cfg);
+      if (created) {
+        this.sharedRcpSession = created;
+        this.sharedRcpAllowSelfSigned = this.allowSelfSigned;
+        return created;
+      }
+    } catch {
+      // 运行时无 RemoteCommunicationKit 时自动降级到 http.createHttp()
+    }
+    return null;
+  }
+
+  /** 从 URL 提取小写主机名（含端口），供外站直连图片熔断器按主机隔离。 */
+  private static extractHost(url: string): string {
+    const trimmed = (url ?? '').trim();
+    const schemeIdx = trimmed.indexOf('://');
+    if (schemeIdx < 0) { return ''; }
+    const rest = trimmed.substring(schemeIdx + 3);
+    let end = rest.length;
+    for (let i = 0; i < rest.length; i++) {
+      const ch = rest[i];
+      if (ch === '/' || ch === '?' || ch === '#') {
+        end = i;
+        break;
+      }
+    }
+    return rest.substring(0, end).toLowerCase();
+  }
+
+  /** 判断外部图片主机是否处于直连熔断窗口内，命中后应直接改走后端代理避免重复等待超时。 */
+  isDirectImageHostBlocked(url: string): boolean {
+    if (this.isSameOriginUrl(url)) { return false; }
+    const host = NativeRcpTransport.extractHost(url);
+    if (!host) { return false; }
+    const state = this.blockedDirectImageHosts.get(host);
+    if (!state) { return false; }
+    if (state.blockedUntil > Date.now()) {
+      return true;
+    }
+    if (state.blockedUntil > 0) {
+      this.blockedDirectImageHosts.delete(host);
+    }
+    return false;
+  }
+
+  /** 外部图片直连成功时重置该主机熔断计数。 */
+  recordDirectImageSuccess(url: string): void {
+    if (this.isSameOriginUrl(url)) { return; }
+    const host = NativeRcpTransport.extractHost(url);
+    if (host.length > 0) {
+      this.blockedDirectImageHosts.delete(host);
+    }
+  }
+
+  /** 外部图片直连连续网络/超时失败达到阈值后进入 5 分钟熔断窗口。 */
+  recordDirectImageFailure(url: string): void {
+    if (this.isSameOriginUrl(url)) { return; }
+    const host = NativeRcpTransport.extractHost(url);
+    if (!host) { return; }
+    const existing = this.blockedDirectImageHosts.get(host);
+    const failures = (existing ? existing.failures : 0) + 1;
+    const blockedUntil = failures >= NativeRcpTransport.DIRECT_IMAGE_FAIL_THRESHOLD
+      ? Date.now() + NativeRcpTransport.DIRECT_IMAGE_BLOCK_MS
+      : 0;
+    this.blockedDirectImageHosts.set(host, { failures: failures, blockedUntil: blockedUntil });
+  }
+
+  /** 将 `rcp.Response.cookies` 转换为 `name=value` 多行文本，配合响应头共同捕获资源 Cookie。 */
+  private static formatRcpResponseCookies(cookies: rcp.ResponseCookie[] | undefined): string {
+    if (!cookies || !Array.isArray(cookies) || cookies.length === 0) {
+      return '';
+    }
+    const lines: string[] = [];
+    for (let i = 0; i < cookies.length; i++) {
+      const c = cookies[i];
+      if (c && typeof c.name === 'string' && c.name.trim().length > 0 && typeof c.value === 'string') {
+        lines.push(`${c.name.trim()}=${c.value}`);
+      }
+    }
+    return lines.join('\n');
+  }
+
   /** 绑定当前受信任的 MoviePilot 实例根地址（用于同源凭据守卫）。 */
   setBaseUrl(url: string): void {
     this.sessionGeneration++;
     this.revokeSsePosts();
+    this.closeSharedRcpSession();
+    this.resetSessionAuxiliaryState();
     if (this.baseUrl !== url.trim()) {
       this.cookieJar.clear();
     }
@@ -79,6 +220,8 @@ export class NativeRcpTransport {
   setSessionToken(token: string): void {
     this.sessionGeneration++;
     this.revokeSsePosts();
+    this.closeSharedRcpSession();
+    this.resetSessionAuxiliaryState();
     if (this.sessionToken !== token) {
       this.cookieJar.clear();
     }
@@ -122,7 +265,10 @@ export class NativeRcpTransport {
 
   /** 设置是否信任自签名 HTTPS 证书。 */
   setAllowSelfSigned(allow: boolean): void {
-    this.allowSelfSigned = allow;
+    if (this.allowSelfSigned !== allow) {
+      this.allowSelfSigned = allow;
+      this.closeSharedRcpSession();
+    }
   }
 
   /** 读取当前证书信任策略，供认证前置网关使用。 */
@@ -134,6 +280,8 @@ export class NativeRcpTransport {
   clearCookies(): void {
     this.sessionGeneration++;
     this.revokeSsePosts();
+    this.closeSharedRcpSession();
+    this.resetSessionAuxiliaryState();
     this.cookieJar.clear();
   }
 
@@ -296,7 +444,72 @@ export class NativeRcpTransport {
     }
   }
 
-  /** 执行 REST JSON / Form 请求，慢业务可单独指定读超时。 */
+  /** 规范化响应头并提取 ETag，统一供 RCP 与 NetworkKit 路径复用。 */
+  private static extractResponseHeaders(rawHeader: Object | undefined): [Record<string, string>, string | undefined] {
+    let respEtag: string | undefined = undefined;
+    const respHeaders: Record<string, string> = {};
+    if (rawHeader) {
+      const hRec = rawHeader as Record<string, Object>;
+      const hKeys = Object.keys(hRec);
+      for (let i = 0; i < hKeys.length; i++) {
+        const v = hRec[hKeys[i]];
+        if (v !== undefined && v !== null) {
+          respHeaders[hKeys[i]] = String(v);
+        }
+      }
+      const rawEtag = hRec['etag'] ?? hRec['ETag'];
+      if (rawEtag !== undefined && rawEtag !== null) {
+        const etagStr = String(rawEtag).trim();
+        if (etagStr.length > 0) {
+          respEtag = etagStr;
+        }
+      }
+    }
+    return [respHeaders, respEtag];
+  }
+
+  /** 通过共享持久化 `rcp.Session` 发送 REST 请求，复用 HTTP/2 与 TCP/TLS 连接池。 */
+  private async executeWithRcp(
+    rcpSession: rcp.Session,
+    session: TransportSessionSnapshot,
+    url: string,
+    upper: string,
+    header: Record<string, string>,
+    body: string,
+    readTimeoutMs: number
+  ): Promise<NativeHttpResponse> {
+    const reqContent: rcp.RequestContent | undefined = body.length > 0 ? body : undefined;
+    const request = new rcp.Request(url, upper as rcp.HttpMethod, header as rcp.RequestHeaders, reqContent);
+    request.configuration = {
+      transfer: {
+        autoRedirect: true,
+        maxAutoRedirects: 10,
+        timeout: { connectMs: 15000, transferMs: readTimeoutMs }
+      },
+      security: {
+        remoteValidation: this.allowSelfSigned ? 'skip' : 'system'
+      }
+    };
+    const response = await rcpSession.fetch(request);
+    this.requireCurrentSession(session);
+    this.captureSetCookies(
+      session,
+      url,
+      response.headers as Object,
+      NativeRcpTransport.formatRcpResponseCookies(response.cookies)
+    );
+    const text = response.toString() ?? '';
+    this.notifyAuthIfExpired(session, url, response.statusCode, text);
+    const extracted = NativeRcpTransport.extractResponseHeaders(response.headers as Object);
+    return {
+      status: response.statusCode,
+      body: text,
+      etag: extracted[1],
+      headers: extracted[0]
+    };
+  }
+
+  /** 执行 REST JSON / Form 请求，优先复用共享持久化 RCP 会话，慢业务可单独指定读超时。 */
   async execute(
     url: string,
     method: string = 'GET',
@@ -336,6 +549,12 @@ export class NativeRcpTransport {
       if (!sameOrigin || !body.length) { throw new Error('任务更新地址或内容无效'); }
       return this.executePatch(session, url, header, body);
     }
+
+    const rcpSession = this.getOrCreateRcpSession();
+    if (rcpSession) {
+      return this.executeWithRcp(rcpSession, session, url, upper, header, body, readTimeoutMs);
+    }
+
     const client = http.createHttp();
     let httpMethod: http.RequestMethod = http.RequestMethod.GET;
     if (upper === 'POST') {
@@ -365,45 +584,85 @@ export class NativeRcpTransport {
       this.captureSetCookies(session, url, resp.header, resp.cookies ?? '');
       const text = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result ?? '');
       this.notifyAuthIfExpired(session, url, resp.responseCode, text);
-      let respEtag: string | undefined = undefined;
-      const respHeaders: Record<string, string> = {};
-      if (resp.header) {
-        const hRec = resp.header as Record<string, Object>;
-        const hKeys = Object.keys(hRec);
-        for (let i = 0; i < hKeys.length; i++) {
-          const v = hRec[hKeys[i]];
-          if (v !== undefined && v !== null) {
-            respHeaders[hKeys[i]] = String(v);
-          }
-        }
-        const rawEtag = hRec['etag'] ?? hRec['ETag'];
-        if (rawEtag !== undefined && rawEtag !== null) {
-          const etagStr = String(rawEtag).trim();
-          if (etagStr.length > 0) {
-            respEtag = etagStr;
-          }
-        }
-      }
+      const extracted = NativeRcpTransport.extractResponseHeaders(resp.header);
       return {
         status: resp.responseCode,
         body: text,
-        etag: respEtag,
-        headers: respHeaders
+        etag: extracted[1],
+        headers: extracted[0]
       };
     } finally {
       client.destroy();
     }
   }
 
-  /** 拉取二进制图片资源（仅在同源时携带凭据，支持 `MoviePilot` 资源 Cookie 过期自动刷新重试，防止跨源泄露凭据）。 */
-  async fetchBinary(url: string, token: string = ''): Promise<ArrayBuffer | null> {
-    return this.fetchBinaryInternal(url, token, true);
+  /** 对同会话并发 401 图片请求合并为单次 `/api/v1/media/source` 资源 Cookie 刷新，并带 2 秒冷却窗口。 */
+  private refreshResourceCookieSingleFlight(
+    session: TransportSessionSnapshot,
+    token: string
+  ): Promise<boolean> {
+    if (!this.isCurrentSession(session) || session.baseUrl.length === 0) {
+      return Promise.resolve(false);
+    }
+    const key = `${session.generation}|${session.baseUrl}|${token}`;
+    if (
+      this.lastCookieRefreshKey === key &&
+      this.cookieJar.has('MoviePilot') &&
+      (Date.now() - this.lastCookieRefreshMs) < NativeRcpTransport.COOKIE_REFRESH_COOLDOWN_MS
+    ) {
+      return Promise.resolve(true);
+    }
+    if (this.cookieRefreshInflight && this.cookieRefreshInflightKey === key) {
+      return this.cookieRefreshInflight;
+    }
+    const refreshUrl = RustCoreBridge.buildV3EndpointUrl(session.baseUrl, ['media', 'source'], {});
+    const task = this.runResourceCookieRefresh(session, refreshUrl, token, key);
+    this.cookieRefreshInflight = task;
+    this.cookieRefreshInflightKey = key;
+    return task;
   }
 
-  /** 图片响应限制为 8MB，Cookie 刷新重试仍保持原来的同源边界。 */
-  private async fetchBinaryInternal(url: string, token: string, allowCookieRefresh: boolean): Promise<ArrayBuffer | null> {
+  /** 执行单次资源 Cookie 刷新并在结束时释放单飞占位，避免多余微任务延迟。 */
+  private async runResourceCookieRefresh(
+    session: TransportSessionSnapshot,
+    refreshUrl: string,
+    token: string,
+    key: string
+  ): Promise<boolean> {
+    try {
+      const refreshResp = await this.execute(refreshUrl, 'GET', token);
+      const ok = this.isCurrentSession(session) &&
+        refreshResp.status >= 200 &&
+        refreshResp.status < 300 &&
+        this.cookieJar.has('MoviePilot');
+      if (ok) {
+        this.lastCookieRefreshKey = key;
+        this.lastCookieRefreshMs = Date.now();
+      }
+      return ok;
+    } catch {
+      return false;
+    } finally {
+      if (this.cookieRefreshInflightKey === key) {
+        this.cookieRefreshInflight = null;
+        this.cookieRefreshInflightKey = '';
+      }
+    }
+  }
+
+  /** 拉取二进制图片资源（仅在同源时携带凭据，支持 `MoviePilot` 资源 Cookie 过期单飞自动刷新重试与外站短超时熔断）。 */
+  async fetchBinary(url: string, token: string = '', fastExternalTimeout: boolean = false): Promise<ArrayBuffer | null> {
+    return this.fetchBinaryInternal(url, token, true, fastExternalTimeout);
+  }
+
+  /** 图片响应限制为 8MB，复用共享持久化 RCP 连接池，Cookie 刷新重试仍保持同源边界。 */
+  private async fetchBinaryInternal(
+    url: string,
+    token: string,
+    allowCookieRefresh: boolean,
+    fastExternalTimeout: boolean
+  ): Promise<ArrayBuffer | null> {
     const session = this.captureSession(token);
-    const client = http.createHttp();
     const header: Record<string, string> = {};
     header['Accept'] = 'image/avif, image/webp, image/apng, image/jpeg, image/png, image/*;q=0.8';
     const sameOrigin = this.isSameOriginUrl(url);
@@ -419,49 +678,95 @@ export class NativeRcpTransport {
       }
       this.applyCloudflareHeaders(header, url);
     }
-    const reqOpts: http.HttpRequestOptions = {
-      method: http.RequestMethod.GET,
-      header: header,
-      expectDataType: http.HttpDataType.ARRAY_BUFFER,
-      maxLimit: 8 * 1024 * 1024,
-      connectTimeout: 12000,
-      readTimeout: 25000,
-      usingCache: !sameOrigin
-    };
-    if (this.allowSelfSigned) {
-      reqOpts.remoteValidation = 'skip';
-    }
+    const connectMs = !sameOrigin && fastExternalTimeout ? 5000 : 12000;
+    const readMs = !sameOrigin && fastExternalTimeout ? 15000 : 25000;
     let needCookieRefresh = false;
-    try {
-      const resp = await client.request(url, reqOpts);
-      if (!this.isCurrentSession(session)) { return null; }
-      this.captureSetCookies(session, url, resp.header, resp.cookies ?? '');
-      if (resp.responseCode === 401 && sameOrigin && token.length > 0) {
-        if (isResourceCookieImg && allowCookieRefresh && session.baseUrl.length > 0) {
-          needCookieRefresh = true;
-        } else if (!isResourceCookieImg) {
-          this.notifyAuthIfExpired(session, url, 401, '');
-        }
-      } else if (resp.responseCode === 403) {
-        this.notifyAuthIfExpired(session, url, 403, this.authErrorText(resp.result));
-      } else if (resp.responseCode >= 200 && resp.responseCode < 300 && resp.result instanceof ArrayBuffer &&
-        resp.result.byteLength > 0 && resp.result.byteLength <= 8 * 1024 * 1024) {
-        return resp.result as ArrayBuffer;
-      }
-    } catch {
-      return null;
-    } finally {
-      client.destroy();
-    }
-    if (needCookieRefresh && this.isCurrentSession(session)) {
+
+    const rcpSession = this.getOrCreateRcpSession();
+    if (rcpSession) {
       try {
-        const refreshUrl = RustCoreBridge.buildV3EndpointUrl(session.baseUrl, ['media', 'source'], {});
-        const refreshResp = await this.execute(refreshUrl, 'GET', token);
-        if (this.isCurrentSession(session) && refreshResp.status >= 200 && refreshResp.status < 300 && this.cookieJar.has('MoviePilot')) {
-          return await this.fetchBinaryInternal(url, token, false);
+        const request = new rcp.Request(url, 'GET', header as rcp.RequestHeaders);
+        request.configuration = {
+          transfer: {
+            autoRedirect: true,
+            maxAutoRedirects: 10,
+            timeout: { connectMs: connectMs, transferMs: readMs }
+          },
+          security: {
+            remoteValidation: this.allowSelfSigned ? 'skip' : 'system'
+          }
+        };
+        const resp = await rcpSession.fetch(request);
+        if (!this.isCurrentSession(session)) { return null; }
+        this.captureSetCookies(
+          session,
+          url,
+          resp.headers as Object,
+          NativeRcpTransport.formatRcpResponseCookies(resp.cookies)
+        );
+        if (resp.statusCode === 401 && sameOrigin && token.length > 0) {
+          if (isResourceCookieImg && allowCookieRefresh && session.baseUrl.length > 0) {
+            needCookieRefresh = true;
+          } else if (!isResourceCookieImg) {
+            this.notifyAuthIfExpired(session, url, 401, '');
+          }
+        } else if (resp.statusCode === 403) {
+          const errText = resp.body instanceof ArrayBuffer
+            ? this.authErrorText(resp.body)
+            : (resp.toString() ?? '');
+          this.notifyAuthIfExpired(session, url, 403, errText);
+        } else if (resp.statusCode >= 200 && resp.statusCode < 300 && resp.body instanceof ArrayBuffer &&
+          resp.body.byteLength > 0 && resp.body.byteLength <= 8 * 1024 * 1024) {
+          if (!sameOrigin) { this.recordDirectImageSuccess(url); }
+          return resp.body as ArrayBuffer;
         }
       } catch {
+        if (!sameOrigin) { this.recordDirectImageFailure(url); }
         return null;
+      }
+    } else {
+      const client = http.createHttp();
+      const reqOpts: http.HttpRequestOptions = {
+        method: http.RequestMethod.GET,
+        header: header,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        maxLimit: 8 * 1024 * 1024,
+        connectTimeout: connectMs,
+        readTimeout: readMs,
+        usingCache: !sameOrigin
+      };
+      if (this.allowSelfSigned) {
+        reqOpts.remoteValidation = 'skip';
+      }
+      try {
+        const resp = await client.request(url, reqOpts);
+        if (!this.isCurrentSession(session)) { return null; }
+        this.captureSetCookies(session, url, resp.header, resp.cookies ?? '');
+        if (resp.responseCode === 401 && sameOrigin && token.length > 0) {
+          if (isResourceCookieImg && allowCookieRefresh && session.baseUrl.length > 0) {
+            needCookieRefresh = true;
+          } else if (!isResourceCookieImg) {
+            this.notifyAuthIfExpired(session, url, 401, '');
+          }
+        } else if (resp.responseCode === 403) {
+          this.notifyAuthIfExpired(session, url, 403, this.authErrorText(resp.result));
+        } else if (resp.responseCode >= 200 && resp.responseCode < 300 && resp.result instanceof ArrayBuffer &&
+          resp.result.byteLength > 0 && resp.result.byteLength <= 8 * 1024 * 1024) {
+          if (!sameOrigin) { this.recordDirectImageSuccess(url); }
+          return resp.result as ArrayBuffer;
+        }
+      } catch {
+        if (!sameOrigin) { this.recordDirectImageFailure(url); }
+        return null;
+      } finally {
+        client.destroy();
+      }
+    }
+
+    if (needCookieRefresh && this.isCurrentSession(session)) {
+      const refreshed = await this.refreshResourceCookieSingleFlight(session, token);
+      if (refreshed && this.isCurrentSession(session)) {
+        return await this.fetchBinaryInternal(url, token, false, fastExternalTimeout);
       }
     }
     return null;

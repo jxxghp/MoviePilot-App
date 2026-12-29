@@ -207,7 +207,7 @@ export class HarmonyAgentPetManager {
     this.bump();
     const repo = MoviePilotRepository.shared();
     try {
-      const policy = await repo.fetchGlobalAgentPolicy();
+      const policy = await repo.fetchGlobalAgentPolicy(clearFailures ? 0 : 30_000);
       if (policy !== null) {
         this.agentEnabled = policy.enabled;
         this.agentEntryHidden = policy.hideEntry;

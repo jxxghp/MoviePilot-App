@@ -331,6 +331,7 @@ fun DashboardScreen(
             },
             isSessionCurrent = repository::isDashboardResourceSessionCurrent,
             nowMs = System::currentTimeMillis,
+            initialDelayMs = 3_000L,
         )
     }
     val resourceState by resourceMonitor.readings.collectAsState()

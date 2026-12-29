@@ -10,12 +10,17 @@ final class TVMediaAPI {
   private let session: URLSession
   private let accountID: Int
 
-  /// 固定请求的实例与用户身份。
-  init(address: ServerAddress, accessToken: String, accountID: Int = 0) {
+  /// 固定请求的实例与用户身份；测试可注入受控会话。
+  init(
+    address: ServerAddress,
+    accessToken: String,
+    accountID: Int = 0,
+    session: URLSession = TVNetworkSession.shared
+  ) {
     self.accountID = accountID
     self.address = address
     self.accessToken = accessToken
-    self.session = TVNetworkSession.shared
+    self.session = session
   }
 
   /// 只使用已经登录的电视账号。
@@ -139,7 +144,29 @@ final class TVMediaAPI {
     return data
   }
 
-  private func requestDecoded<T: Decodable>(
+  private struct ClientsCacheEntry {
+    let key: String
+    let clients: [TVMediaServerClient]
+    let storedAt: Date
+  }
+
+  private static var clientsCache: ClientsCacheEntry?
+  private static var inFlightClients:
+    (key: String, task: Task<[TVMediaServerClient], Error>)?
+  private static let clientsCacheTTL: TimeInterval = 30
+
+  /// 清空媒体服务器清单短时缓存（切换账号、登出或配置变更时调用）。
+  static func invalidateClientsCache() {
+    clientsCache = nil
+    inFlightClients?.task.cancel()
+    inFlightClients = nil
+  }
+
+  private var clientsCacheKey: String {
+    "\(address.url.absoluteString)|\(accountID)"
+  }
+
+  private func requestDecoded<T: Decodable & Sendable>(
     _ type: T.Type,
     method: String = "GET",
     path: [String],
@@ -149,11 +176,25 @@ final class TVMediaAPI {
   ) async throws -> T {
     let data = try await requestData(
       method: method, path: path, query: query, body: body, trailingSlash: trailingSlash)
+    return try await Task.detached(priority: .userInitiated) {
+      try Self.decodeEnvelopeOrPayload(type, from: data)
+    }.value
+  }
+
+  /// 在后台线程解码 JSON：若首个非空白字节为 `[`（顶层数组）则直接解码目标类型，避免先失败尝试 `ResponseEnvelope<T>`。
+  nonisolated private static func decodeEnvelopeOrPayload<T: Decodable>(
+    _ type: T.Type, from data: Data
+  ) throws -> T {
     let decoder = JSONDecoder()
-    if let envelope = try? decoder.decode(ResponseEnvelope<T>.self, from: data),
-      let inner = envelope.data
-    {
-      return inner
+    let firstToken = data.first { byte in
+      byte != 0x20 && byte != 0x09 && byte != 0x0A && byte != 0x0D
+    }
+    if firstToken != 0x5B {  // '['
+      if let envelope = try? decoder.decode(ResponseEnvelope<T>.self, from: data),
+        let inner = envelope.data
+      {
+        return inner
+      }
     }
     return try decoder.decode(T.self, from: data)
   }
@@ -163,11 +204,34 @@ final class TVMediaAPI {
     server == LocalPlaybackOutbox.server ? "本地" : server
   }
 
-  /// 生成受当前实例代理/缓存保护的图片地址，供 `TVRemoteImage` 安全加载。
+  /// 按当前实例全局图片配置生成图片地址，统一对齐 Web 与手机端（跟随 `GLOBAL_IMAGE_CACHE` 与自定义图源域名）。
   static func imageURL(raw: String?, maxWidth: Int = 720) -> URL? {
-    guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
-      let address = TVSessionManager.shared.activeServerAddress
-    else { return nil }
+    guard let address = TVSessionManager.shared.activeServerAddress else { return nil }
+    return imageURL(
+      raw: raw,
+      maxWidth: maxWidth,
+      address: address,
+      settings: TVSessionManager.shared.imageSettings
+    )
+  }
+
+  /// 按指定实例地址与全局图片配置解析图片 URL：
+  /// - `GLOBAL_IMAGE_CACHE == true`：公开外部图片走 `/api/v1/system/cache/image?url=...`，媒体服务器与 Bangumi 代理走 `/api/v1/system/img/{0|1}?cache=true`；
+  /// - `GLOBAL_IMAGE_CACHE == false`：豆瓣、媒体服务器、内网、明文 HTTP 及启用代理的 Bangumi 走 `/api/v1/system/img/{0|1}?cache=false`，其余公开 HTTPS 图源优先客户端直连，失败时由 `TVRemoteImage` 自动回退后端代理。
+  static func imageURL(
+    raw: String?,
+    maxWidth: Int = 720,
+    address: ServerAddress,
+    settings: APIImageSettings
+  ) -> URL? {
+    guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+      return nil
+    }
+    if raw.caseInsensitiveCompare("null") == .orderedSame
+      || raw.caseInsensitiveCompare("none") == .orderedSame
+    {
+      return nil
+    }
     // 本地媒体库及本实例相对 API 路径优先解析为同源地址，避免误拼到 TMDB 域名。
     if raw.hasPrefix("/api/"), !raw.contains("..") {
       guard let resolved = URL(string: raw, relativeTo: address.url)?.absoluteURL,
@@ -175,10 +239,12 @@ final class TVMediaAPI {
       else { return nil }
       return address.rebasingInstanceAPIURL(resolved)
     }
-    // TMDB 相对路径自动补全
+    // TMDB 相对路径自动补全并应用自定义域名
     let resolvedRaw: String
-    if raw.hasPrefix("/") {
-      resolvedRaw = "https://image.tmdb.org/t/p/w\(maxWidth > 900 ? "1280" : "500")\(raw)"
+    if raw.hasPrefix("/"), !raw.contains("..") {
+      let tmdbDomain = APIImageSettings.normalizeTMDBDomain(settings.tmdbImageDomain)
+      let bucket = maxWidth <= 500 ? "w500" : (maxWidth <= 800 ? "w780" : "w1280")
+      resolvedRaw = "https://\(tmdbDomain)/t/p/\(bucket)\(raw)"
     } else {
       resolvedRaw = raw
     }
@@ -187,31 +253,180 @@ final class TVMediaAPI {
       source.host != nil
     else { return nil }
 
-    // 同源地址或 Emby/Jellyfin 局域网直连图片直接返回
+    // 同源地址直接返回
     if let sourceOrigin = WebOrigin(url: source), sourceOrigin == address.origin {
       return source
     }
-    if APIImageSettings.isMediaServerImageURL(source) {
-      return source
+
+    let rewritten = APIImageSettings.rewriteImageSourceURL(
+      source, settings: settings, maximumWidth: maxWidth)
+    let isBangumiProxied =
+      settings.bangumiProxyEnable && APIImageSettings.isBangumiImageURL(source)
+    if isBangumiProxied {
+      return buildSystemProxyImageURL(
+        rewritten,
+        address: address,
+        useProxy: true,
+        useCache: settings.globalImageCache,
+        maxWidth: nil
+      )
     }
-    let useProxy = !APIImageSettings.isDoubanImageURL(source)
+
+    let isMediaServer = APIImageSettings.isMediaServerImageURL(rewritten)
+    let isDouban = APIImageSettings.isDoubanImageURL(rewritten)
+    let isInternal = APIImageSettings.isInternalOrSameHost(
+      rewritten, serverHost: address.url.host)
+    let isPlainHTTP = rewritten.scheme?.lowercased() != "https"
+
+    if isMediaServer || isDouban || isInternal || isPlainHTTP {
+      if settings.globalImageCache && !isMediaServer {
+        return buildSystemCacheImageURL(rewritten, address: address)
+      }
+      let clampedWidth = (isMediaServer && (1...2048).contains(maxWidth)) ? maxWidth : nil
+      return buildSystemProxyImageURL(
+        rewritten,
+        address: address,
+        useProxy: false,
+        useCache: settings.globalImageCache,
+        maxWidth: clampedWidth
+      )
+    }
+
+    if settings.globalImageCache {
+      return buildSystemCacheImageURL(rewritten, address: address)
+    }
+
+    return rewritten
+  }
+
+  /// 在 `/api/v1/system/global` 同步完成后按最新配置修正已构造的待请求图片地址。
+  static func upgradedImageURL(
+    for url: URL,
+    address: ServerAddress,
+    settings: APIImageSettings
+  ) -> URL {
+    if let origin = WebOrigin(url: url), origin == address.origin {
+      guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+        return url
+      }
+      if comps.path.contains("/api/v1/system/img/"),
+        let rawTarget = comps.queryItems?.first(where: { $0.name == "imgurl" })?.value,
+        !rawTarget.isEmpty
+      {
+        let width = comps.queryItems?.first(where: { $0.name == "maxWidth" })?.value
+          .flatMap(Int.init)
+        return imageURL(
+          raw: rawTarget, maxWidth: width ?? 720, address: address, settings: settings) ?? url
+      }
+      return url
+    }
+    return imageURL(raw: url.absoluteString, maxWidth: 720, address: address, settings: settings)
+      ?? url
+  }
+
+  /// 客户端直连公开外链失败时构造服务端代理回退地址，保持当前 `GLOBAL_IMAGE_CACHE` 语义。
+  static func fallbackProxyURL(
+    for externalURL: URL,
+    address: ServerAddress,
+    settings: APIImageSettings
+  ) -> URL? {
+    if let origin = WebOrigin(url: externalURL), origin == address.origin {
+      return nil
+    }
+    guard let scheme = externalURL.scheme?.lowercased(), ["http", "https"].contains(scheme),
+      externalURL.host != nil
+    else { return nil }
+    if settings.globalImageCache {
+      return buildSystemCacheImageURL(externalURL, address: address)
+    }
+    let useProxy =
+      !APIImageSettings.isDoubanImageURL(externalURL)
+      && !APIImageSettings.isInternalOrSameHost(externalURL, serverHost: address.url.host)
+    return buildSystemProxyImageURL(
+      externalURL,
+      address: address,
+      useProxy: useProxy,
+      useCache: false,
+      maxWidth: nil
+    )
+  }
+
+  /// 当后端开启全局图片缓存但未将公开 HTTPS 外链域名加入白名单时，提供无凭据直连回退地址。
+  static func directFallbackURL(for backendImageURL: URL, address: ServerAddress) -> URL? {
+    guard let origin = WebOrigin(url: backendImageURL), origin == address.origin,
+      let comps = URLComponents(url: backendImageURL, resolvingAgainstBaseURL: false),
+      comps.path.hasSuffix("/api/v1/system/cache/image"),
+      let rawTarget = comps.queryItems?.first(where: { $0.name == "url" })?.value,
+      let target = URL(string: rawTarget),
+      target.scheme?.lowercased() == "https",
+      target.host != nil,
+      !APIImageSettings.isDoubanImageURL(target),
+      !APIImageSettings.isMediaServerImageURL(target),
+      !APIImageSettings.isInternalOrSameHost(target, serverHost: address.url.host)
+    else { return nil }
+    return target
+  }
+
+  private static func buildSystemCacheImageURL(_ target: URL, address: ServerAddress) -> URL? {
+    var comps = URLComponents(
+      url: address.url.appendingPathComponent("api/v1/system/cache/image"),
+      resolvingAgainstBaseURL: false
+    )
+    comps?.queryItems = [URLQueryItem(name: "url", value: target.absoluteString)]
+    return comps?.url
+  }
+
+  private static func buildSystemProxyImageURL(
+    _ target: URL,
+    address: ServerAddress,
+    useProxy: Bool,
+    useCache: Bool,
+    maxWidth: Int?
+  ) -> URL? {
     var comps = URLComponents(
       url: address.url.appendingPathComponent(
         useProxy ? "api/v1/system/img/1" : "api/v1/system/img/0"),
       resolvingAgainstBaseURL: false
     )
-    comps?.queryItems = [
-      URLQueryItem(name: "imgurl", value: source.absoluteString),
-      URLQueryItem(name: "cache", value: "true"),
+    var items = [
+      URLQueryItem(name: "imgurl", value: target.absoluteString),
+      URLQueryItem(name: "cache", value: useCache ? "true" : "false"),
     ]
+    if let maxWidth {
+      items.append(URLQueryItem(name: "maxWidth", value: String(maxWidth)))
+    }
+    comps?.queryItems = items
     return comps?.url
   }
 
   // MARK: - 媒体服务器
 
-  /// 获取当前账号有权访问的媒体服务器。
-  func fetchMediaServerClients() async throws -> [TVMediaServerClient] {
-    try await requestDecoded([TVMediaServerClient].self, path: ["mediaserver", "clients"])
+  /// 获取当前账号有权访问的媒体服务器（30 秒短时缓存 + 并发请求去重，避免多标签同时重复拉取）。
+  func fetchMediaServerClients(forceRefresh: Bool = false) async throws -> [TVMediaServerClient] {
+    let key = clientsCacheKey
+    if !forceRefresh,
+      let cached = Self.clientsCache,
+      cached.key == key,
+      Date().timeIntervalSince(cached.storedAt) < Self.clientsCacheTTL
+    {
+      return cached.clients
+    }
+    if !forceRefresh, let running = Self.inFlightClients, running.key == key {
+      return try await running.task.value
+    }
+    let task = Task<[TVMediaServerClient], Error> { @MainActor in
+      defer {
+        if Self.inFlightClients?.key == key {
+          Self.inFlightClients = nil
+        }
+      }
+      let clients = try await self.requestDecoded(
+        [TVMediaServerClient].self, path: ["mediaserver", "clients"])
+      Self.clientsCache = ClientsCacheEntry(key: key, clients: clients, storedAt: Date())
+      return clients
+    }
+    Self.inFlightClients = (key, task)
+    return try await task.value
   }
 
   /// 读取指定服务器的媒体库（遵循隐藏分库配置）。

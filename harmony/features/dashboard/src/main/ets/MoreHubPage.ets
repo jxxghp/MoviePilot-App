@@ -83,7 +83,7 @@ export struct HarmonyMoreHubPage {
     try {
       const usersTask = repo.fetchUsers().catch(() => null);
       const sitesTask = this.resourceSearchEnable
-        ? repo.fetchSites(false).catch(() => null)
+        ? repo.fetchSites(false, undefined, false, false).catch(() => null)
         : Promise.resolve(null);
       const users = await usersTask;
       const sites = await sitesTask;

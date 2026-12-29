@@ -3,6 +3,7 @@ import { UIAbility, Want, AbilityConstant } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import {
   MoviePilotRepository,
+  MpImageLoader,
   NativeHuksStore,
   harmonyPermissionsUnknown
 } from '@moviepilot/core_rust_bridge';
@@ -48,6 +49,9 @@ export default class TvEntryAbility extends UIAbility {
   }
 
   async onWindowStageCreate(windowStage: window.WindowStage): Promise<void> {
+    if (this.context && typeof this.context.cacheDir === 'string' && this.context.cacheDir.length > 0) {
+      MpImageLoader.configureDiskCache(this.context.cacheDir);
+    }
     const store = NativeHuksStore.shared();
     await store.init(this.context);
     await PlaybackPreferencesStore.init(this.context);

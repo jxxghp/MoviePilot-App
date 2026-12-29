@@ -43,6 +43,7 @@ internal class DashboardResourceMonitor<S>(
     private val nowMs: () -> Long,
     private val intervalMs: Long = 3_000L,
     private val requestTimeoutMs: Long = 7_000L,
+    private val initialDelayMs: Long = 0L,
 ) {
     private data class Target<S>(
         val session: S?, val visible: Boolean, val foreground: Boolean,
@@ -86,6 +87,7 @@ internal class DashboardResourceMonitor<S>(
         val expected = session ?: return
         if (!next.active || !isSessionCurrent(expected)) return
         job = scope.launch {
+            if (initialDelayMs > 0L) delay(initialDelayMs)
             while (accepts(ticket, expected)) {
                 // 跨目标取消后仍串行等旧轮释放，避免不合作的迟到请求与新轮重叠。
                 val result = requestMutex.withLock {

@@ -61,27 +61,41 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun TvSubscribeScreen(
     repository: MoviePilotRepository,
+    cache: TvSessionTabCache? = null,
     refreshNonce: Int,
     onBackdropChanged: (String?) -> Unit,
     onDiscover: () -> Unit,
     onSelectSubscription: (SubscribeItemDto) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var filter by remember { mutableStateOf("全部") }
-    var items by remember { mutableStateOf<List<SubscribeItemDto>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    var filter by remember(cache) { mutableStateOf(cache?.subscribeFilter ?: "全部") }
+    var items by remember(cache) { mutableStateOf(cache?.subscriptions.orEmpty()) }
+    var loading by remember(cache) { mutableStateOf(cache?.subscriptions == null) }
 
-    fun reload() {
-        loading = true
+    fun reload(force: Boolean = true) {
+        loading = items.isEmpty()
         scope.launch {
-            items = runCatching { repository.fetchSubscriptions(forceRefresh = true) }.getOrDefault(emptyList())
-            val first = items.firstOrNull()
+            val fetched = runCatching { repository.fetchSubscriptions(forceRefresh = force) }.getOrDefault(emptyList())
+            items = fetched
+            cache?.subscriptions = fetched
+            cache?.subscribeLoadedNonce = refreshNonce
+            val first = fetched.firstOrNull()
             onBackdropChanged(first?.backdrop?.takeIf { it.isNotBlank() } ?: first?.poster)
             loading = false
         }
     }
 
-    LaunchedEffect(repository, refreshNonce) { reload() }
+    LaunchedEffect(repository, refreshNonce, cache) {
+        val cachedSubs = cache?.subscriptions
+        if (cachedSubs != null && cache.subscribeLoadedNonce == refreshNonce) {
+            items = cachedSubs
+            loading = false
+            val first = cachedSubs.firstOrNull()
+            onBackdropChanged(first?.backdrop?.takeIf { it.isNotBlank() } ?: first?.poster)
+        } else {
+            reload(force = refreshNonce > 0 || cachedSubs == null)
+        }
+    }
 
     val filtered = remember(items, filter) {
         when (filter) {
@@ -108,7 +122,10 @@ fun TvSubscribeScreen(
                 items = listOf("全部", "电视剧", "电影", "音乐"),
                 selected = filter,
                 labelOf = { it },
-                onSelect = { filter = it },
+                onSelect = {
+                    filter = it
+                    cache?.subscribeFilter = it
+                },
             )
 
             TvGlassPillButton(text = "＋ 发现订阅", onClick = onDiscover)
@@ -200,26 +217,36 @@ fun TvSubscribeScreen(
 @Composable
 fun TvCalendarScreen(
     repository: MoviePilotRepository,
+    cache: TvSessionTabCache? = null,
     onBackdropChanged: (String?) -> Unit,
     onOpenMedia: (MediaCardItem) -> Unit,
 ) {
-    var entries by remember { mutableStateOf<List<CalendarEntryDto>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
     val today = remember { LocalDate.now() }
     var weekOffset by remember { mutableStateOf(0) }
     var selectedDate by remember { mutableStateOf(today) }
+    var entries by remember(cache, weekOffset) { mutableStateOf(cache?.calendarByWeek?.get(weekOffset).orEmpty()) }
+    var loading by remember(cache, weekOffset) { mutableStateOf(cache?.calendarByWeek?.containsKey(weekOffset) != true) }
 
     val weekDays = remember(weekOffset) {
         val start = today.plusDays(weekOffset.toLong() * 7L)
         (0..6).map { start.plusDays(it.toLong()) }
     }
 
-    LaunchedEffect(repository, weekOffset) {
+    LaunchedEffect(repository, weekOffset, cache) {
+        val cachedWeek = cache?.calendarByWeek?.get(weekOffset)
+        if (cachedWeek != null) {
+            entries = cachedWeek
+            loading = false
+            onBackdropChanged(cachedWeek.firstOrNull()?.poster)
+            return@LaunchedEffect
+        }
         loading = true
-        entries = runCatching {
+        val fetched = runCatching {
             repository.fetchSubscribeCalendar(start = weekDays.first(), end = weekDays.last())
         }.getOrDefault(emptyList())
-        val first = entries.firstOrNull()
+        entries = fetched
+        cache?.calendarByWeek?.put(weekOffset, fetched)
+        val first = fetched.firstOrNull()
         onBackdropChanged(first?.poster)
         loading = false
     }

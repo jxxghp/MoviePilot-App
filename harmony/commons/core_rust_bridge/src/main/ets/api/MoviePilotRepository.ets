@@ -1971,6 +1971,7 @@ export interface MpMediaStatusResult {
   seasons: number[];
   itemId: string;
   server: string;
+  ok?: boolean;
 }
 
 /** V3 订阅创建/变更结果（`/api/v1/subscribe/`）。 */
@@ -2571,6 +2572,25 @@ export class MoviePilotRepository {
     this.cachedAgentConversation = null;
     this.nativePasskeySessionGeneration++;
     this.appliedGlobalPolicy = null;
+    this.appliedGlobalPolicyAt = 0;
+    this.appliedGlobalPolicyGen = -1;
+    this.globalPolicyInflight = null;
+    this.globalPolicyInflightGen = -1;
+    this.cachedMediaSearchSources = null;
+    this.cachedMediaSearchSourcesAt = 0;
+    this.cachedMediaSearchSourcesGen = -1;
+    this.mediaSearchSourcesInflight = null;
+    this.mediaSearchSourcesInflightGen = -1;
+    this.invalidateMediaServersCache();
+    this.invalidateSubscriptionsCache();
+    this.dashboardScheduleCache = null;
+    this.dashboardScheduleCacheAt = 0;
+    this.dashboardScheduleCacheGen = -1;
+    this.dashboardScheduleInflight = null;
+    this.dashboardScheduleInflightGen = -1;
+    this.freshLoginUserResolvedGen = -1;
+    this.freshLoginUserResolvedAt = 0;
+    this.siteIconInflight.clear();
     MoviePilotRepository.setLiteEdition(false);
     MoviePilotRepository.setAppAgentEnabled(false);
     this.cachedMediaServers = new Map<string, string>();
@@ -2716,6 +2736,28 @@ export class MoviePilotRepository {
   }
 
   private siteIconCache: Map<number, string> = new Map<number, string>();
+  private siteIconInflight: Map<number, Promise<string>> = new Map<number, Promise<string>>();
+  private appliedGlobalPolicyAt: number = 0;
+  private appliedGlobalPolicyGen: number = -1;
+  private globalPolicyInflight: Promise<MpAgentGlobalPolicy | null> | null = null;
+  private globalPolicyInflightGen: number = -1;
+  private cachedMediaSearchSources: MpMediaSearchSource[] | null = null;
+  private cachedMediaSearchSourcesAt: number = 0;
+  private cachedMediaSearchSourcesGen: number = -1;
+  private mediaSearchSourcesInflight: Promise<MpMediaSearchSource[]> | null = null;
+  private mediaSearchSourcesInflightGen: number = -1;
+  private cachedOrderedMediaServers: string[] | null = null;
+  private cachedOrderedMediaServersAt: number = 0;
+  private cachedOrderedMediaServersGen: number = -1;
+  private orderedMediaServersInflight: Promise<string[]> | null = null;
+  private orderedMediaServersInflightGen: number = -1;
+  private dashboardScheduleCache: NativeHttpResponse | null = null;
+  private dashboardScheduleCacheAt: number = 0;
+  private dashboardScheduleCacheGen: number = -1;
+  private dashboardScheduleInflight: Promise<NativeHttpResponse> | null = null;
+  private dashboardScheduleInflightGen: number = -1;
+  private freshLoginUserResolvedGen: number = -1;
+  private freshLoginUserResolvedAt: number = 0;
   globalImageCache: boolean = false;
   tmdbImageDomain: string = 'image.tmdb.org';
   bangumiProxyEnable: boolean = false;
@@ -2932,8 +2974,11 @@ export class MoviePilotRepository {
     this.permissionState = newUnknownPermissionState();
     this.userAvatar = '';
     this.cachedSubscriptions = null;
+    this.invalidateSubscriptionsCache();
+    this.invalidateMediaServersCache();
     this.subscribeAirSchedules?.invalidate();
     this.siteIconCache.clear();
+    this.siteIconInflight.clear();
     this.danmakuCommentsCache.clear();
     this.imageContextReadyOrigin = '';
     this.imageContextInflight = null;
@@ -3302,6 +3347,10 @@ export class MoviePilotRepository {
       MoviePilotRepository.setAppStorageResourceSearchEnable(false);
       this.userLevel = result.userLevel ?? 1;
       result.sessionGeneration = this.nativePasskeySessionGeneration;
+      if (this.permissionState.status === 'resolved') {
+        this.freshLoginUserResolvedGen = this.nativePasskeySessionGeneration;
+        this.freshLoginUserResolvedAt = Date.now();
+      }
       // 根导航与最终激活共享同步提交点，离页事件只能发生在其前或其后。
       onCommitted();
     });
@@ -3774,52 +3823,75 @@ export class MoviePilotRepository {
     }, cleanUrl, attempt, isCurrentAttempt);
   }
 
-  /** 补读用户与全局资料只对发起时的同一会话生效。 */
-  async hydrateSession(): Promise<void> {
+  /** 并发补读用户、数据源、全局图片配置与助手策略，只对发起时的同一会话生效；已刚完成交互登录可跳过重复 `/user/current`。 */
+  async hydrateSession(skipUserFetch: boolean = false): Promise<void> {
     if (this.appliedGlobalPolicy === null) { MoviePilotRepository.setAppStorageResourceSearchEnable(false); }
     const generation = this.nativePasskeySessionGeneration;
     const origin = this.baseUrl;
     const token = this.token;
     const valid = (): boolean => generation === this.nativePasskeySessionGeneration && origin === this.baseUrl && token === this.token;
-    this.permissionState = newLoadingPermissionState();
-    try {
-      const uResp = await this.get(['user', 'current']);
-      if (!valid()) { return; }
-      if (uResp.status === 200) {
-        const u = unwrapObject(parseJsonSafe(uResp.body));
-        if (u) {
-          const av = strVal(u, 'avatar');
-          if (av.length > 0) { this.userAvatar = av; }
-          const nm = strVal(u, 'name');
-          if (nm.length > 0) { this.userName = nm; }
-          this.isSuperuser = boolVal(u, 'is_superuser', this.isSuperuser);
-          if (u['level'] !== undefined && u['level'] !== null) {
-            const lv = Number(u['level']);
-            if (Number.isFinite(lv) && lv >= 0) {
-              this.userLevel = Math.trunc(lv);
-            }
-          } else {
-            const jwtLevel = MoviePilotRepository.parseJwtLevel(this.token);
-            if (jwtLevel !== null) {
-              this.userLevel = jwtLevel;
-            }
-          }
-          this.permissionState = this.permissionStateFromUser(u, this.isSuperuser, true);
-        } else {
-          this.permissionState = { status: 'error', message: '服务器未返回可验证的用户权限，请重试。' };
-        }
-      } else {
-        this.permissionState = { status: 'error', message: '当前用户权限读取失败，请重试。' };
-      }
-    } catch {
-      this.permissionState = { status: 'error', message: '当前用户权限读取失败，请重试。' };
+    const recentlyResolved = this.permissionState.status === 'resolved' &&
+      this.freshLoginUserResolvedGen === generation &&
+      (Date.now() - this.freshLoginUserResolvedAt) < 15_000;
+    if (recentlyResolved) {
+      this.freshLoginUserResolvedGen = -1;
     }
-    if (!valid()) { return; }
+    const needUserFetch = !(skipUserFetch || recentlyResolved) || this.permissionState.status !== 'resolved';
+    if (needUserFetch) {
+      this.permissionState = newLoadingPermissionState();
+    }
+
+    const userTask: Promise<void> = needUserFetch
+      ? this.get(['user', 'current']).then((uResp: NativeHttpResponse): void => {
+        if (!valid()) { return; }
+        if (uResp.status === 200) {
+          const u = unwrapObject(parseJsonSafe(uResp.body));
+          if (u) {
+            const av = strVal(u, 'avatar');
+            if (av.length > 0) { this.userAvatar = av; }
+            const nm = strVal(u, 'name');
+            if (nm.length > 0) { this.userName = nm; }
+            this.isSuperuser = boolVal(u, 'is_superuser', this.isSuperuser);
+            if (u['level'] !== undefined && u['level'] !== null) {
+              const lv = Number(u['level']);
+              if (Number.isFinite(lv) && lv >= 0) {
+                this.userLevel = Math.trunc(lv);
+              }
+            } else {
+              const jwtLevel = MoviePilotRepository.parseJwtLevel(this.token);
+              if (jwtLevel !== null) {
+                this.userLevel = jwtLevel;
+              }
+            }
+            this.permissionState = this.permissionStateFromUser(u, this.isSuperuser, true);
+          } else {
+            this.permissionState = { status: 'error', message: '服务器未返回可验证的用户权限，请重试。' };
+          }
+        } else {
+          this.permissionState = { status: 'error', message: '当前用户权限读取失败，请重试。' };
+        }
+      }).catch((): void => {
+        if (valid()) {
+          this.permissionState = { status: 'error', message: '当前用户权限读取失败，请重试。' };
+        }
+      })
+      : Promise.resolve();
+
+    const mediaSourceTask: Promise<void> = this.get(['media', 'source']).then((resp: NativeHttpResponse): void => {
+      if (valid() && resp.status === 200) {
+        const parsed = this.parseMediaSearchSourcesBody(resp.body);
+        this.cachedMediaSearchSources = parsed;
+        this.cachedMediaSearchSourcesAt = Date.now();
+        this.cachedMediaSearchSourcesGen = generation;
+      }
+    }).catch((): void => {});
+
     try {
       await Promise.all([
-        this.get(['media', 'source']).then(() => {}).catch(() => {}),
-        this.refreshGlobalImageSettings(),
-        this.fetchGlobalAgentPolicy().then(() => {}).catch(() => {})
+        userTask,
+        mediaSourceTask,
+        this.refreshGlobalImageSettings().catch((): void => {}),
+        this.fetchGlobalAgentPolicy(30_000).then((): void => {}).catch((): void => {})
       ]);
       if (valid() && origin.length > 0) {
         this.imageContextReadyOrigin = origin;
@@ -4032,10 +4104,27 @@ export class MoviePilotRepository {
 
   private cachedMediaServers: Map<string, string> = new Map<string, string>();
   private cachedSubscriptions: MpSubscribeItem[] | null = null;
+  private cachedSubscriptionsAt: number = 0;
+  private cachedSubscriptionsGen: number = -1;
+  private subscriptionsInflight: Promise<MpSubscribeItem[]> | null = null;
+  private subscriptionsInflightGen: number = -1;
 
-  /** 清空内存中的订阅列表缓存。 */
+  /** 清空内存中的订阅列表缓存与在途去重占位。 */
   invalidateSubscriptionsCache(): void {
     this.cachedSubscriptions = null;
+    this.cachedSubscriptionsAt = 0;
+    this.cachedSubscriptionsGen = -1;
+    this.subscriptionsInflight = null;
+    this.subscriptionsInflightGen = -1;
+  }
+
+  /** 清空有序媒体服务器列表缓存与在途去重占位。 */
+  invalidateMediaServersCache(): void {
+    this.cachedOrderedMediaServers = null;
+    this.cachedOrderedMediaServersAt = 0;
+    this.cachedOrderedMediaServersGen = -1;
+    this.orderedMediaServersInflight = null;
+    this.orderedMediaServersInflightGen = -1;
   }
 
   /** 返回用于继续观看和最近入库查询的已启用服务器名称。 */
@@ -4072,64 +4161,111 @@ export class MoviePilotRepository {
     return out;
   }
 
-  /** 同一次发现页刷新共用一次服务器和绑定查询，独立调用也保持绑定账号优先。 */
-  async orderedMediaServers(): Promise<string[]> {
+  /** 并发查询媒体服务器列表与个人绑定关系，带 30 秒短 TTL 与在途请求合并，避免首屏重复请求。 */
+  async orderedMediaServers(forceRefresh: boolean = false): Promise<string[]> {
     const owner = this.settingsSessionGeneration();
-    const rawServers = await this.fetchMediaServerClients();
-    if (rawServers.length === 0 || owner !== this.settingsSessionGeneration()) { return []; }
-    const bound = new Set<string>();
-    try {
-      const bindings = await this.fetchMediaServerAccountBindings();
+    if (
+      !forceRefresh &&
+      this.cachedOrderedMediaServers !== null &&
+      this.cachedOrderedMediaServersGen === owner &&
+      (Date.now() - this.cachedOrderedMediaServersAt) < 30_000
+    ) {
+      return [...this.cachedOrderedMediaServers];
+    }
+    if (!forceRefresh && this.orderedMediaServersInflight !== null && this.orderedMediaServersInflightGen === owner) {
+      const shared = await this.orderedMediaServersInflight;
+      return [...shared];
+    }
+    const task = (async (): Promise<string[]> => {
+      const pair = await Promise.all([
+        this.fetchMediaServerClients(),
+        this.fetchMediaServerAccountBindings().catch((): MpMediaServerAccountBinding[] => [])
+      ]);
+      const rawServers = pair[0];
+      const bindings = pair[1];
+      if (rawServers.length === 0 || owner !== this.settingsSessionGeneration()) { return []; }
+      const bound = new Set<string>();
       for (let i = 0; i < bindings.length; i++) {
         if (bindings[i].bound) { bound.add(bindings[i].server); }
       }
-    } catch { /* 旧版没有绑定接口时沿用配置顺序。 */ }
-    if (owner !== this.settingsSessionGeneration()) { return []; }
-    return rawServers.filter((name: string) => bound.has(name))
-      .concat(rawServers.filter((name: string) => !bound.has(name)));
+      const ordered = rawServers.filter((name: string) => bound.has(name))
+        .concat(rawServers.filter((name: string) => !bound.has(name)));
+      if (owner === this.settingsSessionGeneration()) {
+        this.cachedOrderedMediaServers = ordered;
+        this.cachedOrderedMediaServersAt = Date.now();
+        this.cachedOrderedMediaServersGen = owner;
+      }
+      return ordered;
+    })();
+    this.orderedMediaServersInflight = task;
+    this.orderedMediaServersInflightGen = owner;
+    try {
+      return [...(await task)];
+    } finally {
+      if (this.orderedMediaServersInflight === task) {
+        this.orderedMediaServersInflight = null;
+        this.orderedMediaServersInflightGen = -1;
+      }
+    }
   }
 
-  /** 继续观看复用本次刷新已经排好顺序的服务器，保留媒体条目归属和图片鉴权。 */
+  /** 继续观看按排序后的服务器并发拉取并保持绑定服务器优先顺序，保留媒体条目归属和图片鉴权。 */
   async fetchContinueWatching(ordered?: string[]): Promise<MpMediaItem[]> {
     const servers = ordered ?? await this.orderedMediaServers();
-    const out: MpMediaItem[] = [];
-    for (let s = 0; s < servers.length; s++) {
+    if (servers.length === 0) { return []; }
+    const perServer = await Promise.all(servers.map(async (serverName: string): Promise<MpMediaItem[]> => {
       const q: Record<string, string> = {};
-      q['server'] = servers[s];
+      q['server'] = serverName;
       const resp = await this.get(['mediaserver', 'playing'], q);
-      if (resp.status !== 200) { continue; }
+      if (resp.status !== 200) { return []; }
       const arr = unwrapArray(parseJsonSafe(resp.body));
+      const items: MpMediaItem[] = [];
       for (let i = 0; i < arr.length; i++) {
         const it = this.parseMediaItem(arr[i], 'mediaserver');
         if (it) {
           it.inLibrary = true;
-          if (!it.serverName) { it.serverName = servers[s]; }
+          if (!it.serverName) { it.serverName = serverName; }
           if (!it.serverItemId && it.id.length > 0) { it.serverItemId = it.id; }
-          out.push(it);
+          items.push(it);
         }
+      }
+      return items;
+    }));
+    const out: MpMediaItem[] = [];
+    for (let s = 0; s < perServer.length; s++) {
+      for (let i = 0; i < perServer[s].length; i++) {
+        out.push(perServer[s][i]);
       }
     }
     return out;
   }
 
-  /** 拉取媒体服务器最新入库条目，优先展示当前用户已绑定账号所在服务器并保留 `serverItemId` 与 `serverName`。 */
+  /** 并发拉取各媒体服务器最新入库条目，保持已绑定服务器优先顺序并保留 `serverItemId` 与 `serverName`。 */
   async fetchMediaServerLatest(ordered?: string[]): Promise<MpMediaItem[]> {
     const servers = ordered ?? await this.orderedMediaServers();
-    const out: MpMediaItem[] = [];
-    for (let s = 0; s < servers.length; s++) {
+    if (servers.length === 0) { return []; }
+    const perServer = await Promise.all(servers.map(async (serverName: string): Promise<MpMediaItem[]> => {
       const q: Record<string, string> = {};
-      q['server'] = servers[s];
+      q['server'] = serverName;
       const resp = await this.get(['mediaserver', 'latest'], q);
-      if (resp.status !== 200) { continue; }
+      if (resp.status !== 200) { return []; }
       const arr = unwrapArray(parseJsonSafe(resp.body));
+      const items: MpMediaItem[] = [];
       for (let i = 0; i < arr.length; i++) {
         const it = this.parseMediaItem(arr[i], 'mediaserver');
         if (it) {
           it.inLibrary = true;
-          if (!it.serverName) { it.serverName = servers[s]; }
+          if (!it.serverName) { it.serverName = serverName; }
           if (!it.serverItemId && it.id.length > 0) { it.serverItemId = it.id; }
-          out.push(it);
+          items.push(it);
         }
+      }
+      return items;
+    }));
+    const out: MpMediaItem[] = [];
+    for (let s = 0; s < perServer.length; s++) {
+      for (let i = 0; i < perServer[s].length; i++) {
+        out.push(perServer[s][i]);
       }
     }
     return out;
@@ -4329,11 +4465,9 @@ export class MoviePilotRepository {
     return out;
   }
 
-  /** 拉取后端已启用的媒体搜索数据源目录（`GET /api/v1/media/source`）。 */
-  async fetchMediaSearchSources(): Promise<MpMediaSearchSource[]> {
-    const resp = await this.get(['media', 'source']);
-    if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
+  /** 解析 `/api/v1/media/source` 响应正文为排序后的搜索数据源目录。 */
+  private parseMediaSearchSourcesBody(body: string): MpMediaSearchSource[] {
+    const arr = unwrapArray(parseJsonSafe(body));
     const out: MpMediaSearchSource[] = [];
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);
@@ -4360,6 +4494,43 @@ export class MoviePilotRepository {
     }
     out.sort((a: MpMediaSearchSource, b: MpMediaSearchSource) => a.displayName.localeCompare(b.displayName));
     return out;
+  }
+
+  /** 拉取后端已启用的媒体搜索数据源目录（`GET /api/v1/media/source`），优先复用会话水合结果与 5 分钟缓存。 */
+  async fetchMediaSearchSources(forceRefresh: boolean = false): Promise<MpMediaSearchSource[]> {
+    const gen = this.nativePasskeySessionGeneration;
+    if (
+      !forceRefresh &&
+      this.cachedMediaSearchSources !== null &&
+      this.cachedMediaSearchSourcesGen === gen &&
+      (Date.now() - this.cachedMediaSearchSourcesAt) < 300_000
+    ) {
+      return [...this.cachedMediaSearchSources];
+    }
+    if (!forceRefresh && this.mediaSearchSourcesInflight !== null && this.mediaSearchSourcesInflightGen === gen) {
+      return [...(await this.mediaSearchSourcesInflight)];
+    }
+    const task = (async (): Promise<MpMediaSearchSource[]> => {
+      const resp = await this.get(['media', 'source']);
+      if (resp.status !== 200) { return []; }
+      const out = this.parseMediaSearchSourcesBody(resp.body);
+      if (gen === this.nativePasskeySessionGeneration) {
+        this.cachedMediaSearchSources = out;
+        this.cachedMediaSearchSourcesAt = Date.now();
+        this.cachedMediaSearchSourcesGen = gen;
+      }
+      return out;
+    })();
+    this.mediaSearchSourcesInflight = task;
+    this.mediaSearchSourcesInflightGen = gen;
+    try {
+      return [...(await task)];
+    } finally {
+      if (this.mediaSearchSourcesInflight === task) {
+        this.mediaSearchSourcesInflight = null;
+        this.mediaSearchSourcesInflightGen = -1;
+      }
+    }
   }
 
   /**
@@ -4874,7 +5045,8 @@ export class MoviePilotRepository {
     criticRating: number = 0,
     serverRatings: MpMediaRatingBadge[] = [],
     serverItemId: string = '',
-    serverName: string = ''
+    serverName: string = '',
+    skipTmdbDetailLookup: boolean = false
   ): Promise<MpMediaRatingBadge[]> {
     const typeName = normalizeMediaTypeForV3(item.type);
     const idKey = item.tmdbId.trim().length > 0
@@ -4908,7 +5080,7 @@ export class MoviePilotRepository {
     let title = item.title.trim();
     let year = item.year.trim();
 
-    if (tmdbId.length > 0 && (!scores.has('tmdb') || imdbId.length === 0)) {
+    if (!skipTmdbDetailLookup && tmdbId.length > 0 && (!scores.has('tmdb') || imdbId.length === 0)) {
       try {
         const q: Record<string, string> = { 'media_source': 'themoviedb', 'type_name': typeName };
         const resp = await this.get(['media', tmdbId], q);
@@ -4991,7 +5163,8 @@ export class MoviePilotRepository {
       subscribed: false,
       seasons: [],
       itemId: '',
-      server: ''
+      server: '',
+      ok: false
     };
     const resolved = this.resolveCanonicalMediaIdentity(item);
     const reqItem: Record<string, Object> = {};
@@ -5032,7 +5205,8 @@ export class MoviePilotRepository {
       subscribed: boolVal(r, 'subscribed', false) || seasonNums.length > 0,
       seasons: seasonNums,
       itemId: strVal(r, 'item_id'),
-      server: strVal(r, 'server')
+      server: strVal(r, 'server'),
+      ok: true
     };
   }
 
@@ -5178,6 +5352,41 @@ export class MoviePilotRepository {
     } catch { return null; }
   }
 
+  /** 合并并发及 5 秒短窗内的 `GET /api/v1/dashboard/schedule` 请求，消除仪表盘统计与定时任务列表的重复拉取。 */
+  private fetchDashboardScheduleRaw(forceFresh: boolean = false): Promise<NativeHttpResponse> {
+    const gen = this.nativePasskeySessionGeneration;
+    if (
+      !forceFresh &&
+      this.dashboardScheduleCache !== null &&
+      this.dashboardScheduleCacheGen === gen &&
+      (Date.now() - this.dashboardScheduleCacheAt) < 5_000
+    ) {
+      return Promise.resolve(this.dashboardScheduleCache);
+    }
+    if (!forceFresh && this.dashboardScheduleInflight !== null && this.dashboardScheduleInflightGen === gen) {
+      return this.dashboardScheduleInflight;
+    }
+    const task = this.get(['dashboard', 'schedule']).then((resp: NativeHttpResponse): NativeHttpResponse => {
+      if (gen === this.nativePasskeySessionGeneration && resp.status === 200) {
+        this.dashboardScheduleCache = resp;
+        this.dashboardScheduleCacheAt = Date.now();
+        this.dashboardScheduleCacheGen = gen;
+      }
+      return resp;
+    });
+    if (!forceFresh) {
+      this.dashboardScheduleInflight = task;
+      this.dashboardScheduleInflightGen = gen;
+      task.finally((): void => {
+        if (this.dashboardScheduleInflight === task) {
+          this.dashboardScheduleInflight = null;
+          this.dashboardScheduleInflightGen = -1;
+        }
+      });
+    }
+    return task;
+  }
+
   /** 拉取仪表盘汇总统计；当资源搜索策略关闭或显式禁用时跳过 `dashboard/downloader` 请求。 */
   async fetchDashboardStats(includeDownloader?: boolean, strictWidget: boolean = false): Promise<MpDashboardStats> {
     const shouldFetchDownloader = includeDownloader !== false && MoviePilotRepository.isResourceSearchEnabled();
@@ -5195,7 +5404,7 @@ export class MoviePilotRepository {
       shouldFetchDownloader ? this.get(['dashboard', 'downloader']) : Promise.resolve<NativeHttpResponse>(emptyDownloaderResp),
       this.get(['dashboard', 'memory']),
       this.get(['dashboard', 'transfer']),
-      this.get(['dashboard', 'schedule'])
+      this.fetchDashboardScheduleRaw(strictWidget)
     ]);
     if (strictWidget) {
       const labels = ['仪表盘统计', '存储统计', '下载器统计', '内存统计', '流量统计', '计划任务统计'];
@@ -5537,21 +5746,53 @@ export class MoviePilotRepository {
     return options;
   }
 
-  /** 拉取订阅列表，供列表、编辑及文件弹窗共用。 */
-  async fetchSubscriptions(strictWidget: boolean = false): Promise<MpSubscribeItem[]> {
-    const resp = await this.get(['subscribe'], {}, true);
-    if (strictWidget) {
-      requireWidgetResponse(resp, '订阅列表');
-      if (!hasArrayPayload(parseJsonSafe(resp.body))) { throw new Error('订阅列表响应格式无效'); }
-    } else if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
-    const out: MpSubscribeItem[] = [];
-    for (let i = 0; i < arr.length; i++) {
-      const parsed = this.parseSubscribeRecord(asRec(arr[i]));
-      if (parsed) { out.push(parsed); }
+  /** 拉取订阅列表，带 30 秒短 TTL 内存缓存与并发合并（写入变更与登出时失效），供列表、日历及弹窗共用。 */
+  async fetchSubscriptions(strictWidget: boolean = false, forceRefresh: boolean = false): Promise<MpSubscribeItem[]> {
+    const owner = this.authLifecycleGeneration();
+    if (!strictWidget && !forceRefresh) {
+      if (
+        this.cachedSubscriptions !== null &&
+        this.cachedSubscriptions.length > 0 &&
+        this.cachedSubscriptionsGen === owner &&
+        (Date.now() - this.cachedSubscriptionsAt) < 30_000
+      ) {
+        return [...this.cachedSubscriptions];
+      }
+      if (this.subscriptionsInflight !== null && this.subscriptionsInflightGen === owner) {
+        return [...(await this.subscriptionsInflight)];
+      }
     }
-    this.cachedSubscriptions = out;
-    return out;
+    const task = (async (): Promise<MpSubscribeItem[]> => {
+      const resp = await this.get(['subscribe'], {}, true);
+      if (strictWidget) {
+        requireWidgetResponse(resp, '订阅列表');
+        if (!hasArrayPayload(parseJsonSafe(resp.body))) { throw new Error('订阅列表响应格式无效'); }
+      } else if (resp.status !== 200) { return []; }
+      const arr = unwrapArray(parseJsonSafe(resp.body));
+      const out: MpSubscribeItem[] = [];
+      for (let i = 0; i < arr.length; i++) {
+        const parsed = this.parseSubscribeRecord(asRec(arr[i]));
+        if (parsed) { out.push(parsed); }
+      }
+      if (owner === this.authLifecycleGeneration()) {
+        this.cachedSubscriptions = out;
+        this.cachedSubscriptionsAt = Date.now();
+        this.cachedSubscriptionsGen = owner;
+      }
+      return out;
+    })();
+    if (!strictWidget) {
+      this.subscriptionsInflight = task;
+      this.subscriptionsInflightGen = owner;
+    }
+    try {
+      return await task;
+    } finally {
+      if (this.subscriptionsInflight === task) {
+        this.subscriptionsInflight = null;
+        this.subscriptionsInflightGen = -1;
+      }
+    }
   }
 
   /** 按订阅 ID 拉取单条订阅完整规则（`GET /api/v1/subscribe/{id}`）。 */
@@ -5919,43 +6160,61 @@ export class MoviePilotRepository {
     return out;
   }
 
-  /** 拉取单站点真实图标（`GET /api/v1/site/icon/{id}`，支持 base64 dataURI 或远程 URL）。 */
+  /** 拉取单站点真实图标（`GET /api/v1/site/icon/{id}`，支持 base64 dataURI 或远程 URL），带并发去重与负结果缓存。 */
   async fetchSiteIcon(siteId: number): Promise<string> {
     if (siteId <= 0) { return ''; }
     const owner = this.settingsSessionGeneration();
     const cached = this.siteIconCache.get(siteId);
     if (cached !== undefined) { return cached; }
-    try {
-      const resp = await this.get(['site', 'icon', String(siteId)]);
-      if (resp.status === 200) {
-        const root = unwrapObject(parseJsonSafe(resp.body));
-        const rawIcon = root ? strVal(root, 'icon') : '';
-        let resolved = '';
-        if (rawIcon.startsWith('data:image/')) {
-          resolved = rawIcon;
-        } else if (rawIcon.length > 0) {
-          resolved = this.resolveImageUrl(rawIcon);
+    const pending = this.siteIconInflight.get(siteId);
+    if (pending) { return pending; }
+    const task = (async (): Promise<string> => {
+      try {
+        const resp = await this.get(['site', 'icon', String(siteId)]);
+        if (resp.status === 200) {
+          const root = unwrapObject(parseJsonSafe(resp.body));
+          const rawIcon = root ? strVal(root, 'icon') : '';
+          let resolved = '';
+          if (rawIcon.startsWith('data:image/')) {
+            resolved = rawIcon;
+          } else if (rawIcon.length > 0) {
+            resolved = this.resolveImageUrl(rawIcon);
+          }
+          if (owner !== this.settingsSessionGeneration()) { return ''; }
+          this.siteIconCache.set(siteId, resolved);
+          return resolved;
         }
-        if (owner !== this.settingsSessionGeneration()) { return ''; }
-        this.siteIconCache.set(siteId, resolved);
-        return resolved;
+      } catch {
+        // ignore icon fetch failure
       }
-    } catch {
-      // ignore icon fetch failure
+      if (owner === this.settingsSessionGeneration()) { this.siteIconCache.set(siteId, ''); }
+      return '';
+    })();
+    this.siteIconInflight.set(siteId, task);
+    try {
+      return await task;
+    } finally {
+      if (this.siteIconInflight.get(siteId) === task) {
+        this.siteIconInflight.delete(siteId);
+      }
     }
-    if (owner === this.settingsSessionGeneration()) { this.siteIconCache.set(siteId, ''); }
-    return '';
   }
 
-  /** 订阅音乐时按服务端返回的可用范围展示站点，常规列表保持原有目录。 */
-  async fetchSites(musicSubscription: boolean = false, manager?: number): Promise<MpSiteItem[]> {
+  /** 订阅音乐时按服务端返回的可用范围展示站点；非管理视图默认跳过 24 路图标预取，计数调用方可同步跳过用户流量查询。 */
+  async fetchSites(
+    musicSubscription: boolean = false,
+    manager?: number,
+    includeIcons: boolean = manager !== undefined,
+    includeUserData: boolean = true
+  ): Promise<MpSiteItem[]> {
     if (manager === undefined && !MoviePilotRepository.isResourceSearchEnabled()) { return []; }
     if (manager !== undefined && !this.canManageSites(manager)) { throw new Error('当前会话不可读取站点'); }
     const query: Record<string, string> = {};
     if (musicSubscription) { query['media_type'] = 'music'; }
+    const emptyUserDataResp: NativeHttpResponse = { status: 200, body: '[]' };
     const resps = await Promise.all([
       this.get(musicSubscription ? ['site', 'rss'] : ['site'], query, !musicSubscription),
-      this.get(['site', 'userdata', 'latest'])
+      includeUserData ? this.get(['site', 'userdata', 'latest']) : Promise.resolve<NativeHttpResponse>(emptyUserDataResp)
     ]);
     const list = parseJsonSafe(resps[0].body);
     const ok = asRec(list)?.['success'];
@@ -5973,7 +6232,7 @@ export class MoviePilotRepository {
         ids.add(id);
       }
     }
-    const dataArr = unwrapArray(parseJsonSafe(resps[1].body));
+    const dataArr = includeUserData ? unwrapArray(parseJsonSafe(resps[1].body)) : [];
     const dataByDomain: Map<string, Record<string, Object>> = new Map<string, Record<string, Object>>();
     for (let i = 0; i < dataArr.length; i++) {
       const u = asRec(dataArr[i]);
@@ -6007,13 +6266,15 @@ export class MoviePilotRepository {
         render: r['render'] === 1 || r['render'] === true
       });
     }
-    // 并发预取前 24 个站点的真实图标
-    const iconTargets = out.slice(0, 24);
-    await Promise.all(iconTargets.map(async (s: MpSiteItem) => {
-      if (!s.iconDataUri && s.id > 0) {
-        s.iconDataUri = await this.fetchSiteIcon(s.id);
-      }
-    }));
+    if (includeIcons) {
+      // 并发预取前 24 个站点的真实图标
+      const iconTargets = out.slice(0, 24);
+      await Promise.all(iconTargets.map(async (s: MpSiteItem) => {
+        if (!s.iconDataUri && s.id > 0) {
+          s.iconDataUri = await this.fetchSiteIcon(s.id);
+        }
+      }));
+    }
     return out;
   }
 
@@ -7379,20 +7640,20 @@ export class MoviePilotRepository {
     return resp.status >= 200 && resp.status < 300;
   }
 
-  /** 聚合同步范围内的媒体库封面，兼容 image_list 并保留 Cookie 代理标记。 */
+  /** 并发聚合同步范围内的媒体库封面，保持服务器优先顺序，兼容 image_list 并保留 Cookie 代理标记。 */
   async fetchMediaServerLibraries(ordered?: string[]): Promise<MpMediaServerLibrary[]> {
     const owner = this.settingsSessionGeneration();
     const servers = ordered ?? await this.orderedMediaServers();
+    if (servers.length === 0 || owner !== this.settingsSessionGeneration()) { return []; }
     const typeByName = this.cachedMediaServers;
-    const out: MpMediaServerLibrary[] = [];
-    for (let s = 0; s < servers.length; s++) {
+    const perServer = await Promise.all(servers.map(async (serverName: string): Promise<MpMediaServerLibrary[]> => {
       const q: Record<string, string> = {};
-      q['server'] = servers[s];
+      q['server'] = serverName;
       q['hidden'] = 'true';
       const resp = await this.get(['mediaserver', 'library'], q);
-      if (owner !== this.settingsSessionGeneration()) { return []; }
-      if (resp.status !== 200) { continue; }
+      if (owner !== this.settingsSessionGeneration() || resp.status !== 200) { return []; }
       const arr = unwrapArray(parseJsonSafe(resp.body));
+      const libs: MpMediaServerLibrary[] = [];
       for (let i = 0; i < arr.length; i++) {
         const r = asRec(arr[i]);
         if (!r) { continue; }
@@ -7402,16 +7663,24 @@ export class MoviePilotRepository {
         const rawImg = strVal(r, 'image') || firstImg || strVal(r, 'poster') || strVal(r, 'thumb');
         const rawCount = r['item_count'] ?? r['count'] ?? r['total'];
         const parsedCount = rawCount !== undefined && rawCount !== null ? Number(rawCount) : -1;
-        out.push({
+        libs.push({
           id: strVal(r, 'item_id') || strVal(r, 'id', String(i)),
           name: strVal(r, 'name', '媒体库'),
           type: strVal(r, 'type', 'movie'),
-          serverName: servers[s],
-          serverType: strVal(r, 'server_type') || typeByName.get(servers[s]) || servers[s],
+          serverName: serverName,
+          serverType: strVal(r, 'server_type') || typeByName.get(serverName) || serverName,
           imageUrl: this.resolveImageUrl(rawImg, useCookies),
           hasLocalCover: strVal(r, 'server_type') === 'local' && !!strVal(r, 'image'),
           itemCount: Number.isFinite(parsedCount) && parsedCount >= 0 ? Math.round(parsedCount) : undefined
         });
+      }
+      return libs;
+    }));
+    if (owner !== this.settingsSessionGeneration()) { return []; }
+    const out: MpMediaServerLibrary[] = [];
+    for (let s = 0; s < perServer.length; s++) {
+      for (let i = 0; i < perServer[s].length; i++) {
+        out.push(perServer[s][i]);
       }
     }
     return out;
@@ -7770,7 +8039,7 @@ export class MoviePilotRepository {
 
   /** 获取可供管理的定时服务；非 200 或非数组响应返回 `null`，供轮询调用方及时报错。 */
   async fetchSchedulersOrNull(): Promise<MpSchedulerItem[] | null> {
-    const resp = await this.get(['dashboard', 'schedule']);
+    const resp = await this.fetchDashboardScheduleRaw(false);
     if (resp.status !== 200) { return null; }
     const parsed = parseJsonSafe(resp.body);
     if (!Array.isArray(parsed)) { return null; }
@@ -8888,6 +9157,7 @@ export class MoviePilotRepository {
       }
       const dataRec = unwrapObject(parseJsonSafe(resp.body));
       const parsed = dataRec ? this.parseAccountBindingRecord(dataRec) : null;
+      if (parsed !== null) { this.invalidateMediaServersCache(); }
       return {
         success: parsed !== null,
         message: parsed ? '绑定成功' : '绑定响应格式异常',
@@ -8913,6 +9183,7 @@ export class MoviePilotRepository {
         };
       }
       const root = asRec(parseJsonSafe(resp.body));
+      this.invalidateMediaServersCache();
       return {
         success: true,
         message: root ? (strVal(root, 'message') || '已解除账号绑定') : '已解除账号绑定'
@@ -10789,7 +11060,10 @@ export class MoviePilotRepository {
     if (!this.canWriteMediaServer(owner, item.type)) { return false; }
     const saved = await this.saveRawSettingArray('MediaServers', rows, true);
     if (!this.canWriteMediaServer(owner, item.type)) { return false; }
-    if (saved) { this.cachedMediaServers = new Map<string, string>(); }
+    if (saved) {
+      this.cachedMediaServers = new Map<string, string>();
+      this.invalidateMediaServersCache();
+    }
     return saved;
   }
 
@@ -10802,7 +11076,10 @@ export class MoviePilotRepository {
     rows.splice(index, 1);
     const saved = await this.saveRawSettingArray('MediaServers', rows.map((row: MpServiceConfig): Record<string, Object> => this.serviceSnapshot(row)), true);
     if (!this.canWriteMediaServer(owner)) { return false; }
-    if (saved) { this.cachedMediaServers = new Map<string, string>(); }
+    if (saved) {
+      this.cachedMediaServers = new Map<string, string>();
+      this.invalidateMediaServersCache();
+    }
     return saved;
   }
 
@@ -11617,44 +11894,72 @@ export class MoviePilotRepository {
     return resp.status >= 200 && resp.status < 300;
   }
 
-  /** 读取智能助手、资源搜索和音乐策略，仅向仍活跃的原会话同步状态。 */
-  async fetchGlobalAgentPolicy(): Promise<MpAgentGlobalPolicy | null> {
-    const request = ++this.globalPolicyRequest;
+  /** 读取智能助手、资源搜索和音乐策略，仅向仍活跃的原会话同步状态；传入 `maxAgeMs > 0` 时启用短 TTL 与并发合并。 */
+  async fetchGlobalAgentPolicy(maxAgeMs: number = 0): Promise<MpAgentGlobalPolicy | null> {
     const requestGeneration = this.nativePasskeySessionGeneration;
     const requestOrigin = this.baseUrl;
     const requestToken = this.token;
-    const resp = await this.get(['system', 'global', 'user']);
-    if (
-      requestGeneration !== this.nativePasskeySessionGeneration ||
-      requestOrigin !== this.baseUrl ||
-      requestToken !== this.token
-    ) {
-      return null;
+    if (maxAgeMs > 0) {
+      if (
+        this.appliedGlobalPolicy !== null &&
+        this.appliedGlobalPolicyGen === requestGeneration &&
+        (Date.now() - this.appliedGlobalPolicyAt) < maxAgeMs
+      ) {
+        return this.appliedGlobalPolicy;
+      }
+      if (this.globalPolicyInflight !== null && this.globalPolicyInflightGen === requestGeneration) {
+        return await this.globalPolicyInflight;
+      }
     }
-    if (resp.status < 200 || resp.status >= 300) {
-      return null;
+    const request = ++this.globalPolicyRequest;
+    const task = (async (): Promise<MpAgentGlobalPolicy | null> => {
+      const resp = await this.get(['system', 'global', 'user']);
+      if (
+        requestGeneration !== this.nativePasskeySessionGeneration ||
+        requestOrigin !== this.baseUrl ||
+        requestToken !== this.token
+      ) {
+        return null;
+      }
+      if (resp.status < 200 || resp.status >= 300) {
+        return null;
+      }
+      // 首屏、发现页和助手管理器可能同时刷新；较早的请求应复用同一会话最新有效策略。
+      if (request < this.appliedGlobalPolicyRequest) { return this.appliedGlobalPolicy; }
+      const envelope = asRec(parseJsonSafe(resp.body));
+      if (!envelope || (envelope['success'] !== undefined && envelope['success'] !== true)) { return null; }
+      const root = envelope['success'] === true ? asRec(envelope['data']) : envelope;
+      if (!root) { return null; }
+      this.appliedGlobalPolicyRequest = request;
+      const lite = strVal(root, 'APP_EDITION') === 'lite';
+      const appAgentEnabled = !lite && parseDefaultEnabledFeature(root, 'APP_AGENT_ENABLE');
+      MoviePilotRepository.setAppAgentEnabled(appAgentEnabled);
+      const resourceSearchEnable = parseResourceSearchEnable(root);
+      MoviePilotRepository.setAppStorageResourceSearchEnable(resourceSearchEnable);
+      MoviePilotRepository.setLiteEdition(lite);
+      MoviePilotRepository.setMusicEnabled(parseMusicEnable(root));
+      this.appliedGlobalPolicy = {
+        enabled: appAgentEnabled && boolVal(root, 'AI_AGENT_ENABLE', false),
+        hideEntry: boolVal(root, 'AI_AGENT_HIDE_ENTRY', false),
+        defaultPetId: strVal(root, 'AI_AGENT_PET').trim(),
+        resourceSearchEnable: resourceSearchEnable
+      };
+      this.appliedGlobalPolicyAt = Date.now();
+      this.appliedGlobalPolicyGen = requestGeneration;
+      return this.appliedGlobalPolicy;
+    })();
+    if (maxAgeMs > 0) {
+      this.globalPolicyInflight = task;
+      this.globalPolicyInflightGen = requestGeneration;
     }
-    // 首屏、发现页和助手管理器可能同时刷新；较早的请求应复用同一会话最新有效策略。
-    if (request < this.appliedGlobalPolicyRequest) { return this.appliedGlobalPolicy; }
-    const envelope = asRec(parseJsonSafe(resp.body));
-    if (!envelope || (envelope['success'] !== undefined && envelope['success'] !== true)) { return null; }
-    const root = envelope['success'] === true ? asRec(envelope['data']) : envelope;
-    if (!root) { return null; }
-    this.appliedGlobalPolicyRequest = request;
-    const lite = strVal(root, 'APP_EDITION') === 'lite';
-    const appAgentEnabled = !lite && parseDefaultEnabledFeature(root, 'APP_AGENT_ENABLE');
-    MoviePilotRepository.setAppAgentEnabled(appAgentEnabled);
-    const resourceSearchEnable = parseResourceSearchEnable(root);
-    MoviePilotRepository.setAppStorageResourceSearchEnable(resourceSearchEnable);
-    MoviePilotRepository.setLiteEdition(lite);
-    MoviePilotRepository.setMusicEnabled(parseMusicEnable(root));
-    this.appliedGlobalPolicy = {
-      enabled: appAgentEnabled && boolVal(root, 'AI_AGENT_ENABLE', false),
-      hideEntry: boolVal(root, 'AI_AGENT_HIDE_ENTRY', false),
-      defaultPetId: strVal(root, 'AI_AGENT_PET').trim(),
-      resourceSearchEnable: resourceSearchEnable
-    };
-    return this.appliedGlobalPolicy;
+    try {
+      return await task;
+    } finally {
+      if (this.globalPolicyInflight === task) {
+        this.globalPolicyInflight = null;
+        this.globalPolicyInflightGen = -1;
+      }
+    }
   }
 
   /** 读取全局默认助手形象配置 `AI_AGENT_PET`。 */

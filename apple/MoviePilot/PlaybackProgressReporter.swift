@@ -398,13 +398,34 @@ enum MediaServerAccountBindingClient {
     let message: String?
   }
 
-  private static func makeSession() -> URLSession {
+  /// 共享无 Cookie 隔离会话，避免每次进入发现页重复创建并泄漏 `URLSession`。
+  private static let sharedSession: URLSession = {
     let cfg = URLSessionConfiguration.ephemeral
     cfg.httpCookieStorage = nil
     cfg.httpShouldSetCookies = false
     cfg.urlCache = nil
+    cfg.httpMaximumConnectionsPerHost = 8
     cfg.timeoutIntervalForRequest = 20
+    cfg.waitsForConnectivity = false
     return URLSession(configuration: cfg)
+  }()
+
+  private struct BindingCacheEntry {
+    let scope: NativeSessionScope
+    let bindings: [MediaServerAccountBindingDTO]
+    let storedAt: Date
+  }
+
+  private static var cachedBindings: BindingCacheEntry?
+  private static var inFlightList:
+    (scope: NativeSessionScope, task: Task<[MediaServerAccountBindingDTO], Error>)?
+  private static let cacheTTL: TimeInterval = 30
+
+  /// 清除账号绑定短时缓存（绑定、解绑、切服或强制刷新时调用）。
+  static func invalidateCache() {
+    cachedBindings = nil
+    inFlightList?.task.cancel()
+    inFlightList = nil
   }
 
   private static func buildURL(address: ServerAddress, segments: [String]) throws -> URL {
@@ -440,37 +461,62 @@ enum MediaServerAccountBindingClient {
     return fallback
   }
 
-  static func listBindings(session: NativeSession) async throws -> [MediaServerAccountBindingDTO] {
-    let auth = try session.playbackAuthorization()
-    let url = try buildURL(address: auth.address, segments: ["mediaserver", "account-bindings"])
-    var request = URLRequest(url: url)
-    request.setValue("Bearer \(auth.accessToken)", forHTTPHeaderField: "Authorization")
-    request.setValue("application/json", forHTTPHeaderField: "Accept")
-    let (data, response) = try await makeSession().data(for: request)
-    guard let http = response as? HTTPURLResponse else {
-      throw MediaServerAccountBindingError.message("无法连接服务器")
-    }
-    if http.statusCode == 401
-      || (http.statusCode == 403 && APIClient.isTokenInvalidForbiddenBody(data))
+  static func listBindings(
+    session: NativeSession, forceRefresh: Bool = false
+  ) async throws -> [MediaServerAccountBindingDTO] {
+    let scope = session.scope
+    if !forceRefresh,
+      let entry = cachedBindings,
+      entry.scope == scope,
+      Date().timeIntervalSince(entry.storedAt) < cacheTTL
     {
-      session.handleExternalUnauthorized()
-      throw MediaServerAccountBindingError.unauthorized
+      return entry.bindings
     }
-    guard (200..<300).contains(http.statusCode) else {
-      throw MediaServerAccountBindingError.message(
-        parseErrorMessage(from: data, fallback: "加载媒体服务器账号绑定失败"))
+    if !forceRefresh, let running = inFlightList, running.scope == scope {
+      return try await running.task.value
     }
-    let decoder = JSONDecoder()
-    if let envelope = try? decoder.decode(
-      Envelope<[MediaServerAccountBindingDTO]>.self, from: data),
-      envelope.success
-    {
-      return envelope.data ?? []
+    let task = Task<[MediaServerAccountBindingDTO], Error> { @MainActor in
+      defer {
+        if inFlightList?.scope == scope {
+          inFlightList = nil
+        }
+      }
+      let auth = try session.playbackAuthorization()
+      let url = try buildURL(address: auth.address, segments: ["mediaserver", "account-bindings"])
+      var request = URLRequest(url: url)
+      request.setValue("Bearer \(auth.accessToken)", forHTTPHeaderField: "Authorization")
+      request.setValue("application/json", forHTTPHeaderField: "Accept")
+      let (data, response) = try await sharedSession.data(for: request)
+      guard let http = response as? HTTPURLResponse else {
+        throw MediaServerAccountBindingError.message("无法连接服务器")
+      }
+      if http.statusCode == 401
+        || (http.statusCode == 403 && APIClient.isTokenInvalidForbiddenBody(data))
+      {
+        session.handleExternalUnauthorized()
+        throw MediaServerAccountBindingError.unauthorized
+      }
+      guard (200..<300).contains(http.statusCode) else {
+        throw MediaServerAccountBindingError.message(
+          parseErrorMessage(from: data, fallback: "加载媒体服务器账号绑定失败"))
+      }
+      let decoder = JSONDecoder()
+      let resolved: [MediaServerAccountBindingDTO]
+      if let envelope = try? decoder.decode(
+        Envelope<[MediaServerAccountBindingDTO]>.self, from: data),
+        envelope.success
+      {
+        resolved = envelope.data ?? []
+      } else if let direct = try? decoder.decode([MediaServerAccountBindingDTO].self, from: data) {
+        resolved = direct
+      } else {
+        throw MediaServerAccountBindingError.message("媒体服务器绑定响应格式异常")
+      }
+      cachedBindings = BindingCacheEntry(scope: scope, bindings: resolved, storedAt: Date())
+      return resolved
     }
-    if let direct = try? decoder.decode([MediaServerAccountBindingDTO].self, from: data) {
-      return direct
-    }
-    throw MediaServerAccountBindingError.message("媒体服务器绑定响应格式异常")
+    inFlightList = (scope, task)
+    return try await task.value
   }
 
   static func bind(
@@ -500,7 +546,7 @@ enum MediaServerAccountBindingClient {
     request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-    let (data, response) = try await makeSession().data(for: request)
+    let (data, response) = try await sharedSession.data(for: request)
     guard let http = response as? HTTPURLResponse else {
       throw MediaServerAccountBindingError.message("无法连接服务器")
     }
@@ -518,6 +564,7 @@ enum MediaServerAccountBindingClient {
     guard envelope.success, let updated = envelope.data else {
       throw MediaServerAccountBindingError.message(envelope.message ?? "绑定媒体服务器账号失败")
     }
+    invalidateCache()
     return updated
   }
 
@@ -529,7 +576,7 @@ enum MediaServerAccountBindingClient {
     request.httpMethod = "DELETE"
     request.setValue("Bearer \(auth.accessToken)", forHTTPHeaderField: "Authorization")
     request.setValue("application/json", forHTTPHeaderField: "Accept")
-    let (data, response) = try await makeSession().data(for: request)
+    let (data, response) = try await sharedSession.data(for: request)
     guard let http = response as? HTTPURLResponse else {
       throw MediaServerAccountBindingError.message("无法连接服务器")
     }
@@ -543,5 +590,6 @@ enum MediaServerAccountBindingClient {
       throw MediaServerAccountBindingError.message(
         parseErrorMessage(from: data, fallback: "解绑媒体服务器账号失败"))
     }
+    invalidateCache()
   }
 }

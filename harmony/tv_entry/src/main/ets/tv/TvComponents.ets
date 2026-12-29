@@ -61,6 +61,7 @@ export struct TvCinematicBackdrop {
             src: this.imageUrl,
             imgWidth: '100%',
             imgHeight: '100%',
+            maxDecodePx: 1280,
             fit: ImageFit.Cover,
             placeholderColor: TvColors.CANVAS
           })

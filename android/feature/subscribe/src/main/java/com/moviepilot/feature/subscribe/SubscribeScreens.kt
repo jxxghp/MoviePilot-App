@@ -1056,7 +1056,7 @@ fun SubscribeEditorSheet(
         isLoadingOptions = true
         coroutineScope {
             val sitesDef = if (resourceSearchEnabled) {
-                async { repository.fetchSites(musicSubscription = item.type == "音乐").filter { it.isActive } }
+                async { repository.fetchSites(musicSubscription = item.type == "音乐", includeUserData = false).filter { it.isActive } }
             } else {
                 null
             }
@@ -1072,11 +1072,19 @@ fun SubscribeEditorSheet(
             allDownloaders = dlsDef?.await().orEmpty()
             isLoadingOptions = false
             if (resourceSearchEnabled) {
+                val iconSemaphore = kotlinx.coroutines.sync.Semaphore(4)
                 activeSites.forEach { s ->
                     s.iconUrl?.takeIf { it.isNotBlank() }?.let { siteIcons[s.id] = it }
-                    launch {
-                        repository.fetchSiteIcon(s.id)?.let { icon ->
-                            repository.resolveImageUrl(icon)?.let { siteIcons[s.id] = it }
+                    if (!siteIcons.containsKey(s.id)) {
+                        launch {
+                            iconSemaphore.acquire()
+                            try {
+                                repository.fetchSiteIcon(s.id)?.let { icon ->
+                                    repository.resolveImageUrl(icon)?.let { siteIcons[s.id] = it }
+                                }
+                            } finally {
+                                iconSemaphore.release()
+                            }
                         }
                     }
                 }

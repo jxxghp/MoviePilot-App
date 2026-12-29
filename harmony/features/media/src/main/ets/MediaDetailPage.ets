@@ -170,6 +170,7 @@ export struct HarmonyMediaDetailPage {
     this.multiRatings = repo.seedRatingsForItem(workingItem);
 
     // 1. 当缺少 tmdbId 或简介为空时，通过 V3 GET /api/v1/media/{rawMediaId}?media_source=... 补全详情与分季
+    let tmdbDetailFetched = false;
     if (!workingItem.tmdbId || workingItem.overview.trim().length === 0) {
       try {
         const bundle = await repo.fetchMediaDetailBundle(workingItem);
@@ -177,6 +178,10 @@ export struct HarmonyMediaDetailPage {
         if (bundle) {
           workingItem = bundle.item;
           this.hydratedItem = bundle.item;
+          if (bundle.item.tmdbId.length > 0 &&
+            (bundle.item.source === 'themoviedb' || bundle.item.source === 'tmdb' || bundle.item.source.length === 0)) {
+            tmdbDetailFetched = true;
+          }
           if (bundle.cast.length > 0) {
             this.cast = bundle.cast;
           }
@@ -189,7 +194,7 @@ export struct HarmonyMediaDetailPage {
       }
     }
 
-    // 2. 并发拉取 /api/v1/media/status（入库与各季订阅字典）、/api/v1/subscribe/media/{id}、演职员与季列表
+    // 2. 并发拉取 /api/v1/media/status（入库与各季订阅字典）、演职员与季列表；仅在 status 失败时回退 checkMediaSubscribed
     const needCredits = workingItem.tmdbId.length > 0 && this.cast.length === 0;
     const needSeasons = this.seasons.length === 0 &&
       (workingItem.type === '电视剧' || workingItem.type.toLowerCase() === 'tv');
@@ -197,19 +202,21 @@ export struct HarmonyMediaDetailPage {
     try {
       const results = await Promise.all([
         repo.fetchMediaStatus(workingItem),
-        repo.checkMediaSubscribed(workingItem),
         needCredits ? repo.fetchMediaCredits(workingItem.tmdbId, workingItem.type) : Promise.resolve(this.cast),
         needSeasons ? repo.fetchMediaSeasonsForItem(workingItem) : Promise.resolve(this.seasons)
       ]);
       if (seq !== this.detailLoadSeq) { return; }
 
       const mediaStatus = results[0];
-      const directSub = results[1];
-      if (results[2].length > 0) {
-        this.cast = results[2];
+      const directSub = mediaStatus.ok === true
+        ? false
+        : await repo.checkMediaSubscribed(workingItem).catch((): boolean => false);
+      if (seq !== this.detailLoadSeq) { return; }
+      if (results[1].length > 0) {
+        this.cast = results[1];
       }
-      if (results[3].length > 0) {
-        this.seasons = results[3];
+      if (results[2].length > 0) {
+        this.seasons = results[2];
       }
 
       // 合并媒体库命中信息，支持已入库条目一键直放
@@ -260,20 +267,23 @@ export struct HarmonyMediaDetailPage {
         }
       }
 
+      // 主详情与订阅状态已就绪，先行解除 loading 态，多源评分与分集/可播映射并发异步补全
+      this.loadingDetail = false;
       this.multiRatings = repo.seedRatingsForItem(workingItem);
       repo.fetchMultiSourceRatings(
         workingItem,
         0,
         [],
         workingItem.serverItemId ?? '',
-        workingItem.serverName
+        workingItem.serverName,
+        tmdbDetailFetched
       ).then((badges: MpMediaRatingBadge[]) => {
         if (seq === this.detailLoadSeq && badges.length > 0) {
           this.multiRatings = badges;
         }
       }).catch(() => {});
 
-      // 3. 初始化电视剧默认选中季并拉取 16:9 横版分集剧照卡片 + 各季入库集数映射
+      // 3. 初始化电视剧默认选中季并并发拉取 16:9 横版分集剧照卡片 + 各季入库集数映射
       if (this.seasons.length > 0 || this.isTvMedia(workingItem)) {
         if (this.seasons.length > 0) {
           const preferred = this.seasons.find((s: MpSeasonInfo) => s.seasonNumber > 0) ?? this.seasons[0];
@@ -876,6 +886,7 @@ export struct HarmonyMediaDetailPage {
                   src: this.activeMedia().backdropUrl || this.activeMedia().posterUrl,
                   imgWidth: '100%',
                   imgHeight: this.heroHeightVp(),
+                  maxDecodePx: 1280,
                   placeholderColor: HarmonyThemeColors.card(this.isDark, this.paletteId)
                 })
               } else {

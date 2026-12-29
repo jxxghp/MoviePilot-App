@@ -218,79 +218,94 @@ fun MediaDetailScreen(
         coroutineScope {
             val detailDef = async { repository.fetchMediaDetail(item) }
             val creditsDef = async { repository.fetchMediaCredits(item) }
-            val logoDef = async { repository.fetchHeroLogo(item) }
             val enriched = detailDef.await()
-            val logo = logoDef.await()
             if (enriched != null) {
                 detail = enriched.copy(
                     type = if (MoviePilotRepository.isTvType(item.type) || MoviePilotRepository.isTvType(enriched.type)) "电视剧" else enriched.type,
                     posterPath = item.posterPath?.takeIf { it.isNotBlank() } ?: enriched.posterPath?.takeIf { it.isNotBlank() },
                     backdropPath = enriched.backdropPath?.takeIf { it.isNotBlank() } ?: item.backdropPath?.takeIf { it.isNotBlank() },
-                    logoPath = enriched.logoPath?.takeIf { it.isNotBlank() } ?: logo?.takeIf { it.isNotBlank() } ?: item.logoPath,
+                    logoPath = enriched.logoPath?.takeIf { it.isNotBlank() } ?: item.logoPath,
                     genres = enriched.genres.ifEmpty { item.genres },
                     season = enriched.season ?: item.season,
                 )
-            } else if (!logo.isNullOrBlank()) {
-                detail = detail.copy(logoPath = logo)
             }
-            credits = creditsDef.await()
-            val resolvedIsTv = MoviePilotRepository.isTvType(detail.type) || MoviePilotRepository.isTvType(item.type)
-            if (resolvedIsTv) {
-                val fetchedSeasons = repository.fetchMediaSeasonsForItem(detail)
-                seasons = fetchedSeasons
-                val defaultSeason = detail.season ?: item.season ?: fetchedSeasons.firstOrNull()?.seasonNumber
-                if (expandedSeason == null && defaultSeason != null && onOpenSeasonDetail == null) {
-                    expandedSeason = defaultSeason
-                    if (episodesBySeason[defaultSeason] == null) {
-                        loadingSeasons = loadingSeasons + defaultSeason
-                        episodesBySeason[defaultSeason] = repository.fetchSeasonEpisodesSmart(detail, defaultSeason)
-                        loadingSeasons = loadingSeasons - defaultSeason
-                    }
-                }
-            }
+            val resolvedDetail = detail
+            val resolvedIsTv = MoviePilotRepository.isTvType(resolvedDetail.type) || MoviePilotRepository.isTvType(item.type)
+            multiRatings = repository.seedRatingsForCard(resolvedDetail)
             isDetailLoading = false
-            val querySeason = if (resolvedIsTv) (detail.season ?: item.season ?: seasons.firstOrNull()?.seasonNumber ?: 1) else null
-            val libStatus = repository.checkMediaInLibraryStatus(detail, season = querySeason)
-            libraryStatus = libStatus
-            isLibraryStatusReady = true
-            if (resolvedIsTv) {
-                subscribedSeasons = libStatus.subscribedSeasons.keys +
-                    (if (libStatus.subscribed && querySeason != null) setOf(querySeason) else emptySet())
-                libStatus.seasonSubscribeIds.forEach { (k, v) -> seasonSubscribeIds[k] = v }
-                if (querySeason != null && libStatus.subscribeId != null) {
-                    seasonSubscribeIds.putIfAbsent(querySeason, libStatus.subscribeId!!)
-                }
-                val playableDef = async {
-                    if (libStatus.itemId.isNotBlank()) {
-                        repository.fetchPlayableSeriesEpisodes(libStatus.itemId, libStatus.server.ifBlank { null })
-                    } else {
-                        emptyMap()
+
+            // 详情主信息落地后，演职员、分季、入库/订阅状态与多元评分全部并发推进
+            val creditsJob = launch {
+                credits = creditsDef.await()
+            }
+            val seasonsJob = if (resolvedIsTv) {
+                launch {
+                    val fetchedSeasons = repository.fetchMediaSeasonsForItem(resolvedDetail)
+                    seasons = fetchedSeasons
+                    val defaultSeason = resolvedDetail.season ?: item.season ?: fetchedSeasons.firstOrNull()?.seasonNumber
+                    if (expandedSeason == null && defaultSeason != null && onOpenSeasonDetail == null) {
+                        expandedSeason = defaultSeason
+                        if (episodesBySeason[defaultSeason] == null) {
+                            loadingSeasons = loadingSeasons + defaultSeason
+                            episodesBySeason[defaultSeason] = repository.fetchSeasonEpisodesSmart(resolvedDetail, defaultSeason)
+                            loadingSeasons = loadingSeasons - defaultSeason
+                        }
                     }
                 }
-                val remoteExistsDef = async { repository.fetchRemoteExistingEpisodes(detail) }
-                playableEpisodesBySeason = playableDef.await()
-                remoteExistingBySeason = remoteExistsDef.await()
-                episodeAvailabilityLoaded = true
-            } else {
-                subscribedMovie = libStatus.subscribed
-                if (libStatus.subscribeId != null) {
-                    movieSubscribeId = libStatus.subscribeId
+            } else null
+            val statusAndRatingsJob = launch {
+                val querySeason = if (resolvedIsTv) (resolvedDetail.season ?: item.season ?: seasons.firstOrNull()?.seasonNumber ?: 1) else null
+                val libStatus = repository.checkMediaInLibraryStatus(resolvedDetail, season = querySeason)
+                libraryStatus = libStatus
+                isLibraryStatusReady = true
+                if (libStatus.inLibrary && !detail.inLibrary) {
+                    detail = detail.copy(inLibrary = true)
                 }
-            }
-            if (libStatus.inLibrary && !detail.inLibrary) {
-                detail = detail.copy(inLibrary = true)
-            }
-            multiRatings = repository.seedRatingsForCard(detail)
-            launch {
-                val enrichedRatings = repository.fetchMultiSourceRatings(
-                    item = detail,
-                    serverItemId = libStatus.itemId,
-                    serverName = libStatus.server,
-                )
-                if (enrichedRatings.isNotEmpty()) {
-                    multiRatings = enrichedRatings
+                val ratingsJob = launch {
+                    val enrichedRatings = repository.fetchMultiSourceRatings(
+                        item = resolvedDetail,
+                        serverItemId = libStatus.itemId,
+                        serverName = libStatus.server,
+                    )
+                    if (enrichedRatings.isNotEmpty()) {
+                        multiRatings = enrichedRatings
+                    }
                 }
+                if (resolvedIsTv) {
+                    subscribedSeasons = libStatus.subscribedSeasons.keys +
+                        (if (libStatus.subscribed && querySeason != null) setOf(querySeason) else emptySet())
+                    libStatus.seasonSubscribeIds.forEach { (k, v) -> seasonSubscribeIds[k] = v }
+                    if (querySeason != null && libStatus.subscribeId != null) {
+                        seasonSubscribeIds.putIfAbsent(querySeason, libStatus.subscribeId!!)
+                    }
+                    val seededExisting = libStatus.existingEpisodesBySeason.mapValues { it.value.toSet() }
+                    val playableDef = async {
+                        if (libStatus.itemId.isNotBlank()) {
+                            repository.fetchPlayableSeriesEpisodes(libStatus.itemId, libStatus.server.ifBlank { null })
+                        } else {
+                            emptyMap()
+                        }
+                    }
+                    // 仅在 checkMediaInLibraryStatus 未拿到远程已入库集号时才补充调用 exists_remote，避免重复 POST
+                    val remoteExistsDef = if (seededExisting.isNotEmpty() || !libStatus.inLibrary) {
+                        null
+                    } else {
+                        async { repository.fetchRemoteExistingEpisodes(resolvedDetail) }
+                    }
+                    playableEpisodesBySeason = playableDef.await()
+                    remoteExistingBySeason = if (remoteExistsDef != null) remoteExistsDef.await() else seededExisting
+                    episodeAvailabilityLoaded = true
+                } else {
+                    subscribedMovie = libStatus.subscribed
+                    if (libStatus.subscribeId != null) {
+                        movieSubscribeId = libStatus.subscribeId
+                    }
+                }
+                ratingsJob.join()
             }
+            creditsJob.join()
+            seasonsJob?.join()
+            statusAndRatingsJob.join()
             isRefreshing = false
         }
     }

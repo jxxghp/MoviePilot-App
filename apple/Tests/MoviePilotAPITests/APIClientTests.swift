@@ -853,6 +853,82 @@ struct APIClientTests {
     #expect(APIURLProtocol.state.requests().count == 1)
   }
 
+  /// 分块受限传输正确保留多帧 SSE（含空行、CRLF 与中文 UTF-8），并严格执行 `maximumResponseBytes` 与取消传播。
+  @Test func chunkedSSEPreservesBlankLinesCRLFAndUTF8() async throws {
+    let payload = Data(
+      "event: token\r\ndata: 你好\r\ndata: 世界\r\n\r\n: keepalive\n\ndata: done\n\n".utf8)
+    APIURLProtocol.state.prepare(
+      body: payload,
+      headers: [
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "X-MoviePilot-Agent-Control": "ack",
+      ])
+    let stream = try Self.client().streamEvents(
+      APIEndpoint(path: ["agent", "chat", "stream"], responseContract: .eventStream))
+    var events: [APISSEEvent] = []
+    for try await event in stream {
+      events.append(event)
+    }
+    #expect(events.count == 2)
+    #expect(events[0] == APISSEEvent(event: "token", data: "你好\n世界", controlHeader: "ack"))
+    #expect(events[1] == APISSEEvent(event: "message", data: "done", controlHeader: "ack"))
+  }
+
+  /// 外部图源主机连续 2 次直连网络/超时失败后触发熔断：第 3 次起在冷却窗口内跳过直连探测直达后端代理，重置或成功后恢复直连。
+  @Test func externalImageHostCircuitBreakerRoutesToProxyAfterConsecutiveFailures() async throws {
+    let breaker = ExternalImageHostCircuitBreaker(failureThreshold: 2, cooldownSeconds: 300)
+    let baseTime = Date(timeIntervalSince1970: 1_700_000_000)
+    #expect(!breaker.shouldBypassDirect(for: "image.tmdb.org", now: baseTime))
+    breaker.recordFailure(for: "image.tmdb.org", now: baseTime)
+    #expect(!breaker.shouldBypassDirect(for: "image.tmdb.org", now: baseTime))
+    breaker.recordFailure(for: "IMAGE.TMDB.ORG.", now: baseTime)
+    #expect(breaker.shouldBypassDirect(for: "image.tmdb.org", now: baseTime.addingTimeInterval(60)))
+    #expect(!breaker.shouldBypassDirect(for: "other.example", now: baseTime.addingTimeInterval(60)))
+    #expect(
+      !breaker.shouldBypassDirect(for: "image.tmdb.org", now: baseTime.addingTimeInterval(301)))
+    breaker.recordFailure(for: "image.tmdb.org", now: baseTime)
+    breaker.recordSuccess(for: "image.tmdb.org")
+    breaker.recordFailure(for: "image.tmdb.org", now: baseTime)
+    #expect(!breaker.shouldBypassDirect(for: "image.tmdb.org", now: baseTime))
+
+    // 端到端验证 APIClient.requestDisplayImage：前 2 次直连超时回退代理，第 3 次直接走后端代理不再发外部请求。
+    let client = try await Self.clientWithResourceCookie()
+    client.updateImageSettings(APIImageSettings(globalImageCache: false))
+    APIURLProtocol.state.prepare(
+      body: Data([0x89, 0x50]),
+      headers: ["Content-Type": "image/png"],
+      externalError: .timedOut)
+    let poster1 = try #require(URL(string: "https://blocked.example/t/p/w500/a.jpg"))
+    let poster2 = try #require(URL(string: "https://blocked.example/t/p/w500/b.jpg"))
+    let poster3 = try #require(URL(string: "https://blocked.example/t/p/w500/c.jpg"))
+
+    _ = try await client.requestDisplayImage(poster1)
+    _ = try await client.requestDisplayImage(poster2)
+    let countBeforeThird = APIURLProtocol.state.requests().filter {
+      $0.request.url?.host == "blocked.example"
+    }.count
+    #expect(countBeforeThird == 2)
+
+    _ = try await client.requestDisplayImage(poster3)
+    let directHitsAfterThird = APIURLProtocol.state.requests().filter {
+      $0.request.url?.host == "blocked.example"
+    }.count
+    let proxyHitsAfterThird = APIURLProtocol.state.requests().filter {
+      $0.request.url?.host == "example.test"
+        && $0.request.url?.path.hasSuffix("/system/img/1") == true
+    }.count
+    #expect(directHitsAfterThird == 2)
+    #expect(proxyHitsAfterThird == 3)
+
+    // 手动重置后重新探测直连。
+    client.resetDirectImageHostCircuitBreaker()
+    _ = try await client.requestDisplayImage(poster3)
+    let directHitsAfterReset = APIURLProtocol.state.requests().filter {
+      $0.request.url?.host == "blocked.example"
+    }.count
+    #expect(directHitsAfterReset == 3)
+  }
+
   /// 注入污染配置来证明客户端清理边界；不会读本机真实账号或 Cookie。
   private static func client(
     address: String = "https://example.test/moviepilot/", token: String? = "synthetic.token",
@@ -873,7 +949,8 @@ struct APIClientTests {
 private final class APIURLState: @unchecked Sendable {
   private let lock = NSLock()
   private var reply = APIURLReply(
-    status: 200, body: Data(), headers: [:], redirect: nil, hold: false, error: nil)
+    status: 200, body: Data(), headers: [:], redirect: nil, hold: false, error: nil,
+    externalError: nil)
   private var captured: [APICapturedRequest] = []
   private var refreshCookie: String?
 
@@ -882,11 +959,13 @@ private final class APIURLState: @unchecked Sendable {
     status: Int = 200, body: Data,
     headers: [String: String] = ["Content-Type": "application/json"],
     redirect: URL? = nil, hold: Bool = false, error: URLError.Code? = nil,
+    externalError: URLError.Code? = nil,
     refreshCookie: String? = nil
   ) {
     lock.withLock {
       reply = APIURLReply(
-        status: status, body: body, headers: headers, redirect: redirect, hold: hold, error: error)
+        status: status, body: body, headers: headers, redirect: redirect, hold: hold, error: error,
+        externalError: externalError)
       self.refreshCookie = refreshCookie
       captured = []
     }
@@ -896,16 +975,24 @@ private final class APIURLState: @unchecked Sendable {
   func answer(_ request: URLRequest, body: Data) -> APIURLReply {
     lock.withLock {
       captured.append(APICapturedRequest(request: request, body: body))
+      if let externalError = reply.externalError,
+        let host = request.url?.host,
+        host != "example.test" && host != "second.test"
+      {
+        return APIURLReply(
+          status: 200, body: Data(), headers: [:], redirect: nil, hold: false,
+          error: externalError, externalError: nil)
+      }
       if let refreshCookie, request.url?.path.hasSuffix("/media/source") == true {
         return APIURLReply(
           status: 200, body: Data(#"{"success":true,"message":"","data":[]}"#.utf8),
           headers: ["Content-Type": "application/json", "Set-Cookie": refreshCookie],
-          redirect: nil, hold: false, error: nil)
+          redirect: nil, hold: false, error: nil, externalError: nil)
       }
       if request.url == reply.redirect {
         return APIURLReply(
           status: 200, body: reply.body, headers: reply.headers, redirect: nil, hold: false,
-          error: nil)
+          error: nil, externalError: nil)
       }
       return reply
     }
@@ -923,6 +1010,7 @@ private struct APIURLReply: Sendable {
   let redirect: URL?
   let hold: Bool
   let error: URLError.Code?
+  let externalError: URLError.Code?
 }
 
 /// 记录方法、头和实际请求字节，避免 httpBody 转为输入流后丢失写入断言。

@@ -1787,14 +1787,20 @@ private fun SiteManagement(repository: MoviePilotRepository, owner: Any, onBack:
         listFailed = result.isFailure
         val fetched = result.getOrNull() ?: return
         sites = fetched
+        val iconSemaphore = kotlinx.coroutines.sync.Semaphore(4)
         fetched.forEach { s ->
             repository.resolveImageUrl(s.iconUrl)?.let { loadedIcons[s.id] = it }
             if (!loadedIcons.containsKey(s.id)) {
                 scope.launch {
-                    repository.fetchSiteIcon(s.id, owner)?.let { raw ->
-                        if (version == listVersion && repository.canManageSites(owner)) {
-                            loadedIcons[s.id] = repository.resolveImageUrl(raw) ?: raw
+                    iconSemaphore.acquire()
+                    try {
+                        repository.fetchSiteIcon(s.id, owner)?.let { raw ->
+                            if (version == listVersion && repository.canManageSites(owner)) {
+                                loadedIcons[s.id] = repository.resolveImageUrl(raw) ?: raw
+                            }
                         }
+                    } finally {
+                        iconSemaphore.release()
                     }
                 }
             }

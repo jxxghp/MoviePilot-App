@@ -46,21 +46,35 @@ import java.text.NumberFormat
 fun TvLibraryScreen(
     repository: MoviePilotRepository,
     collections: Boolean,
+    cache: TvSessionTabCache? = null,
     onBackdropChanged: (String?) -> Unit,
     onOpenServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
 ) {
-    var allLibraries by remember { mutableStateOf<List<MediaServerLibraryDto>>(emptyList()) }
-    var selectedServer by remember { mutableStateOf("") }
-    var selectedLib by remember { mutableStateOf<MediaServerLibraryDto?>(null) }
-    var items by remember { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
-    var totalCount by remember { mutableStateOf<Int?>(null) }
-    var loadingLibs by remember { mutableStateOf(true) }
-    var loadingItems by remember { mutableStateOf(false) }
+    val cached = remember(cache, collections) { if (collections) cache?.collections else cache?.library }
+    var allLibraries by remember(cache, collections) { mutableStateOf(cached?.allLibraries.orEmpty()) }
+    var selectedServer by remember(cache, collections) { mutableStateOf(cached?.selectedServer.orEmpty()) }
+    var selectedLib by remember(cache, collections) { mutableStateOf(cached?.selectedLib) }
+    var items by remember(cache, collections) { mutableStateOf(cached?.items.orEmpty()) }
+    var totalCount by remember(cache, collections) { mutableStateOf(cached?.totalCount) }
+    var loadingLibs by remember(cache, collections) { mutableStateOf(cached == null) }
+    var loadingItems by remember(cache, collections) { mutableStateOf(false) }
 
     fun displayServerName(server: String): String =
         if (server == "MoviePilot Local") "本地" else server
 
-    LaunchedEffect(repository, collections) {
+    LaunchedEffect(repository, collections, cache) {
+        val existing = if (collections) cache?.collections else cache?.library
+        if (existing != null && existing.allLibraries.isNotEmpty()) {
+            allLibraries = existing.allLibraries
+            selectedServer = existing.selectedServer
+            selectedLib = existing.selectedLib
+            items = existing.items
+            totalCount = existing.totalCount
+            loadingLibs = false
+            val firstBg = existing.items.firstOrNull()?.let { it.backdrop ?: it.poster ?: it.imageUrl }
+            onBackdropChanged(existing.selectedLib?.imageUrl?.takeIf { existing.selectedLib.hasLocalCover } ?: firstBg)
+            return@LaunchedEffect
+        }
         loadingLibs = true
         val libs = runCatching { repository.fetchMediaServerLibraries() }.getOrDefault(emptyList())
             .filterNot { it.type.equals("music", ignoreCase = true) }
@@ -94,17 +108,43 @@ fun TvLibraryScreen(
     }
 
     val sortCycle = remember { listOf("date_created" to "最新", "premiere_date" to "上映", "rating" to "评分", "name" to "名称") }
-    var sortIndex by remember { mutableStateOf(0) }
+    var sortIndex by remember(cache, collections) { mutableStateOf(cached?.sortIndex ?: 0) }
     val playedCycle = remember { listOf("all" to "全部", "unplayed" to "未看", "played" to "已看") }
-    var playedIndex by remember { mutableStateOf(0) }
+    var playedIndex by remember(cache, collections) { mutableStateOf(cached?.playedIndex ?: 0) }
     val currentSort = sortCycle[sortIndex]
     val currentPlayed = playedCycle[playedIndex]
 
-    var offset by remember(selectedLib, sortIndex, playedIndex) { mutableStateOf(0) }
-    var next by remember(selectedLib, sortIndex, playedIndex) { mutableStateOf(0) }
-    var previous by remember(selectedLib, sortIndex, playedIndex) { mutableStateOf(emptyList<Int>()) }
-    LaunchedEffect(selectedLib, sortIndex, playedIndex, offset, collections) {
+    var offset by remember(selectedLib, sortIndex, playedIndex) {
+        mutableStateOf(
+            if (cached != null && cached.selectedLib == selectedLib && cached.sortIndex == sortIndex && cached.playedIndex == playedIndex) cached.offset else 0,
+        )
+    }
+    var next by remember(selectedLib, sortIndex, playedIndex) {
+        mutableStateOf(
+            if (cached != null && cached.selectedLib == selectedLib && cached.sortIndex == sortIndex && cached.playedIndex == playedIndex) cached.next else 0,
+        )
+    }
+    var previous by remember(selectedLib, sortIndex, playedIndex) {
+        mutableStateOf(
+            if (cached != null && cached.selectedLib == selectedLib && cached.sortIndex == sortIndex && cached.playedIndex == playedIndex) cached.previous else emptyList(),
+        )
+    }
+    LaunchedEffect(selectedLib, sortIndex, playedIndex, offset, collections, cache) {
         val lib = selectedLib ?: return@LaunchedEffect
+        val existing = if (collections) cache?.collections else cache?.library
+        if (existing != null &&
+            existing.selectedLib == lib &&
+            existing.sortIndex == sortIndex &&
+            existing.playedIndex == playedIndex &&
+            existing.offset == offset &&
+            existing.items.isNotEmpty()
+        ) {
+            items = existing.items
+            totalCount = existing.totalCount
+            next = existing.next
+            loadingItems = false
+            return@LaunchedEffect
+        }
         loadingItems = true
         val page = runCatching {
             repository.fetchMediaServerBrowse(
@@ -122,6 +162,19 @@ fun TvLibraryScreen(
         next = page?.takeIf { it.hasMore && it.nextStartIndex > offset }?.nextStartIndex ?: 0
         totalCount = page?.totalCount
         items = page?.items.orEmpty()
+        val snap = TvLibraryCacheSnapshot(
+            allLibraries = allLibraries,
+            selectedServer = selectedServer,
+            selectedLib = lib,
+            items = items,
+            totalCount = totalCount,
+            sortIndex = sortIndex,
+            playedIndex = playedIndex,
+            offset = offset,
+            next = next,
+            previous = previous,
+        )
+        if (collections) cache?.collections = snap else cache?.library = snap
         val firstBg = items.firstOrNull()?.let { it.backdrop ?: it.poster ?: it.imageUrl }
         onBackdropChanged(lib.imageUrl?.takeIf { lib.hasLocalCover } ?: firstBg)
         loadingItems = false

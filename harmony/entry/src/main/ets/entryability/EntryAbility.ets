@@ -15,6 +15,7 @@ import {
 import {
   RustCoreBridge,
   MoviePilotRepository,
+  MpImageLoader,
   HarmonyBusinessNotifications,
   NativeHuksStore,
   CloudflareAccessOAuthManager,
@@ -587,6 +588,9 @@ export default class EntryAbility extends UIAbility {
   /** 初始化主窗口、全屏与键盘避让，并监听尺寸、安全区、窗口形态与折叠屏变化。 */
   onWindowStageCreate(windowStage: window.WindowStage): void {
     EntryAbility.activeAbility = this;
+    if (this.context && typeof this.context.cacheDir === 'string' && this.context.cacheDir.length > 0) {
+      MpImageLoader.configureDiskCache(this.context.cacheDir);
+    }
     this.agentWindowStageAvailable = true;
     this.syncAgentPresentation();
     try {

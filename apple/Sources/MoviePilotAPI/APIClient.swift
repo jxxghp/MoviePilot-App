@@ -260,6 +260,79 @@ private final class APILanguageBox: @unchecked Sendable {
   }
 }
 
+/// 按外部图片主机名隔离的直连快速熔断器：同一主机连续网络/超时失败达到阈值后，在冷却窗口内跳过直连探测并直接走后端代理。
+public final class ExternalImageHostCircuitBreaker: @unchecked Sendable {
+  private struct HostState {
+    var consecutiveFailures: Int = 0
+    var blockedUntil: Date?
+  }
+
+  private let lock = NSLock()
+  private let failureThreshold: Int
+  private let cooldownSeconds: TimeInterval
+  private var states: [String: HostState] = [:]
+
+  /// 创建按主机隔离的直连熔断器（默认连续失败 2 次熔断 5 分钟）。
+  public init(failureThreshold: Int = 2, cooldownSeconds: TimeInterval = 300) {
+    self.failureThreshold = max(1, failureThreshold)
+    self.cooldownSeconds = max(1, cooldownSeconds)
+  }
+
+  /// 查询指定主机当前是否处于直连熔断冷却窗口内；冷却到期自动清理并恢复直连探测。
+  public func shouldBypassDirect(for host: String, now: Date = Date()) -> Bool {
+    let key = Self.normalizeHost(host)
+    guard !key.isEmpty else { return false }
+    return lock.withLock {
+      guard let entry = states[key], let blockedUntil = entry.blockedUntil else { return false }
+      if blockedUntil > now {
+        return true
+      }
+      states.removeValue(forKey: key)
+      return false
+    }
+  }
+
+  /// 记录一次直连网络/超时失败；连续失败次数达到阈值时开启冷却熔断窗口。
+  public func recordFailure(for host: String, now: Date = Date()) {
+    let key = Self.normalizeHost(host)
+    guard !key.isEmpty else { return }
+    lock.withLock {
+      var entry = states[key] ?? HostState()
+      if let blockedUntil = entry.blockedUntil, blockedUntil <= now {
+        entry = HostState()
+      }
+      entry.consecutiveFailures += 1
+      if entry.consecutiveFailures >= failureThreshold {
+        entry.consecutiveFailures = 0
+        entry.blockedUntil = now.addingTimeInterval(cooldownSeconds)
+      }
+      states[key] = entry
+    }
+  }
+
+  /// 直连成功后立即清除该主机的失败计数与熔断标记。
+  public func recordSuccess(for host: String) {
+    let key = Self.normalizeHost(host)
+    guard !key.isEmpty else { return }
+    lock.withLock {
+      _ = states.removeValue(forKey: key)
+    }
+  }
+
+  /// 清空全部主机的熔断状态（登出、切服或用户主动刷新时调用）。
+  public func reset() {
+    lock.withLock {
+      states.removeAll()
+    }
+  }
+
+  private static func normalizeHost(_ raw: String) -> String {
+    var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    while trimmed.hasSuffix(".") { trimmed.removeLast() }
+    return trimmed
+  }
+}
+
 /// 原生主体的私有 JSON 客户端；一个实例/身份会话拥有一个客户端，不依赖网页状态。
 public final class APIClient: Sendable {
   private let address: ServerAddress
@@ -270,6 +343,7 @@ public final class APIClient: Sendable {
   private let imageSession: URLSession
   private let directExternalImageSession: URLSession
   private let resourceCookies = APIResourceCookieStore()
+  private let directHostBreaker = ExternalImageHostCircuitBreaker()
 
   private var currentLanguage: AppLanguage { languageBox.get() }
 
@@ -284,6 +358,12 @@ public final class APIClient: Sendable {
   /// 同步更新当前实例的全局图片缓存开关与自定义图源域名，后续图片请求立即生效。
   public func updateImageSettings(_ value: APIImageSettings) {
     imageSettingsBox.set(value)
+    directHostBreaker.reset()
+  }
+
+  /// 清除外部图源主机的直连熔断状态（供手动刷新或网络恢复后重新探测直连）。
+  public func resetDirectImageHostCircuitBreaker() {
+    directHostBreaker.reset()
   }
 
   /// 生产使用独立临时会话；未登录端点可省略令牌，不从全局 Cookie 或 Keychain 猜测身份。
@@ -317,6 +397,7 @@ public final class APIClient: Sendable {
     configuration.urlCache = nil
     configuration.httpAdditionalHeaders = nil
     configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+    configuration.httpMaximumConnectionsPerHost = 12
     configuration.timeoutIntervalForRequest = 20
     configuration.timeoutIntervalForResource = 180
     configuration.waitsForConnectivity = false
@@ -331,14 +412,15 @@ public final class APIClient: Sendable {
     directConfiguration.httpCookieStorage = nil
     directConfiguration.urlCredentialStorage = nil
     directConfiguration.httpMaximumConnectionsPerHost = 12
-    directConfiguration.timeoutIntervalForRequest = 10
-    directConfiguration.timeoutIntervalForResource = 20
+    directConfiguration.timeoutIntervalForRequest = 5
+    directConfiguration.timeoutIntervalForResource = 12
     directExternalImageSession = URLSession(configuration: directConfiguration)
   }
 
   /// 释放当前客户端拥有的任务，不影响其它实例、Widget 或插件容器的网络。
   deinit {
     resourceCookies.cancel()
+    directHostBreaker.reset()
     session.invalidateAndCancel()
     imageSession.invalidateAndCancel()
     directExternalImageSession.invalidateAndCancel()
@@ -347,6 +429,7 @@ public final class APIClient: Sendable {
   /// 结束会话时取消所有未完成任务；后续登录必须创建新客户端。
   public func cancel() {
     resourceCookies.cancel()
+    directHostBreaker.reset()
     session.invalidateAndCancel()
     imageSession.invalidateAndCancel()
     directExternalImageSession.invalidateAndCancel()
@@ -383,30 +466,47 @@ public final class APIClient: Sendable {
           }
           CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
 
-          let (bytes, raw) = try await session.bytes(for: request)
-          defer { bytes.task.cancel() }
-          guard let http = raw as? HTTPURLResponse, http.url == url else {
+          let opened = try await BoundedHTTPTransfer.openChunkStream(
+            session: session,
+            request: request,
+            refuseRedirects: true
+          ) { http in
+            guard http.url == url else { return .reject(APIError.invalidResponse) }
+            if http.statusCode == 403 {
+              return .collectPrefix(maxBytes: 4_096)
+            }
+            do {
+              try Self.checkStatus(http)
+            } catch {
+              return .reject(error)
+            }
+            if endpoint.agentHistoryV2 {
+              guard http.value(forHTTPHeaderField: "X-MoviePilot-Agent-History") == "2",
+                http.mimeType?.lowercased() == "text/event-stream"
+              else { return .reject(APIError.invalidResponse) }
+            }
+            return .allow
+          }
+          switch opened {
+          case .prefix(let http, let prefix):
+            try Self.checkStatus(http, body: prefix)
             throw APIError.invalidResponse
+          case .stream(let http, let chunks):
+            let controlHeader = http.value(forHTTPHeaderField: "X-MoviePilot-Agent-Control")
+            if token != nil, let cookie = APIResourceCookie(response: http) {
+              resourceCookies.capture(cookie)
+            }
+            try await Self.consumeSSEChunks(chunks, controlHeader: controlHeader) { event in
+              continuation.yield(event)
+            }
+            continuation.finish()
           }
-          try await Self.checkStatus(http, bytes: bytes)
-          if endpoint.agentHistoryV2 {
-            guard http.value(forHTTPHeaderField: "X-MoviePilot-Agent-History") == "2",
-              http.mimeType?.lowercased() == "text/event-stream"
-            else { throw APIError.invalidResponse }
-          }
-          let controlHeader = http.value(forHTTPHeaderField: "X-MoviePilot-Agent-Control")
-          if token != nil, let cookie = APIResourceCookie(response: http) {
-            resourceCookies.capture(cookie)
-          }
-
-          try await Self.consumeSSEBytes(bytes, controlHeader: controlHeader) { event in
-            continuation.yield(event)
-          }
-          continuation.finish()
         } catch is CancellationError {
           continuation.finish()
         } catch let error as APIError {
           continuation.finish(throwing: error)
+        } catch BoundedHTTPError.invalidResponse {
+          continuation.finish(throwing: APIError.invalidResponse)
         } catch let error as URLError {
           if error.code == .cancelled {
             continuation.finish()
@@ -509,25 +609,41 @@ public final class APIClient: Sendable {
     }
     CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
 
-    let (bytes, raw) = try await session.bytes(for: request)
-    defer { bytes.task.cancel() }
-    guard let http = raw as? HTTPURLResponse, http.url == url else {
+    let opened = try await BoundedHTTPTransfer.openChunkStream(
+      session: session,
+      request: request,
+      refuseRedirects: true
+    ) { http in
+      guard http.url == url else { return .reject(APIError.invalidResponse) }
+      if http.statusCode == 403 {
+        return .collectPrefix(maxBytes: 4_096)
+      }
+      do {
+        try Self.checkStatus(http)
+      } catch {
+        return .reject(error)
+      }
+      guard http.mimeType?.lowercased() == "text/event-stream" else {
+        return .reject(APIError.invalidResponse)
+      }
+      return .allow
+    }
+    switch opened {
+    case .prefix(let http, let prefix):
+      try Self.checkStatus(http, body: prefix)
       throw APIError.invalidResponse
+    case .stream(let http, let chunks):
+      if token != nil, let refreshedCookie = APIResourceCookie(response: http) {
+        resourceCookies.capture(refreshedCookie)
+      }
+      let controlHeader = http.value(forHTTPHeaderField: "X-MoviePilot-Agent-Control")
+      try await Self.consumeSSEChunks(chunks, controlHeader: controlHeader, yield: yield)
     }
-    try await Self.checkStatus(http, bytes: bytes)
-    guard http.mimeType?.lowercased() == "text/event-stream" else {
-      throw APIError.invalidResponse
-    }
-    if token != nil, let refreshedCookie = APIResourceCookie(response: http) {
-      resourceCookies.capture(refreshedCookie)
-    }
-    let controlHeader = http.value(forHTTPHeaderField: "X-MoviePilot-Agent-Control")
-    try await Self.consumeSSEBytes(bytes, controlHeader: controlHeader, yield: yield)
   }
 
-  /// 逐字节切行消费 SSE 事件流，完整保留空行帧边界并兼容 CRLF。
-  private static func consumeSSEBytes(
-    _ bytes: URLSession.AsyncBytes,
+  /// 以原生分块切行消费 SSE 事件流，避免逐字节异步挂起并完整保留空行帧边界、CRLF 与跨块 UTF-8 多字节字符。
+  private static func consumeSSEChunks(
+    _ chunks: AsyncThrowingStream<Data, any Error>,
     controlHeader: String?,
     yield: (APISSEEvent) -> Void
   ) async throws {
@@ -564,14 +680,20 @@ public final class APIClient: Sendable {
       }
     }
 
-    // 逐字节切行以完整保留 SSE 空行分隔符（URLSession.AsyncBytes.lines 在 iOS 上会吞掉空行导致全部事件粘连至流结束）。
-    for try await byte in bytes {
+    // 同步扫描每个原生网络分块中的换行符，彻底消除逐字节 await 开销同时保留全部 SSE 空行分隔符。
+    for try await chunk in chunks {
       try Task.checkCancellation()
-      if byte == 0x0A {  // '\n'
+      var sliceStart = chunk.startIndex
+      while let newlineIndex = chunk[sliceStart...].firstIndex(of: 0x0A) {
+        if sliceStart < newlineIndex {
+          lineBuffer.append(contentsOf: chunk[sliceStart..<newlineIndex])
+        }
         processLineBytes(lineBuffer)
         lineBuffer.removeAll(keepingCapacity: true)
-      } else {
-        lineBuffer.append(byte)
+        sliceStart = chunk.index(after: newlineIndex)
+      }
+      if sliceStart < chunk.endIndex {
+        lineBuffer.append(contentsOf: chunk[sliceStart..<chunk.endIndex])
       }
     }
     if !lineBuffer.isEmpty {
@@ -792,20 +914,34 @@ public final class APIClient: Sendable {
         let fallbackURL = APIImageSettings.rewriteImageSourceURL(
           sourceURL, settings: settings, maximumWidth: maximumWidth)
         guard Self.isValidImageSource(fallbackURL) else { throw error }
-        return try await receiveDirectExternalImage(fallbackURL)
+        return try await receiveDirectExternalImage(fallbackURL, timeout: 10)
       }
     }
     let rewrittenURL = APIImageSettings.rewriteImageSourceURL(
       sourceURL, settings: settings, maximumWidth: maximumWidth)
     guard Self.isValidImageSource(rewrittenURL) else { throw APIError.invalidEndpoint }
+    let fallbackProxy =
+      !APIImageSettings.isDoubanImageURL(rewrittenURL)
+      && !APIImageSettings.isInternalOrSameHost(rewrittenURL, serverHost: address.url.host)
+    let directHost = rewrittenURL.host?.lowercased()
+    if let directHost, directHostBreaker.shouldBypassDirect(for: directHost) {
+      return try await requestImage(
+        sourceURL, maximumWidth: maximumWidth, useCookies: false, proxy: fallbackProxy)
+    }
     do {
-      return try await receiveDirectExternalImage(rewrittenURL)
+      let image = try await receiveDirectExternalImage(rewrittenURL, timeout: 5)
+      if let directHost { directHostBreaker.recordSuccess(for: directHost) }
+      return image
     } catch is CancellationError {
       throw CancellationError()
+    } catch let error as APIError {
+      if let directHost, error == .timedOut || error == .unavailable {
+        directHostBreaker.recordFailure(for: directHost)
+      }
+      return try await requestImage(
+        sourceURL, maximumWidth: maximumWidth, useCookies: false, proxy: fallbackProxy)
     } catch {
-      let fallbackProxy =
-        !APIImageSettings.isDoubanImageURL(rewrittenURL)
-        && !APIImageSettings.isInternalOrSameHost(rewrittenURL, serverHost: address.url.host)
+      if let directHost { directHostBreaker.recordFailure(for: directHost) }
       return try await requestImage(
         sourceURL, maximumWidth: maximumWidth, useCookies: false, proxy: fallbackProxy)
     }
@@ -914,51 +1050,59 @@ public final class APIClient: Sendable {
     }
     CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
     do {
-      let (bytes, raw) = try await session.bytes(for: request)
-      defer { bytes.task.cancel() }
-      guard let http = raw as? HTTPURLResponse, http.url == url else {
-        throw APIError.invalidResponse
-      }
-      try await Self.checkStatus(http, bytes: bytes)
-      if endpoint.agentHistoryV2 {
-        guard http.value(forHTTPHeaderField: "X-MoviePilot-Agent-History") == "2" else {
-          throw APIError.invalidResponse
+      let fetched = try await BoundedHTTPTransfer.fetch(
+        session: session,
+        request: request,
+        refuseRedirects: true
+      ) { http in
+        guard http.url == url else { return .reject(APIError.invalidResponse) }
+        if http.statusCode == 403 {
+          return .allowPrefix(maxBytes: 4_096)
         }
+        do {
+          try Self.checkStatus(http)
+        } catch {
+          return .reject(error)
+        }
+        if endpoint.agentHistoryV2 {
+          guard http.value(forHTTPHeaderField: "X-MoviePilot-Agent-History") == "2" else {
+            return .reject(APIError.invalidResponse)
+          }
+        }
+        let hasBody = http.statusCode != 204 && endpoint.method != .head
+        if hasBody {
+          guard let mime = http.mimeType?.lowercased() else {
+            return .reject(APIError.invalidResponse)
+          }
+          if !Self.mimeMatches(mime, contract: endpoint.responseContract) {
+            if mime == "text/html" {
+              return .allowPrefix(maxBytes: 4_096)
+            }
+            return .reject(APIError.invalidResponse)
+          }
+        }
+        return .allow(maxBytes: endpoint.maximumResponseBytes)
+      }
+      let http = fetched.response
+      let data = fetched.data
+      if http.statusCode == 403 {
+        try Self.checkStatus(http, body: data)
       }
       let hasBody = http.statusCode != 204 && endpoint.method != .head
-      if hasBody {
-        guard let mime = http.mimeType?.lowercased() else { throw APIError.invalidResponse }
-        let mimeMatches: Bool =
-          switch endpoint.responseContract {
-          case .eventStream: mime == "text/event-stream"
-          case .plainText: mime == "text/plain"
-          case .envelope, .payload:
-            mime == "application/json"
-              || (mime.hasPrefix("application/") && mime.hasSuffix("+json"))
-          }
-        if !mimeMatches {
-          if mime == "text/html" {
-            let prefix = await Self.readForbiddenPrefix(bytes)
-            if CloudflareAccessProtocol.detectChallenge(
-              response: http, bodyData: prefix, requestURL: url
-            ).isChallenge {
-              throw APIError.cloudflareAccessRequired
-            }
-          }
-          throw APIError.invalidResponse
+      if hasBody, let mime = http.mimeType?.lowercased(),
+        !Self.mimeMatches(mime, contract: endpoint.responseContract)
+      {
+        if mime == "text/html",
+          CloudflareAccessProtocol.detectChallenge(
+            response: http, bodyData: data, requestURL: url
+          ).isChallenge
+        {
+          throw APIError.cloudflareAccessRequired
         }
-      }
-      guard http.expectedContentLength <= endpoint.maximumResponseBytes else {
-        throw APIError.responseTooLarge
-      }
-      let collection = try APICollectionMetadata(response: http)
-      var data = Data()
-      for try await byte in bytes {
-        try Task.checkCancellation()
-        guard data.count < endpoint.maximumResponseBytes else { throw APIError.responseTooLarge }
-        data.append(byte)
+        throw APIError.invalidResponse
       }
       try Task.checkCancellation()
+      let collection = try APICollectionMetadata(response: http)
       if token != nil, endpoint.method == .get, let cookie = APIResourceCookie(response: http) {
         resourceCookies.capture(cookie)
       }
@@ -968,6 +1112,10 @@ public final class APIClient: Sendable {
           == "1")
     } catch let error as APIError {
       throw error
+    } catch BoundedHTTPError.responseTooLarge {
+      throw APIError.responseTooLarge
+    } catch BoundedHTTPError.invalidResponse {
+      throw APIError.invalidResponse
     } catch is CancellationError {
       throw CancellationError()
     } catch let error as URLError {
@@ -975,6 +1123,16 @@ public final class APIClient: Sendable {
       throw error.code == .timedOut ? APIError.timedOut : APIError.unavailable
     } catch {
       throw APIError.unavailable
+    }
+  }
+
+  /// 校验响应 MIME 类型是否符合端点声明的契约。
+  private static func mimeMatches(_ mime: String, contract: APIResponseContract) -> Bool {
+    switch contract {
+    case .eventStream: mime == "text/event-stream"
+    case .plainText: mime == "text/plain"
+    case .envelope, .payload:
+      mime == "application/json" || (mime.hasPrefix("application/") && mime.hasSuffix("+json"))
     }
   }
 
@@ -1001,29 +1159,38 @@ public final class APIClient: Sendable {
     request.setValue(cookie.header, forHTTPHeaderField: "Cookie")
     CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
     do {
-      let (bytes, raw) = try await session.bytes(for: request)
-      defer { bytes.task.cancel() }
-      guard let http = raw as? HTTPURLResponse, http.url == url else {
-        throw APIError.invalidResponse
+      let fetched = try await BoundedHTTPTransfer.fetch(
+        session: session,
+        request: request,
+        refuseRedirects: true
+      ) { http in
+        guard http.url == url else { return .reject(APIError.invalidResponse) }
+        if http.statusCode == 403 {
+          return .allowPrefix(maxBytes: 4_096)
+        }
+        do {
+          try Self.checkStatus(http)
+        } catch {
+          return .reject(error)
+        }
+        return .allow(maxBytes: endpoint.maximumResponseBytes)
       }
-      try await Self.checkStatus(http, bytes: bytes)
-      guard http.expectedContentLength <= endpoint.maximumResponseBytes else {
-        throw APIError.responseTooLarge
-      }
-      var data = Data()
-      for try await byte in bytes {
-        try Task.checkCancellation()
-        guard data.count < endpoint.maximumResponseBytes else { throw APIError.responseTooLarge }
-        data.append(byte)
+      let http = fetched.response
+      if http.statusCode == 403 {
+        try Self.checkStatus(http, body: fetched.data)
       }
       try Task.checkCancellation()
       let collection = try APICollectionMetadata(response: http)
       return APIHTTPResponse(
-        data: data, statusCode: http.statusCode, collection: collection,
+        data: fetched.data, statusCode: http.statusCode, collection: collection,
         canContinueAgentHistory: http.value(forHTTPHeaderField: "X-MoviePilot-Agent-Continue")
           == "1")
     } catch let error as APIError {
       throw error
+    } catch BoundedHTTPError.responseTooLarge {
+      throw APIError.responseTooLarge
+    } catch BoundedHTTPError.invalidResponse {
+      throw APIError.invalidResponse
     } catch is CancellationError {
       throw CancellationError()
     } catch let error as URLError {
@@ -1053,30 +1220,40 @@ public final class APIClient: Sendable {
     request.setValue(cookie.header, forHTTPHeaderField: "Cookie")
     CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
     do {
-      let (bytes, raw) = try await imageSession.bytes(for: request)
-      defer { bytes.task.cancel() }
-      guard let http = raw as? HTTPURLResponse, http.url == url else {
-        throw APIError.invalidResponse
+      let fetched = try await BoundedHTTPTransfer.fetch(
+        session: imageSession,
+        request: request,
+        refuseRedirects: true
+      ) { http in
+        guard http.url == url else { return .reject(APIError.invalidResponse) }
+        if http.statusCode == 403 {
+          return .allowPrefix(maxBytes: 4_096)
+        }
+        do {
+          try Self.checkStatus(http)
+        } catch {
+          return .reject(error)
+        }
+        let rawContentType = http.value(forHTTPHeaderField: "Content-Type") ?? http.mimeType ?? ""
+        guard APIImage.isSupportedMIMEType(rawContentType) else {
+          return .reject(APIError.invalidResponse)
+        }
+        return .allow(maxBytes: endpoint.maximumResponseBytes)
       }
-      try await Self.checkStatus(http, bytes: bytes)
+      let http = fetched.response
+      if http.statusCode == 403 {
+        try Self.checkStatus(http, body: fetched.data)
+      }
       let rawContentType = http.value(forHTTPHeaderField: "Content-Type") ?? http.mimeType ?? ""
-      guard APIImage.isSupportedMIMEType(rawContentType) else {
-        throw APIError.invalidResponse
-      }
       let mimeType = APIImage.normalizedMIMEType(rawContentType)
-      guard http.expectedContentLength <= endpoint.maximumResponseBytes else {
-        throw APIError.responseTooLarge
-      }
-      var data = Data()
-      for try await byte in bytes {
-        try Task.checkCancellation()
-        guard data.count < endpoint.maximumResponseBytes else { throw APIError.responseTooLarge }
-        data.append(byte)
-      }
       try Task.checkCancellation()
-      return try APIImage(data: data, mimeType: mimeType)
+      return try APIImage(data: fetched.data, mimeType: mimeType)
     } catch let error as APIError {
       throw error
+    } catch BoundedHTTPError.responseTooLarge {
+      throw APIError.responseTooLarge
+    } catch BoundedHTTPError.invalidResponse {
+      throw APIError.invalidResponse
     } catch is CancellationError {
       throw CancellationError()
     } catch let error as URLError {
@@ -1087,34 +1264,46 @@ public final class APIClient: Sendable {
     }
   }
 
-  /// 使用无 Cookie、无身份头的隔离临时会话直连获取公开 HTTPS 图源，仍严格校验图片 MIME 与 8 MiB 上限。
-  private func receiveDirectExternalImage(_ url: URL) async throws -> APIImage {
+  /// 使用无 Cookie、无身份头的隔离临时会话分块直连获取公开 HTTPS 图源，严格校验图片 MIME 与 8 MiB 上限。
+  private func receiveDirectExternalImage(_ url: URL, timeout: TimeInterval = 5) async throws
+    -> APIImage
+  {
     try Task.checkCancellation()
     guard url.scheme?.lowercased() == "https" else { throw APIError.invalidEndpoint }
     var request = URLRequest(
-      url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+      url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
     request.httpMethod = APIMethod.get.rawValue
     request.httpShouldHandleCookies = false
     request.setValue(
       "image/avif, image/webp, image/apng, image/jpeg, image/png, image/*;q=0.8",
       forHTTPHeaderField: "Accept")
     do {
-      let (data, raw) = try await directExternalImageSession.data(for: request)
-      guard let http = raw as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-        throw APIError.invalidResponse
+      let fetched = try await BoundedHTTPTransfer.fetch(
+        session: directExternalImageSession,
+        request: request,
+        refuseRedirects: false
+      ) { http in
+        guard (200..<300).contains(http.statusCode) else {
+          return .reject(APIError.invalidResponse)
+        }
+        let rawContentType = http.value(forHTTPHeaderField: "Content-Type") ?? http.mimeType ?? ""
+        guard APIImage.isSupportedMIMEType(rawContentType) else {
+          return .reject(APIError.invalidResponse)
+        }
+        return .allow(maxBytes: APIImage.maximumBytes)
       }
-      let rawContentType = http.value(forHTTPHeaderField: "Content-Type") ?? http.mimeType ?? ""
-      guard APIImage.isSupportedMIMEType(rawContentType) else {
-        throw APIError.invalidResponse
-      }
+      let rawContentType =
+        fetched.response.value(forHTTPHeaderField: "Content-Type") ?? fetched.response.mimeType
+        ?? ""
       let mimeType = APIImage.normalizedMIMEType(rawContentType)
-      guard data.count <= APIImage.maximumBytes else {
-        throw APIError.responseTooLarge
-      }
       try Task.checkCancellation()
-      return try APIImage(data: data, mimeType: mimeType)
+      return try APIImage(data: fetched.data, mimeType: mimeType)
     } catch let error as APIError {
       throw error
+    } catch BoundedHTTPError.responseTooLarge {
+      throw APIError.responseTooLarge
+    } catch BoundedHTTPError.invalidResponse {
+      throw APIError.invalidResponse
     } catch is CancellationError {
       throw CancellationError()
     } catch let error as URLError {
@@ -1161,21 +1350,6 @@ public final class APIClient: Sendable {
     }
   }
 
-  /// 读取 HTTP 403 响应前 4 KiB 用于区分「令牌校验失败」与「业务权限不足」。
-  private static func readForbiddenPrefix(_ bytes: URLSession.AsyncBytes) async -> Data {
-    var data = Data()
-    data.reserveCapacity(512)
-    do {
-      for try await byte in bytes {
-        if data.count >= 4_096 { break }
-        data.append(byte)
-      }
-    } catch {
-      return data
-    }
-    return data
-  }
-
   /// 只投影状态码，不保留可能含有敏感数据的错误正文或 Location；兼容识别 Cloudflare Access 拦截与 403 令牌失效载荷。
   private static func checkStatus(_ response: HTTPURLResponse, body: Data? = nil) throws {
     if let url = response.url,
@@ -1199,27 +1373,6 @@ public final class APIClient: Sendable {
         retryAfter: retryAfter(response.value(forHTTPHeaderField: "Retry-After")))
     default: throw APIError.httpStatus(response.statusCode)
     }
-  }
-
-  /// 流式响应在收到 403 时仅读取受限前缀以辨识令牌失效或 Cloudflare Access 拦截，其它状态沿用零正文读取策略。
-  private static func checkStatus(
-    _ response: HTTPURLResponse, bytes: URLSession.AsyncBytes
-  ) async throws {
-    if response.statusCode == 403 {
-      let prefix = await readForbiddenPrefix(bytes)
-      if let url = response.url,
-        CloudflareAccessProtocol.detectChallenge(
-          response: response, bodyData: prefix, requestURL: url
-        ).isChallenge
-      {
-        throw APIError.cloudflareAccessRequired
-      }
-      if isTokenInvalidForbiddenBody(prefix) {
-        throw APIError.unauthorized
-      }
-      throw APIError.forbidden
-    }
-    try checkStatus(response)
   }
 
   /// 接受标准秒数或 HTTP 日期；只供 UI 展示等待提示，客户端从不据此自动重发。

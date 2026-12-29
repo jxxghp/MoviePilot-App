@@ -169,7 +169,7 @@ export struct HarmonyResourceSearchPage {
     const search = this.runSearch(this.keyword.trim().length === 0);
     try {
       const res = await Promise.all([
-        repo.fetchSites(),
+        repo.fetchSites(false, undefined, false, false),
         repo.fetchDownloaders(),
         repo.fetchDirectories(),
         repo.fetchStorages()

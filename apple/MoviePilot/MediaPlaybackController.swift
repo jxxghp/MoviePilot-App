@@ -721,40 +721,39 @@ final class MediaPlaybackClient {
     return fileURL
   }
 
-  /// 在后台并发执行器中流式读取有界外挂字幕响应（兼容分块未知长度 `-1` 与最高 64MB 内嵌子集化字体，避免阻塞主线程）。
+  /// 在后台并发执行器中以原生分块回调流式读取有界外挂字幕响应（兼容分块未知长度 `-1` 与最高 64MB 内嵌子集化字体，避免逐字节协程切换与阻塞主线程）。
   nonisolated private static func fetchBoundedSubtitlePayload(
     session: URLSession,
     request: URLRequest,
     maxBytes: Int
   ) async throws -> (data: Data, contentType: String?) {
-    let (bytes, response) = try await session.bytes(for: request)
-    guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-      throw MediaPlaybackError.subtitleUnavailable
-    }
-    let expectedLength = http.expectedContentLength
-    guard
-      expectedLength == NSURLSessionTransferSizeUnknown
-        || (expectedLength >= 0 && expectedLength <= Int64(maxBytes))
-    else {
-      throw MediaPlaybackError.subtitleUnavailable
-    }
-    var data = Data()
-    if expectedLength > 0 {
-      data.reserveCapacity(Int(min(expectedLength, 4 * 1024 * 1024)))
-    }
-    for try await byte in bytes {
-      if (data.count & 0xFFFF) == 0 {
-        try Task.checkCancellation()
+    do {
+      let fetched = try await BoundedHTTPTransfer.fetch(
+        session: session,
+        request: request,
+        refuseRedirects: false
+      ) { http in
+        guard http.statusCode == 200 else {
+          return .reject(MediaPlaybackError.subtitleUnavailable)
+        }
+        let expectedLength = http.expectedContentLength
+        guard
+          expectedLength == NSURLSessionTransferSizeUnknown
+            || (expectedLength >= 0 && expectedLength <= Int64(maxBytes))
+        else {
+          return .reject(MediaPlaybackError.subtitleUnavailable)
+        }
+        return .allow(maxBytes: maxBytes)
       }
-      guard data.count < maxBytes else {
+      guard !fetched.data.isEmpty else {
         throw MediaPlaybackError.subtitleUnavailable
       }
-      data.append(byte)
-    }
-    guard !data.isEmpty else {
+      return (fetched.data, fetched.response.value(forHTTPHeaderField: "Content-Type"))
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
       throw MediaPlaybackError.subtitleUnavailable
     }
-    return (data, http.value(forHTTPHeaderField: "Content-Type"))
   }
 
   /// 综合 `Content-Type` 与前 4KB UTF-8/UTF-16 文本头嗅探外挂字幕真实扩展名（解决无后缀 URL 与 SRT 实时转带内嵌字体 ASS）。
@@ -1170,36 +1169,40 @@ final class MediaPlaybackClient {
     request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
     CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
     request.httpBody = try JSONEncoder().encode(payload)
-    let (bytes, response) = try await session.bytes(for: request)
-    guard let response = response as? HTTPURLResponse else {
-      throw MediaPlaybackError.unavailable
-    }
-    if response.statusCode == 401 {
-      throw MediaPlaybackError.unauthorized
-    }
-    if response.statusCode == 403 {
-      var sample = Data()
-      for try await byte in bytes.prefix(4_096) {
-        sample.append(byte)
+    let strmData: Data
+    do {
+      let fetched = try await BoundedHTTPTransfer.fetch(
+        session: session,
+        request: request,
+        refuseRedirects: false
+      ) { http in
+        if http.statusCode == 401 {
+          return .reject(MediaPlaybackError.unauthorized)
+        }
+        if http.statusCode == 403 {
+          return .allowPrefix(maxBytes: 4_096)
+        }
+        guard http.statusCode == 200 else {
+          return .reject(MediaPlaybackError.unavailable)
+        }
+        if http.expectedContentLength > 65_536 {
+          return .reject(MediaPlaybackError.unavailable)
+        }
+        return .allow(maxBytes: 65_536)
       }
-      if APIClient.isTokenInvalidForbiddenBody(sample) {
-        throw MediaPlaybackError.unauthorized
-      }
-      throw MediaPlaybackError.unavailable
-    }
-    guard response.statusCode == 200 else {
-      throw MediaPlaybackError.unavailable
-    }
-    if response.expectedContentLength > 65_536 {
-      throw MediaPlaybackError.unavailable
-    }
-    var strmData = Data()
-    strmData.reserveCapacity(1_024)
-    for try await byte in bytes {
-      strmData.append(byte)
-      if strmData.count > 65_536 {
+      if fetched.response.statusCode == 403 {
+        if APIClient.isTokenInvalidForbiddenBody(fetched.data) {
+          throw MediaPlaybackError.unauthorized
+        }
         throw MediaPlaybackError.unavailable
       }
+      strmData = fetched.data
+    } catch let error as MediaPlaybackError {
+      throw error
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw MediaPlaybackError.unavailable
     }
     guard let spec = PlayableMediaFormat.parseStrmData(strmData, fallbackFileName: fileName) else {
       throw MediaPlaybackError.unavailable

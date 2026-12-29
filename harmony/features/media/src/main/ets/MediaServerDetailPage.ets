@@ -150,6 +150,10 @@ export struct HarmonyMediaServerDetailPage {
   private userMutatedSubscribe: boolean = false;
   private loadSeq: number = 0;
   private episodeLoadSeq: number = 0;
+  private selfTriggeredPlaybackRevision: number = 0;
+  private deferPartDetailReload: boolean = false;
+  private episodeDetailCache: Map<string, MpMediaServerDetail> = new Map<string, MpMediaServerDetail>();
+  private episodeDetailInflight: Map<string, Promise<MpMediaServerDetail | null>> = new Map<string, Promise<MpMediaServerDetail | null>>();
   private scroller: Scroller = new Scroller();
 
   onBack: () => void = () => {};
@@ -328,6 +332,9 @@ export struct HarmonyMediaServerDetailPage {
   }
 
   private onPlaybackSyncRevisionChanged(): void {
+    if (this.playbackSyncRevision > 0 && this.playbackSyncRevision === this.selfTriggeredPlaybackRevision) {
+      return;
+    }
     if (this.playbackSyncRevision > 0 && !this.loading) {
       this.loadAll();
     }
@@ -363,23 +370,90 @@ export struct HarmonyMediaServerDetailPage {
     this.showToastSafe(this.statusMsg);
   }
 
-  /** 写入确认后广播刷新分集、详情与父级计数，失败时保留原状态。 */
+  /** 写入确认后就地更新当前分集状态并广播同步其他页面，避免整页重跑 5 阶段瀑布加载。 */
   private async setEpisodePlayed(ep: MpMediaServerEpisode): Promise<void> {
     if (this.updatingPlayedItemId.length > 0) { return; }
     this.updatingPlayedItemId = ep.itemId;
-    const result = await MoviePilotRepository.shared().setMediaServerPlayed(ep.server || this.targetServer(), ep.itemId, !ep.played);
+    const nextPlayed = !ep.played;
+    const result = await MoviePilotRepository.shared().setMediaServerPlayed(ep.server || this.targetServer(), ep.itemId, nextPlayed);
     this.statusMsg = result.message;
     this.statusIsError = !result.success;
     this.updatingPlayedItemId = '';
     if (result.success) {
-      const revision = AppStorage.get<number>(PLAYBACK_SYNC_REVISION_KEY) ?? 0;
-      AppStorage.setOrCreate<number>(PLAYBACK_SYNC_REVISION_KEY, revision + 1);
+      this.episodes = this.episodes.map((item: MpMediaServerEpisode): MpMediaServerEpisode => {
+        if (item.itemId !== ep.itemId) { return item; }
+        const updated: MpMediaServerEpisode = {
+          itemId: item.itemId,
+          server: item.server,
+          serverType: item.serverType,
+          itemType: item.itemType,
+          title: item.title,
+          subtitle: item.subtitle,
+          overview: item.overview,
+          year: item.year,
+          premiereDate: item.premiereDate,
+          rating: item.rating,
+          durationMs: item.durationMs,
+          posterUrl: item.posterUrl,
+          backdropUrl: item.backdropUrl,
+          thumbUrl: item.thumbUrl,
+          seriesId: item.seriesId,
+          seriesName: item.seriesName,
+          seasonId: item.seasonId,
+          seasonNumber: item.seasonNumber,
+          episodeNumber: item.episodeNumber,
+          childCount: item.childCount,
+          played: nextPlayed,
+          playedKnown: true,
+          playedPercentage: nextPlayed ? 100 : 0,
+          resumePositionMs: 0
+        };
+        return updated;
+      });
+      const revision = (AppStorage.get<number>(PLAYBACK_SYNC_REVISION_KEY) ?? 0) + 1;
+      this.selfTriggeredPlaybackRevision = revision;
+      AppStorage.setOrCreate<number>(PLAYBACK_SYNC_REVISION_KEY, revision);
+    }
+  }
+
+  /** 对同一 `detailId` 合并并发与重复的 `fetchMediaServerDetail` 请求，消除分集预取 3 倍重复拉取。 */
+  private async fetchDetailDeduped(detailId: string, server: string): Promise<MpMediaServerDetail | null> {
+    const cleanId = (detailId ?? '').trim();
+    if (!cleanId) { return null; }
+    if (this.detail && cleanId === this.detail.itemId) {
+      return this.detail;
+    }
+    const cached = this.episodeDetailCache.get(cleanId);
+    if (cached) {
+      return cached;
+    }
+    const inflight = this.episodeDetailInflight.get(cleanId);
+    if (inflight) {
+      return await inflight;
+    }
+    const task = MoviePilotRepository.shared().fetchMediaServerDetail(cleanId, server).then(
+      (res: MpMediaServerDetail | null): MpMediaServerDetail | null => {
+        if (res) {
+          this.episodeDetailCache.set(cleanId, res);
+        }
+        return res;
+      }
+    );
+    this.episodeDetailInflight.set(cleanId, task);
+    try {
+      return await task;
+    } finally {
+      if (this.episodeDetailInflight.get(cleanId) === task) {
+        this.episodeDetailInflight.delete(cleanId);
+      }
     }
   }
 
   /** 先展示媒体库资料，独立加载季集与外部资料。 */
   private async loadAll(): Promise<void> {
     const seq = ++this.loadSeq;
+    this.episodeDetailCache.clear();
+    this.episodeDetailInflight.clear();
     const itemId = this.targetItemId();
     this.loading = itemId.length > 0;
     if (!itemId) { return; }
@@ -508,8 +582,10 @@ export struct HarmonyMediaServerDetailPage {
         this.selectedEpisodeId = preferredEp.itemId;
         if (!this.detail || this.detail.mediaSources.length === 0) {
           this.prePlayState.setPreviewedEpisodeId(preferredEp.itemId);
+          this.deferPartDetailReload = true;
           this.syncPrePlayUiState();
-          this.ensureEpisodeSourcesLoaded(preferredEp.itemId, server, expectedSeq, true, true);
+          this.deferPartDetailReload = false;
+          this.ensureEpisodeSourcesLoaded(preferredEp.itemId, server, expectedSeq, true, false);
         }
       }
     } catch {
@@ -534,10 +610,12 @@ export struct HarmonyMediaServerDetailPage {
       this.selectedAudioOrd = 0;
       this.selectedSubKey = 'auto';
     }
-    this.loadSelectedPartDetail().catch(() => {});
+    if (!this.deferPartDetailReload) {
+      this.loadSelectedPartDetail().catch(() => {});
+    }
   }
 
-  /** 随分集与所选版本更新分卷，迟到响应不覆盖新版本。 */
+  /** 随分集与所选版本更新分卷，复用去重缓存，迟到响应不覆盖新版本。 */
   private async loadSelectedPartDetail(): Promise<void> {
     const seq = ++this.partDetailSeq;
     this.partDetail = null;
@@ -546,7 +624,25 @@ export struct HarmonyMediaServerDetailPage {
     const ownerId = this.prePlayState.activeOwnerItemId() || detail.itemId;
     const source = this.activeSource();
     const detailId = multipartDetailItemId(ownerId, source ? source.id : '', detail.serverType);
-    const selected = detailId === detail.itemId ? detail : await MoviePilotRepository.shared().fetchMediaServerDetail(detailId, this.targetServer());
+    let selected: MpMediaServerDetail | null = null;
+    if (detailId === detail.itemId) {
+      selected = detail;
+    } else if (this.episodeDetailCache && this.episodeDetailCache.has(detailId)) {
+      selected = this.episodeDetailCache.get(detailId) ?? null;
+    } else if (this.episodeDetailInflight && this.episodeDetailInflight.has(detailId)) {
+      selected = await this.episodeDetailInflight.get(detailId)!;
+    } else {
+      const task = MoviePilotRepository.shared().fetchMediaServerDetail(detailId, this.targetServer());
+      if (this.episodeDetailInflight) { this.episodeDetailInflight.set(detailId, task); }
+      try {
+        selected = await task;
+        if (selected && this.episodeDetailCache) { this.episodeDetailCache.set(detailId, selected); }
+      } finally {
+        if (this.episodeDetailInflight && this.episodeDetailInflight.get(detailId) === task) {
+          this.episodeDetailInflight.delete(detailId);
+        }
+      }
+    }
     if (seq === this.partDetailSeq) { this.partDetail = selected; }
   }
 
@@ -576,7 +672,7 @@ export struct HarmonyMediaServerDetailPage {
       }
     }
     try {
-      const epDetail = await MoviePilotRepository.shared().fetchMediaServerDetail(epItemId, server);
+      const epDetail = await this.fetchDetailDeduped(epItemId, server);
       if (!this.isCurrentDetailLoad(expectedSeq, owner)) { return []; }
       if (epDetail && epDetail.mediaSources.length > 0) {
         this.prePlayState.applyEpisodeSources(
@@ -1790,6 +1886,7 @@ export struct HarmonyMediaServerDetailPage {
                   src: (this.detail ? (this.detail.backdropUrl || this.detail.posterUrl) : '') || this.item.backdropUrl || this.item.posterUrl,
                   imgWidth: '100%',
                   imgHeight: this.heroHeightVp(),
+                  maxDecodePx: 1280,
                   placeholderColor: HarmonyThemeColors.card(this.isDark, this.paletteId)
                 })
               } else {

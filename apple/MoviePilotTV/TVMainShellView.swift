@@ -28,6 +28,7 @@ struct TVMainShellView: View {
   @ObservedObject private var musicPlayer = TVMusicPlayerController.shared
 
   @State private var selectedTab: Tab = .home
+  @State private var visitedTabs: Set<Tab> = [.home]
   @State private var visibleServers: Set<String> = []
   @State private var subscribeInitialTab: TVSubscribeView.Tab = .all
   @State private var subscribeAutoOpenSheet: Bool = false
@@ -49,10 +50,9 @@ struct TVMainShellView: View {
     ZStack(alignment: .top) {
       TVAmbientBackground()
 
-      // 页面内容区（铺满 1920×1080 屏幕，允许全幅背景自然延伸到顶栏下方）
-      Group {
-        switch selectedTab {
-        case .home:
+      // 页面内容区（保留已访问标签存活于 ZStack 中，避免切换标签或退出详情页时销毁重拉；隐藏标签禁用交互与焦点）
+      ZStack {
+        if visitedTabs.contains(.home) {
           TVHomeView(
             onOpenDetail: { detailStack = [$0] },
             onPlayItem: { activePlaybackRequest = $0 },
@@ -60,33 +60,82 @@ struct TVMainShellView: View {
               guard !visibleServers.isEmpty else { return }
               if let server = lib?.server, !visibleServers.contains(server) { return }
               pendingLibrary = lib
+              visitedTabs.insert(.library)
               selectedTab = .library
             }
           )
-        case .library:
+          .opacity(selectedTab == .home ? 1 : 0)
+          .allowsHitTesting(selectedTab == .home)
+          .disabled(selectedTab != .home)
+          .accessibilityHidden(selectedTab != .home)
+          .zIndex(selectedTab == .home ? 1 : 0)
+        }
+        if visitedTabs.contains(.library) {
           TVLibraryView(
             initialLibrary: pendingLibrary,
             onOpenDetail: { detailStack = [$0] }
           )
-        case .subscribe:
+          .opacity(selectedTab == .library ? 1 : 0)
+          .allowsHitTesting(selectedTab == .library)
+          .disabled(selectedTab != .library)
+          .accessibilityHidden(selectedTab != .library)
+          .zIndex(selectedTab == .library ? 1 : 0)
+        }
+        if visitedTabs.contains(.subscribe) {
           TVSubscribeView(
             initialTab: subscribeInitialTab,
             autoOpenFirstSheet: subscribeAutoOpenSheet,
             isOverlayPresented: $isSubscribeOverlayPresented,
             onOpenDetail: { detailStack = [$0] }
           )
-        case .calendar:
+          .opacity(selectedTab == .subscribe ? 1 : 0)
+          .allowsHitTesting(selectedTab == .subscribe)
+          .disabled(selectedTab != .subscribe)
+          .accessibilityHidden(selectedTab != .subscribe)
+          .zIndex(selectedTab == .subscribe ? 1 : 0)
+        }
+        if visitedTabs.contains(.calendar) {
           TVCalendarView(onOpenDetail: { detailStack = [$0] })
-        case .collections:
+            .opacity(selectedTab == .calendar ? 1 : 0)
+            .allowsHitTesting(selectedTab == .calendar)
+            .disabled(selectedTab != .calendar)
+            .accessibilityHidden(selectedTab != .calendar)
+            .zIndex(selectedTab == .calendar ? 1 : 0)
+        }
+        if visitedTabs.contains(.collections) {
           TVCollectionsView(onOpenDetail: { detailStack = [$0] })
-        case .music:
+            .opacity(selectedTab == .collections ? 1 : 0)
+            .allowsHitTesting(selectedTab == .collections)
+            .disabled(selectedTab != .collections)
+            .accessibilityHidden(selectedTab != .collections)
+            .zIndex(selectedTab == .collections ? 1 : 0)
+        }
+        if visitedTabs.contains(.music) {
           TVMusicView()
-        case .search:
+            .opacity(selectedTab == .music ? 1 : 0)
+            .allowsHitTesting(selectedTab == .music)
+            .disabled(selectedTab != .music)
+            .accessibilityHidden(selectedTab != .music)
+            .zIndex(selectedTab == .music ? 1 : 0)
+        }
+        if visitedTabs.contains(.search) {
           TVSearchView(onOpenDetail: { detailStack = [$0] })
-        case .settings:
+            .opacity(selectedTab == .search ? 1 : 0)
+            .allowsHitTesting(selectedTab == .search)
+            .disabled(selectedTab != .search)
+            .accessibilityHidden(selectedTab != .search)
+            .zIndex(selectedTab == .search ? 1 : 0)
+        }
+        if visitedTabs.contains(.settings) {
           TVSettingsView()
+            .opacity(selectedTab == .settings ? 1 : 0)
+            .allowsHitTesting(selectedTab == .settings)
+            .disabled(selectedTab != .settings)
+            .accessibilityHidden(selectedTab != .settings)
+            .zIndex(selectedTab == .settings ? 1 : 0)
         }
       }
+      .id(session.activeAccount?.id)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .focusSection()
       .zIndex(isSubscribeOverlayPresented ? 25 : 0)
@@ -147,8 +196,20 @@ struct TVMainShellView: View {
     .onOpenURL { url in
       handleDeepLink(url)
     }
+    .onChange(of: selectedTab) { _, next in
+      visitedTabs.insert(next)
+    }
+    .onChange(of: session.activeAccount?.id) { _, _ in
+      visitedTabs = [.home]
+      selectedTab = .home
+      pendingLibrary = nil
+    }
     .task(id: scenePhase) {
-      if scenePhase == .active { await refreshMediaServers() }
+      if scenePhase == .active {
+        async let _ = session.ensureImageSettingsLoaded()
+        async let _ = session.ensureResourceCookieLoaded()
+        await refreshMediaServers()
+      }
     }
     .task {
       if let rawTab = ProcessInfo.processInfo.environment["MP_TV_INITIAL_TAB"], !rawTab.isEmpty {

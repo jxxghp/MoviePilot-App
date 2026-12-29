@@ -94,6 +94,8 @@ import com.moviepilot.rustbridge.MusicAlbumDto
 import com.moviepilot.rustbridge.MusicArtistDetailDto
 import com.moviepilot.rustbridge.MusicTrackDto
 import com.moviepilot.rustbridge.SubscribeItemDto
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 private fun formatTrackDurationSeconds(seconds: Int): String {
@@ -138,15 +140,20 @@ fun MusicAlbumDetailScreen(
 
     LaunchedEffect(lookupKey) {
         isLoading = true
-        val loaded = repository.fetchMusicAlbumDetail(
-            albumId = seed.lookupAlbumId,
-            source = seed.source,
-            releaseId = seed.releaseId,
-        )
-        detail = loaded
-        isLoading = false
-        if (canSubscribe && seed.id.isNotBlank()) {
-            isSubscribed = repository.checkMusicAlbumSubscribed(seed.source, seed.id)
+        coroutineScope {
+            val detailDef = async {
+                repository.fetchMusicAlbumDetail(
+                    albumId = seed.lookupAlbumId,
+                    source = seed.source,
+                    releaseId = seed.releaseId,
+                )
+            }
+            val subDef = if (canSubscribe && seed.id.isNotBlank()) {
+                async { repository.checkMusicAlbumSubscribed(seed.source, seed.id) }
+            } else null
+            detail = detailDef.await()
+            isLoading = false
+            subDef?.await()?.let { isSubscribed = it }
         }
     }
 

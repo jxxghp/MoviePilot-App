@@ -10,6 +10,7 @@ struct TVHomeView: View {
   @EnvironmentObject private var prefs: TVPreferencesStore
 
   @State private var activeServer: String = ""
+  @State private var loadedServers: [String] = []
   @State private var libraries: [TVMediaLibrary] = []
   @State private var continueWatching: [TVMediaCard] = []
   @State private var latest: [TVMediaCard] = []
@@ -159,10 +160,10 @@ struct TVHomeView: View {
       await loadData()
     }
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotPlaybackDidStop)) { _ in
-      Task { await loadData() }
+      Task { await refreshContinueWatchingOnly() }
     }
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotFavoritesDidChange)) { _ in
-      Task { await loadData() }
+      Task { await refreshFavoritesOnly() }
     }
   }
 
@@ -406,9 +407,12 @@ struct TVHomeView: View {
     }
   }
 
+  /// 并发拉取多台媒体服务器货架并在完成后即刻渲染首屏，发现热门榜单异步回填不阻塞主界面。
   private func loadData() async {
     guard let api = TVMediaAPI.current() else { return }
-    isLoading = true
+    if latest.isEmpty && discoverHot.isEmpty {
+      isLoading = true
+    }
     errorMessage = nil
     defer { isLoading = false }
 
@@ -416,24 +420,51 @@ struct TVHomeView: View {
       let clients = try await api.fetchMediaServerClients()
       let serverNames = clients.map(\.name).filter { !$0.isEmpty }
       activeServer = serverNames.first ?? ""
+      loadedServers = serverNames
 
       async let discoverMoviesTask = (try? api.fetchDiscoverMovies(page: 1)) ?? []
       if !serverNames.isEmpty {
+        struct ServerSnapshot: Sendable {
+          let index: Int
+          let libraries: [TVMediaLibrary]
+          let playing: [TVMediaCard]
+          let latest: [TVMediaCard]
+          let favorites: [TVMediaCard]
+        }
+        let serverTasks: [Task<ServerSnapshot, Never>] = serverNames.enumerated().map { idx, srv in
+          Task { @MainActor in
+            async let libsTask = (try? api.fetchLibraries(server: srv)) ?? []
+            async let playingTask = (try? api.fetchPlaying(server: srv)) ?? []
+            async let latestTask = (try? api.fetchLatest(server: srv)) ?? []
+            async let favsTask = (try? api.fetchFavorites(server: srv)) ?? []
+            let (libs, playing, recents, favs) = await (
+              libsTask, playingTask, latestTask, favsTask
+            )
+            return ServerSnapshot(
+              index: idx, libraries: libs, playing: playing, latest: recents, favorites: favs)
+          }
+        }
+        let snapshots: [ServerSnapshot] = await withTaskCancellationHandler {
+          var collected: [ServerSnapshot] = []
+          collected.reserveCapacity(serverTasks.count)
+          for task in serverTasks {
+            collected.append(await task.value)
+          }
+          return collected
+        } onCancel: {
+          for task in serverTasks { task.cancel() }
+        }
+        guard !Task.isCancelled else { return }
+
         var allLibs: [TVMediaLibrary] = []
         var allPlaying: [TVMediaCard] = []
         var latestBuckets: [[TVMediaCard]] = []
         var allFavs: [TVMediaCard] = []
-
-        for srv in serverNames {
-          async let libsTask = (try? api.fetchLibraries(server: srv)) ?? []
-          async let playingTask = (try? api.fetchPlaying(server: srv)) ?? []
-          async let latestTask = (try? api.fetchLatest(server: srv)) ?? []
-          async let favsTask = (try? api.fetchFavorites(server: srv)) ?? []
-          let (libs, playing, recents, favs) = await (libsTask, playingTask, latestTask, favsTask)
-          allLibs.append(contentsOf: libs)
-          allPlaying.append(contentsOf: playing)
-          if !recents.isEmpty { latestBuckets.append(recents) }
-          allFavs.append(contentsOf: favs)
+        for snap in snapshots {
+          allLibs.append(contentsOf: snap.libraries)
+          allPlaying.append(contentsOf: snap.playing)
+          if !snap.latest.isEmpty { latestBuckets.append(snap.latest) }
+          allFavs.append(contentsOf: snap.favorites)
         }
 
         // 多服务器最近入库采用轮询交错合并，确保本地媒体库与外部服务器均能呈现在首屏。
@@ -454,13 +485,57 @@ struct TVHomeView: View {
         continueWatching = allPlaying
         latest = mergedLatest
         favorites = allFavs
-        discoverHot = await discoverMoviesTask
+        isLoading = false
         TVTopShelfStore.save(continueWatching: allPlaying, latest: mergedLatest)
+        discoverHot = await discoverMoviesTask
       } else {
         discoverHot = await discoverMoviesTask
       }
     } catch {
       errorMessage = error.localizedDescription
     }
+  }
+
+  /// 播放结束后仅局部刷新「继续观看」货架与 Top Shelf，避免重拉全部媒体库与发现榜单。
+  private func refreshContinueWatchingOnly() async {
+    guard let api = TVMediaAPI.current() else { return }
+    let servers = loadedServers.isEmpty
+      ? ((try? await api.fetchMediaServerClients().map(\.name).filter { !$0.isEmpty }) ?? [])
+      : loadedServers
+    guard !servers.isEmpty else { return }
+    let playingTasks: [Task<[TVMediaCard], Never>] = servers.map { srv in
+      Task { @MainActor in (try? await api.fetchPlaying(server: srv)) ?? [] }
+    }
+    let playing: [TVMediaCard] = await withTaskCancellationHandler {
+      var collected: [TVMediaCard] = []
+      for task in playingTasks { collected.append(contentsOf: await task.value) }
+      return collected
+    } onCancel: {
+      for task in playingTasks { task.cancel() }
+    }
+    guard !Task.isCancelled else { return }
+    continueWatching = playing
+    TVTopShelfStore.save(continueWatching: playing, latest: latest)
+  }
+
+  /// 收藏状态变更后仅局部刷新「我的收藏」货架，避免整页重拉。
+  private func refreshFavoritesOnly() async {
+    guard let api = TVMediaAPI.current() else { return }
+    let servers = loadedServers.isEmpty
+      ? ((try? await api.fetchMediaServerClients().map(\.name).filter { !$0.isEmpty }) ?? [])
+      : loadedServers
+    guard !servers.isEmpty else { return }
+    let favTasks: [Task<[TVMediaCard], Never>] = servers.map { srv in
+      Task { @MainActor in (try? await api.fetchFavorites(server: srv)) ?? [] }
+    }
+    let favs: [TVMediaCard] = await withTaskCancellationHandler {
+      var collected: [TVMediaCard] = []
+      for task in favTasks { collected.append(contentsOf: await task.value) }
+      return collected
+    } onCancel: {
+      for task in favTasks { task.cancel() }
+    }
+    guard !Task.isCancelled else { return }
+    favorites = favs
   }
 }

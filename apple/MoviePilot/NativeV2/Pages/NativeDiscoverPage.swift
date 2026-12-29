@@ -426,6 +426,7 @@ struct NativeDiscoverPage: View {
   let onLoadMoreRail: ((String) -> Void)?
   let loadingRailIDs: Set<String>
   let zoomNamespace: Namespace.ID?
+  let onHeroIndexChanged: ((Int) -> Void)?
   let onRefresh: (() async -> Void)?
   let onRetry: () -> Void
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -465,6 +466,7 @@ struct NativeDiscoverPage: View {
     onLoadMoreRail: ((String) -> Void)? = nil,
     loadingRailIDs: Set<String> = [],
     zoomNamespace: Namespace.ID? = nil,
+    onHeroIndexChanged: ((Int) -> Void)? = nil,
     onRefresh: (() async -> Void)? = nil,
     onRetry: @escaping () -> Void = {}
   ) {
@@ -489,6 +491,7 @@ struct NativeDiscoverPage: View {
     self.onLoadMoreRail = onLoadMoreRail
     self.loadingRailIDs = loadingRailIDs
     self.zoomNamespace = zoomNamespace
+    self.onHeroIndexChanged = onHeroIndexChanged
     self.onRefresh = onRefresh
     self.onRetry = onRetry
   }
@@ -640,6 +643,9 @@ struct NativeDiscoverPage: View {
     .onChange(of: content.featuredItems.map(\.id)) { ids in
       if selectedFeatureIndex >= ids.count { selectedFeatureIndex = 0 }
       heroPager.reset()
+    }
+    .onChange(of: selectedFeatureIndex) { nextIndex in
+      onHeroIndexChanged?(nextIndex)
     }
     .accessibilityIdentifier("native-discover-page")
   }
@@ -2013,12 +2019,24 @@ final class NativeMediaLanguageStore: ObservableObject {
     }
   }
 
-  /// 从后端静默同步当前实例的 `TMDB_LOCALE`：优先所有用户可读的 `/system/global/user`，旧版后端下管理员再回退 `/system/env`。
+  /// 从单点 `NativeGlobalUserPolicyStore` 复用 `/system/global/user` 中的 `TMDB_LOCALE`（避免重复请求），旧版后端下管理员再回退 `/system/env`。
   func refresh(using session: NativeSession, force: Bool = false) async {
     let instanceID = session.scope.instanceID
     if !force, localesByInstance[instanceID] != nil { return }
     guard inFlightInstances.insert(instanceID).inserted else { return }
     defer { inFlightInstances.remove(instanceID) }
+
+    let policyStore = NativeGlobalUserPolicyStore.shared(for: session)
+    let policy: GlobalUserPolicy
+    if force, let refreshed = await policyStore.fetchLatestPolicy() {
+      policy = refreshed
+    } else {
+      policy = await policyStore.ensureLoaded()
+    }
+    if let locale = policy.tmdbLocale, !locale.isEmpty {
+      update(locale, for: instanceID)
+      return
+    }
 
     struct LocalePayload: Decodable, Sendable {
       let tmdbLocale: String?
@@ -2039,16 +2057,6 @@ final class NativeMediaLanguageStore: ObservableObject {
         let direct = tmdbLocale?.trimmingCharacters(in: .whitespacesAndNewlines)
         return direct?.isEmpty == false ? direct : nil
       }
-    }
-
-    if let endpoint = try? APIEndpoint(path: ["system", "global", "user"]),
-      let response = try? await session.request(
-        endpoint, as: LocaleEnvelope.self, requiring: .init(category: .discovery)
-      ).value,
-      let locale = response.resolvedLocale
-    {
-      update(locale, for: instanceID)
-      return
     }
 
     if session.user.isSuperuser,

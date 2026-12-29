@@ -234,10 +234,10 @@ struct Index {
     }
   }
 
-  /** 认证恢复或新登录完成后立即采集当前账号卡片，不等待下一次前台生命周期。 */
+  /** 认证恢复或新登录完成后仅在存在桌面卡片绑定时采集快照，避免无卡片用户在冷启动触发 15~30 路后台请求。 */
   private refreshWidgetSnapshotsForCurrentSession(): void {
     const hostCtx = this.getUIContext().getHostContext();
-    if (hostCtx) { HarmonyWidgetSyncService.shared().syncAll(hostCtx as common.Context, true).catch(() => {}); }
+    if (hostCtx) { HarmonyWidgetSyncService.shared().syncAll(hostCtx as common.Context, true, true).catch(() => {}); }
   }
 
   /** 通知服务在根页面提交已恢复或新登录的会话后切换归属。 */
@@ -478,7 +478,7 @@ struct Index {
       if (String(peek['kind'] ?? '') === 'playDirect') {
         AppStorage.setOrCreate('mp_pending_deeplink', '');
         AppStorage.setOrCreate('mp_pending_deeplink_origin', '');
-        MoviePilotRepository.shared().fetchGlobalAgentPolicy().finally(() => { this.applyDeepLinkJson(rawDl); });
+        MoviePilotRepository.shared().fetchGlobalAgentPolicy(30_000).finally(() => { this.applyDeepLinkJson(rawDl); });
         return;
       }
     } catch {
@@ -502,7 +502,7 @@ struct Index {
     if (this.serverSwitchReturnStage === 'main') {
       this.serverSwitchReturnStage = '';
     }
-    MoviePilotRepository.shared().fetchGlobalAgentPolicy().finally(() => { this.applyDeepLinkJson(rawDl); });
+    MoviePilotRepository.shared().fetchGlobalAgentPolicy(30_000).finally(() => { this.applyDeepLinkJson(rawDl); });
   }
 
   /** 冷启动先等认证恢复，再校验通知所属账号，用现有权限规则打开消息落点。 */
@@ -1574,7 +1574,18 @@ struct Index {
     return this.routeStack.indexOf('search') >= 0;
   }
 
-  /** 将搜索页留在覆盖层底部，详情可覆盖显示并在返回时恢复原页面状态。 */
+  /** 高频列表子页在详情页压栈期间继续保持挂载，返回时瞬间恢复滚动位置与已加载分页。 */
+  private shouldKeepRetainedRouteMounted(route: string): boolean {
+    return this.routeStack.indexOf(route) >= 0;
+  }
+
+  /** 判断当前活动子路由是否由覆盖栈保活层直接承接。 */
+  private isRetainedSubRoute(route: string): boolean {
+    return route === 'search' || route === 'media_library' || route === 'explore' ||
+      route === 'calendar' || route === 'plugins';
+  }
+
+  /** 将搜索及高频列表子页留在覆盖层底部，详情可覆盖显示并在返回时恢复原页面状态。 */
   @Builder
   subRouteOverlayBuilder() {
     Stack() {
@@ -1593,24 +1604,7 @@ struct Index {
           .visibility(this.currentRoute() === 'search' ? Visibility.Visible : Visibility.Hidden)
       }
 
-      if (this.currentRoute() !== 'search') {
-        this.activeSubRouteBuilder()
-      }
-    }
-      .width('100%')
-      .height('100%')
-      .backgroundColor(
-        this.currentRoute() === 'search'
-          ? HarmonyThemeColors.canvas(this.isDark, this.paletteId, this.pureBlack)
-          : Color.Transparent
-      )
-  }
-
-  /** 绘制当前活动的子页面，搜索根页由覆盖栈单独保留。 */
-  @Builder
-  activeSubRouteBuilder() {
-    Column() {
-      if (this.currentRoute() === 'media_library') {
+      if (this.shouldKeepRetainedRouteMounted('media_library')) {
         HarmonyMediaServerLibraryPage({
           initialLibraryId: this.activeLibraryId,
           initialServerName: this.activeLibraryServer,
@@ -1621,14 +1615,75 @@ struct Index {
             this.pushRoute('person');
           }
         })
-      } else if (this.currentRoute() === 'explore') {
+          .width('100%')
+          .height('100%')
+          .visibility(this.currentRoute() === 'media_library' ? Visibility.Visible : Visibility.Hidden)
+      }
+
+      if (this.shouldKeepRetainedRouteMounted('explore')) {
         HarmonyExplorePage({
           initialSource: this.exploreSource,
           onBack: () => this.popRoute(),
           onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
           onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
         })
-      } else if (this.currentRoute() === 'mediaserver_detail' && this.selectedMedia) {
+          .width('100%')
+          .height('100%')
+          .visibility(this.currentRoute() === 'explore' ? Visibility.Visible : Visibility.Hidden)
+      }
+
+      if (this.shouldKeepRetainedRouteMounted('calendar')) {
+        HarmonySubscriptionsPage({
+          showBack: true,
+          initialTitle: '追剧日历',
+          initialMode: 'calendar',
+          initialHistoryType: this.subscribeHistoryType,
+          onBack: () => this.popRoute(),
+          onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
+          onPlayServerItem: (itemId: string, server: string, title: string) => {
+            this.playServerItemById(itemId, server, title);
+          },
+          onPlayStorageFile: (storage: string, filePath: string, title: string) => {
+            this.playStorageFileByPath(storage, filePath, title);
+          }
+        })
+          .width('100%')
+          .height('100%')
+          .visibility(this.currentRoute() === 'calendar' ? Visibility.Visible : Visibility.Hidden)
+      }
+
+      if (this.shouldKeepRetainedRouteMounted('plugins')) {
+        HarmonyPluginsPage({
+          serverUrl: this.serverUrl,
+          userName: this.userName,
+          userAvatar: this.userAvatar,
+          isSuperuser: this.isSuperuser,
+          onBack: () => this.popRoute()
+        })
+          .width('100%')
+          .height('100%')
+          .visibility(this.currentRoute() === 'plugins' ? Visibility.Visible : Visibility.Hidden)
+      }
+
+      if (this.currentRoute() !== 'search') {
+        this.activeSubRouteBuilder()
+      }
+    }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(
+        this.isRetainedSubRoute(this.currentRoute())
+          ? HarmonyThemeColors.canvas(this.isDark, this.paletteId, this.pureBlack)
+          : Color.Transparent
+      )
+  }
+
+  /** 绘制当前活动的子页面，搜索及高频列表根页由覆盖栈单独保留。 */
+  @Builder
+  activeSubRouteBuilder() {
+    if (!this.isRetainedSubRoute(this.currentRoute())) {
+    Column() {
+      if (this.currentRoute() === 'mediaserver_detail' && this.selectedMedia) {
         HarmonyMediaZoomOverlay({
           routeKey: this.currentZoomKey(),
           containerBgColor: HarmonyThemeColors.canvas(this.isDark, this.paletteId, this.pureBlack),
@@ -1704,18 +1759,13 @@ struct Index {
           onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it)
         })
       } else if (
-        this.currentRoute() === 'calendar' ||
         this.currentRoute() === 'subscribe_square' ||
         this.currentRoute() === 'subscribe_history'
       ) {
         HarmonySubscriptionsPage({
           showBack: true,
-          initialTitle: this.currentRoute() === 'calendar'
-            ? '追剧日历'
-            : (this.currentRoute() === 'subscribe_square' ? '订阅广场' : '订阅历史'),
-          initialMode: this.currentRoute() === 'calendar'
-            ? 'calendar'
-            : (this.currentRoute() === 'subscribe_square' ? 'square' : 'history'),
+          initialTitle: this.currentRoute() === 'subscribe_square' ? '订阅广场' : '订阅历史',
+          initialMode: this.currentRoute() === 'subscribe_square' ? 'square' : 'history',
           initialHistoryType: this.subscribeHistoryType,
           onBack: () => this.popRoute(),
           onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
@@ -1771,14 +1821,6 @@ struct Index {
             }
           }
         })
-      } else if (this.currentRoute() === 'plugins') {
-        HarmonyPluginsPage({
-          serverUrl: this.serverUrl,
-          userName: this.userName,
-          userAvatar: this.userAvatar,
-          isSuperuser: this.isSuperuser,
-          onBack: () => this.popRoute()
-        })
       } else {
         HarmonySettingsHubPage({
           serverUrl: this.serverUrl,
@@ -1802,6 +1844,7 @@ struct Index {
           ? Color.Transparent
           : HarmonyThemeColors.canvas(this.isDark, this.paletteId, this.pureBlack)
       )
+    }
   }
 
   build() {

@@ -76,6 +76,34 @@ struct NativeMediaServerDetailPage: View {
     let url: String
     let logoLanguage: String?
     let originalLanguage: String?
+    let doubanID: String?
+    let imdbID: String?
+    let tmdbID: String?
+    let tvdbID: String?
+    let bangumiID: String?
+    let voteAverage: Double?
+
+    init(
+      url: String,
+      logoLanguage: String?,
+      originalLanguage: String?,
+      doubanID: String? = nil,
+      imdbID: String? = nil,
+      tmdbID: String? = nil,
+      tvdbID: String? = nil,
+      bangumiID: String? = nil,
+      voteAverage: Double? = nil
+    ) {
+      self.url = url
+      self.logoLanguage = logoLanguage
+      self.originalLanguage = originalLanguage
+      self.doubanID = doubanID
+      self.imdbID = imdbID
+      self.tmdbID = tmdbID
+      self.tvdbID = tvdbID
+      self.bangumiID = bangumiID
+      self.voteAverage = voteAverage
+    }
   }
 
   /// 点击多版本分集播放按钮时用于展示版本选择的上下文快照。
@@ -2966,18 +2994,24 @@ struct NativeMediaServerDetailPage: View {
     ]
     var subscribedFlag = false
     var seasonSet: Set<Int> = []
+    var statusSucceeded = false
     if let body = try? JSONEncoder().encode(payload),
       let endpoint = try? APIEndpoint(path: ["media", "status"], method: .post, body: body),
-      let snapshot = try? await session.request(
+      let result = try? await session.request(
         endpoint, as: [StatusResponseItem].self, requiring: .init(category: .discovery)
-      ).value.first
+      ).value
     {
-      subscribedFlag = snapshot.subscribed
-      seasonSet = Set(snapshot.seasons.keys)
+      statusSucceeded = true
+      if let snapshot = result.first {
+        subscribedFlag = snapshot.subscribed
+        seasonSet = Set(snapshot.seasons.keys)
+      }
     }
 
+    // 仅当 `/media/status` 请求失败（如旧版后端不支持）时才回退 `GET /subscribe/media/{id}`；
+    // `/media/status` 已明确返回未订阅时不再发起重复请求。
     let isTV = external.type == "电视剧"
-    if canSubscribe && (!subscribedFlag || (isTV && seasonSet.isEmpty)) {
+    if canSubscribe && !statusSucceeded {
       var probeQuery: [URLQueryItem] = [
         URLQueryItem(name: "media_source", value: external.source),
         URLQueryItem(name: "mtype", value: external.type),
@@ -3137,49 +3171,63 @@ struct NativeMediaServerDetailPage: View {
       guard isCurrentDetailLoad(loadID) else { return }
       let resolvedExt =
         loaded.resolvedExternalIdentity ?? parentSeriesDetail?.resolvedExternalIdentity
+      // 订阅状态、相似作品与「Logo+外部ID→多源评分」全并发，避免等完所有分支才启动评分解析。
       async let subStatusTask: Void = {
         if let ext = resolvedExt {
           await loadSubscriptionStatus(loaded, external: ext, loadID: loadID)
         }
       }()
-      async let logoAndIDsTask: Void = loadLogoAndExternalMetadata(
-        for: loaded, external: resolvedExt, loadID: loadID)
       async let similarTask: Void = loadSimilarWorks(
         for: loaded, external: resolvedExt, loadID: loadID)
-      _ = await (subStatusTask, logoAndIDsTask, similarTask)
-      if isCurrentDetailLoad(loadID), loaded.kind == .movie || loaded.kind.isTelevisionHierarchy {
-        let queryTitle =
-          (loaded.kind == .season || loaded.kind == .episode)
-          ? (loaded.seriesName ?? parentSeriesDetail?.title ?? loaded.title)
-          : loaded.title
-        let queryYear = loaded.yearText ?? parentSeriesDetail?.yearText
-        let resolvedRatings = await NativeMediaRatingsStore.shared.resolveRatings(
-          session: session,
-          query: NativeMediaRatingsQuery(
-            source: resolvedExt?.source ?? loaded.mediaSource,
-            mediaID: resolvedExt?.mediaID ?? loaded.mediaId,
-            type: resolvedExt?.type ?? (loaded.kind.isTelevisionHierarchy ? "电视剧" : "电影"),
-            title: queryTitle,
-            year: queryYear,
-            tmdbID: enrichedIDs.tmdbID,
-            imdbID: enrichedIDs.imdbID,
-            doubanID: enrichedIDs.doubanID,
-            bangumiID: enrichedIDs.bangumiID,
-            seedVote: loaded.rating,
-            criticRating: loaded.criticRating ?? parentSeriesDetail?.criticRating,
-            serverRatings: loaded.ratings.isEmpty
-              ? (parentSeriesDetail?.ratings ?? []) : loaded.ratings,
-            genres: loaded.genres.isEmpty ? (parentSeriesDetail?.genres ?? []) : loaded.genres,
-            originalLanguage: fetchedLogo?.originalLanguage
-          )
-        )
-        if isCurrentDetailLoad(loadID), !resolvedRatings.isEmpty {
-          multiRatings = resolvedRatings
-        }
-      }
-      await childrenTask
+      async let logoAndRatingsTask: Void = loadLogoAndRatings(
+        for: loaded, external: resolvedExt, loadID: loadID)
+      _ = await (childrenTask, subStatusTask, similarTask, logoAndRatingsTask)
+    } catch is CancellationError {
+      return
     } catch {
       if isCurrentDetailLoad(loadID) { loadFailed = true }
+    }
+  }
+
+  /// 在主演员隔离下串行衔接「Logo+外部ID」与「多源评分」，与其他分支并行且避免二次请求 `/api/v1/media/{id}`。
+  private func loadLogoAndRatings(
+    for loaded: MediaServerItemDetailDTO,
+    external resolvedExt: (source: String, mediaID: String, type: String)?,
+    loadID: UUID
+  ) async {
+    let probeOutcome = await loadLogoAndExternalMetadata(
+      for: loaded, external: resolvedExt, loadID: loadID)
+    guard isCurrentDetailLoad(loadID) else { return }
+    if loaded.kind == .movie || loaded.kind.isTelevisionHierarchy {
+      let queryTitle =
+        (loaded.kind == .season || loaded.kind == .episode)
+        ? (loaded.seriesName ?? parentSeriesDetail?.title ?? loaded.title)
+        : loaded.title
+      let queryYear = loaded.yearText ?? parentSeriesDetail?.yearText
+      let resolvedRatings = await NativeMediaRatingsStore.shared.resolveRatings(
+        session: session,
+        query: NativeMediaRatingsQuery(
+          source: resolvedExt?.source ?? loaded.mediaSource,
+          mediaID: resolvedExt?.mediaID ?? loaded.mediaId,
+          type: resolvedExt?.type ?? (loaded.kind.isTelevisionHierarchy ? "电视剧" : "电影"),
+          title: queryTitle,
+          year: queryYear,
+          tmdbID: enrichedIDs.tmdbID,
+          imdbID: enrichedIDs.imdbID,
+          doubanID: enrichedIDs.doubanID,
+          bangumiID: enrichedIDs.bangumiID,
+          seedVote: probeOutcome.voteAverage ?? loaded.rating,
+          criticRating: loaded.criticRating ?? parentSeriesDetail?.criticRating,
+          serverRatings: loaded.ratings.isEmpty
+            ? (parentSeriesDetail?.ratings ?? []) : loaded.ratings,
+          genres: loaded.genres.isEmpty ? (parentSeriesDetail?.genres ?? []) : loaded.genres,
+          originalLanguage: fetchedLogo?.originalLanguage,
+          alreadyLoadedPrimarySource: probeOutcome.loadedPrimarySource
+        )
+      )
+      if isCurrentDetailLoad(loadID), !resolvedRatings.isEmpty {
+        multiRatings = resolvedRatings
+      }
     }
   }
 
@@ -3189,18 +3237,33 @@ struct NativeMediaServerDetailPage: View {
       && detailAccountGeneration == session.scope.generation
   }
 
-  /// 拉取透明标题 Logo 并补齐外部站点编号（豆瓣 / IMDb / TMDB / TVDB / Bangumi），即使媒体服务器仅存储了单一编号也能展示完整链接。
+  /// 拉取透明标题 Logo 并补齐外部站点编号（豆瓣 / IMDb / TMDB / TVDB / Bangumi）：
+  /// 优先命中 `mediaLogoCache` 跳过网络探测；拉取成功后向多源评分回传 `alreadyLoadedPrimarySource` 与主源评分，杜绝二次请求 `/api/v1/media/{id}`。
   private func loadLogoAndExternalMetadata(
     for loaded: MediaServerItemDetailDTO,
     external: (source: String, mediaID: String, type: String)?,
     loadID: UUID
-  ) async {
-    guard isCurrentDetailLoad(loadID) else { return }
+  ) async -> (loadedPrimarySource: Bool, voteAverage: Double?) {
+    guard isCurrentDetailLoad(loadID) else { return (false, nil) }
     if let direct = loaded.logo?.trimmingCharacters(in: .whitespacesAndNewlines), !direct.isEmpty {
       fetchedLogo = MediaServerLogoCacheEntry(
         url: direct, logoLanguage: loaded.logoLanguage, originalLanguage: nil)
     }
-    guard let ext = external else { return }
+    guard let ext = external else { return (false, nil) }
+    let cacheKey =
+      "\(session.scope.instanceID.uuidString)|\(ext.source)|\(ext.mediaID)|\(ext.type)"
+    if let cached = Self.mediaLogoCache[cacheKey] {
+      if let v = cached.doubanID, enrichedIDs.doubanID == nil { enrichedIDs.doubanID = v }
+      if let v = cached.imdbID, enrichedIDs.imdbID == nil { enrichedIDs.imdbID = v }
+      if let v = cached.tmdbID, enrichedIDs.tmdbID == nil { enrichedIDs.tmdbID = v }
+      if let v = cached.tvdbID, enrichedIDs.tvdbID == nil { enrichedIDs.tvdbID = v }
+      if let v = cached.bangumiID, enrichedIDs.bangumiID == nil { enrichedIDs.bangumiID = v }
+      if fetchedLogo == nil, !cached.url.isEmpty {
+        fetchedLogo = cached
+      }
+      return (true, cached.voteAverage)
+    }
+
     struct ExternalMediaProbe: Decodable, Sendable {
       let logoPath: String?
       let logoLanguage: String?
@@ -3210,6 +3273,7 @@ struct NativeMediaServerDetailPage: View {
       let tmdbID: String?
       let tvdbID: String?
       let bangumiID: String?
+      let voteAverage: Double?
 
       private enum CodingKeys: String, CodingKey {
         case logoPath = "logo_path"
@@ -3220,6 +3284,7 @@ struct NativeMediaServerDetailPage: View {
         case tmdbID = "tmdb_id"
         case tvdbID = "tvdb_id"
         case bangumiID = "bangumi_id"
+        case voteAverage = "vote_average"
       }
 
       init(from decoder: Decoder) throws {
@@ -3233,6 +3298,13 @@ struct NativeMediaServerDetailPage: View {
         tvdbID = try? c.decodeIfPresent(MediaServerFlexibleScalar.self, forKey: .tvdbID)?.value
         bangumiID =
           try? c.decodeIfPresent(MediaServerFlexibleScalar.self, forKey: .bangumiID)?.value
+        if let v = try? c.decodeIfPresent(Double.self, forKey: .voteAverage) {
+          voteAverage = v
+        } else if let s = try? c.decodeIfPresent(String.self, forKey: .voteAverage) {
+          voteAverage = Double(s)
+        } else {
+          voteAverage = nil
+        }
       }
     }
 
@@ -3246,42 +3318,38 @@ struct NativeMediaServerDetailPage: View {
       let probe = try? await session.request(
         endpoint, as: ExternalMediaProbe.self, requiring: .init(category: .discovery)
       ).value, isCurrentDetailLoad(loadID)
-    else { return }
+    else { return (false, nil) }
 
-    if let v = Self.cleanExternalID(probe.doubanID), enrichedIDs.doubanID == nil {
-      enrichedIDs.doubanID = v
-    }
-    if let v = Self.cleanExternalID(probe.imdbID), enrichedIDs.imdbID == nil {
-      enrichedIDs.imdbID = v
-    }
-    if let v = Self.cleanExternalID(probe.tmdbID), enrichedIDs.tmdbID == nil {
-      enrichedIDs.tmdbID = v
-    }
-    if let v = Self.cleanExternalID(probe.tvdbID), enrichedIDs.tvdbID == nil {
-      enrichedIDs.tvdbID = v
-    }
-    if let v = Self.cleanExternalID(probe.bangumiID), enrichedIDs.bangumiID == nil {
-      enrichedIDs.bangumiID = v
-    }
+    let cleanDouban = Self.cleanExternalID(probe.doubanID)
+    let cleanImdb = Self.cleanExternalID(probe.imdbID)
+    let cleanTmdb = Self.cleanExternalID(probe.tmdbID)
+    let cleanTvdb = Self.cleanExternalID(probe.tvdbID)
+    let cleanBangumi = Self.cleanExternalID(probe.bangumiID)
+    if let v = cleanDouban, enrichedIDs.doubanID == nil { enrichedIDs.doubanID = v }
+    if let v = cleanImdb, enrichedIDs.imdbID == nil { enrichedIDs.imdbID = v }
+    if let v = cleanTmdb, enrichedIDs.tmdbID == nil { enrichedIDs.tmdbID = v }
+    if let v = cleanTvdb, enrichedIDs.tvdbID == nil { enrichedIDs.tvdbID = v }
+    if let v = cleanBangumi, enrichedIDs.bangumiID == nil { enrichedIDs.bangumiID = v }
 
-    if fetchedLogo == nil {
-      let cacheKey =
-        "\(session.scope.instanceID.uuidString)|\(ext.source)|\(ext.mediaID)|\(ext.type)"
-      if let cached = Self.mediaLogoCache[cacheKey] {
-        fetchedLogo = cached
-      } else if let resolved = NativeMediaDetailPage.resolveArtwork(
-        probe.logoPath, source: ext.source, tmdbSize: "w500"),
-        !resolved.isEmpty
-      {
-        let entry = MediaServerLogoCacheEntry(
-          url: resolved,
-          logoLanguage: probe.logoLanguage,
-          originalLanguage: probe.originalLanguage
-        )
-        Self.mediaLogoCache[cacheKey] = entry
-        fetchedLogo = entry
-      }
+    let resolvedLogoURL =
+      NativeMediaDetailPage.resolveArtwork(probe.logoPath, source: ext.source, tmdbSize: "w500")
+      ?? ""
+    let entry = MediaServerLogoCacheEntry(
+      url: resolvedLogoURL,
+      logoLanguage: probe.logoLanguage,
+      originalLanguage: probe.originalLanguage,
+      doubanID: cleanDouban,
+      imdbID: cleanImdb,
+      tmdbID: cleanTmdb,
+      tvdbID: cleanTvdb,
+      bangumiID: cleanBangumi,
+      voteAverage: probe.voteAverage
+    )
+    Self.mediaLogoCache[cacheKey] = entry
+    if fetchedLogo == nil, !resolvedLogoURL.isEmpty {
+      fetchedLogo = entry
     }
+    return (true, probe.voteAverage)
   }
 
   /// 加载类似作品：优先按外部身份请求相似/推荐列表，缺省时按首个类型标签回退同媒体库高分作品。

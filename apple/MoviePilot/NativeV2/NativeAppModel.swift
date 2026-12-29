@@ -165,7 +165,7 @@ final class NativeAppModel: ObservableObject {
       address = instance.address.url.absoluteString
       form = .login
       cloudflareChallengeDetected = false
-      refreshPasskeySupport(for: selected)
+      // 仅在真正落入登录页时探测 Passkey，避免冷启动自动恢复已有令牌时发出多余探测请求。
       execute { [self] id in
         await CloudflareAccessAuthManager.shared.refreshIfNeeded(for: instance.address)
         do {
@@ -177,7 +177,12 @@ final class NativeAppModel: ObservableObject {
           // 已保存令牌过期：过期回调已回填本机保存的密码与开关，这里代替用户点一次登录。
           guard submitsSavedLogin, operationID == id, !Task.isCancelled,
             case .loginRequired(_, .expired) = manager.state, canSubmitSavedLogin
-          else { throw error }
+          else {
+            if operationID == id, !Task.isCancelled, form == .login {
+              refreshPasskeySupport(for: selected)
+            }
+            throw error
+          }
           messageKey = nil
           try await submitLogin(id)
           return
@@ -285,6 +290,7 @@ final class NativeAppModel: ObservableObject {
     NativeAgentChatStore.resetAll()
     NativeAgentPetStore.resetAll()
     NativeGlobalUserPolicyStore.resetAll()
+    MediaServerAccountBindingClient.invalidateCache()
     NativeMediaPlaybackLauncher.shared.dismissSessionBoundPlayer(animated: false)
     NotificationService.shared.attachNative(nil)
     clearSecrets()

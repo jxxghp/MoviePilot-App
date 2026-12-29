@@ -194,8 +194,32 @@ export class HarmonyWidgetSyncService {
     if (revokeFailed) { throw new Error('卡片隐私状态未能持久化，请重试退出或清除应用数据'); }
   }
 
-  /** 在主应用已登录态下执行节流静默全量同步并刷新全部桌面卡片。 */
-  async syncAll(context: common.Context, force: boolean = false): Promise<void> {
+  /** 检查当前是否存在已放置的桌面卡片绑定，并解析主体/插件两类卡片域需求。 */
+  private readActiveBindingKinds(pref: preferences.Preferences): [number, boolean, boolean] {
+    const rawBindings = String(pref.getSync(KEY_ACTIVE_BINDINGS, '') ?? '');
+    if (rawBindings.length < 2) { return [0, false, false]; }
+    const mapObj = asRec(parseJson(rawBindings));
+    if (!mapObj) { return [0, false, false]; }
+    const keys = Object.keys(mapObj);
+    let activeCount = 0;
+    let hasMain = false;
+    let hasPlugin = false;
+    for (let i = 0; i < keys.length; i++) {
+      const rec = asRec(mapObj[keys[i]]);
+      if (!rec) { continue; }
+      activeCount += 1;
+      const formName = strVal(rec, 'formName', 'MoviePilotWidget');
+      if (formName === 'MoviePilotPluginWidget') {
+        hasPlugin = true;
+      } else if (formName !== 'MoviePilotNowPlayingWidget') {
+        hasMain = true;
+      }
+    }
+    return [activeCount, hasMain, hasPlugin];
+  }
+
+  /** 在主应用已登录态下执行节流静默全量同步并刷新全部桌面卡片；无已放置卡片且按需触发时直接跳过网络拉取。 */
+  async syncAll(context: common.Context, force: boolean = false, onlyIfActiveBindings: boolean = !force): Promise<void> {
     // 认证恢复仅由根页面负责；后台同步不能在注销清理期间读回旧持久令牌。
     const repo = MoviePilotRepository.shared();
     const generation = repo.nativePasskeySession();
@@ -209,6 +233,20 @@ export class HarmonyWidgetSyncService {
       await this.refreshAllActiveForms(context);
       return;
     }
+    const pref = await preferences.getPreferences(context, SECURE_PREF_NAME);
+    const bindingInfo = this.readActiveBindingKinds(pref);
+    const activeCount = bindingInfo[0];
+    const hasMainBinding = bindingInfo[1];
+    const hasPluginBinding = bindingInfo[2];
+    if (onlyIfActiveBindings && activeCount === 0) {
+      return;
+    }
+    const needMain = !onlyIfActiveBindings || hasMainBinding;
+    const needPlugin = !onlyIfActiveBindings || hasPluginBinding;
+    if (!needMain && !needPlugin) {
+      await this.refreshAllActiveForms(context);
+      return;
+    }
     this.syncing = true;
     let sessionGenerationForSync: number = -1;
     let expectedScopeForSync: string = '';
@@ -218,15 +256,18 @@ export class HarmonyWidgetSyncService {
       const sessionServer = repo.baseUrl;
       const sessionUser = repo.userName;
 
-      const pref = await preferences.getPreferences(context, SECURE_PREF_NAME);
       const scope = await nativeWidgetScopeForIdentity(repo.baseUrl, repo.userName);
       expectedScopeForSync = scope;
       if (!this.isCurrentWidgetSession(repo, sessionGenerationForSync, sessionToken, sessionServer, sessionUser)) {
         return;
       }
       const snapshotResults = await Promise.all([
-        this.syncMainSnapshot(repo, scope, sessionGenerationForSync, sessionToken, sessionServer, sessionUser),
-        this.syncPluginSnapshots(repo, pref, scope, sessionGenerationForSync, sessionToken, sessionServer, sessionUser)
+        needMain
+          ? this.syncMainSnapshot(repo, scope, sessionGenerationForSync, sessionToken, sessionServer, sessionUser)
+          : Promise.resolve<Record<string, Object> | null>(null),
+        needPlugin
+          ? this.syncPluginSnapshots(repo, pref, scope, sessionGenerationForSync, sessionToken, sessionServer, sessionUser)
+          : Promise.resolve<Record<string, Object> | null>(null)
       ]);
       const mainSnapshot = snapshotResults[0];
       const pluginSnapshot = snapshotResults[1];
@@ -237,12 +278,19 @@ export class HarmonyWidgetSyncService {
       // 同步批次内没有 await，注销和换账号不能在身份检查与写入之间插入。
       pref.putSync(KEY_ACTIVE_WIDGET_SCOPE, scope);
       pref.putSync(KEY_ACTIVE_WIDGET_GENERATION, sessionGenerationForSync);
-      pref.putSync(KEY_MAIN_SNAPSHOT, JSON.stringify(mainSnapshot));
-      pref.putSync(KEY_PLUGIN_SNAPSHOTS, JSON.stringify(pluginSnapshot));
+      if (mainSnapshot) {
+        pref.putSync(KEY_MAIN_SNAPSHOT, JSON.stringify(mainSnapshot));
+      }
+      if (pluginSnapshot) {
+        pref.putSync(KEY_PLUGIN_SNAPSHOTS, JSON.stringify(pluginSnapshot));
+      }
       pref.deleteSync(KEY_WIDGET_READ_BLOCK);
       await pref.flush();
       if (!this.isCurrentWidgetSession(repo, sessionGenerationForSync, sessionToken, sessionServer, sessionUser)) { return; }
-      NativeWidgetReadGuard.activate(context, scope, sessionGenerationForSync, Number(mainSnapshot['expiresAt']));
+      const expiresAt = mainSnapshot
+        ? Number(mainSnapshot['expiresAt'])
+        : (pluginSnapshot ? Number(pluginSnapshot['expiresAt']) : nativeWidgetSessionEnvelope(scope, sessionGenerationForSync, Date.now(), sessionToken).expiresAt);
+      NativeWidgetReadGuard.activate(context, scope, sessionGenerationForSync, expiresAt);
       this.lastSyncEpochMs = Date.now();
       await this.refreshAllActiveForms(context);
     } catch {
@@ -257,7 +305,7 @@ export class HarmonyWidgetSyncService {
       this.syncing = false;
       if (this.resyncRequested) {
         this.resyncRequested = false;
-        this.syncAll(context, true).catch(() => {});
+        this.syncAll(context, true, onlyIfActiveBindings).catch(() => {});
       }
     }
   }
@@ -637,35 +685,44 @@ export class HarmonyWidgetSyncService {
       }
     }
 
-    // 拉取后端前 8 个已启用插件小组件快照
+    // 分批并发（每批 4 路）拉取后端前 8 个已启用插件小组件快照，避免最多 16 次串行等待
     const cap = Math.min(8, metaList.length);
+    const pendingMetas: Record<string, Object>[] = [];
     for (let i = 0; i < cap; i++) {
       const meta = asRec(metaList[i]);
       if (!meta) { continue; }
       const pid = strVal(meta, 'plugin_id', strVal(meta, 'pluginId', strVal(meta, 'id', '')));
       if (pid.length === 0) { continue; }
-      const pname = strVal(meta, 'plugin_name', strVal(meta, 'pluginName', pid));
       const wkey = strVal(meta, 'key', strVal(meta, 'widgetKey', ''));
       const compKey = `${pid}::${wkey}`;
       if (seenKeys.has(compKey)) { continue; }
-
-      const q: Record<string, string> = {};
-      if (wkey.length > 0) { q['key'] = wkey; }
-      let snapObj: Record<string, Object> | null = null;
-      const widgetResp = await repo.get(['plugin', 'widgets', pid], q);
-      if (widgetResp.status >= 200 && widgetResp.status < 300) {
-        snapObj = unwrapObject(parseJson(widgetResp.body));
-        if (!snapObj) { throw new Error('插件卡片响应格式无效'); }
-      } else if (widgetResp.status !== 404) {
-        throw new Error(`插件卡片读取失败（HTTP ${widgetResp.status}）`);
-      }
-      if (!snapObj) {
-        const dashSegs = wkey.length > 0 ? ['plugin', 'dashboard', pid, wkey] : ['plugin', 'dashboard', pid];
-        const dashResp = await repo.get(dashSegs);
-        if (dashResp && dashResp.status >= 200 && dashResp.status < 300) {
-          const dashObj = unwrapObject(parseJson(dashResp.body));
-          if (!dashObj) { throw new Error('旧版插件仪表盘响应格式无效'); }
-          if (dashObj) {
+      seenKeys.add(compKey);
+      pendingMetas.push(meta);
+    }
+    const BATCH_SIZE = 4;
+    for (let start = 0; start < pendingMetas.length; start += BATCH_SIZE) {
+      const slice = pendingMetas.slice(start, start + BATCH_SIZE);
+      const batchResults = await Promise.all(slice.map(async (meta: Record<string, Object>): Promise<Record<string, Object> | null> => {
+        const pid = strVal(meta, 'plugin_id', strVal(meta, 'pluginId', strVal(meta, 'id', '')));
+        const pname = strVal(meta, 'plugin_name', strVal(meta, 'pluginName', pid));
+        const wkey = strVal(meta, 'key', strVal(meta, 'widgetKey', ''));
+        const compKey = `${pid}::${wkey}`;
+        const q: Record<string, string> = {};
+        if (wkey.length > 0) { q['key'] = wkey; }
+        let snapObj: Record<string, Object> | null = null;
+        const widgetResp = await repo.get(['plugin', 'widgets', pid], q);
+        if (widgetResp.status >= 200 && widgetResp.status < 300) {
+          snapObj = unwrapObject(parseJson(widgetResp.body));
+          if (!snapObj) { throw new Error('插件卡片响应格式无效'); }
+        } else if (widgetResp.status !== 404) {
+          throw new Error(`插件卡片读取失败（HTTP ${widgetResp.status}）`);
+        }
+        if (!snapObj) {
+          const dashSegs = wkey.length > 0 ? ['plugin', 'dashboard', pid, wkey] : ['plugin', 'dashboard', pid];
+          const dashResp = await repo.get(dashSegs);
+          if (dashResp && dashResp.status >= 200 && dashResp.status < 300) {
+            const dashObj = unwrapObject(parseJson(dashResp.body));
+            if (!dashObj) { throw new Error('旧版插件仪表盘响应格式无效'); }
             const dashMetrics: Record<string, Object>[] = [
               makePluginMetric('status', '插件状态', '运行中', 'success')
             ];
@@ -678,21 +735,22 @@ export class HarmonyWidgetSyncService {
             fallbackSnap['kind'] = 'metrics';
             fallbackSnap['metrics'] = dashMetrics;
             snapObj = fallbackSnap;
+          } else if (dashResp.status !== 404) {
+            throw new Error(`旧版插件仪表盘读取失败（HTTP ${dashResp.status}）`);
           }
-        } else if (dashResp.status !== 404) {
-          throw new Error(`旧版插件仪表盘读取失败（HTTP ${dashResp.status}）`);
         }
-      }
-      if (snapObj) {
+        if (!snapObj) { return null; }
         snapObj['pluginId'] = pid;
         snapObj['pluginName'] = strVal(snapObj, 'pluginName', strVal(snapObj, 'plugin_name', pname));
         snapObj['widgetKey'] = wkey;
         if (strVal(snapObj, 'title', '').length === 0) {
           snapObj['title'] = strVal(meta, 'name', pname);
         }
-        const normalized = this.normalizePluginSnapshotEntry(compKey, snapObj, nowTime, scope, generation, syncEnvelope.expiresAt);
+        return this.normalizePluginSnapshotEntry(compKey, snapObj, nowTime, scope, generation, syncEnvelope.expiresAt);
+      }));
+      for (let i = 0; i < batchResults.length; i++) {
+        const normalized = batchResults[i];
         if (normalized) {
-          seenKeys.add(compKey);
           entries.push(normalized);
         }
       }

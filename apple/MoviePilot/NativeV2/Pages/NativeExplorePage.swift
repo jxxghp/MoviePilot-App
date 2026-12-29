@@ -538,14 +538,10 @@ struct NativeExplorePage: View {
   /// 自动隐藏后台高级设置中已关闭的内置探索来源（如 Bangumi / 豆瓣 / 音乐）。
   private func loadExtraSources() async {
     await policyStore.ensureLoaded()
-    async let mediaSourcesTask: [NativeExploreMediaSourceInfo]? = {
-      guard let endpoint = try? APIEndpoint(path: ["media", "source"]) else { return nil }
-      return try? await session.request(endpoint, as: [NativeExploreMediaSourceInfo].self).value
-    }()
-    async let extrasTask: [NativeExtraDiscoverSource]? = {
-      guard let endpoint = try? APIEndpoint(path: ["discover", "source"]) else { return nil }
-      return try? await session.request(endpoint, as: [NativeExtraDiscoverSource].self).value
-    }()
+    async let mediaSourcesTask = NativeSourceCatalogCache.shared.mediaSources(
+      session: session, as: [NativeExploreMediaSourceInfo].self)
+    async let extrasTask = NativeSourceCatalogCache.shared.discoverSources(
+      session: session, as: [NativeExtraDiscoverSource].self)
     let (loadedMediaSources, loadedExtras) = await (mediaSourcesTask, extrasTask)
     guard !Task.isCancelled else { return }
 

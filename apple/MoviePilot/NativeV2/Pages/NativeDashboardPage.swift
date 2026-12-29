@@ -33,6 +33,8 @@ final class NativeDashboardScheduleRefreshCoordinator: ObservableObject {
   @Published private(set) var isActive = false
   @Published private(set) var scheduleRefreshVersion = 0
   private var requestID = UUID()
+  private var inFlightTask: Task<Void, Never>?
+  private var lastCompletedAt: Date = .distantPast
 
   /// 从当前会话缓存恢复列表，避免页面首次显示前丢失旧数据。
   private init(session: NativeSession) {
@@ -48,6 +50,8 @@ final class NativeDashboardScheduleRefreshCoordinator: ObservableObject {
   /// 使离开「我的」或认证切换前启动的请求失效，避免迟到响应更新卡片。
   func cancelPendingRefresh() {
     requestID = UUID()
+    inFlightTask?.cancel()
+    inFlightTask = nil
   }
 
   /// 由主壳统一传入标签与前台状态，保留页面观察同一对象以启动或取消遥测轮询。
@@ -64,32 +68,49 @@ final class NativeDashboardScheduleRefreshCoordinator: ObservableObject {
     }
   }
 
-  /// 选中「我的」、恢复前台或周期更新时读取后台服务，并校验会话和请求代次；force 用于全量加载及用户重试。
+  /// 选中「我的」、恢复前台或周期更新时读取后台服务，合并并发请求并节流 2 秒内重复首次拉取。
   func refresh(force: Bool = false) async {
     guard force || (isActive && hasLoadedOnce), session.user.isSuperuser, scheduleWidgetIsEnabled,
       (try? session.checkActive()) != nil
     else { return }
+    if let running = inFlightTask {
+      await running.value
+      return
+    }
+    if !force && Date().timeIntervalSince(lastCompletedAt) < 2 {
+      return
+    }
     let currentRequestID = UUID()
     requestID = currentRequestID
-    let latest: [NativeDashboardSchedule]?
-    do {
-      let endpoint = try APIEndpoint(path: ["dashboard", "schedule"])
-      latest = try await session.request(
-        endpoint, as: [NativeDashboardSchedule].self, requiring: .init(category: .admin)
-      ).value
-    } catch {
-      latest = nil
+    let task = Task<Void, Never> { @MainActor in
+      defer {
+        if self.requestID == currentRequestID {
+          self.inFlightTask = nil
+        }
+      }
+      let latest: [NativeDashboardSchedule]?
+      do {
+        let endpoint = try APIEndpoint(path: ["dashboard", "schedule"])
+        latest = try await session.request(
+          endpoint, as: [NativeDashboardSchedule].self, requiring: .init(category: .admin)
+        ).value
+      } catch {
+        latest = nil
+      }
+      guard requestID == currentRequestID, !Task.isCancelled,
+        (try? session.checkActive()) != nil
+      else { return }
+      hasLoadedOnce = true
+      lastCompletedAt = Date()
+      if let latest {
+        schedules = latest
+        scheduleRefreshVersion += 1
+        saveScheduleCache(latest)
+      }
+      refreshFailed = latest == nil
     }
-    guard requestID == currentRequestID, !Task.isCancelled,
-      (try? session.checkActive()) != nil
-    else { return }
-    hasLoadedOnce = true
-    if let latest {
-      schedules = latest
-      scheduleRefreshVersion += 1
-      saveScheduleCache(latest)
-    }
-    refreshFailed = latest == nil
+    inFlightTask = task
+    await task.value
   }
 
   /// 后台服务卡片关闭时跳过请求，未保存组件配置时采用默认开启状态。
@@ -1189,7 +1210,7 @@ struct NativeDashboardPage: View {
       communityProfile = cached.communityProfile
       hasLoadedOnce = true
       syncWidgetsFromStorage()
-      await scheduleCoordinator.refresh(force: true)
+      await scheduleCoordinator.refresh(force: forceRefresh)
       await pollRealtimeMetrics(includeMemory: true)
       if communityProfile == nil {
         if let loadedMedals = await loadCommunityProfile() {
@@ -1217,17 +1238,18 @@ struct NativeDashboardPage: View {
     async let memTask = readDashboard("memory", as: NativeDashboardMemoryInfo.self)
     async let netTask = readDashboard("network", as: [Double].self)
     async let trendTask = loadTransferTrend()
-    async let schedulesTask: Void = scheduleCoordinator.refresh(force: true)
+    async let schedulesTask: Void = scheduleCoordinator.refresh(force: forceRefresh)
     async let sysTask = readDashboard("system", as: NativeDashboardSystemInfo.self)
     async let widgetsTask = loadPluginWidgets()
     async let medalsTask = loadCommunityProfile()
 
+    // 先等待核心系统统计与遥测，立即渲染仪表盘主体，避免被慢速插件仪表板与社区勋章阻塞整页骨架。
     let (
       newStats, newStorage, newRecent, newDownloader, newDownloads,
-      newCPU, newMem, newNet, newTrend, _, newSys, newWidgets, newMedals
+      newCPU, newMem, newNet, newTrend, _, newSys
     ) = await (
       statsTask, storageTask, recentTask, downloaderTask, downloadsTask,
-      cpuTask, memTask, netTask, trendTask, schedulesTask, sysTask, widgetsTask, medalsTask
+      cpuTask, memTask, netTask, trendTask, schedulesTask, sysTask
     )
 
     guard session.user.isSuperuser, !Task.isCancelled else { return }
@@ -1244,9 +1266,16 @@ struct NativeDashboardPage: View {
     syncRealtimePresence()
     if let newTrend { transferTrend = newTrend }
     if let newSys { systemInfo = newSys }
+    hasLoadedOnce = true
+    syncWidgetsFromStorage()
+    saveCache(cacheKey)
+
+    // 渐进补齐插件仪表板与社区勋章。
+    let (newWidgets, newMedals) = await (widgetsTask, medalsTask)
+    guard session.user.isSuperuser, !Task.isCancelled else { return }
+    guard (try? session.checkActive()) != nil else { return }
     if let newWidgets { pluginWidgets = newWidgets }
     if let newMedals { communityProfile = newMedals }
-    hasLoadedOnce = true
     syncWidgetsFromStorage()
     saveCache(cacheKey)
   }
@@ -1401,7 +1430,7 @@ struct NativeDashboardPage: View {
     }
   }
 
-  /// 读取全部插件仪表板元信息并逐项解析 JSON 节点与 `attrs`（border/title/subtitle）。
+  /// 读取全部插件仪表板元信息并以有界并发（最多 4 路）解析 JSON 节点与 `attrs`（border/title/subtitle），保留原有顺序。
   private func loadPluginWidgets() async -> [NativeDashboardPluginWidget]? {
     guard session.user.isSuperuser, !Task.isCancelled else { return nil }
     do {
@@ -1410,53 +1439,87 @@ struct NativeDashboardPage: View {
         metaEndpoint, as: [NativeDashboardPluginMeta].self,
         requiring: PermissionRequirement(category: .admin)
       ).value
-      var loaded: [NativeDashboardPluginWidget] = []
-      for meta in metas where !meta.id.isEmpty {
-        if loaded.count == 16 { break }
-        try Task.checkCancellation()
-        let path: [String] =
-          if let key = meta.key, !key.isEmpty {
-            ["plugin", "dashboard", meta.id, key]
-          } else {
-            ["plugin", "dashboard", meta.id]
+      let candidates = Array(metas.filter { !$0.id.isEmpty }.prefix(16))
+      guard !candidates.isEmpty else { return [] }
+      let maxConcurrency = 4
+      let currentSession = session
+      let indexed: [(Int, NativeDashboardPluginWidget)] = await withTaskGroup(
+        of: (Int, NativeDashboardPluginWidget?).self
+      ) { group in
+        var nextIndex = 0
+        while nextIndex < min(maxConcurrency, candidates.count) {
+          let index = nextIndex
+          let meta = candidates[index]
+          group.addTask {
+            await Self.fetchPluginWidget(at: index, meta: meta, session: currentSession)
           }
-        let endpoint = try APIEndpoint(path: path)
-        guard
-          let payload = try? await session.request(
-            endpoint, as: NativeDashboardPluginPayload.self,
-            requiring: PermissionRequirement(category: .admin)
-          ).value
-        else { continue }
-        // 「我的」只渲染原生节点，Vue 的 elements 可能包含远程组件参数。
-        let mode = payload.renderMode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard mode != "vue" else { continue }
-        var budget = 1200
-        let nodes = NativePluginJSONNode.parseArray(
-          payload.elements ?? [], depth: 0, budget: &budget)
-        guard !nodes.isEmpty else { continue }
-        let title =
-          if let name = payload.name, !name.isEmpty {
-            name
-          } else if let metaName = meta.name, !metaName.isEmpty {
-            metaName
-          } else {
-            meta.id
+          nextIndex += 1
+        }
+        var results: [(Int, NativeDashboardPluginWidget)] = []
+        for await (idx, widget) in group {
+          if let widget { results.append((idx, widget)) }
+          if nextIndex < candidates.count, !Task.isCancelled {
+            let index = nextIndex
+            let meta = candidates[index]
+            group.addTask {
+              await Self.fetchPluginWidget(at: index, meta: meta, session: currentSession)
+            }
+            nextIndex += 1
           }
-        loaded.append(
-          NativeDashboardPluginWidget(
-            id: "\(meta.id)-\(meta.key ?? "")",
-            pluginID: meta.id,
-            title: title,
-            attrTitle: payload.attrs?.title,
-            subtitle: payload.attrs?.subtitle,
-            showBorder: payload.attrs?.border ?? true,
-            nodes: nodes
-          ))
+        }
+        return results
       }
-      return loaded
+      return indexed.sorted { $0.0 < $1.0 }.map(\.1)
     } catch {
       return nil
     }
+  }
+
+  /// 拉取并解析单个原生插件仪表板卡片；Vue 远程卡片由外层跳过。
+  private static func fetchPluginWidget(
+    at index: Int,
+    meta: NativeDashboardPluginMeta,
+    session: NativeSession
+  ) async -> (Int, NativeDashboardPluginWidget?) {
+    guard !Task.isCancelled else { return (index, nil) }
+    let path: [String] =
+      if let key = meta.key, !key.isEmpty {
+        ["plugin", "dashboard", meta.id, key]
+      } else {
+        ["plugin", "dashboard", meta.id]
+      }
+    guard let endpoint = try? APIEndpoint(path: path),
+      let payload = try? await session.request(
+        endpoint, as: NativeDashboardPluginPayload.self,
+        requiring: PermissionRequirement(category: .admin)
+      ).value
+    else { return (index, nil) }
+    // 「我的」只渲染原生节点，Vue 的 elements 可能包含远程组件参数。
+    let mode = payload.renderMode?.trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
+    guard mode != "vue" else { return (index, nil) }
+    var budget = 1200
+    let nodes = NativePluginJSONNode.parseArray(
+      payload.elements ?? [], depth: 0, budget: &budget)
+    guard !nodes.isEmpty else { return (index, nil) }
+    let title =
+      if let name = payload.name, !name.isEmpty {
+        name
+      } else if let metaName = meta.name, !metaName.isEmpty {
+        metaName
+      } else {
+        meta.id
+      }
+    let widget = NativeDashboardPluginWidget(
+      id: "\(meta.id)-\(meta.key ?? "")",
+      pluginID: meta.id,
+      title: title,
+      attrTitle: payload.attrs?.title,
+      subtitle: payload.attrs?.subtitle,
+      showBorder: payload.attrs?.border ?? true,
+      nodes: nodes
+    )
+    return (index, widget)
   }
 
   /// 手动刷新仪表盘，避免重复触发在途任务。

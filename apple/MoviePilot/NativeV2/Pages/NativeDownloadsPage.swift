@@ -606,12 +606,16 @@ struct NativeDownloadsPage: View {
     if !silent { loadFailed = false }
     defer { if generation == loadGeneration { isLoading = false } }
     do {
-      let clientsEndpoint = try APIEndpoint(path: ["download", "clients"])
+      let shouldFetchClients = !silent || clients.isEmpty
       let query = selectedClient.map { [URLQueryItem(name: "name", value: $0)] } ?? []
       let tasksEndpoint = try APIEndpoint(path: ["download"], query: query, trailingSlash: true)
-      async let loadedClients = try? session.request(
-        clientsEndpoint, as: [NativeDownloaderClient].self
-      ).value
+      async let loadedClients: [NativeDownloaderClient]? =
+        shouldFetchClients
+        ? (try? await session.request(
+          try APIEndpoint(path: ["download", "clients"]),
+          as: [NativeDownloaderClient].self
+        ).value)
+        : nil
       let loadedTasks = try await session.request(
         tasksEndpoint, as: [NativeLossyDownloadTask].self
       ).value.compactMap(\.value)

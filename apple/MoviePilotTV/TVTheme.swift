@@ -1,3 +1,6 @@
+import CryptoKit
+import ImageIO
+import MoviePilotAPI
 import MoviePilotCore
 import SwiftUI
 import UIKit
@@ -272,7 +275,8 @@ struct TVCinematicBackdrop: View {
             url: TVMediaAPI.imageURL(raw: imageURL, maxWidth: 1600),
             authToken: session.activeToken,
             instanceOrigin: session.activeOrigin,
-            fallbackIcon: ""
+            fallbackIcon: "",
+            maxPixelSize: 1920
           )
           .frame(width: geo.size.width, height: geo.size.height)
           .clipped()
@@ -699,50 +703,189 @@ struct TVPillButtonStyle: ButtonStyle {
   }
 }
 
-/// 内存缓存的远程认证图片加载器。
+/// 二级图片缓存（L1 内存 + L2 有界磁盘 `Caches/MoviePilotTVImageCache` + 并发去重 + 按主机直连熔断），
+/// 所有图片解码与降采样均在后台执行，避免阻塞 `@MainActor` 遥控器焦点响应。
 @MainActor
 final class TVImageCache {
   static let shared = TVImageCache()
   private let cache = NSCache<NSURL, UIImage>()
+  private var inFlight: [URL: Task<UIImage?, Never>] = [:]
+  private var writesSincePrune = 0
+  let directHostBreaker = ExternalImageHostCircuitBreaker(
+    failureThreshold: 2, cooldownSeconds: 300)
+  nonisolated static let maxDiskBytes: Int64 = 150 * 1024 * 1024
+  nonisolated static let targetDiskBytes: Int64 = 110 * 1024 * 1024
 
   private init() {
     cache.countLimit = 320
     cache.totalCostLimit = 220 * 1024 * 1024
   }
 
+  /// 同步查询 L1 内存缓存。
   func image(for url: URL) -> UIImage? {
     cache.object(forKey: url as NSURL)
   }
 
+  /// 写入 L1 内存缓存（兼容既有调用点）。
   func set(_ image: UIImage, for url: URL) {
-    let cost = Int(image.size.width * image.size.height * 4)
+    let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
     cache.setObject(image, forKey: url as NSURL, cost: max(1, cost))
   }
 
+  /// 写入 L1 内存缓存，并将原始压缩字节异步落盘至有界磁盘缓存目录。
+  func store(_ image: UIImage, rawData: Data?, for url: URL) {
+    set(image, for: url)
+    guard let rawData, !rawData.isEmpty else { return }
+    writesSincePrune += 1
+    let shouldPrune = writesSincePrune >= 24
+    if shouldPrune { writesSincePrune = 0 }
+    Task.detached(priority: .utility) {
+      if let fileURL = Self.diskFileURL(for: url) {
+        let dir = fileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? rawData.write(to: fileURL, options: .atomic)
+      }
+      if shouldPrune {
+        Self.pruneDiskCacheIfNeeded()
+      }
+    }
+  }
+
+  /// 从 L2 磁盘缓存异步读取并按目标像素上限在后台降采样解码，命中后回填 L1 内存缓存。
+  func loadDiskImage(for url: URL, maxPixelSize: Int) async -> UIImage? {
+    let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
+      guard let fileURL = Self.diskFileURL(for: url),
+        let data = try? Data(contentsOf: fileURL), !data.isEmpty
+      else { return nil }
+      return Self.decodeDownsampled(data, maxPixelSize: maxPixelSize)
+    }.value
+    if let decoded {
+      set(decoded, for: url)
+    }
+    return decoded
+  }
+
+  /// 合并同一 URL 的并发图片加载请求，防止焦点卡片与全屏 Hero 背景重复下载同一海报。
+  func coalesce(
+    url: URL,
+    loader: @escaping @MainActor () async -> UIImage?
+  ) async -> UIImage? {
+    if let cached = image(for: url) {
+      return cached
+    }
+    if let existing = inFlight[url] {
+      return await existing.value
+    }
+    let task = Task<UIImage?, Never> { @MainActor in
+      defer { self.inFlight.removeValue(forKey: url) }
+      return await loader()
+    }
+    inFlight[url] = task
+    return await task.value
+  }
+
+  /// 在后台线程通过 ImageIO 按最大边长安全降采样解码，避免 4K 原图在主线程瞬时暴涨内存。
+  nonisolated static func decodeDownsampled(_ data: Data, maxPixelSize: Int) -> UIImage? {
+    let limit = max(maxPixelSize, 120)
+    if let source = CGImageSourceCreateWithData(data as CFData, nil) {
+      let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceShouldCacheImmediately: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: limit,
+      ]
+      if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+        return UIImage(cgImage: cgImage)
+      }
+    }
+    return UIImage(data: data)
+  }
+
+  /// 重置外部图源主机的直连熔断状态。
+  func resetCircuitBreaker() {
+    directHostBreaker.reset()
+  }
+
+  /// 切换账号、登出或图片策略变更时清空内存、在途任务、熔断器与磁盘缓存。
   func removeAll() {
     cache.removeAllObjects()
+    for task in inFlight.values { task.cancel() }
+    inFlight.removeAll()
+    directHostBreaker.reset()
+    Task.detached(priority: .utility) {
+      if let dir = Self.cacheDirectory() {
+        try? FileManager.default.removeItem(at: dir)
+      }
+    }
+  }
+
+  nonisolated static func cacheDirectory() -> URL? {
+    FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+      .appendingPathComponent("MoviePilotTVImageCache", isDirectory: true)
+  }
+
+  nonisolated static func diskFileURL(for url: URL) -> URL? {
+    guard let dir = cacheDirectory() else { return nil }
+    let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
+    let hex = digest.map { String(format: "%02x", $0) }.joined()
+    return dir.appendingPathComponent("\(hex).img")
+  }
+
+  nonisolated private static func pruneDiskCacheIfNeeded() {
+    guard let dir = cacheDirectory(),
+      let items = try? FileManager.default.contentsOfDirectory(
+        at: dir,
+        includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+        options: [.skipsHiddenFiles]
+      )
+    else { return }
+    var entries: [(url: URL, size: Int64, mtime: Date)] = []
+    var total: Int64 = 0
+    for url in items {
+      guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+      else { continue }
+      let size = Int64(values.fileSize ?? 0)
+      let mtime = values.contentModificationDate ?? .distantPast
+      entries.append((url, size, mtime))
+      total += size
+    }
+    guard total > maxDiskBytes else { return }
+    entries.sort { $0.mtime < $1.mtime }
+    for entry in entries where total > targetDiskBytes {
+      try? FileManager.default.removeItem(at: entry.url)
+      total -= entry.size
+    }
   }
 }
 
-/// 带自然深色占位与同源 Bearer + Cookie 鉴权的 TV 图片组件。
+/// 带自然深色占位、二级缓存、直连熔断与同源 Bearer + Cookie 鉴权的 TV 图片组件。
 struct TVRemoteImage: View {
   let url: URL?
   var authToken: String?
   var instanceOrigin: WebOrigin?
   var contentMode: ContentMode = .fill
   var fallbackIcon: String = "film"
+  var maxPixelSize: Int = 1280
 
   @State private var loadedImage: UIImage?
   @State private var loadedURL: URL?
 
   var body: some View {
+    let resolvedImage: UIImage? =
+      if loadedURL == url, let img = loadedImage {
+        img
+      } else if let url, TVSessionManager.shared.hasLoadedImageSettingsForActiveServer {
+        TVImageCache.shared.image(for: url)
+      } else {
+        nil
+      }
     ZStack {
       LinearGradient(
         colors: [Color(hex: 0x1A1D28), Color(hex: 0x11131B)],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
       )
-      if let img = loadedImage, loadedURL == url {
+      if let img = resolvedImage {
         Image(uiImage: img)
           .resizable()
           .aspectRatio(contentMode: contentMode)
@@ -764,34 +907,196 @@ struct TVRemoteImage: View {
       loadedURL = nil
       return
     }
-    if let cached = TVImageCache.shared.image(for: url) {
+    // 图片配置已就绪且内存缓存直接命中时，免 await 直出。
+    if TVSessionManager.shared.hasLoadedImageSettingsForActiveServer,
+      let cached = TVImageCache.shared.image(for: url)
+    {
       loadedImage = cached
       loadedURL = url
       return
     }
-    var req = URLRequest(url: url)
-    req.timeoutInterval = 15
-    if let authToken, !authToken.isEmpty,
-      let origin = instanceOrigin,
-      let targetOrigin = WebOrigin(url: url),
-      targetOrigin == origin
+
+    let settings: APIImageSettings
+    if TVSessionManager.shared.hasLoadedImageSettingsForActiveServer {
+      settings = TVSessionManager.shared.imageSettings
+    } else {
+      settings = await TVSessionManager.shared.ensureImageSettingsLoaded()
+    }
+    guard !Task.isCancelled else { return }
+    let address = TVSessionManager.shared.activeServerAddress
+    let effectiveURL: URL
+    if let address {
+      effectiveURL = TVMediaAPI.upgradedImageURL(for: url, address: address, settings: settings)
+    } else {
+      effectiveURL = url
+    }
+    if let cached = TVImageCache.shared.image(for: effectiveURL)
+      ?? TVImageCache.shared.image(for: url)
     {
-      req.setValue("Bearer \(authToken)", forHTTPHeaderField: "Authorization")
-      if let cookie = TVSessionManager.shared.currentResourceCookieHeader(for: url), !cookie.isEmpty {
-        req.setValue(cookie, forHTTPHeaderField: "Cookie")
+      loadedImage = cached
+      loadedURL = url
+      return
+    }
+
+    let pixelLimit = maxPixelSize
+    if let diskImage = await TVImageCache.shared.loadDiskImage(
+      for: effectiveURL, maxPixelSize: pixelLimit)
+    {
+      guard !Task.isCancelled else { return }
+      if effectiveURL != url {
+        TVImageCache.shared.set(diskImage, for: url)
+      }
+      loadedImage = diskImage
+      loadedURL = url
+      return
+    }
+
+    let token = authToken
+    let origin = instanceOrigin
+    let fetchedImage = await TVImageCache.shared.coalesce(url: effectiveURL) {
+      await Self.downloadAndDecodeImage(
+        effectiveURL: effectiveURL,
+        originalURL: url,
+        address: address,
+        settings: settings,
+        authToken: token,
+        instanceOrigin: origin,
+        maxPixelSize: pixelLimit
+      )
+    }
+    guard !Task.isCancelled, let fetchedImage else { return }
+    if effectiveURL != url {
+      TVImageCache.shared.set(fetchedImage, for: url)
+    }
+    loadedImage = fetchedImage
+    loadedURL = url
+  }
+
+  /// 执行含按主机熔断与后端代理回退的图片拉取，并在后台线程完成降采样解码与落盘。
+  @MainActor
+  private static func downloadAndDecodeImage(
+    effectiveURL: URL,
+    originalURL: URL,
+    address: ServerAddress?,
+    settings: APIImageSettings,
+    authToken: String?,
+    instanceOrigin: WebOrigin?,
+    maxPixelSize: Int
+  ) async -> UIImage? {
+    let isSameOrigin = address != nil && WebOrigin(url: effectiveURL) == address?.origin
+    let proxyFallback: URL? =
+      (!isSameOrigin && address != nil)
+      ? TVMediaAPI.fallbackProxyURL(for: effectiveURL, address: address!, settings: settings)
+      : nil
+    let directHost = (!isSameOrigin) ? effectiveURL.host?.lowercased() : nil
+
+    var imageData: Data?
+    if let directHost, let proxyFallback,
+      TVImageCache.shared.directHostBreaker.shouldBypassDirect(for: directHost)
+    {
+      // 外部主机处于直连熔断冷却窗口内，直接跳过直连超时探测并走后端代理。
+      imageData = await fetchImageBytes(
+        from: proxyFallback, address: address, authToken: authToken,
+        instanceOrigin: instanceOrigin, timeout: 15
+      ).data
+    } else {
+      let directTimeout: TimeInterval = (proxyFallback != nil) ? 5 : 15
+      let primary = await fetchImageBytes(
+        from: effectiveURL, address: address, authToken: authToken,
+        instanceOrigin: instanceOrigin, timeout: directTimeout
+      )
+      guard !Task.isCancelled else { return nil }
+      if let data = primary.data {
+        if let directHost {
+          TVImageCache.shared.directHostBreaker.recordSuccess(for: directHost)
+        }
+        imageData = data
+      } else {
+        if let directHost, primary.statusCode == nil {
+          TVImageCache.shared.directHostBreaker.recordFailure(for: directHost)
+        }
+        if let proxyFallback {
+          imageData = await fetchImageBytes(
+            from: proxyFallback, address: address, authToken: authToken,
+            instanceOrigin: instanceOrigin, timeout: 15
+          ).data
+        } else if isSameOrigin, primary.statusCode != 401, let address,
+          let directFallback = TVMediaAPI.directFallbackURL(
+            for: effectiveURL, address: address)
+        {
+          imageData = await fetchImageBytes(
+            from: directFallback, address: nil, authToken: nil,
+            instanceOrigin: nil, timeout: 10
+          ).data
+        }
       }
     }
+
+    guard !Task.isCancelled, let rawData = imageData, !rawData.isEmpty else { return nil }
+    let decoded = await Task.detached(priority: .userInitiated) {
+      TVImageCache.decodeDownsampled(rawData, maxPixelSize: maxPixelSize)
+    }.value
+    guard !Task.isCancelled, let decoded else { return nil }
+    TVImageCache.shared.store(decoded, rawData: rawData, for: effectiveURL)
+    if effectiveURL != originalURL {
+      TVImageCache.shared.set(decoded, for: originalURL)
+    }
+    return decoded
+  }
+
+  /// 执行单次图片字节拉取（使用独立图片连接池 `imageSession`）；同源受保护图片接口返回 401 时自动续签一次资源 Cookie 并重试，跨源绝不附带凭据。
+  @MainActor
+  private static func fetchImageBytes(
+    from targetURL: URL,
+    address: ServerAddress?,
+    authToken: String?,
+    instanceOrigin: WebOrigin?,
+    timeout: TimeInterval
+  ) async -> (data: Data?, statusCode: Int?) {
+    let origin = instanceOrigin ?? address?.origin
+    let isSameOrigin = origin != nil && WebOrigin(url: targetURL) == origin
+    let requiresResourceCookie =
+      isSameOrigin
+      && (targetURL.path.contains("/api/v1/system/img/")
+        || targetURL.path.contains("/api/v1/system/cache/image")
+        || targetURL.path.contains("/api/v1/mediaserver/"))
+
+    func makeRequest() -> URLRequest {
+      var req = URLRequest(url: targetURL)
+      req.timeoutInterval = timeout
+      if isSameOrigin, let authToken, !authToken.isEmpty {
+        req.setValue("Bearer \(authToken)", forHTTPHeaderField: "Authorization")
+        if let cookie = TVSessionManager.shared.currentResourceCookieHeader(for: targetURL),
+          !cookie.isEmpty
+        {
+          req.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
+      }
+      return req
+    }
+
     do {
-      let (data, response) = try await TVNetworkSession.shared.data(for: req)
-      guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-        let image = UIImage(data: data)
-      else { return }
-      guard !Task.isCancelled else { return }
-      TVImageCache.shared.set(image, for: url)
-      loadedImage = image
-      loadedURL = url
+      let (data, response) = try await TVNetworkSession.imageSession.data(for: makeRequest())
+      guard let http = response as? HTTPURLResponse else { return (nil, nil) }
+      if (200...299).contains(http.statusCode) {
+        return (data, http.statusCode)
+      }
+      if http.statusCode == 401, requiresResourceCookie,
+        let address, let authToken, !authToken.isEmpty
+      {
+        _ = await TVSessionManager.shared.refreshResourceCookie(for: address, token: authToken)
+        guard !Task.isCancelled else { return (nil, 401) }
+        let (retryData, retryResponse) = try await TVNetworkSession.imageSession.data(
+          for: makeRequest())
+        guard let retryHTTP = retryResponse as? HTTPURLResponse else { return (nil, nil) }
+        if (200...299).contains(retryHTTP.statusCode) {
+          return (retryData, retryHTTP.statusCode)
+        }
+        return (nil, retryHTTP.statusCode)
+      }
+      return (nil, http.statusCode)
     } catch {
-      return
+      return (nil, nil)
     }
   }
 }
@@ -818,10 +1123,35 @@ final class TVInsecureTLSDelegate: NSObject, URLSessionDelegate, Sendable {
 enum TVNetworkSession {
   private static let delegate = TVInsecureTLSDelegate()
 
+  /// 专用 JSON 业务会话，与图片连接池隔离避免海报墙阻塞接口响应。
   static let shared: URLSession = {
     let config = URLSessionConfiguration.default
+    config.httpMaximumConnectionsPerHost = 10
     config.timeoutIntervalForRequest = 20
     config.timeoutIntervalForResource = 45
+    config.waitsForConnectivity = false
+    return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+  }()
+
+  /// 专用图片下载会话，12 并发连接池隔离大屏海报墙流量。
+  static let imageSession: URLSession = {
+    let config = URLSessionConfiguration.default
+    config.httpMaximumConnectionsPerHost = 12
+    config.timeoutIntervalForRequest = 15
+    config.timeoutIntervalForResource = 30
+    config.waitsForConnectivity = false
+    return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+  }()
+
+  /// 共享无 Cookie 临时会话，供局域网探测与认证请求复用连接并避免重复创建泄漏 `URLSession`。
+  static let ephemeral: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpMaximumConnectionsPerHost = 12
+    config.timeoutIntervalForRequest = 18
+    config.timeoutIntervalForResource = 35
+    config.httpCookieStorage = nil
+    config.httpShouldSetCookies = false
+    config.urlCache = nil
     config.waitsForConnectivity = false
     return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
   }()

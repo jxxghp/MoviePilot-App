@@ -4,7 +4,6 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
-import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -18,17 +17,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
-import coil.Coil
-import coil.ImageLoader
-import coil.decode.DataSource
-import coil.decode.ImageSource
-import coil.decode.ImageDecoderDecoder
-import coil.disk.DiskCache
-import coil.fetch.FetchResult
-import coil.fetch.Fetcher
-import coil.fetch.SourceResult
-import coil.memory.MemoryCache
-import coil.request.Options
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.MoviePilotTheme
 import com.moviepilot.designsystem.NativeAppearanceMode
@@ -42,11 +30,9 @@ import com.moviepilot.media.PlaybackPipBridge
 import com.moviepilot.pluginhost.runtime.AndroidPluginCapsuleManager
 import com.moviepilot.rustbridge.CloudflareAccessOAuthManager
 import com.moviepilot.rustbridge.MoviePilotRepository
-import com.moviepilot.rustbridge.SessionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okio.Buffer
 
 /**
  * MoviePilot Android 主入口 Activity：
@@ -81,47 +67,6 @@ class MainActivity : ComponentActivity() {
         AndroidPushProvider.ensureChannels(this)
         AndroidAppUpdateSyncManager.observeForeground(applicationContext)
         repository = (application as MoviePilotApplication).repository
-        // 为 Coil 注入同源鉴权、Cookie 复用 OkHttpClient 与 data:image Base64 解码器，秒开全部海报、用户头像与站点图标
-        Coil.setImageLoader(
-            ImageLoader.Builder(applicationContext)
-                .okHttpClient {
-                    repository.transport.buildImageClient(
-                        serverUrlProvider = { (repository.session.value as? SessionState.Authenticated)?.serverUrl },
-                        tokenProvider = { (repository.session.value as? SessionState.Authenticated)?.token },
-                        externalFallbackUrlProvider = { externalUrl -> repository.buildExternalImageFallbackUrl(externalUrl) },
-                    )
-                }
-                .components {
-                    // API 29+ 使用平台逐帧解码 GIF / 动态 WebP，复用现有鉴权与缓存。
-                    add(ImageDecoderDecoder.Factory())
-                    add(
-                        Fetcher.Factory<android.net.Uri> { data, options, _ ->
-                            val raw = data.toString()
-                            if (raw.startsWith("data:image/")) Base64DataUriFetcher(raw, options) else null
-                        },
-                    )
-                    add(
-                        Fetcher.Factory<String> { data, options, _ ->
-                            if (data.startsWith("data:image/")) Base64DataUriFetcher(data, options) else null
-                        },
-                    )
-                }
-                .memoryCache {
-                    MemoryCache.Builder(applicationContext)
-                        .maxSizePercent(0.25)
-                        .build()
-                }
-                .diskCache {
-                    DiskCache.Builder()
-                        .directory(applicationContext.cacheDir.resolve("image_cache"))
-                        .maxSizeBytes(256L * 1024L * 1024L)
-                        .build()
-                }
-                .respectCacheHeaders(false)
-                .allowRgb565(true)
-                .crossfade(120)
-                .build(),
-        )
         appearanceStore = NativeAppearanceStore(applicationContext)
         if (savedInstanceState == null || AppUpdateNotificationRoute.isUpdateRequest(intent?.action)) {
             handleIntent(intent)
@@ -266,27 +211,5 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-}
-
-/** 支持 `data:image/...;base64,...` 内联头像与 PT 站点 Favicon 直接由 Coil 渲染。 */
-private class Base64DataUriFetcher(
-    private val dataUri: String,
-    private val options: Options,
-) : Fetcher {
-    /** 保留内联图片字节与 MIME，由同一个 Coil 解码器处理静态和动画。 */
-    override suspend fun fetch(): FetchResult {
-        val commaIdx = dataUri.indexOf(',')
-        val header = if (commaIdx > 0) dataUri.substring(5, commaIdx) else "image/png"
-        val mime = header.substringBefore(';').ifBlank { "image/png" }
-        val payload = if (commaIdx > 0) dataUri.substring(commaIdx + 1) else ""
-        require(payload.length <= 8 * 1024 * 1024 * 4 / 3 + 4) { "Image response exceeds limit" }
-        val bytes = Base64.decode(payload, Base64.DEFAULT)
-        require(bytes.size <= 8 * 1024 * 1024) { "Image response exceeds limit" }
-        return SourceResult(
-            source = ImageSource(Buffer().write(bytes), options.context),
-            mimeType = mime,
-            dataSource = DataSource.MEMORY,
-        )
     }
 }

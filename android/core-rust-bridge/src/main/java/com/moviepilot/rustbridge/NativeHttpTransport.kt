@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.Response
 import okhttp3.ResponseBody
 import okhttp3.Cookie
@@ -40,6 +41,7 @@ import okio.Buffer
 import okio.BufferedSource
 import okio.ForwardingSource
 import okio.buffer
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
@@ -125,7 +127,16 @@ class NativeHttpTransport(
     private val cookieSessions = NativeCookieSessions()
     private val defaultClient: OkHttpClient = buildClient(trustAll = false)
     private val selfSignedClient: OkHttpClient by lazy { buildClient(trustAll = true) }
+    private val resourceCookiePrimeLocks = ConcurrentHashMap<String, Any>()
+    private val resourceCookieLastPrimedAtMs = ConcurrentHashMap<String, Long>()
+    private val externalHostCircuitBreaker = ConcurrentHashMap<String, ExternalHostFailureState>()
     @Volatile private var requestLanguage = "zh-CN"
+
+    /** 外链图片直连失败熔断计数与截止时间戳。 */
+    private data class ExternalHostFailureState(
+        val consecutiveFailures: Int = 0,
+        val blockedUntilMs: Long = 0L,
+    )
 
     /** 当前界面语言用于后续同实例 REST 与 SSE 请求的固定提示翻译。 */
     fun setRequestLanguage(tag: String) {
@@ -140,7 +151,11 @@ class NativeHttpTransport(
         if (allowSelfSignedTls()) selfSignedClient else defaultClient
 
     /** 撤销旧 Cookie 代次并绑定仓库的新认证；调用方应在既有认证锁内完成。 */
-    fun replaceCookieSession(serverUrl: String?, token: String?) = cookieSessions.replace(serverUrl, token)
+    fun replaceCookieSession(serverUrl: String?, token: String?) {
+        cookieSessions.replace(serverUrl, token)
+        resourceCookieLastPrimedAtMs.clear()
+        externalHostCircuitBreaker.clear()
+    }
 
     /** 请求入口同步捕获原代次和 CF Token，不能在 IO 线程按同名新登录重新取资格。 */
     fun captureCookieRequest(url: String, token: String?): NativeCookieRequest {
@@ -215,8 +230,12 @@ class NativeHttpTransport(
     private fun authFailureHandler(url: String, token: String?): (() -> Unit)? =
         token?.takeIf { it.isNotBlank() }?.let { authFailureHandlerProvider?.invoke(url, it) }
 
-    /** 清除同时撤销在途请求的 Cookie 写入资格。 */
-    fun clearCookies() = cookieSessions.clear()
+    /** 清除同时撤销在途请求的 Cookie 写入资格，并重置资源 Cookie 冷却与外链直连熔断状态。 */
+    fun clearCookies() {
+        cookieSessions.clear()
+        resourceCookieLastPrimedAtMs.clear()
+        externalHostCircuitBreaker.clear()
+    }
 
     /** 导出本次快照仍可使用的同实例 Cookie，不能拼接旧 Bearer 与新登录 Cookie。 */
     fun exportCookieHeader(rawUrl: String, cookieRequest: NativeCookieRequest = captureCookieRequest(rawUrl, null)): String {
@@ -445,21 +464,60 @@ class NativeHttpTransport(
             .build()
     }
 
-    /** 预热或续签同源短效媒体资源 Cookie（供 `/api/v1/system/img/` 与 `/system/cache/image` 401 自动重试使用）。 */
+    /**
+     * 预热或续签同源短效媒体资源 Cookie（供 `/api/v1/system/img/` 与 `/system/cache/image` 401 自动重试使用）。
+     * 采用按 `(server, token)` 维度的单飞同步锁与 2 秒冷却窗口，避免并发图片 401 触发风暴式重复续签。
+     */
     private fun primeMediaSourceCookie(server: String, token: String, cookieRequest: NativeCookieRequest) {
         if (!cookieRequest.permits(server)) return
-        runCatching {
-            val primeUrl = "${server.trimEnd('/')}/api/v1/media/source"
-            val primeBuilder = Request.Builder()
-                .url(primeUrl)
-                .tag(NativeCookieRequest::class.java, cookieRequest)
-                .header("Authorization", "Bearer $token")
-                .header("Accept", "application/json")
-            client().newCall(primeBuilder.build()).execute().close()
+        val normalizedServer = server.trimEnd('/')
+        val key = "$normalizedServer\u0000$token"
+        val lock = resourceCookiePrimeLocks.computeIfAbsent(key) { Any() }
+        synchronized(lock) {
+            if (!cookieRequest.permits(server)) return
+            val nowMs = System.currentTimeMillis()
+            val lastPrimed = resourceCookieLastPrimedAtMs[key] ?: 0L
+            if (nowMs - lastPrimed < RESOURCE_COOKIE_PRIME_COOLDOWN_MS) return
+            runCatching {
+                val primeUrl = "$normalizedServer/api/v1/media/source"
+                val primeBuilder = Request.Builder()
+                    .url(primeUrl)
+                    .tag(NativeCookieRequest::class.java, cookieRequest)
+                    .header("Authorization", "Bearer $token")
+                    .header("Accept", "application/json")
+                client().newCall(primeBuilder.build()).execute().use { resp ->
+                    if (resp.isSuccessful && cookieRequest.permits(server)) {
+                        resourceCookieLastPrimedAtMs[key] = System.currentTimeMillis()
+                    }
+                }
+            }
         }
     }
 
-    /** 执行外部图片直连，失败时按配置回退至当前实例的服务端图片代理接口。 */
+    /** 检查外部图片主机是否处于直连失败熔断窗口；过期后自动清除以允许重新探测。 */
+    private fun isExternalHostDirectBlocked(hostKey: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val state = externalHostCircuitBreaker[hostKey] ?: return false
+        if (state.blockedUntilMs > nowMs) return true
+        if (state.blockedUntilMs > 0L) {
+            externalHostCircuitBreaker.remove(hostKey, state)
+        }
+        return false
+    }
+
+    /** 累加外部图片主机连续直连网络/超时失败次数，达到阈值后触发 5 分钟直连熔断。 */
+    private fun recordExternalHostDirectFailure(hostKey: String, nowMs: Long = System.currentTimeMillis()) {
+        externalHostCircuitBreaker.compute(hostKey) { _, prev ->
+            val nextCount = (prev?.consecutiveFailures ?: 0) + 1
+            val blockedUntil = if (nextCount >= EXTERNAL_DIRECT_FAILURE_THRESHOLD) {
+                nowMs + EXTERNAL_DIRECT_CIRCUIT_BREAKER_MS
+            } else {
+                0L
+            }
+            ExternalHostFailureState(consecutiveFailures = nextCount, blockedUntilMs = blockedUntil)
+        }
+    }
+
+    /** 执行外部图片直连，连续直连失败时按主机熔断并立即回退至当前实例的服务端图片代理接口。 */
     private fun executeExternalWithProxyFallback(
         chain: okhttp3.Interceptor.Chain,
         request: Request,
@@ -469,38 +527,50 @@ class NativeHttpTransport(
         externalFallbackUrlProvider: ((externalUrl: String) -> String?)?,
         skipProxyOnNotFound: Boolean,
     ): okhttp3.Response {
-        /** 直连失败后只向实例图片代理重试，必要时先续签资源 Cookie。 */
+        val canProxyFallback = !server.isNullOrBlank() &&
+            !token.isNullOrBlank() &&
+            request.tag(NativeCookieRequest::class.java)?.permits(server) == true
+        val hostKey = "${request.url.host.lowercase()}:${request.url.port}"
+
+        /** 直连失败或处于熔断窗口时只向实例图片代理重试，必要时先续签资源 Cookie。 */
         fun retryViaProxy(): okhttp3.Response {
             val fallbackUrl = externalFallbackUrlProvider?.invoke(reqUrl)
                 ?.takeIf { !server.isNullOrBlank() && RustCoreBridge.containsUrl(server, it) }
                 ?: "${server!!.trimEnd('/')}/api/v1/system/img/1?imgurl=${java.net.URLEncoder.encode(reqUrl, "UTF-8")}&cache=false"
             val fallbackReq = request.newBuilder().url(fallbackUrl).build()
             val retryResp = chain.proceed(fallbackReq)
-            if (retryResp.code == 401 && !server.isNullOrBlank() && !token.isNullOrBlank() &&
-                request.tag(NativeCookieRequest::class.java)?.permits(server) == true) {
+            if (retryResp.code == 401 && canProxyFallback) {
                 retryResp.close()
-                primeMediaSourceCookie(server, token, request.tag(NativeCookieRequest::class.java) ?: NativeCookieRequest.NONE)
+                primeMediaSourceCookie(server!!, token!!, request.tag(NativeCookieRequest::class.java) ?: NativeCookieRequest.NONE)
                 return chain.proceed(fallbackReq)
             }
             return retryResp
         }
+
+        if (canProxyFallback && isExternalHostDirectBlocked(hostKey)) {
+            return retryViaProxy()
+        }
+
+        val directChain = if (canProxyFallback) {
+            chain.withConnectTimeout(EXTERNAL_DIRECT_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } else {
+            chain
+        }
+
         return try {
-            val directResp = chain.proceed(request)
-            if (
-                directResp.isSuccessful ||
-                (skipProxyOnNotFound && directResp.code == 404) ||
-                server.isNullOrBlank() ||
-                token.isNullOrBlank() ||
-                request.tag(NativeCookieRequest::class.java)?.permits(server) != true
-            ) {
+            val directResp = directChain.proceed(request)
+            if (directResp.isSuccessful) {
+                externalHostCircuitBreaker.remove(hostKey)
+                directResp
+            } else if ((skipProxyOnNotFound && directResp.code == 404) || !canProxyFallback) {
                 directResp
             } else {
                 directResp.close()
                 retryViaProxy()
             }
         } catch (ioe: java.io.IOException) {
-            if (server.isNullOrBlank() || token.isNullOrBlank() ||
-                request.tag(NativeCookieRequest::class.java)?.permits(server) != true) throw ioe
+            if (chain.call().isCanceled() || !canProxyFallback) throw ioe
+            recordExternalHostDirectFailure(hostKey)
             retryViaProxy()
         }
     }
@@ -531,9 +601,15 @@ class NativeHttpTransport(
         return encodedName
     }
 
-    /** 构建共享传输客户端；普通 REST、SSE 和附件均禁止自动跟随重定向。 */
+    /** 构建共享传输客户端；普通 REST、SSE 和附件均禁止自动跟随重定向，同时提升同主机连接池与并发上限。 */
     private fun buildClient(trustAll: Boolean): OkHttpClient {
+        val restDispatcher = Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 16
+        }
         val builder = OkHttpClient.Builder()
+            .dispatcher(restDispatcher)
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
             .cookieJar(CookieJar.NO_COOKIES)
             .addInterceptor { chain ->
                 // 普通入口已同步固定 tag；仅直接使用原生图片客户端的缺失 tag Call 在此捕获一次。
@@ -864,5 +940,19 @@ class NativeHttpTransport(
             call.cancel()
             reading.cancel()
         }
+    }
+
+    companion object {
+        /** 资源 Cookie 单飞续签后的同会话冷却时间，防止并发 401 反复触发 `/api/v1/media/source`。 */
+        private const val RESOURCE_COOKIE_PRIME_COOLDOWN_MS = 2_000L
+
+        /** 外链图片直连探测（有服务端代理回退时）的连接超时秒数。 */
+        private const val EXTERNAL_DIRECT_CONNECT_TIMEOUT_SECONDS = 5
+
+        /** 同一外链图片主机触发直连熔断所需的连续网络/超时失败次数。 */
+        private const val EXTERNAL_DIRECT_FAILURE_THRESHOLD = 2
+
+        /** 外链图片主机直连熔断持续时间（5 分钟）。 */
+        private const val EXTERNAL_DIRECT_CIRCUIT_BREAKER_MS = 5L * 60L * 1_000L
     }
 }

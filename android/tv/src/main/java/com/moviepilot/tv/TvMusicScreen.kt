@@ -28,6 +28,7 @@ import com.moviepilot.rustbridge.MediaServerBrowseItemDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.MusicAlbumDto
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
@@ -38,38 +39,62 @@ import kotlinx.coroutines.launch
 @Composable
 fun TvMusicScreen(
     repository: MoviePilotRepository,
+    cache: TvSessionTabCache? = null,
     onBackdropChanged: (String?) -> Unit,
     onPlayAudioTrack: (MediaPlaybackRequest) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var mode by remember { mutableStateOf("discover") } // discover | library
-    var libraryItems by remember { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
-    var discoverAlbums by remember { mutableStateOf<List<MusicAlbumDto>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    val cached = remember(cache) { cache?.music }
+    var mode by remember(cache) { mutableStateOf(cached?.mode ?: "discover") } // discover | library
+    var libraryItems by remember(cache) { mutableStateOf(cached?.libraryItems.orEmpty()) }
+    var discoverAlbums by remember(cache) { mutableStateOf(cached?.discoverAlbums.orEmpty()) }
+    var loading by remember(cache) { mutableStateOf(cached == null) }
     var statusTip by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(repository) {
+    LaunchedEffect(repository, cache) {
+        val existing = cache?.music
+        if (existing != null) {
+            mode = existing.mode
+            libraryItems = existing.libraryItems
+            discoverAlbums = existing.discoverAlbums
+            loading = false
+            val firstBg = if (existing.mode == "library") existing.libraryItems.firstOrNull()?.poster else existing.discoverAlbums.firstOrNull()?.coverUrl
+            onBackdropChanged(firstBg)
+            return@LaunchedEffect
+        }
         loading = true
         coroutineScope {
             val libDef = async {
                 val libs = runCatching { repository.fetchMediaServerLibraries() }.getOrDefault(emptyList())
                     .filter { it.type.equals("music", ignoreCase = true) || it.type == "音乐" }
-                val firstLib = libs.firstOrNull()
-                if (firstLib != null) {
-                    runCatching {
-                        repository.fetchMediaServerBrowse(
-                            server = firstLib.server,
-                            libraryId = firstLib.id,
-                            itemType = "Audio", limit = 48,
-                        ).items
-                    }.getOrDefault(emptyList())
-                } else emptyList()
+                if (libs.isEmpty()) {
+                    emptyList()
+                } else {
+                    // 并发浏览各音乐媒体库并取首个有内容的库，避免多服务器串行等待
+                    libs.map { lib ->
+                        async {
+                            runCatching {
+                                repository.fetchMediaServerBrowse(
+                                    server = lib.server,
+                                    libraryId = lib.id,
+                                    itemType = "Audio",
+                                    limit = 48,
+                                ).items
+                            }.getOrDefault(emptyList())
+                        }
+                    }.awaitAll().firstOrNull { it.isNotEmpty() }.orEmpty()
+                }
             }
             val discDef = async { runCatching { repository.fetchMusicFeed("douban", 1) }.getOrDefault(emptyList()) }
             libraryItems = libDef.await()
             discoverAlbums = discDef.await()
         }
         mode = if (libraryItems.isNotEmpty()) "library" else "discover"
+        cache?.music = TvMusicCacheSnapshot(
+            mode = mode,
+            libraryItems = libraryItems,
+            discoverAlbums = discoverAlbums,
+        )
         val firstBg = if (mode == "library") libraryItems.firstOrNull()?.poster else discoverAlbums.firstOrNull()?.coverUrl
         onBackdropChanged(firstBg)
         loading = false
@@ -152,20 +177,22 @@ fun TvMusicScreen(
                             onClick = {
                                 scope.launch {
                                     statusTip = "正在匹配《${album.title}》可播音源…"
-                                    // 推荐卡只提供专辑身份。先匹配媒体库同名同歌手专辑，再以真实单曲 ID 起播。
+                                    // 推荐卡只提供专辑身份。并发在所有媒体服务器匹配同名同歌手专辑，再以真实单曲 ID 起播。
                                     val tracks = runCatching {
                                         val clients = repository.fetchMediaServerClients()
-                                        for (client in clients) {
-                                            val match = repository.fetchMediaServerBrowse(
-                                                server = client.name, keyword = album.title, itemType = "MusicAlbum",
-                                            ).items.firstOrNull { it.matchesTvAlbum(album) } ?: continue
-                                            val songs = repository.fetchMediaServerBrowse(
-                                                server = client.name, parentId = match.itemId, itemType = "Audio",
-                                                sortBy = "name", sortOrder = "asc", limit = 100,
-                                            ).items
-                                            if (songs.isNotEmpty()) return@runCatching songs
+                                        coroutineScope {
+                                            clients.map { client ->
+                                                async {
+                                                    val match = repository.fetchMediaServerBrowse(
+                                                        server = client.name, keyword = album.title, itemType = "MusicAlbum",
+                                                    ).items.firstOrNull { it.matchesTvAlbum(album) } ?: return@async emptyList()
+                                                    repository.fetchMediaServerBrowse(
+                                                        server = client.name, parentId = match.itemId, itemType = "Audio",
+                                                        sortBy = "name", sortOrder = "asc", limit = 100,
+                                                    ).items
+                                                }
+                                            }.awaitAll().firstOrNull { it.isNotEmpty() }.orEmpty()
                                         }
-                                        emptyList()
                                     }.getOrDefault(emptyList())
                                     val queue = tracks.filter { it.type.equals("Audio", true) }.map { track ->
                                         track.tvQueueItem(track.server, audio = true).copy(

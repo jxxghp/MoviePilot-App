@@ -211,4 +211,19 @@ struct GlobalUserPolicyTests {
     }
   }
 
+  /// 单次 `/system/global/user` 解析同时提取 `TMDB_LOCALE`，避免发现页重复请求该接口。
+  @Test("单次 global/user 策略响应可同时提取并规范化 TMDB_LOCALE")
+  func parsesTMDBLocaleFromSingleGlobalUserResponse() throws {
+    let envelope = Data(#"{"success":true,"data":{"TMDB_LOCALE":" zh-TW "}}"#.utf8)
+    let parsedEnvelope = GlobalUserPolicy.parse(from: envelope)
+    #expect(parsedEnvelope.tmdbLocale == "zh-TW")
+
+    let flat = GlobalUserPolicy.parse(from: ["TMDB_LOCALE": "en"])
+    #expect(flat.tmdbLocale == "en")
+
+    let blank = GlobalUserPolicy.parse(from: ["TMDB_LOCALE": "   "])
+    #expect(blank.tmdbLocale == nil)
+    #expect(GlobalUserPolicy.default.tmdbLocale == nil)
+  }
+
 }

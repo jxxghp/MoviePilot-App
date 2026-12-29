@@ -100,6 +100,12 @@ struct NativeV2MainShell: View {
   @State private var loadingRailIDs: Set<String> = []
   @State private var lastTrailingActionAt: Date = .distantPast
   @State private var hasLoadedDiscoveryOnce = false
+  @State private var enrichedHeroIDs: Set<String> = []
+  @State private var inFlightHeroIDs: Set<String> = []
+  @State private var cachedMediaServerClients:
+    (scope: NativeSessionScope, clients: [NativeMediaServerClient], storedAt: Date)?
+  @State private var inFlightClientsTask:
+    (scope: NativeSessionScope, task: Task<[NativeMediaServerClient]?, Never>)?
   @State private var launchSplashTimedOut = false
   @State private var isLegacyTabBarCollapsed = false
   @State private var legacyTabScrollResetToken = 0
@@ -231,6 +237,7 @@ struct NativeV2MainShell: View {
     .task(id: snapshot.scope) {
       policyStore.bootstrapIfNeeded()
       petStore.bootstrapIfNeeded()
+      Task { _ = await NativeGlobalImageSettingsStore.shared.ensureLoaded(using: session) }
     }
     .onChange(of: scenePhase) { phase in
       if phase == .active {
@@ -324,8 +331,11 @@ struct NativeV2MainShell: View {
           moduleOrder: discovery.moduleOrder.filter { !musicRailIDs.contains($0.rawValue) },
           isLoading: discovery.isLoading, loadFailed: discovery.loadFailed)
         musicSeeds = [:]
+      } else if hasLoadedDiscoveryOnce,
+        !discovery.categories.contains(where: { $0.id == NativeExploreSourceKind.music.rawValue })
+      {
+        discoveryAttempt += 1
       }
-      discoveryAttempt += 1
     }
     .onChange(of: petStore.canShowFloatingAssistant) { allowed in
       if !allowed {
@@ -478,22 +488,34 @@ struct NativeV2MainShell: View {
       discoveryAttempt += 1
     }
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotPlaybackDidStop)) { _ in
-      guard canDiscover else { return }
-      Task { await loadDiscovery(forceRefresh: true) }
+      guard canDiscover, hasLoadedDiscoveryOnce else { return }
+      Task {
+        await refreshMediaServerShelves(
+          includePlaying: true, includeFavorites: false, includeLatest: false)
+      }
     }
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotWatchStateDidChange)) { _ in
-      guard canDiscover else { return }
-      Task { await loadDiscovery(forceRefresh: true) }
+      guard canDiscover, hasLoadedDiscoveryOnce else { return }
+      Task {
+        await refreshMediaServerShelves(
+          includePlaying: true, includeFavorites: false, includeLatest: false)
+      }
     }
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotFavoritesDidChange)) { _ in
-      guard canDiscover else { return }
-      Task { await loadDiscovery(forceRefresh: true) }
+      guard canDiscover, hasLoadedDiscoveryOnce else { return }
+      Task {
+        await refreshMediaServerShelves(
+          includePlaying: false, includeFavorites: true, includeLatest: false)
+      }
     }
     .onReceive(
       NotificationCenter.default.publisher(for: .moviePilotMediaServerItemDidDelete)
     ) { _ in
-      guard canDiscover else { return }
-      Task { await loadDiscovery(forceRefresh: true) }
+      guard canDiscover, hasLoadedDiscoveryOnce else { return }
+      Task {
+        await refreshMediaServerShelves(
+          includePlaying: true, includeFavorites: true, includeLatest: true)
+      }
     }
     .alert(
       t("删除媒体"),
@@ -1616,6 +1638,12 @@ struct NativeV2MainShell: View {
         },
         loadingRailIDs: loadingRailIDs,
         zoomNamespace: discoverZoomNamespace,
+        onHeroIndexChanged: { index in
+          let generation = discoveryGeneration
+          Task {
+            await enrichFeaturedHero(at: index, generation: generation)
+          }
+        },
         onRefresh: { await loadDiscovery(forceRefresh: true) },
         onRetry: { discoveryAttempt += 1 }
       )
@@ -2479,18 +2507,21 @@ struct NativeV2MainShell: View {
     verticalSizeClass == .compact && !NativeDeviceLayout.isIPad && !usesDuoSideOperationBar
   }
 
-  /// 从 MoviePilot 发现、推荐与媒体服务器端点读取真实海报与进度，已加载过则静默复用缓存，仅显式刷新时重拉。
+  /// 从 MoviePilot 发现、推荐与媒体服务器端点渐进读取真实海报与进度：
+  /// 第一波核心发现数据到位后立即呈现首屏并解除启动屏遮罩，媒体服务器货架与次级推荐栏随后并发异步补齐。
   private func loadDiscovery(forceRefresh: Bool = false) async {
     guard !Task.isCancelled else { return }
     if !forceRefresh && hasLoadedDiscoveryOnce && !discovery.rails.isEmpty {
       _ = await policyStore.ensureLoaded()
       return
     }
+    if forceRefresh {
+      session.resetDirectImageHostCircuitBreaker()
+    }
     let generation = UUID()
     discoveryGeneration = generation
-    _ = await policyStore.ensureLoaded()
-    // 首次策略读取可能关闭音乐并触发新加载；旧等待者不得恢复后覆盖新一代资格。
-    guard !Task.isCancelled, discoveryGeneration == generation else { return }
+    enrichedHeroIDs = []
+    inFlightHeroIDs = []
     let showLoading = discovery.rails.isEmpty && discovery.featuredItems.isEmpty
     if showLoading {
       discovery = NativeDiscoverContent(
@@ -2502,14 +2533,25 @@ struct NativeV2MainShell: View {
       )
     }
 
+    // 第一波完全并发：策略、全局图片配置、模块布局、核心榜单、媒体服务器与账号绑定同时发出，不串行等待。
+    async let policyTask = policyStore.ensureLoaded()
+    async let imageSettingsTask = NativeGlobalImageSettingsStore.shared.ensureLoaded(
+      using: session, force: forceRefresh)
     async let modulesTask = try? requestDiscoverModules()
     async let extraSourcesTask = requestRecommendSources()
     async let moviesTask = try? requestDiscoverMedia("tmdb_movies", page: 1)
     async let tvTask = try? requestDiscoverMedia("tmdb_tvs", page: 1)
     async let trendingTask = try? requestRecommendMedia("tmdb_trending", page: 1)
-    async let clientsTask = try? requestMediaServerClients()
-    let (loadedModules, loadedExtraSources, movies, television, trending, clients) = await (
-      modulesTask, extraSourcesTask, moviesTask, tvTask, trendingTask, clientsTask
+    async let clientsTask = requestMediaServerClientsCached(forceRefresh: forceRefresh)
+    async let bindingsTask =
+      (try? await MediaServerAccountBindingClient.listBindings(
+        session: session, forceRefresh: forceRefresh)) ?? []
+
+    let (
+      _, _, loadedModules, loadedExtraSources, movies, television, trending, clients, bindings
+    ) = await (
+      policyTask, imageSettingsTask, modulesTask, extraSourcesTask,
+      moviesTask, tvTask, trendingTask, clientsTask, bindingsTask
     )
     guard !Task.isCancelled, discoveryGeneration == generation else { return }
 
@@ -2521,170 +2563,8 @@ struct NativeV2MainShell: View {
     discoverModules = resolvedModules
     let enabledSet = Set(resolvedModules.filter(\.enabled).map(\.id))
 
-    let enabledPluginSources: [(NativeDiscoverModuleID, RecommendSource)] =
-      loadedExtraSources.filter {
-        policyStore.isMusicEnabled || !["音乐", "music"].contains($0.type.lowercased())
-      }
-      .compactMap { src in
-        let modID = NativeDiscoverModuleID.pluginRecommend(src.apiPath)
-        return enabledSet.contains(modID) ? (modID, src) : nil
-      }
-    async let pluginRailsTask = fetchEnabledPluginRecommendRails(enabledPluginSources)
-
-    async let doubanMusicTask: [NativeDiscoverMusicItem]? =
-      policyStore.isMusicEnabled && enabledSet.contains(.doubanMusic)
-      ? (try? requestRecommendMusic("music_douban", page: 1)) : nil
-    async let doubanShowingTask: [NativeDiscoverAPIItem]? =
-      enabledSet.contains(.doubanShowing)
-      ? (try? requestRecommendMedia("douban_showing", page: 1)) : nil
-    async let doubanTopTask: [NativeDiscoverAPIItem]? =
-      enabledSet.contains(.doubanTop250)
-      ? (try? requestRecommendMedia("douban_movie_top250", page: 1)) : nil
-
-    let boundServerNames: Set<String> = Set(
-      ((try? await MediaServerAccountBindingClient.listBindings(session: session)) ?? [])
-        .filter(\.bound)
-        .map(\.server)
-    )
-    let orderedClients: [NativeMediaServerClient] = (clients ?? []).enumerated()
-      .sorted { lhs, rhs in
-        let lhsBound = lhs.element.name.map { boundServerNames.contains($0) } ?? false
-        let rhsBound = rhs.element.name.map { boundServerNames.contains($0) } ?? false
-        if lhsBound != rhsBound { return lhsBound }
-        return lhs.offset < rhs.offset
-      }
-      .map(\.element)
-    var continueWatching: [NativeDiscoverProgress] = []
-    var latestItems: [NativeDiscoverMedia] = []
-    var hasMoreLatest = false
-    var favoriteItems: [NativeDiscoverMedia] = []
-    var providers: [NativeDiscoverProvider] = []
-    var nextMediaServerItems: [String: MediaServerNavigationTarget] = [:]
-    async let favoritesTask: [NativeMediaServerPlayItem]? =
-      enabledSet.contains(.favorites)
-      ? (try? requestMediaServerFavorites(count: 20, page: 1)) : nil
-    if let primaryClient = orderedClients.first(where: { !($0.name ?? "").isEmpty }),
-      let server = primaryClient.name, !server.isEmpty
-    {
-      latestServerName = server
-      let sources = orderedClients.compactMap(\.name).filter { !$0.isEmpty }
-      latestServers = sources
-      async let allPlayingTask: [(String, [NativeMediaServerPlayItem])] =
-        withTaskGroup(of: (Int, String, [NativeMediaServerPlayItem]).self) { group in
-          for (index, client) in orderedClients.enumerated() {
-            guard let clientName = client.name, !clientName.isEmpty else { continue }
-            group.addTask {
-              let rows = (try? await self.requestMediaServerPlaying(server: clientName)) ?? []
-              return (index, clientName, rows)
-            }
-          }
-          var collected: [(Int, String, [NativeMediaServerPlayItem])] = []
-          for await entry in group {
-            collected.append(entry)
-          }
-          return collected.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
-        }
-      async let latestTask = requestLatestPage(servers: sources, page: 1)
-      async let allLibrariesTask: [(String, String?, [NativeMediaServerLibrary])] =
-        withTaskGroup(of: (Int, String, String?, [NativeMediaServerLibrary]).self) { group in
-          for (index, client) in orderedClients.enumerated() {
-            guard let clientName = client.name, !clientName.isEmpty else { continue }
-            let clientType = client.type
-            group.addTask {
-              let rows = (try? await self.requestMediaServerLibraries(server: clientName)) ?? []
-              return (index, clientName, clientType, rows)
-            }
-          }
-          var collected: [(Int, String, String?, [NativeMediaServerLibrary])] = []
-          for await entry in group {
-            collected.append(entry)
-          }
-          return collected.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2, $0.3) }
-        }
-      let (playingByServer, latestRows, librariesByServer) = await (
-        allPlayingTask, latestTask, allLibrariesTask
-      )
-      guard !Task.isCancelled, discoveryGeneration == generation else { return }
-      var seenPlayingKeys: Set<String> = []
-      var mergedContinueWatching: [NativeDiscoverProgress] = []
-      for (clientName, rows) in playingByServer {
-        for row in rows {
-          guard policyStore.policy.allowsMediaType(row.type),
-            let progress = row.continueWatching(on: clientName)
-          else { continue }
-          if seenPlayingKeys.insert(progress.id).inserted {
-            mergedContinueWatching.append(progress)
-          }
-        }
-      }
-      continueWatching = mergedContinueWatching
-      for progress in continueWatching {
-        if let itemID = progress.itemID, !itemID.isEmpty {
-          nextMediaServerItems[progress.media.id] = .detail(
-            server: progress.server ?? server,
-            itemID: itemID,
-            fallbackTitle: progress.media.title,
-            fallbackItemType: progress.media.mediaServerItemType,
-            fallbackPoster: progress.media.posterReference
-          )
-        }
-      }
-      hasMoreLatest = latestRows.hasMore
-      latestItems = latestRows.items
-      for media in latestItems {
-        if let itemID = media.mediaServerItemID, !itemID.isEmpty {
-          nextMediaServerItems[media.id] = .detail(
-            server: media.mediaServerName ?? server,
-            itemID: itemID,
-            fallbackTitle: media.title,
-            fallbackItemType: media.mediaServerItemType,
-            fallbackPoster: media.posterReference
-          )
-        }
-      }
-      var seenProviderKeys: Set<String> = []
-      var mergedProviders: [NativeDiscoverProvider] = []
-      for (clientName, clientType, rows) in librariesByServer {
-        for row in rows {
-          guard
-            let provider = projectLibraryProvider(
-              row, server: clientName, defaultServerType: clientType)
-          else { continue }
-          let key = "\(provider.server ?? clientName)|\(provider.itemID ?? provider.id)"
-          if seenProviderKeys.insert(key).inserted {
-            mergedProviders.append(provider)
-          }
-        }
-      }
-      providers = mergedProviders
-    } else {
-      latestServerName = nil
-      latestServers = []
-    }
-
-    let (doubanMusic, doubanShowing, doubanTop, loadedPluginRails, favoriteRows) = await (
-      doubanMusicTask, doubanShowingTask, doubanTopTask, pluginRailsTask, favoritesTask
-    )
-    guard !Task.isCancelled, discoveryGeneration == generation else { return }
-
-    favoriteItems = (favoriteRows ?? []).compactMap {
-      projectLatestItem($0, server: $0.server ?? latestServerName ?? "", idPrefix: "favorite")
-    }
-    for media in favoriteItems {
-      if let itemID = media.mediaServerItemID, !itemID.isEmpty {
-        nextMediaServerItems[media.id] = .detail(
-          server: media.mediaServerName ?? latestServerName ?? "",
-          itemID: itemID,
-          fallbackTitle: media.title,
-          fallbackItemType: media.mediaServerItemType,
-          fallbackPoster: media.posterReference
-        )
-      }
-    }
-
-    var rails: [NativeDiscoverRail] = []
+    var coreRails: [NativeDiscoverRail] = []
     var identities: [String: NativeMediaIdentity] = [:]
-    var nextMusicSeeds: [String: NativeMusicCardItem] = [:]
     let projectedMovies = movies.map {
       projectPage($0, fallbackType: "电影", identities: &identities)
     }
@@ -2692,70 +2572,26 @@ struct NativeV2MainShell: View {
       projectPage($0, fallbackType: "电视剧", identities: &identities)
     }
     if let projectedMovies {
-      rails.append(
+      coreRails.append(
         NativeDiscoverRail(
           id: "movies", title: "热门电影",
           items: projectedMovies,
           hasMore: !projectedMovies.isEmpty))
     }
     if let projectedTVs {
-      rails.append(
+      coreRails.append(
         NativeDiscoverRail(
           id: "television", title: "热门剧集",
           items: projectedTVs,
           hasMore: !projectedTVs.isEmpty))
     }
     if let trending, !trending.isEmpty {
-      rails.append(
+      coreRails.append(
         NativeDiscoverRail(
           id: "trending", title: "本周趋势",
           items: projectPage(trending, fallbackType: "电影", identities: &identities),
           hasMore: true, style: .backdrop))
     }
-    if let doubanMusic, !doubanMusic.isEmpty {
-      let projectedMusic = projectMusicPage(
-        doubanMusic, identities: &identities, seeds: &nextMusicSeeds)
-      if !projectedMusic.isEmpty {
-        rails.append(
-          NativeDiscoverRail(
-            id: "doubanMusic", title: "热门音乐",
-            items: projectedMusic,
-            hasMore: true, style: .square))
-      }
-    }
-    if let doubanShowing, !doubanShowing.isEmpty {
-      rails.append(
-        NativeDiscoverRail(
-          id: "doubanShowing", title: "豆瓣热映",
-          items: projectPage(doubanShowing, fallbackType: "电影", identities: &identities),
-          hasMore: true))
-    }
-    if let doubanTop, !doubanTop.isEmpty {
-      rails.append(
-        NativeDiscoverRail(
-          id: "doubanTop250", title: "豆瓣 Top250",
-          items: projectPage(doubanTop, fallbackType: "电影", identities: &identities),
-          hasMore: true))
-    }
-    if !latestItems.isEmpty {
-      rails.append(
-        NativeDiscoverRail(
-          id: "latest", title: "最新入库", items: latestItems, hasMore: hasMoreLatest))
-    }
-    if !favoriteItems.isEmpty {
-      rails.append(
-        NativeDiscoverRail(
-          id: "favorites", title: "我的收藏", items: favoriteItems,
-          hasMore: (favoriteRows?.count ?? 0) >= 20))
-    }
-    for entry in loadedPluginRails where !entry.rail.items.isEmpty {
-      rails.append(entry.rail)
-      for (k, v) in entry.identities { identities[k] = v }
-      for (k, v) in entry.musicSeeds { nextMusicSeeds[k] = v }
-    }
-    musicSeeds = nextMusicSeeds
-    mediaServerItems = nextMediaServerItems
-    loadingRailIDs = []
 
     let exploreCategories: [NativeDiscoverCategory] = [
       NativeDiscoverCategory(
@@ -2766,8 +2602,7 @@ struct NativeV2MainShell: View {
         posterReference: projectedTVs?.first?.posterReference),
       NativeDiscoverCategory(
         id: NativeExploreSourceKind.doubanMovies.rawValue, title: "豆瓣电影",
-        posterReference: doubanShowing?.first?.posterPath
-          ?? projectedMovies?.dropFirst().first?.posterReference),
+        posterReference: projectedMovies?.dropFirst().first?.posterReference),
       NativeDiscoverCategory(
         id: NativeExploreSourceKind.doubanTVs.rawValue, title: "豆瓣剧集",
         posterReference: projectedTVs?.dropFirst().first?.posterReference),
@@ -2776,9 +2611,7 @@ struct NativeV2MainShell: View {
         posterReference: projectedTVs?.dropFirst(2).first?.posterReference),
       NativeDiscoverCategory(
         id: NativeExploreSourceKind.music.rawValue, title: "音乐探索",
-        posterReference: doubanMusic?.first?.coverURL
-          ?? doubanMusic?.first?.posterPath
-          ?? projectedMovies?.dropFirst(2).first?.posterReference),
+        posterReference: projectedMovies?.dropFirst(2).first?.posterReference),
     ].filter { policyStore.isMusicEnabled || $0.id != NativeExploreSourceKind.music.rawValue }
 
     let heroPool: [(NativeDiscoverAPIItem, String)] =
@@ -2815,126 +2648,534 @@ struct NativeV2MainShell: View {
         originalLanguage: item.originalLanguage
       )
     }
-    discovery = NativeDiscoverContent(
-      featuredItems: featuredItems, rails: rails, continueWatching: continueWatching,
-      providers: providers, categories: exploreCategories,
-      moduleOrder: resolvedModules.filter(\.enabled).map(\.id),
-      loadFailed: movies == nil || television == nil)
+
+    // 首波结果即刻交付，立即结束 Launch Splash 阻塞。
+    let preservedLatest = discovery.rails.first { $0.id == "latest" }
+    let preservedFavorites = discovery.rails.first { $0.id == "favorites" }
+    var initialRails = coreRails
+    if let preservedLatest { initialRails.append(preservedLatest) }
+    if let preservedFavorites { initialRails.append(preservedFavorites) }
+    loadingRailIDs = []
     mediaIdentities = identities
+    discovery = NativeDiscoverContent(
+      featuredItems: featuredItems,
+      rails: initialRails,
+      continueWatching: discovery.continueWatching,
+      providers: discovery.providers,
+      categories: exploreCategories,
+      moduleOrder: resolvedModules.filter(\.enabled).map(\.id),
+      loadFailed: movies == nil || television == nil
+    )
     hasLoadedDiscoveryOnce = true
 
-    // 异步补拉主视觉透明标题 Logo、风格摘要与免配置多源评分，不阻塞发现首屏呈现。
+    // 按账号绑定优先排序媒体服务器列表。
+    let boundServerNames = Set(bindings.filter(\.bound).map(\.server))
+    let orderedClients: [NativeMediaServerClient] = (clients ?? []).enumerated()
+      .sorted { lhs, rhs in
+        let lhsBound = lhs.element.name.map { boundServerNames.contains($0) } ?? false
+        let rhsBound = rhs.element.name.map { boundServerNames.contains($0) } ?? false
+        if lhsBound != rhsBound { return lhsBound }
+        return lhs.offset < rhs.offset
+      }
+      .map(\.element)
+    let orderedServerNames = orderedClients.compactMap(\.name).filter { !$0.isEmpty }
+    latestServerName = orderedServerNames.first
+    latestServers = orderedServerNames
+
+    let enabledPluginSources: [(NativeDiscoverModuleID, RecommendSource)] =
+      loadedExtraSources.filter {
+        policyStore.isMusicEnabled || !["音乐", "music"].contains($0.type.lowercased())
+      }
+      .compactMap { src in
+        let modID = NativeDiscoverModuleID.pluginRecommend(src.apiPath)
+        return enabledSet.contains(modID) ? (modID, src) : nil
+      }
+
+    // 第二波：媒体服务器货架与次级推荐/豆瓣/插件栏异步并发回填，互不阻塞。
+    Task {
+      await loadMediaServerShelvesWave(
+        generation: generation,
+        orderedClients: orderedClients,
+        includeFavorites: enabledSet.contains(.favorites)
+      )
+    }
+
+    Task {
+      await loadSecondaryDiscoveryWave(
+        generation: generation,
+        enabledSet: enabledSet,
+        enabledPluginSources: enabledPluginSources
+      )
+    }
+
+    // 仅延迟补拉当前可见首屏 Hero（索引 0），其余轮播页在用户滑动或轮换时按需补拉，消除启动期 18–24 次请求风暴。
     Task {
       await NativeMediaLanguageStore.shared.refresh(using: session, force: forceRefresh)
-      await enrichFeaturedLogos(
-        generation: generation, items: featuredItems, identities: identities)
+      try? await Task.sleep(for: .milliseconds(250))
+      guard !Task.isCancelled, discoveryGeneration == generation else { return }
+      await enrichFeaturedHero(at: 0, generation: generation)
     }
   }
 
-  /// 为主视觉条目异步补拉 `GET /api/v1/media/{id}` 透明标题 Logo 与免配置多元评分（IMDb / TMDB / 豆瓣 / Bangumi）。
-  private func enrichFeaturedLogos(
-    generation: UUID, items: [NativeDiscoverFeature], identities: [String: NativeMediaIdentity]
+  /// 第二波异步加载媒体服务器货架（继续观看 / 最新入库 / 分库入口 / 我的收藏）并渐进合入发现页。
+  private func loadMediaServerShelvesWave(
+    generation: UUID,
+    orderedClients: [NativeMediaServerClient],
+    includeFavorites: Bool
   ) async {
-    var updated = items
-    var changed = false
-    for index in updated.indices.prefix(6) {
+    guard !Task.isCancelled, discoveryGeneration == generation else { return }
+    let sources = orderedClients.compactMap(\.name).filter { !$0.isEmpty }
+    let primaryServer = sources.first ?? ""
+    async let favoritesTask: [NativeMediaServerPlayItem]? =
+      includeFavorites ? (try? requestMediaServerFavorites(count: 20, page: 1)) : nil
+
+    var continueWatching: [NativeDiscoverProgress] = []
+    var latestItems: [NativeDiscoverMedia] = []
+    var hasMoreLatest = false
+    var providers: [NativeDiscoverProvider] = []
+    var nextMediaServerItems: [String: MediaServerNavigationTarget] = [:]
+
+    if !sources.isEmpty {
+      async let allPlayingTask: [(String, [NativeMediaServerPlayItem])] =
+        withTaskGroup(of: (Int, String, [NativeMediaServerPlayItem]).self) { group in
+          for (index, client) in orderedClients.enumerated() {
+            guard let clientName = client.name, !clientName.isEmpty else { continue }
+            group.addTask {
+              let rows = (try? await self.requestMediaServerPlaying(server: clientName)) ?? []
+              return (index, clientName, rows)
+            }
+          }
+          var collected: [(Int, String, [NativeMediaServerPlayItem])] = []
+          for await entry in group { collected.append(entry) }
+          return collected.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
+        }
+      async let latestTask = requestLatestPage(servers: sources, page: 1)
+      async let allLibrariesTask: [(String, String?, [NativeMediaServerLibrary])] =
+        withTaskGroup(of: (Int, String, String?, [NativeMediaServerLibrary]).self) { group in
+          for (index, client) in orderedClients.enumerated() {
+            guard let clientName = client.name, !clientName.isEmpty else { continue }
+            let clientType = client.type
+            group.addTask {
+              let rows = (try? await self.requestMediaServerLibraries(server: clientName)) ?? []
+              return (index, clientName, clientType, rows)
+            }
+          }
+          var collected: [(Int, String, String?, [NativeMediaServerLibrary])] = []
+          for await entry in group { collected.append(entry) }
+          return collected.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2, $0.3) }
+        }
+
+      let (playingByServer, latestRows, librariesByServer) = await (
+        allPlayingTask, latestTask, allLibrariesTask
+      )
       guard !Task.isCancelled, discoveryGeneration == generation else { return }
-      guard let identity = identities[updated[index].id] else {
-        continue
-      }
-      do {
-        let endpoint = try APIEndpoint(
-          path: ["media", identity.mediaID],
-          query: [
-            URLQueryItem(name: "media_source", value: identity.source),
-            URLQueryItem(name: "type_name", value: identity.type),
-          ])
-        let detail = try await session.request(
-          endpoint, as: NativeDiscoverAPIItem.self, requiring: .init(category: .discovery)
-        ).value
-        let preferredMediaLanguage = NativeMediaLanguageStore.shared.preferredMediaLanguage(
-          for: session)
-        let current = updated[index]
-        let acceptedLogo: String?
-        if let existingLogo = current.logoReference, !existingLogo.isEmpty {
-          acceptedLogo = existingLogo
-        } else {
-          let logoDecision = NativeMediaLogoLanguagePolicy.metadataDecision(
-            logoLanguage: detail.logoLanguage,
-            preferredMediaLanguage: preferredMediaLanguage
-          )
-          if let logo = detail.logoPath, !logo.isEmpty, logoDecision != .confirmedMismatch {
-            acceptedLogo = logo
-          } else {
-            acceptedLogo = nil
+
+      var seenPlayingKeys: Set<String> = []
+      for (clientName, rows) in playingByServer {
+        for row in rows {
+          guard policyStore.policy.allowsMediaType(row.type),
+            let progress = row.continueWatching(on: clientName)
+          else { continue }
+          if seenPlayingKeys.insert(progress.id).inserted {
+            continueWatching.append(progress)
           }
         }
-        let enrichedRatings = await NativeMediaRatingsStore.shared.resolveRatings(
-          session: session,
-          query: NativeMediaRatingsQuery(
-            source: detail.mediaSource ?? identity.source,
-            mediaID: detail.mediaID ?? identity.mediaID,
-            type: detail.type ?? identity.type,
-            title: detail.title ?? current.title,
-            year: detail.year,
-            tmdbID: detail.tmdbID.map(String.init),
-            imdbID: detail.imdbID,
-            doubanID: detail.doubanID,
-            bangumiID: detail.bangumiID.map(String.init),
-            anilistID: detail.anilistID.map(String.init),
-            seedVote: detail.voteAverage,
-            genres: detail.genreNames,
-            originalLanguage: detail.originalLanguage ?? current.originalLanguage,
-            alreadyLoadedPrimarySource: true
-          )
-        )
-        guard !Task.isCancelled, discoveryGeneration == generation else { return }
-        let genreText = detail.genreNames.prefix(3).joined(separator: " ")
-        let dateText = detail.releaseDate?.isEmpty == false ? detail.releaseDate : detail.year
-        let richSubtitle = [genreText, dateText].compactMap { $0 }.filter { !$0.isEmpty }
-          .joined(separator: " · ")
-        let nextFeature = NativeDiscoverFeature(
-          id: current.id,
-          title: current.title,
-          subtitle: richSubtitle.isEmpty ? current.subtitle : richSubtitle,
-          synopsis: current.synopsis.isEmpty ? (detail.overview ?? "") : current.synopsis,
-          rating: current.rating,
-          ratings: enrichedRatings.isEmpty ? current.ratings : enrichedRatings,
-          backdropReference: current.backdropReference ?? detail.backdropPath,
-          logoReference: acceptedLogo,
-          logoLanguage: acceptedLogo != nil ? (current.logoLanguage ?? detail.logoLanguage) : nil,
-          originalLanguage: detail.originalLanguage ?? current.originalLanguage
-        )
-        if nextFeature != current {
-          updated[index] = nextFeature
-          changed = true
-          // 首个或任一主视觉拿到中文 Logo 或多源评分后立即刷新，不等其余精选条目全部串行返回。
-          discovery = NativeDiscoverContent(
-            featuredItems: updated,
-            rails: discovery.rails,
-            continueWatching: discovery.continueWatching,
-            providers: discovery.providers,
-            categories: discovery.categories,
-            moduleOrder: discovery.moduleOrder,
-            isLoading: discovery.isLoading,
-            loadFailed: discovery.loadFailed
+      }
+      for progress in continueWatching {
+        if let itemID = progress.itemID, !itemID.isEmpty {
+          nextMediaServerItems[progress.media.id] = .detail(
+            server: progress.server ?? primaryServer,
+            itemID: itemID,
+            fallbackTitle: progress.media.title,
+            fallbackItemType: progress.media.mediaServerItemType,
+            fallbackPoster: progress.media.posterReference
           )
         }
-      } catch {
-        continue
+      }
+      hasMoreLatest = latestRows.hasMore
+      latestItems = latestRows.items
+      for media in latestItems {
+        if let itemID = media.mediaServerItemID, !itemID.isEmpty {
+          nextMediaServerItems[media.id] = .detail(
+            server: media.mediaServerName ?? primaryServer,
+            itemID: itemID,
+            fallbackTitle: media.title,
+            fallbackItemType: media.mediaServerItemType,
+            fallbackPoster: media.posterReference
+          )
+        }
+      }
+      var seenProviderKeys: Set<String> = []
+      for (clientName, clientType, rows) in librariesByServer {
+        for row in rows {
+          guard
+            let provider = projectLibraryProvider(
+              row, server: clientName, defaultServerType: clientType)
+          else { continue }
+          let key = "\(provider.server ?? clientName)|\(provider.itemID ?? provider.id)"
+          if seenProviderKeys.insert(key).inserted {
+            providers.append(provider)
+          }
+        }
       }
     }
-    guard changed, !Task.isCancelled, discoveryGeneration == generation else { return }
+
+    let favoriteRows = await favoritesTask
+    guard !Task.isCancelled, discoveryGeneration == generation else { return }
+    let favoriteItems = (favoriteRows ?? []).compactMap {
+      projectLatestItem($0, server: $0.server ?? primaryServer, idPrefix: "favorite")
+    }
+    for media in favoriteItems {
+      if let itemID = media.mediaServerItemID, !itemID.isEmpty {
+        nextMediaServerItems[media.id] = .detail(
+          server: media.mediaServerName ?? primaryServer,
+          itemID: itemID,
+          fallbackTitle: media.title,
+          fallbackItemType: media.mediaServerItemType,
+          fallbackPoster: media.posterReference
+        )
+      }
+    }
+
+    mediaServerItems = nextMediaServerItems
+    var mergedRails = discovery.rails.filter { $0.id != "latest" && $0.id != "favorites" }
+    if !latestItems.isEmpty {
+      mergedRails.append(
+        NativeDiscoverRail(
+          id: "latest", title: "最新入库", items: latestItems, hasMore: hasMoreLatest))
+    }
+    if !favoriteItems.isEmpty {
+      mergedRails.append(
+        NativeDiscoverRail(
+          id: "favorites", title: "我的收藏", items: favoriteItems,
+          hasMore: (favoriteRows?.count ?? 0) >= 20))
+    }
     discovery = NativeDiscoverContent(
-      featuredItems: updated,
-      rails: discovery.rails,
+      featuredItems: discovery.featuredItems,
+      rails: mergedRails,
+      continueWatching: continueWatching,
+      providers: providers,
+      categories: discovery.categories,
+      moduleOrder: discovery.moduleOrder,
+      isLoading: discovery.isLoading,
+      loadFailed: discovery.loadFailed
+    )
+  }
+
+  /// 第二波异步加载豆瓣/音乐/插件扩展推荐轨道并渐进合入发现页。
+  private func loadSecondaryDiscoveryWave(
+    generation: UUID,
+    enabledSet: Set<NativeDiscoverModuleID>,
+    enabledPluginSources: [(NativeDiscoverModuleID, RecommendSource)]
+  ) async {
+    guard !Task.isCancelled, discoveryGeneration == generation else { return }
+    async let pluginRailsTask = fetchEnabledPluginRecommendRails(enabledPluginSources)
+    async let doubanMusicTask: [NativeDiscoverMusicItem]? =
+      policyStore.isMusicEnabled && enabledSet.contains(.doubanMusic)
+      ? (try? requestRecommendMusic("music_douban", page: 1)) : nil
+    async let doubanShowingTask: [NativeDiscoverAPIItem]? =
+      enabledSet.contains(.doubanShowing)
+      ? (try? requestRecommendMedia("douban_showing", page: 1)) : nil
+    async let doubanTopTask: [NativeDiscoverAPIItem]? =
+      enabledSet.contains(.doubanTop250)
+      ? (try? requestRecommendMedia("douban_movie_top250", page: 1)) : nil
+
+    let (doubanMusic, doubanShowing, doubanTop, loadedPluginRails) = await (
+      doubanMusicTask, doubanShowingTask, doubanTopTask, pluginRailsTask
+    )
+    guard !Task.isCancelled, discoveryGeneration == generation else { return }
+
+    var identities = mediaIdentities
+    var nextMusicSeeds = musicSeeds
+    var secondaryIDs: Set<String> = ["doubanMusic", "doubanShowing", "doubanTop250"]
+    for entry in loadedPluginRails { secondaryIDs.insert(entry.rail.id) }
+    var mergedRails = discovery.rails.filter { !secondaryIDs.contains($0.id) }
+
+    if let doubanMusic, !doubanMusic.isEmpty {
+      let projectedMusic = projectMusicPage(
+        doubanMusic, identities: &identities, seeds: &nextMusicSeeds)
+      if !projectedMusic.isEmpty {
+        mergedRails.append(
+          NativeDiscoverRail(
+            id: "doubanMusic", title: "热门音乐",
+            items: projectedMusic,
+            hasMore: true, style: .square))
+      }
+    }
+    if let doubanShowing, !doubanShowing.isEmpty {
+      mergedRails.append(
+        NativeDiscoverRail(
+          id: "doubanShowing", title: "豆瓣热映",
+          items: projectPage(doubanShowing, fallbackType: "电影", identities: &identities),
+          hasMore: true))
+    }
+    if let doubanTop, !doubanTop.isEmpty {
+      mergedRails.append(
+        NativeDiscoverRail(
+          id: "doubanTop250", title: "豆瓣 Top250",
+          items: projectPage(doubanTop, fallbackType: "电影", identities: &identities),
+          hasMore: true))
+    }
+    for entry in loadedPluginRails where !entry.rail.items.isEmpty {
+      mergedRails.append(entry.rail)
+      for (k, v) in entry.identities { identities[k] = v }
+      for (k, v) in entry.musicSeeds { nextMusicSeeds[k] = v }
+    }
+
+    var updatedCategories = discovery.categories
+    if let poster = doubanShowing?.first?.posterPath, !poster.isEmpty,
+      let idx = updatedCategories.firstIndex(where: {
+        $0.id == NativeExploreSourceKind.doubanMovies.rawValue
+      })
+    {
+      updatedCategories[idx] = NativeDiscoverCategory(
+        id: updatedCategories[idx].id, title: updatedCategories[idx].title, posterReference: poster)
+    }
+    if let poster = doubanMusic?.first?.coverURL ?? doubanMusic?.first?.posterPath, !poster.isEmpty,
+      let idx = updatedCategories.firstIndex(where: {
+        $0.id == NativeExploreSourceKind.music.rawValue
+      })
+    {
+      updatedCategories[idx] = NativeDiscoverCategory(
+        id: updatedCategories[idx].id, title: updatedCategories[idx].title, posterReference: poster)
+    }
+
+    mediaIdentities = identities
+    musicSeeds = nextMusicSeeds
+    discovery = NativeDiscoverContent(
+      featuredItems: discovery.featuredItems,
+      rails: mergedRails,
       continueWatching: discovery.continueWatching,
+      providers: discovery.providers,
+      categories: updatedCategories,
+      moduleOrder: discovery.moduleOrder,
+      isLoading: discovery.isLoading,
+      loadFailed: discovery.loadFailed
+    )
+  }
+
+  /// 仅按事件影响范围局部刷新媒体服务器货架（继续观看 / 收藏 / 最新入库），避免播放停止或收藏切换触发全量发现重拉。
+  private func refreshMediaServerShelves(
+    includePlaying: Bool,
+    includeFavorites: Bool,
+    includeLatest: Bool
+  ) async {
+    let generation = discoveryGeneration
+    guard !Task.isCancelled else { return }
+    let sources = latestServers
+    let primaryServer = latestServerName ?? sources.first ?? ""
+    let enabledSet = Set(discoverModules.filter(\.enabled).map(\.id))
+
+    async let playingTask: [(String, [NativeMediaServerPlayItem])]? =
+      includePlaying && !sources.isEmpty
+      ? await withTaskGroup(of: (Int, String, [NativeMediaServerPlayItem]).self) { group in
+        for (index, name) in sources.enumerated() {
+          group.addTask {
+            let rows = (try? await self.requestMediaServerPlaying(server: name)) ?? []
+            return (index, name, rows)
+          }
+        }
+        var collected: [(Int, String, [NativeMediaServerPlayItem])] = []
+        for await entry in group { collected.append(entry) }
+        return collected.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
+      }
+      : nil
+
+    async let latestTask: (items: [NativeDiscoverMedia], hasMore: Bool)? =
+      includeLatest && !sources.isEmpty
+      ? await requestLatestPage(servers: sources, page: 1) : nil
+
+    async let favoritesTask: [NativeMediaServerPlayItem]? =
+      includeFavorites && enabledSet.contains(.favorites)
+      ? (try? await requestMediaServerFavorites(count: 20, page: 1)) : nil
+
+    let (playingByServer, latestRows, favoriteRows) = await (
+      playingTask, latestTask, favoritesTask
+    )
+    guard !Task.isCancelled, discoveryGeneration == generation else { return }
+
+    var nextContinueWatching = discovery.continueWatching
+    var nextRails = discovery.rails
+    var nextItems = mediaServerItems
+
+    if let playingByServer {
+      var seenPlayingKeys: Set<String> = []
+      var merged: [NativeDiscoverProgress] = []
+      for (clientName, rows) in playingByServer {
+        for row in rows {
+          guard policyStore.policy.allowsMediaType(row.type),
+            let progress = row.continueWatching(on: clientName)
+          else { continue }
+          if seenPlayingKeys.insert(progress.id).inserted {
+            merged.append(progress)
+          }
+        }
+      }
+      nextContinueWatching = merged
+      for progress in merged {
+        if let itemID = progress.itemID, !itemID.isEmpty {
+          nextItems[progress.media.id] = .detail(
+            server: progress.server ?? primaryServer,
+            itemID: itemID,
+            fallbackTitle: progress.media.title,
+            fallbackItemType: progress.media.mediaServerItemType,
+            fallbackPoster: progress.media.posterReference
+          )
+        }
+      }
+    }
+
+    if let latestRows {
+      nextRails.removeAll { $0.id == "latest" }
+      if !latestRows.items.isEmpty {
+        nextRails.append(
+          NativeDiscoverRail(
+            id: "latest", title: "最新入库", items: latestRows.items, hasMore: latestRows.hasMore))
+      }
+      for media in latestRows.items {
+        if let itemID = media.mediaServerItemID, !itemID.isEmpty {
+          nextItems[media.id] = .detail(
+            server: media.mediaServerName ?? primaryServer,
+            itemID: itemID,
+            fallbackTitle: media.title,
+            fallbackItemType: media.mediaServerItemType,
+            fallbackPoster: media.posterReference
+          )
+        }
+      }
+    }
+
+    if includeFavorites, enabledSet.contains(.favorites), let favoriteRows {
+      let favItems = favoriteRows.compactMap {
+        projectLatestItem($0, server: $0.server ?? primaryServer, idPrefix: "favorite")
+      }
+      nextRails.removeAll { $0.id == "favorites" }
+      if !favItems.isEmpty {
+        nextRails.append(
+          NativeDiscoverRail(
+            id: "favorites", title: "我的收藏", items: favItems,
+            hasMore: favoriteRows.count >= 20))
+      }
+      for media in favItems {
+        if let itemID = media.mediaServerItemID, !itemID.isEmpty {
+          nextItems[media.id] = .detail(
+            server: media.mediaServerName ?? primaryServer,
+            itemID: itemID,
+            fallbackTitle: media.title,
+            fallbackItemType: media.mediaServerItemType,
+            fallbackPoster: media.posterReference
+          )
+        }
+      }
+    }
+
+    mediaServerItems = nextItems
+    discovery = NativeDiscoverContent(
+      featuredItems: discovery.featuredItems,
+      rails: nextRails,
+      continueWatching: nextContinueWatching,
       providers: discovery.providers,
       categories: discovery.categories,
       moduleOrder: discovery.moduleOrder,
       isLoading: discovery.isLoading,
       loadFailed: discovery.loadFailed
     )
+  }
+
+  /// 按需为单个可见主视觉条目补拉 `GET /api/v1/media/{id}` 透明标题 Logo 与免配置多元评分，并记录已完成/在途集合防止重复请求。
+  private func enrichFeaturedHero(at index: Int, generation: UUID) async {
+    guard !Task.isCancelled, discoveryGeneration == generation else { return }
+    guard discovery.featuredItems.indices.contains(index) else { return }
+    let current = discovery.featuredItems[index]
+    guard !enrichedHeroIDs.contains(current.id),
+      !inFlightHeroIDs.contains(current.id),
+      let identity = mediaIdentities[current.id]
+    else { return }
+    inFlightHeroIDs.insert(current.id)
+    defer { inFlightHeroIDs.remove(current.id) }
+
+    do {
+      let endpoint = try APIEndpoint(
+        path: ["media", identity.mediaID],
+        query: [
+          URLQueryItem(name: "media_source", value: identity.source),
+          URLQueryItem(name: "type_name", value: identity.type),
+        ])
+      let detail = try await session.request(
+        endpoint, as: NativeDiscoverAPIItem.self, requiring: .init(category: .discovery)
+      ).value
+      guard !Task.isCancelled, discoveryGeneration == generation else { return }
+      let preferredMediaLanguage = NativeMediaLanguageStore.shared.preferredMediaLanguage(
+        for: session)
+      let acceptedLogo: String?
+      if let existingLogo = current.logoReference, !existingLogo.isEmpty {
+        acceptedLogo = existingLogo
+      } else {
+        let logoDecision = NativeMediaLogoLanguagePolicy.metadataDecision(
+          logoLanguage: detail.logoLanguage,
+          preferredMediaLanguage: preferredMediaLanguage
+        )
+        if let logo = detail.logoPath, !logo.isEmpty, logoDecision != .confirmedMismatch {
+          acceptedLogo = logo
+        } else {
+          acceptedLogo = nil
+        }
+      }
+      let enrichedRatings = await NativeMediaRatingsStore.shared.resolveRatings(
+        session: session,
+        query: NativeMediaRatingsQuery(
+          source: detail.mediaSource ?? identity.source,
+          mediaID: detail.mediaID ?? identity.mediaID,
+          type: detail.type ?? identity.type,
+          title: detail.title ?? current.title,
+          year: detail.year,
+          tmdbID: detail.tmdbID.map(String.init),
+          imdbID: detail.imdbID,
+          doubanID: detail.doubanID,
+          bangumiID: detail.bangumiID.map(String.init),
+          anilistID: detail.anilistID.map(String.init),
+          seedVote: detail.voteAverage,
+          genres: detail.genreNames,
+          originalLanguage: detail.originalLanguage ?? current.originalLanguage,
+          alreadyLoadedPrimarySource: true
+        )
+      )
+      guard !Task.isCancelled, discoveryGeneration == generation else { return }
+      enrichedHeroIDs.insert(current.id)
+      let genreText = detail.genreNames.prefix(3).joined(separator: " ")
+      let dateText = detail.releaseDate?.isEmpty == false ? detail.releaseDate : detail.year
+      let richSubtitle = [genreText, dateText].compactMap { $0 }.filter { !$0.isEmpty }
+        .joined(separator: " · ")
+      let nextFeature = NativeDiscoverFeature(
+        id: current.id,
+        title: current.title,
+        subtitle: richSubtitle.isEmpty ? current.subtitle : richSubtitle,
+        synopsis: current.synopsis.isEmpty ? (detail.overview ?? "") : current.synopsis,
+        rating: current.rating,
+        ratings: enrichedRatings.isEmpty ? current.ratings : enrichedRatings,
+        backdropReference: current.backdropReference ?? detail.backdropPath,
+        logoReference: acceptedLogo,
+        logoLanguage: acceptedLogo != nil ? (current.logoLanguage ?? detail.logoLanguage) : nil,
+        originalLanguage: detail.originalLanguage ?? current.originalLanguage
+      )
+      guard nextFeature != current,
+        let targetIndex = discovery.featuredItems.firstIndex(where: { $0.id == current.id })
+      else { return }
+      var updated = discovery.featuredItems
+      updated[targetIndex] = nextFeature
+      discovery = NativeDiscoverContent(
+        featuredItems: updated,
+        rails: discovery.rails,
+        continueWatching: discovery.continueWatching,
+        providers: discovery.providers,
+        categories: discovery.categories,
+        moduleOrder: discovery.moduleOrder,
+        isLoading: discovery.isLoading,
+        loadFailed: discovery.loadFailed
+      )
+    } catch {
+      return
+    }
   }
 
   /// 读取当前用户持久化的发现模块显隐与顺序配置。
@@ -3122,6 +3363,35 @@ struct NativeV2MainShell: View {
     return try await session.request(
       endpoint, as: [NativeDiscoverAPIItem].self, requiring: .init(category: .discovery)
     ).value
+  }
+
+  /// 查询当前实例已启用的媒体服务器（带 30 秒 TTL 与在途请求去重），避免短时间内重复命中 `/mediaserver/clients`。
+  private func requestMediaServerClientsCached(forceRefresh: Bool) async
+    -> [NativeMediaServerClient]?
+  {
+    let scope = session.scope
+    if !forceRefresh,
+      let cached = cachedMediaServerClients,
+      cached.scope == scope,
+      Date().timeIntervalSince(cached.storedAt) < 30
+    {
+      return cached.clients
+    }
+    if !forceRefresh, let running = inFlightClientsTask, running.scope == scope {
+      return await running.task.value
+    }
+    let task = Task<[NativeMediaServerClient]?, Never> { @MainActor in
+      defer {
+        if inFlightClientsTask?.scope == scope {
+          inFlightClientsTask = nil
+        }
+      }
+      guard let clients = try? await requestMediaServerClients() else { return nil }
+      cachedMediaServerClients = (scope: scope, clients: clients, storedAt: Date())
+      return clients
+    }
+    inFlightClientsTask = (scope, task)
+    return await task.value
   }
 
   /// 查询当前实例已启用的媒体服务器，用于在发现页呈现真实在看与媒体库。
@@ -4081,9 +4351,15 @@ final class NativeMediaArtworkCache {
       guard let fileURL = Self.diskFileURL(for: key, scopeDir: scopeDir),
         let data = try? Data(contentsOf: fileURL), !data.isEmpty
       else { return nil }
-      // 更新访问时间用于 LRU 淘汰
-      try? FileManager.default.setAttributes(
-        [.modificationDate: Date()], ofItemAtPath: fileURL.path)
+      // 节流 LRU 访问时间写盘：6 小时内已更新过 mtime 时跳过额外磁盘元数据写入，减少主界面滚动 I/O。
+      let now = Date()
+      let mtime =
+        (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?
+        .contentModificationDate
+      if mtime == nil || now.timeIntervalSince(mtime ?? .distantPast) > 21_600 {
+        try? FileManager.default.setAttributes(
+          [.modificationDate: now], ofItemAtPath: fileURL.path)
+      }
       return Self.decodeThumbnail(data, limit: limit)
     }.value
     if let decoded {
@@ -4277,6 +4553,117 @@ final class NativePageDataCache {
   func clearAll() {
     entries.removeAll()
     activeOwner = nil
+    NativeSourceCatalogCache.shared.clearAll()
+  }
+}
+
+/// 媒体源目录（`/api/v1/media/source`）与扩展发现源（`/api/v1/discover/source`）的 60 秒短时缓存与并发去重中心，
+/// 避免在搜索与探索页面间来回切换时反复请求相同目录。
+@MainActor
+final class NativeSourceCatalogCache {
+  static let shared = NativeSourceCatalogCache()
+
+  private struct Entry {
+    let scope: NativeSessionScope
+    let data: Data
+    let storedAt: Date
+  }
+
+  private var entries: [String: Entry] = [:]
+  private var inFlight: [String: Task<Data?, Never>] = [:]
+  private static let ttl: TimeInterval = 60
+
+  private init() {}
+
+  /// 读取并解码 `/api/v1/media/source`（60 秒保鲜窗口 + 并发合并）。
+  func mediaSources<Value: Decodable & Sendable>(
+    session: NativeSession,
+    as type: Value.Type,
+    requiring permission: PermissionRequirement? = nil,
+    forceRefresh: Bool = false
+  ) async -> Value? {
+    await fetchDecoded(
+      path: ["media", "source"],
+      session: session,
+      as: type,
+      requiring: permission,
+      forceRefresh: forceRefresh
+    )
+  }
+
+  /// 读取并解码 `/api/v1/discover/source`（60 秒保鲜窗口 + 并发合并）。
+  func discoverSources<Value: Decodable & Sendable>(
+    session: NativeSession,
+    as type: Value.Type,
+    requiring permission: PermissionRequirement? = nil,
+    forceRefresh: Bool = false
+  ) async -> Value? {
+    await fetchDecoded(
+      path: ["discover", "source"],
+      session: session,
+      as: type,
+      requiring: permission,
+      forceRefresh: forceRefresh
+    )
+  }
+
+  /// 登出或切换实例时立即清空目录缓存与在途请求。
+  func clearAll() {
+    entries.removeAll()
+    for task in inFlight.values { task.cancel() }
+    inFlight.removeAll()
+  }
+
+  private func fetchDecoded<Value: Decodable & Sendable>(
+    path: [String],
+    session: NativeSession,
+    as type: Value.Type,
+    requiring permission: PermissionRequirement?,
+    forceRefresh: Bool
+  ) async -> Value? {
+    let scope = session.scope
+    let key = "\(scope.instanceID.uuidString)|\(scope.generation.uuidString)|\(path.joined(separator: "/"))"
+    if !forceRefresh,
+      let cached = entries[key],
+      cached.scope == scope,
+      Date().timeIntervalSince(cached.storedAt) < Self.ttl,
+      let decoded = Self.decodeEnvelopeOrDirect(type, from: cached.data)
+    {
+      return decoded
+    }
+    let data: Data?
+    if !forceRefresh, let running = inFlight[key] {
+      data = await running.value
+    } else {
+      let task = Task<Data?, Never> { @MainActor in
+        defer { self.inFlight.removeValue(forKey: key) }
+        guard
+          let endpoint = try? APIEndpoint(path: path, responseContract: .payload),
+          let raw = try? await session.requestPayload(endpoint, requiring: permission).value
+        else { return nil }
+        self.entries[key] = Entry(scope: scope, data: raw, storedAt: Date())
+        return raw
+      }
+      inFlight[key] = task
+      data = await task.value
+    }
+    guard let data else { return nil }
+    return Self.decodeEnvelopeOrDirect(type, from: data)
+  }
+
+  private struct ResponseEnvelope<Value: Decodable>: Decodable {
+    let success: Bool
+    let data: Value
+  }
+
+  private static func decodeEnvelopeOrDirect<Value: Decodable>(
+    _ type: Value.Type, from data: Data
+  ) -> Value? {
+    let decoder = JSONDecoder()
+    if let env = try? decoder.decode(ResponseEnvelope<Value>.self, from: data), env.success {
+      return env.data
+    }
+    return try? decoder.decode(type, from: data)
   }
 }
 

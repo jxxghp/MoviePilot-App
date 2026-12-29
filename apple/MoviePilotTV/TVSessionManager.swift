@@ -24,7 +24,11 @@ final class TVSessionManager: ObservableObject {
   @Published private(set) var accounts: [TVSavedAccount] = []
   @Published private(set) var activeAccount: TVSavedAccount?
   @Published private(set) var activeToken: String?
+  @Published private(set) var imageSettings: APIImageSettings = APIImageSettings()
   private(set) var resourceCookieHeader: String?
+  private var loadedImageSettingsServers: Set<String> = []
+  private var inFlightImageSettingsTasks: [String: Task<APIImageSettings, Never>] = [:]
+  private var inFlightResourceCookieTask: Task<String?, Never>?
   @Published private(set) var isShowingProfileSwitcher = false
   @Published private(set) var isLoggingIn = false
   @Published var loginError: String?
@@ -65,6 +69,24 @@ final class TVSessionManager: ObservableObject {
     activeAccount != nil && activeToken?.isEmpty == false && activeServerAddress != nil
   }
 
+  /// 当前活跃实例的全局图片配置是否已完成至少一次后端同步，供 `TVRemoteImage` 同步命中内存缓存。
+  var hasLoadedImageSettingsForActiveServer: Bool {
+    guard let serverURL = activeAccount?.serverURL, !serverURL.isEmpty else { return false }
+    return loadedImageSettingsServers.contains(serverURL)
+  }
+
+  /// 启动或登录切换后预热当前实例的同源短效资源 Cookie，避免首屏全部图片首次请求齐撞 401。
+  @discardableResult
+  func ensureResourceCookieLoaded() async -> String? {
+    guard let address = activeServerAddress, let token = activeToken, !token.isEmpty else {
+      return nil
+    }
+    if let existing = currentResourceCookieHeader(for: address.url), !existing.isEmpty {
+      return existing
+    }
+    return await refreshResourceCookie(for: address, token: token)
+  }
+
   private init() {
     restoreAccounts()
   }
@@ -82,6 +104,7 @@ final class TVSessionManager: ObservableObject {
     {
       activeAccount = matched
       activeToken = token
+      imageSettings = loadPersistedImageSettings(for: matched.serverURL)
     }
   }
 
@@ -145,6 +168,136 @@ final class TVSessionManager: ObservableObject {
     return nil
   }
 
+  /// 按当前实例刷新并去重资源 Cookie，供同源图片代理与缓存接口在 401 时自动续签。
+  @discardableResult
+  func refreshResourceCookie(for address: ServerAddress, token: String) async -> String? {
+    guard !token.isEmpty, activeToken == token, activeOrigin == address.origin else {
+      return nil
+    }
+    if let running = inFlightResourceCookieTask {
+      return await running.value
+    }
+    let expectedOrigin = address.origin
+    let task = Task<String?, Never> { @MainActor in
+      defer { self.inFlightResourceCookieTask = nil }
+      let url = address.url.appendingPathComponent("api/v1/media/source")
+      var req = URLRequest(
+        url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+      req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+      guard let (_, response) = try? await TVNetworkSession.shared.data(for: req),
+        let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+        self.activeToken == token, self.activeOrigin == expectedOrigin
+      else {
+        return nil
+      }
+      self.updateResourceCookie(from: http, url: url)
+      return self.currentResourceCookieHeader(for: url)
+    }
+    inFlightResourceCookieTask = task
+    return await task.value
+  }
+
+  // MARK: - 全局图片缓存与自定义图源域名同步
+
+  private func imageSettingsDefaultsKey(for serverURL: String) -> String {
+    let encoded =
+      serverURL.addingPercentEncoding(withAllowedCharacters: .urlHostAllowed) ?? serverURL
+    return "moviepilot.tv.globalImageSettings.v1.\(encoded)"
+  }
+
+  private func loadPersistedImageSettings(for serverURL: String) -> APIImageSettings {
+    guard let data = UserDefaults.standard.data(forKey: imageSettingsDefaultsKey(for: serverURL)),
+      let decoded = try? JSONDecoder().decode(APIImageSettings.self, from: data)
+    else {
+      return APIImageSettings()
+    }
+    return decoded
+  }
+
+  private func persistImageSettings(_ settings: APIImageSettings, for serverURL: String) {
+    if let data = try? JSONEncoder().encode(settings) {
+      UserDefaults.standard.set(data, forKey: imageSettingsDefaultsKey(for: serverURL))
+    }
+  }
+
+  /// 解析 `/api/v1/system/global` 返回的全局图片配置，兼容 `{"data": {...}}` 外层封装与扁平对象。
+  static func parseImageSettings(from data: Data, fallback: APIImageSettings) -> APIImageSettings {
+    struct Payload: Decodable {
+      let globalImageCache: Bool?
+      let tmdbImageDomain: String?
+      let bangumiProxyEnable: Bool?
+      let bangumiImageDomain: String?
+
+      enum CodingKeys: String, CodingKey {
+        case globalImageCache = "GLOBAL_IMAGE_CACHE"
+        case tmdbImageDomain = "TMDB_IMAGE_DOMAIN"
+        case bangumiProxyEnable = "BANGUMI_PROXY_ENABLE"
+        case bangumiImageDomain = "BANGUMI_IMAGE_DOMAIN"
+      }
+    }
+    struct Envelope: Decodable {
+      let data: Payload?
+    }
+    let decoder = JSONDecoder()
+    let payload: Payload?
+    if let envelope = try? decoder.decode(Envelope.self, from: data), let inner = envelope.data {
+      payload = inner
+    } else {
+      payload = try? decoder.decode(Payload.self, from: data)
+    }
+    guard let payload else { return fallback }
+    return APIImageSettings(
+      globalImageCache: payload.globalImageCache ?? fallback.globalImageCache,
+      tmdbImageDomain: payload.tmdbImageDomain ?? fallback.tmdbImageDomain,
+      bangumiProxyEnable: payload.bangumiProxyEnable ?? fallback.bangumiProxyEnable,
+      bangumiImageDomain: payload.bangumiImageDomain ?? fallback.bangumiImageDomain
+    )
+  }
+
+  /// 确保当前实例至少同步一次 `/api/v1/system/global?token=moviepilot` 中的全局图片配置，并发请求自动合并等待。
+  @discardableResult
+  func ensureImageSettingsLoaded(force: Bool = false) async -> APIImageSettings {
+    guard let serverURL = activeAccount?.serverURL, !serverURL.isEmpty,
+      let address = activeServerAddress
+    else {
+      return imageSettings
+    }
+    if !force && loadedImageSettingsServers.contains(serverURL) {
+      return imageSettings
+    }
+    if !force, let running = inFlightImageSettingsTasks[serverURL] {
+      return await running.value
+    }
+    let baseline = imageSettings
+    let task = Task<APIImageSettings, Never> { @MainActor in
+      defer { self.inFlightImageSettingsTasks.removeValue(forKey: serverURL) }
+      var comps = URLComponents(
+        url: address.url.appendingPathComponent("api/v1/system/global"),
+        resolvingAgainstBaseURL: false
+      )
+      comps?.queryItems = [URLQueryItem(name: "token", value: "moviepilot")]
+      guard let url = comps?.url else { return baseline }
+      var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+      req.setValue("application/json", forHTTPHeaderField: "Accept")
+      guard let (data, response) = try? await TVNetworkSession.shared.data(for: req),
+        let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+        self.activeAccount?.serverURL == serverURL
+      else {
+        return baseline
+      }
+      let resolved = Self.parseImageSettings(from: data, fallback: baseline)
+      self.loadedImageSettingsServers.insert(serverURL)
+      if self.imageSettings != resolved {
+        self.imageSettings = resolved
+        TVImageCache.shared.removeAll()
+      }
+      self.persistImageSettings(resolved, for: serverURL)
+      return resolved
+    }
+    inFlightImageSettingsTasks[serverURL] = task
+    return await task.value
+  }
+
   /// 使用账号密码直连 `POST /api/v1/login/access-token` 登录并保存到 Keychain。
   @discardableResult
   func login(serverURL: String, username: String, password: String) async -> Bool {
@@ -176,7 +329,9 @@ final class TVSessionManager: ObservableObject {
       comps.queryItems = formItems
       req.httpBody = comps.percentEncodedQuery?.data(using: .utf8)
 
-      let (data, response) = try await TVNetworkSession.makeEphemeral().data(for: req)
+      let httpSession = TVNetworkSession.makeEphemeral()
+      defer { httpSession.finishTasksAndInvalidate() }
+      let (data, response) = try await httpSession.data(for: req)
       guard let http = response as? HTTPURLResponse else {
         loginError = "无法连接到服务器"
         return false
@@ -246,7 +401,9 @@ final class TVSessionManager: ObservableObject {
       let currentURL = address.url.appendingPathComponent("api/v1/user/current")
       var req = URLRequest(url: currentURL)
       req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-      let (data, response) = try await TVNetworkSession.makeEphemeral().data(for: req)
+      let httpSession = TVNetworkSession.makeEphemeral()
+      defer { httpSession.finishTasksAndInvalidate() }
+      let (data, response) = try await httpSession.data(for: req)
       guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
         loginError = "配对令牌验证失败"
         return false
@@ -305,8 +462,16 @@ final class TVSessionManager: ObservableObject {
     accounts.insert(account, at: 0)
     activeAccount = account
     activeToken = accessToken
+    imageSettings = loadPersistedImageSettings(for: serverURL)
+    loadedImageSettingsServers.remove(serverURL)
+    TVMediaAPI.invalidateClientsCache()
+    TVImageCache.shared.resetCircuitBreaker()
     isShowingProfileSwitcher = false
     persistAccounts()
+    Task { @MainActor in
+      async let _ = self.ensureImageSettingsLoaded()
+      async let _ = self.ensureResourceCookieLoaded()
+    }
   }
 
   func switchToAccount(_ account: TVSavedAccount) {
@@ -332,8 +497,17 @@ final class TVSessionManager: ObservableObject {
     accounts.insert(updated, at: 0)
     activeAccount = updated
     activeToken = token
+    resourceCookieHeader = nil
+    imageSettings = loadPersistedImageSettings(for: account.serverURL)
+    loadedImageSettingsServers.remove(account.serverURL)
+    TVMediaAPI.invalidateClientsCache()
+    TVImageCache.shared.removeAll()
     isShowingProfileSwitcher = false
     persistAccounts()
+    Task { @MainActor in
+      async let _ = self.ensureImageSettingsLoaded()
+      async let _ = self.ensureResourceCookieLoaded()
+    }
   }
 
   func openProfileSwitcher() {
@@ -352,6 +526,14 @@ final class TVSessionManager: ObservableObject {
     activeAccount = nil
     activeToken = nil
     resourceCookieHeader = nil
+    imageSettings = APIImageSettings()
+    loadedImageSettingsServers.removeAll()
+    for task in inFlightImageSettingsTasks.values { task.cancel() }
+    inFlightImageSettingsTasks.removeAll()
+    inFlightResourceCookieTask?.cancel()
+    inFlightResourceCookieTask = nil
+    TVMediaAPI.invalidateClientsCache()
+    TVImageCache.shared.removeAll()
     isShowingProfileSwitcher = false
     persistAccounts()
   }
@@ -360,6 +542,14 @@ final class TVSessionManager: ObservableObject {
     activeAccount = nil
     activeToken = nil
     resourceCookieHeader = nil
+    imageSettings = APIImageSettings()
+    loadedImageSettingsServers.removeAll()
+    for task in inFlightImageSettingsTasks.values { task.cancel() }
+    inFlightImageSettingsTasks.removeAll()
+    inFlightResourceCookieTask?.cancel()
+    inFlightResourceCookieTask = nil
+    TVMediaAPI.invalidateClientsCache()
+    TVImageCache.shared.resetCircuitBreaker()
     isShowingProfileSwitcher = false
   }
 
@@ -523,7 +713,7 @@ final class TVSessionManager: ObservableObject {
     req.timeoutInterval = 0.9
     let started = CFAbsoluteTimeGetCurrent()
     do {
-      let (data, response) = try await TVNetworkSession.makeEphemeral().data(for: req)
+      let (data, response) = try await TVNetworkSession.ephemeral.data(for: req)
       guard let http = response as? HTTPURLResponse,
         (http.statusCode == 200 || http.statusCode == 401 || http.statusCode == 422),
         let body = String(data: data, encoding: .utf8),

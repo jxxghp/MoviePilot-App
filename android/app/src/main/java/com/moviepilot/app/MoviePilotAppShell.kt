@@ -1374,7 +1374,7 @@ fun MoviePilotRootShell(
     // 同实例重新认证也需要预热；令牌相同或后缀碰撞不能复用旧会话的异步任务。
     LaunchedEffect(notificationSession) {
         if (notificationSession != null) {
-            repository.hydrateAuthenticatedSession()
+            repository.hydrateAuthenticatedSession(skipFreshProfile = true)
             reportUsageIfAdmin(forceLookup = true)
         }
     }
@@ -1386,7 +1386,7 @@ fun MoviePilotRootShell(
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 scope.launch {
-                    runCatching { repository.fetchGlobalAgentPolicy() }
+                    runCatching { repository.fetchGlobalAgentPolicy(allowCache = true) }
                     reportUsageIfAdmin(forceLookup = false)
                 }
             }
@@ -1413,7 +1413,7 @@ fun MoviePilotRootShell(
                 runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull()
             }
             val kind = obj?.get("kind")?.jsonPrimitive?.content
-            if (session is SessionState.Authenticated) repository.fetchGlobalAgentPolicy()
+            if (session is SessionState.Authenticated) repository.fetchGlobalAgentPolicy(allowCache = true)
 
             if (kind == "playDirect") {
                 activeMedalShowcase = null
@@ -1670,7 +1670,7 @@ fun MoviePilotRootShell(
     }
 
     val authSession = session as? SessionState.Authenticated
-    val petScopeKey = authSession?.let { "${it.serverUrl}|${it.identity.id}|${it.identity.name}" }.orEmpty()
+    val petScopeKey = authSession?.let { "${it.serverUrl}|${it.identity.name}" }.orEmpty()
     LaunchedEffect(petScopeKey, isSwitchingServer) {
         if (authSession != null && !isSwitchingServer) {
             AndroidAgentPetManager.ensureLoaded(repository, petScopeKey)

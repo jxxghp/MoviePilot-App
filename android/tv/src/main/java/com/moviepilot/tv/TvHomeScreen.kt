@@ -51,20 +51,31 @@ import kotlinx.coroutines.coroutineScope
 @Composable
 fun TvHomeScreen(
     repository: MoviePilotRepository,
+    cache: TvSessionTabCache? = null,
     onBackdropChanged: (String?) -> Unit,
     onOpenMedia: (MediaCardItem) -> Unit,
     onOpenServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
     onQuickPlayServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
     onOpenSubscriptionAction: (SubscribeItemDto) -> Unit,
 ) {
-    var loading by remember { mutableStateOf(true) }
-    var continueWatching by remember { mutableStateOf<List<ContinueWatchingItem>>(emptyList()) }
-    var latestItems by remember { mutableStateOf<List<MediaCardItem>>(emptyList()) }
-    var favoriteItems by remember { mutableStateOf<List<MediaCardItem>>(emptyList()) }
-    var subscriptions by remember { mutableStateOf<List<SubscribeItemDto>>(emptyList()) }
-    var heroMedia by remember { mutableStateOf<MediaCardItem?>(null) }
+    val cached = remember(cache) { cache?.home }
+    var loading by remember(cache) { mutableStateOf(cached == null) }
+    var continueWatching by remember(cache) { mutableStateOf(cached?.continueWatching.orEmpty()) }
+    var latestItems by remember(cache) { mutableStateOf(cached?.latestItems.orEmpty()) }
+    var favoriteItems by remember(cache) { mutableStateOf(cached?.favoriteItems.orEmpty()) }
+    var subscriptions by remember(cache) { mutableStateOf(cached?.subscriptions.orEmpty()) }
+    var heroMedia by remember(cache) { mutableStateOf(cached?.heroMedia) }
 
-    LaunchedEffect(repository) {
+    LaunchedEffect(repository, cache) {
+        val existing = cache?.home
+        if (existing != null) {
+            val existingBg = existing.heroMedia?.backdropPath?.takeIf { it.isNotBlank() }
+                ?: existing.heroMedia?.posterPath?.takeIf { it.isNotBlank() }
+                ?: existing.continueWatching.firstOrNull()?.image
+            onBackdropChanged(existingBg)
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         val (cw, latest, favs, subs) = coroutineScope {
             val cwDef = async { runCatching { repository.fetchContinueWatching() }.getOrDefault(emptyList()) }
@@ -87,6 +98,13 @@ fun TvHomeScreen(
         latestItems = latestList
         favoriteItems = favList
         subscriptions = subList
+        cache?.home = TvHomeCacheSnapshot(
+            continueWatching = cwList,
+            latestItems = latestList,
+            favoriteItems = favList,
+            subscriptions = subList,
+            heroMedia = firstHero,
+        )
         val initialBg = firstHero?.backdropPath?.takeIf { it.isNotBlank() }
             ?: firstHero?.posterPath?.takeIf { it.isNotBlank() }
             ?: cwList.firstOrNull()?.image

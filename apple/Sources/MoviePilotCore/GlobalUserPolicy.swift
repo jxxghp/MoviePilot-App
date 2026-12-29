@@ -23,6 +23,8 @@ public struct GlobalUserPolicy: Equatable, Sendable {
   public let isResourceSearchEnabled: Bool
   /// 服务端音乐全局开关，旧后端缺省时保持开启。
   public let isMusicEnabled: Bool
+  /// 服务端配置的 TMDB 媒体语言（`TMDB_LOCALE`），供发现主视觉与详情 Logo 语言匹配复用。
+  public let tmdbLocale: String?
 
   /// 创建全局用户功能策略快照。
   public init(
@@ -32,7 +34,8 @@ public struct GlobalUserPolicy: Equatable, Sendable {
     defaultPetID: String = "",
     isResourceSearchEnabled: Bool = true,
     isMusicEnabled: Bool = true,
-    isAppAgentEnabled: Bool = true
+    isAppAgentEnabled: Bool = true,
+    tmdbLocale: String? = nil
   ) {
     self.isLite = isLite
     self.isAgentEnabled = !isLite && isAgentEnabled
@@ -41,6 +44,8 @@ public struct GlobalUserPolicy: Equatable, Sendable {
     self.defaultPetID = defaultPetID
     self.isResourceSearchEnabled = isResourceSearchEnabled
     self.isMusicEnabled = isMusicEnabled
+    let cleanLocale = tmdbLocale?.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.tmdbLocale = (cleanLocale?.isEmpty == false) ? cleanLocale : nil
   }
 
   /// 仅当后端启用了智能助手且未隐藏全局悬浮入口时，才允许展示悬浮智能助手与形象开关。
@@ -102,6 +107,8 @@ public struct GlobalUserPolicy: Equatable, Sendable {
       data["APP_RESOURCE_SEARCH_ENABLE"],
       defaultValue: true
     )
+    let tmdbLocale = (data["TMDB_LOCALE"] as? String)?.trimmingCharacters(
+      in: .whitespacesAndNewlines)
     return GlobalUserPolicy(
       isLite: (data["APP_EDITION"] as? String) == "lite",
       isAgentEnabled: isAgentEnabled,
@@ -109,7 +116,8 @@ public struct GlobalUserPolicy: Equatable, Sendable {
       defaultPetID: defaultPetID,
       isResourceSearchEnabled: isResourceSearchEnabled,
       isMusicEnabled: parseBool(data["MUSIC_ENABLE"], defaultValue: true),
-      isAppAgentEnabled: parseBool(data["APP_AGENT_ENABLE"], defaultValue: true)
+      isAppAgentEnabled: parseBool(data["APP_AGENT_ENABLE"], defaultValue: true),
+      tmdbLocale: (tmdbLocale?.isEmpty == false) ? tmdbLocale : nil
     )
   }
 

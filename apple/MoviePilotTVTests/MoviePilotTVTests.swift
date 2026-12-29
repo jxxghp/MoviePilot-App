@@ -1,4 +1,5 @@
 import AetherEngine
+import MoviePilotAPI
 import MoviePilotCore
 import MoviePilotSession
 import Network
@@ -438,5 +439,236 @@ final class MoviePilotTVTests: XCTestCase {
     let img = TVSessionManager.generateQRCode(from: "http://192.168.1.20:51234/pair?t=test")
     XCTAssertNotNil(img)
     XCTAssertGreaterThan(img?.size.width ?? 0, 50)
+  }
+
+  /// 验证 Apple TV 图片地址严格跟随后端 `GLOBAL_IMAGE_CACHE` 与自定义图源域名，对齐 Web 与其余五端。
+  func testImageURLFollowsGlobalImageCacheAndCustomDomains() throws {
+    let address = try ServerAddress("https://mp.example.test/sub")
+    let disabled = APIImageSettings(
+      globalImageCache: false,
+      tmdbImageDomain: "tmdb-mirror.example.test",
+      bangumiProxyEnable: true,
+      bangumiImageDomain: "https://bgm-proxy.example.test"
+    )
+    let enabled = APIImageSettings(
+      globalImageCache: true,
+      tmdbImageDomain: "tmdb-mirror.example.test",
+      bangumiProxyEnable: true,
+      bangumiImageDomain: "https://bgm-proxy.example.test"
+    )
+
+    // 关闭全局缓存时：TMDB 公开 HTTPS 直连并应用自定义域名；豆瓣/媒体服务器/Bangumi 代理走 system/img 且 cache=false
+    let tmdbDirect = try XCTUnwrap(
+      TVMediaAPI.imageURL(raw: "/poster.jpg", maxWidth: 500, address: address, settings: disabled))
+    XCTAssertEqual(
+      tmdbDirect.absoluteString, "https://tmdb-mirror.example.test/t/p/w500/poster.jpg")
+
+    let doubanOff = try XCTUnwrap(
+      TVMediaAPI.imageURL(
+        raw: "https://img9.doubanio.com/view/photo/s/p1.jpg", address: address, settings: disabled))
+    XCTAssertEqual(doubanOff.path, "/sub/api/v1/system/img/0")
+    XCTAssertTrue(doubanOff.query?.contains("cache=false") == true)
+
+    let mediaServerOff = try XCTUnwrap(
+      TVMediaAPI.imageURL(
+        raw: "http://192.168.1.10:8096/emby/Items/123/Images/Primary",
+        maxWidth: 600,
+        address: address,
+        settings: disabled))
+    XCTAssertEqual(mediaServerOff.path, "/sub/api/v1/system/img/0")
+    XCTAssertTrue(mediaServerOff.query?.contains("cache=false") == true)
+    XCTAssertTrue(mediaServerOff.query?.contains("maxWidth=600") == true)
+
+    let bgmOff = try XCTUnwrap(
+      TVMediaAPI.imageURL(
+        raw: "https://lain.bgm.tv/pic/cover/l/01.jpg", address: address, settings: disabled))
+    XCTAssertEqual(bgmOff.path, "/sub/api/v1/system/img/1")
+    XCTAssertTrue(bgmOff.query?.contains("cache=false") == true)
+    XCTAssertTrue(bgmOff.query?.contains("bgm-proxy.example.test") == true)
+
+    // 开启全局缓存时：公开外链与豆瓣走 /system/cache/image；媒体服务器与 Bangumi 代理走 /system/img/{0|1} 且 cache=true
+    let tmdbCached = try XCTUnwrap(
+      TVMediaAPI.imageURL(raw: "/poster.jpg", maxWidth: 960, address: address, settings: enabled))
+    XCTAssertEqual(tmdbCached.path, "/sub/api/v1/system/cache/image")
+    XCTAssertTrue(tmdbCached.query?.contains("tmdb-mirror.example.test") == true)
+    XCTAssertTrue(tmdbCached.query?.contains("w1280") == true)
+
+    let doubanCached = try XCTUnwrap(
+      TVMediaAPI.imageURL(
+        raw: "https://img9.doubanio.com/view/photo/s/p1.jpg", address: address, settings: enabled))
+    XCTAssertEqual(doubanCached.path, "/sub/api/v1/system/cache/image")
+
+    let mediaServerCached = try XCTUnwrap(
+      TVMediaAPI.imageURL(
+        raw: "http://192.168.1.10:8096/emby/Items/123/Images/Primary",
+        maxWidth: 600,
+        address: address,
+        settings: enabled))
+    XCTAssertEqual(mediaServerCached.path, "/sub/api/v1/system/img/0")
+    XCTAssertTrue(mediaServerCached.query?.contains("cache=true") == true)
+    XCTAssertTrue(mediaServerCached.query?.contains("maxWidth=600") == true)
+
+    let bgmCached = try XCTUnwrap(
+      TVMediaAPI.imageURL(
+        raw: "https://lain.bgm.tv/pic/cover/l/01.jpg", address: address, settings: enabled))
+    XCTAssertEqual(bgmCached.path, "/sub/api/v1/system/img/1")
+    XCTAssertTrue(bgmCached.query?.contains("cache=true") == true)
+
+    // 配置刷新后的 URL 升级与直连失败代理回退、缓存拒域直连回退
+    let upgraded = TVMediaAPI.upgradedImageURL(for: tmdbDirect, address: address, settings: enabled)
+    XCTAssertEqual(upgraded.path, "/sub/api/v1/system/cache/image")
+
+    let proxyFallback = try XCTUnwrap(
+      TVMediaAPI.fallbackProxyURL(for: tmdbDirect, address: address, settings: disabled))
+    XCTAssertEqual(proxyFallback.path, "/sub/api/v1/system/img/1")
+    XCTAssertTrue(proxyFallback.query?.contains("cache=false") == true)
+
+    let directFallback = try XCTUnwrap(
+      TVMediaAPI.directFallbackURL(for: tmdbCached, address: address))
+    XCTAssertEqual(directFallback.host, "tmdb-mirror.example.test")
+    XCTAssertNil(TVMediaAPI.directFallbackURL(for: doubanCached, address: address))
+
+    // `/system/global` 响应解析兼容 envelope 与扁平对象
+    let envelopeData = Data(
+      #"{"success":true,"data":{"GLOBAL_IMAGE_CACHE":true,"TMDB_IMAGE_DOMAIN":"img.example.test","BANGUMI_PROXY_ENABLE":true,"BANGUMI_IMAGE_DOMAIN":"https://bgm.example.test"}}"#
+        .utf8)
+    let parsed = TVSessionManager.parseImageSettings(
+      from: envelopeData, fallback: APIImageSettings())
+    XCTAssertTrue(parsed.globalImageCache)
+    XCTAssertEqual(parsed.tmdbImageDomain, "img.example.test")
+    XCTAssertTrue(parsed.bangumiProxyEnable)
+    XCTAssertEqual(parsed.bangumiImageDomain, "https://bgm.example.test")
+  }
+
+  /// 验证 Apple TV 图片磁盘缓存落盘、后台降采样读取与并发在途请求合并去重。
+  func testImageCacheDiskPersistenceCoalescingAndCircuitBreaker() async throws {
+    let cache = TVImageCache.shared
+    cache.removeAll()
+    let testURL = try XCTUnwrap(
+      URL(string: "https://images.example.test/tv-perf-\(UUID().uuidString).png"))
+
+    // 1. 生成 160x160 合成 PNG，落盘后清空内存缓存并验证从磁盘降采样读回。
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 160))
+    let synthetic = renderer.image { ctx in
+      UIColor.systemIndigo.setFill()
+      ctx.fill(CGRect(x: 0, y: 0, width: 160, height: 160))
+    }
+    let pngData = try XCTUnwrap(synthetic.pngData())
+    cache.store(synthetic, rawData: pngData, for: testURL)
+    XCTAssertNotNil(cache.image(for: testURL))
+
+    // 等待后台落盘完成
+    let diskURL = try XCTUnwrap(TVImageCache.diskFileURL(for: testURL))
+    for _ in 0..<40 {
+      if FileManager.default.fileExists(atPath: diskURL.path) { break }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    XCTAssertTrue(FileManager.default.fileExists(atPath: diskURL.path))
+
+    let loadedFromDisk = await cache.loadDiskImage(for: testURL, maxPixelSize: 120)
+    XCTAssertNotNil(loadedFromDisk)
+    let loadedSize = try XCTUnwrap(loadedFromDisk?.size)
+    XCTAssertLessThanOrEqual(max(loadedSize.width, loadedSize.height), 121)
+
+    // 2. 并发合并去重：同一 URL 发起 4 次并发请求时底层 loader 仅执行 1 次。
+    let dedupURL = try XCTUnwrap(
+      URL(string: "https://images.example.test/tv-dedup-\(UUID().uuidString).png"))
+    actor LoadCounter {
+      var value = 0
+      func increment() { value += 1 }
+    }
+    let counter = LoadCounter()
+    async let r1 = cache.coalesce(url: dedupURL) {
+      await counter.increment()
+      try? await Task.sleep(for: .milliseconds(60))
+      return synthetic
+    }
+    async let r2 = cache.coalesce(url: dedupURL) {
+      await counter.increment()
+      return synthetic
+    }
+    async let r3 = cache.coalesce(url: dedupURL) {
+      await counter.increment()
+      return synthetic
+    }
+    async let r4 = cache.coalesce(url: dedupURL) {
+      await counter.increment()
+      return synthetic
+    }
+    let results = await [r1, r2, r3, r4]
+    XCTAssertEqual(results.compactMap { $0 }.count, 4)
+    let loadCount = await counter.value
+    XCTAssertEqual(loadCount, 1)
+
+    // 3. 按主机直连熔断器：连续失败 2 次后开启 5 分钟代理直达冷却，重置后恢复。
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    cache.resetCircuitBreaker()
+    XCTAssertFalse(cache.directHostBreaker.shouldBypassDirect(for: "image.tmdb.org", now: now))
+    cache.directHostBreaker.recordFailure(for: "image.tmdb.org", now: now)
+    XCTAssertFalse(cache.directHostBreaker.shouldBypassDirect(for: "image.tmdb.org", now: now))
+    cache.directHostBreaker.recordFailure(for: "image.tmdb.org", now: now)
+    XCTAssertTrue(
+      cache.directHostBreaker.shouldBypassDirect(
+        for: "image.tmdb.org", now: now.addingTimeInterval(120)))
+    cache.resetCircuitBreaker()
+    XCTAssertFalse(cache.directHostBreaker.shouldBypassDirect(for: "image.tmdb.org", now: now))
+
+    cache.removeAll()
+  }
+
+  /// 验证 Apple TV `fetchMediaServerClients` 的 30 秒短时缓存、并发去重与失效重建，以及顶层数组后台解码。
+  func testMediaServerClientsCacheDeduplicatesAndInvalidates() async throws {
+    TVMediaAPI.invalidateClientsCache()
+    defer { TVMediaAPI.invalidateClientsCache() }
+
+    final class MockClientsProtocol: URLProtocol, @unchecked Sendable {
+      nonisolated(unsafe) static var requestCount = 0
+      nonisolated(unsafe) static var responseData = Data(
+        #"[{"name":"HomeEmby","type":"emby"}]"#.utf8)
+
+      override class func canInit(with request: URLRequest) -> Bool { true }
+      override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+      override func startLoading() {
+        Self.requestCount += 1
+        guard let url = request.url,
+          let resp = HTTPURLResponse(
+            url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"])
+        else { return }
+        client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Self.responseData)
+        client?.urlProtocolDidFinishLoading(self)
+      }
+      override func stopLoading() {}
+    }
+
+    MockClientsProtocol.requestCount = 0
+    let cfg = URLSessionConfiguration.ephemeral
+    cfg.protocolClasses = [MockClientsProtocol.self]
+    let mockSession = URLSession(configuration: cfg)
+    defer { mockSession.invalidateAndCancel() }
+
+    let address = try ServerAddress("https://tv-cache.example.test")
+    let api = TVMediaAPI(
+      address: address, accessToken: "synthetic.tv.token", accountID: 42, session: mockSession)
+
+    async let c1 = api.fetchMediaServerClients()
+    async let c2 = api.fetchMediaServerClients()
+    async let c3 = api.fetchMediaServerClients()
+    let (r1, r2, r3) = try await (c1, c2, c3)
+    XCTAssertEqual(r1.map(\.name), ["HomeEmby"])
+    XCTAssertEqual(r2.map(\.name), ["HomeEmby"])
+    XCTAssertEqual(r3.map(\.name), ["HomeEmby"])
+    XCTAssertEqual(MockClientsProtocol.requestCount, 1)
+
+    // TTL 窗口内再次调用直接命中缓存。
+    let cached = try await api.fetchMediaServerClients()
+    XCTAssertEqual(cached.map(\.name), ["HomeEmby"])
+    XCTAssertEqual(MockClientsProtocol.requestCount, 1)
+
+    // 失效后再次请求重新拉取。
+    TVMediaAPI.invalidateClientsCache()
+    _ = try await api.fetchMediaServerClients()
+    XCTAssertEqual(MockClientsProtocol.requestCount, 2)
   }
 }

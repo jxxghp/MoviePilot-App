@@ -208,7 +208,7 @@ object AndroidAgentPetManager {
         }
         isLoading = true
         try {
-            val policy = repository.fetchGlobalAgentPolicy()
+            val policy = repository.fetchGlobalAgentPolicy(allowCache = true)
             if (policy != null) {
             isAgentEnabled = policy.appAgentEnabled && policy.enabled
                 isAgentEntryHidden = policy.hideEntry

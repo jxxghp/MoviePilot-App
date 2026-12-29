@@ -100,27 +100,38 @@ public final class WidgetSnapshotClient: WidgetSnapshotReading, PluginWidgetRead
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.httpShouldHandleCookies = false
-    let (bytes, response) = try await session.bytes(for: request)
-    defer { bytes.task.cancel() }
-    guard let http = response as? HTTPURLResponse, http.url == request.url else {
+    do {
+      let expectedURL = targetURL
+      let result = try await BoundedHTTPTransfer.fetch(
+        session: session,
+        request: request,
+        refuseRedirects: true
+      ) { http in
+        guard http.url == expectedURL else {
+          return .reject(WidgetClientError.invalidData)
+        }
+        switch http.statusCode {
+        case 200, 204: break
+        case 401: return .reject(WidgetClientError.unauthorized)
+        case 403: return .reject(WidgetClientError.forbidden)
+        case 404, 405: return .reject(WidgetClientError.unsupported)
+        default: return .reject(WidgetClientError.unavailable)
+        }
+        if http.expectedContentLength > Int64(maximum) {
+          return .reject(WidgetDataError.oversizedData)
+        }
+        if method == "GET", http.mimeType != "application/json" {
+          return .reject(WidgetClientError.invalidData)
+        }
+        return .allow(maxBytes: maximum)
+      }
+      try Task.checkCancellation()
+      return result.data
+    } catch BoundedHTTPError.responseTooLarge {
+      throw WidgetDataError.oversizedData
+    } catch BoundedHTTPError.invalidResponse {
       throw WidgetClientError.invalidData
     }
-    switch http.statusCode {
-    case 200, 204: break
-    case 401: throw WidgetClientError.unauthorized
-    case 403: throw WidgetClientError.forbidden
-    case 404, 405: throw WidgetClientError.unsupported
-    default: throw WidgetClientError.unavailable
-    }
-    guard response.expectedContentLength <= maximum else { throw WidgetDataError.oversizedData }
-    if method == "GET", http.mimeType != "application/json" { throw WidgetClientError.invalidData }
-    var data = Data()
-    for try await byte in bytes {
-      try Task.checkCancellation()
-      guard data.count < maximum else { throw WidgetDataError.oversizedData }
-      data.append(byte)
-    }
-    return data
   }
 }
 
