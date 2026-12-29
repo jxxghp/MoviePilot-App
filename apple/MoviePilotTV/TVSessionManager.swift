@@ -33,6 +33,7 @@ final class TVSessionManager: ObservableObject {
   @Published private(set) var discoveredInstances: [TVDiscoveredInstance] = []
   @Published private(set) var isScanningLAN = false
   private var bonjourBrowser: NWBrowser?
+  private var bonjourConnections: [NWEndpoint: NWConnection] = [:]
   private var scanTask: Task<Void, Never>?
 
   // 扫码配对
@@ -379,6 +380,7 @@ final class TVSessionManager: ObservableObject {
 
   // MARK: - 局域网实例自动发现（Bonjour + 常见端口探测）
 
+  /// 启动新一轮服务发现，并保留手动配置环境的兼容探测。
   func startLANDiscovery() {
     stopLANDiscovery()
     isScanningLAN = true
@@ -387,9 +389,10 @@ final class TVSessionManager: ObservableObject {
     // 1. Bonjour 服务发现（_moviepilot._tcp）
     let descriptor = NWBrowser.Descriptor.bonjour(type: "_moviepilot._tcp", domain: nil)
     let browser = NWBrowser(for: descriptor, using: .tcp)
-    browser.browseResultsChangedHandler = { [weak self] results, _ in
+    browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
       Task { @MainActor in
-        self?.handleBonjourResults(results)
+        guard let self, let browser, self.bonjourBrowser === browser else { return }
+        self.handleBonjourResults(results)
       }
     }
     browser.start(queue: .main)
@@ -417,24 +420,73 @@ final class TVSessionManager: ObservableObject {
     }
   }
 
+  /// 页面离开或重新扫描时取消浏览、解析和兼容探测。
   func stopLANDiscovery() {
     bonjourBrowser?.cancel()
     bonjourBrowser = nil
+    for connection in bonjourConnections.values { connection.cancel() }
+    bonjourConnections.removeAll()
     scanTask?.cancel()
     scanTask = nil
     isScanningLAN = false
   }
 
+  /// 让系统解析服务记录并确认 TCP 可达，避免把显示名当作 DNS 主机名。
   private func handleBonjourResults(_ results: Set<NWBrowser.Result>) {
-    for result in results {
-      if case .service(let name, _, _, _) = result.endpoint {
-        let host = name.lowercased().hasSuffix(".local") ? name : "\(name).local"
-        let url = "http://\(host):3000"
-        mergeDiscoveredInstance(TVDiscoveredInstance(id: url, name: name, url: url, latencyMs: nil))
+    let endpoints = Set(results.map(\.endpoint))
+    for (endpoint, connection) in bonjourConnections where !endpoints.contains(endpoint) {
+      bonjourConnections.removeValue(forKey: endpoint)
+      connection.cancel()
+    }
+    for endpoint in endpoints where bonjourConnections[endpoint] == nil {
+      guard case .service(let name, _, _, _) = endpoint else { continue }
+      let connection = NWConnection(to: endpoint, using: .tcp)
+      bonjourConnections[endpoint] = connection
+      connection.stateUpdateHandler = { [weak self, weak connection] state in
+        Task { @MainActor in
+          guard let self, let connection, self.bonjourConnections[endpoint] === connection else {
+            return
+          }
+          switch state {
+          case .ready:
+            if let instance = Self.bonjourInstance(
+              name: name, endpoint: connection.currentPath?.remoteEndpoint)
+            {
+              self.mergeDiscoveredInstance(instance)
+            }
+            connection.cancel()
+          case .failed, .cancelled:
+            self.bonjourConnections.removeValue(forKey: endpoint)
+          default:
+            break
+          }
+        }
+      }
+      connection.start(queue: .main)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak connection] in
+        connection?.cancel()
       }
     }
   }
 
+  /// 使用解析出的地址和端口构造登录入口，忽略未解析的服务和无效端口。
+  static func bonjourInstance(name: String, endpoint: NWEndpoint?) -> TVDiscoveredInstance? {
+    guard case .hostPort(let host, let port) = endpoint, port.rawValue > 0 else { return nil }
+    let address: String
+    switch host {
+    case .ipv4(let ip):
+      address = ip.rawValue.map(String.init).joined(separator: ".")
+    case .ipv6(let ip):
+      guard let literal = IPv6Address(ip.rawValue), !literal.isLinkLocal else { return nil }
+      address = "[\(literal)]"
+    default:
+      return nil
+    }
+    let url = "http://\(address):\(port.rawValue)"
+    return TVDiscoveredInstance(id: url, name: name, url: url, latencyMs: nil)
+  }
+
+  /// 合并同一地址的发现结果并优先展示延迟较低的实例。
   private func mergeDiscoveredInstance(_ instance: TVDiscoveredInstance) {
     if let idx = discoveredInstances.firstIndex(where: { $0.url == instance.url }) {
       discoveredInstances[idx] = instance

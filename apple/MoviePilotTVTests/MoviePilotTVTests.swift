@@ -1,6 +1,7 @@
 import AetherEngine
 import MoviePilotCore
 import MoviePilotSession
+import Network
 import XCTest
 
 @testable import MoviePilotTV
@@ -8,6 +9,28 @@ import XCTest
 /// 验证电视端播控、媒体解析和遥控器交互依赖的数据。
 @MainActor
 final class MoviePilotTVTests: XCTestCase {
+  /// 实例名仅用于展示，连接地址必须来自解析结果，兼容自定义 API 端口。
+  func testBonjourUsesResolvedEndpoint() throws {
+    let name = "客厅 NAS"
+    let endpoint = NWEndpoint.hostPort(host: "192.168.1.2", port: 4321)
+    let instance = try XCTUnwrap(TVSessionManager.bonjourInstance(name: name, endpoint: endpoint))
+    XCTAssertEqual(instance.name, name)
+    XCTAssertEqual(instance.url, "http://192.168.1.2:4321")
+    XCTAssertEqual(instance.id, instance.url)
+    XCTAssertNil(TVSessionManager.bonjourInstance(name: name, endpoint: nil))
+    XCTAssertNil(
+      TVSessionManager.bonjourInstance(
+        name: name,
+        endpoint: .service(name: name, type: "_moviepilot._tcp", domain: "local.", interface: nil)))
+    XCTAssertNil(
+      TVSessionManager.bonjourInstance(
+        name: name, endpoint: .hostPort(host: "192.168.1.2", port: .any)))
+    XCTAssertEqual(
+      TVSessionManager.bonjourInstance(
+        name: name, endpoint: .hostPort(host: "fd00::2", port: 3001))?.url,
+      "http://[fd00::2]:3001")
+  }
+
   /// 同一入口支持本地和外部服务，服务列表为空时其余标签顺序不变。
   func testLibraryTabFollowsVisibleMediaServers() {
     let visible = TVMainShellView.Tab.primaryTabs(hasMediaServer: true)
