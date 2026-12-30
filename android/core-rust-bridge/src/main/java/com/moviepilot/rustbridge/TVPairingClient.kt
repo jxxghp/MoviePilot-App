@@ -110,7 +110,7 @@ internal object TVPairingSubmitter {
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
     private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        DirectHttp.newBuilder()
             .followRedirects(false)
             .followSslRedirects(false)
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -119,6 +119,7 @@ internal object TVPairingSubmitter {
             .build()
     }
 
+    /** 仅向局域网配对目标直接提交本次授权。 */
     suspend fun submit(
         target: TVPairingTarget,
         serverUrl: String,

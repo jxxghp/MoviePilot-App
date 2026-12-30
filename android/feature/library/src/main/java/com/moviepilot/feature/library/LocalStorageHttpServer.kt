@@ -1,6 +1,7 @@
 package com.moviepilot.feature.library
 
 import android.util.Base64
+import com.moviepilot.rustbridge.DirectHttp
 import com.moviepilot.rustbridge.MoviePilotRepository
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -8,7 +9,6 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
-import java.net.URL
 import java.net.URLDecoder
 import java.util.UUID
 import java.util.concurrent.ExecutorService
@@ -197,7 +197,7 @@ internal object LocalStorageHttpServer {
             put("name", name)
             put("extension", name.substringAfterLast('.', ""))
         }.toString()
-        val connection = (URL(remoteUrl).openConnection() as HttpURLConnection).apply {
+        val connection = DirectHttp.openConnection(remoteUrl).apply {
             requestMethod = "POST"
             doOutput = true
             connectTimeout = 15_000

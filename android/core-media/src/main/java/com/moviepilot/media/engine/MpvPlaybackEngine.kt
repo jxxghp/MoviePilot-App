@@ -44,6 +44,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToLong
 
+/** 当前光盘标题已有带会话令牌的本机地址，直接交给 MPV，其他地址仍需鉴权转发。 */
+internal fun mpvHttpStreamUrl(
+    targetUrl: String,
+    discUrl: String?,
+    headers: Map<String, String>,
+    proxyFor: (String) -> LoopbackAuthProxy,
+): String {
+    if (targetUrl == discUrl) return targetUrl
+    val proxy = proxyFor(targetUrl)
+    proxy.updatePrimaryTarget(targetUrl, headers)
+    return proxy.streamUrl
+}
+
 /** 进程内只查询一次设备的视频硬解能力。 */
 private val hasHardwareVideoDecoder by lazy {
     runCatching {
@@ -553,11 +566,9 @@ class MpvPlaybackEngine(
         pendingVideoUrl = null
         val lower = targetUrl.trim().lowercase()
         val playableUri = when {
-            lower.startsWith("http://") || lower.startsWith("https://") -> {
-                val proxy = ensureLoopbackProxy(targetUrl)
-                proxy.updatePrimaryTarget(targetUrl, activeStreamRouteRef.get().second)
-                proxy.streamUrl
-            }
+            lower.startsWith("http://") || lower.startsWith("https://") -> mpvHttpStreamUrl(
+                targetUrl, request.blurayMainPlayback?.url, activeStreamRouteRef.get().second, ::ensureLoopbackProxy,
+            )
             lower.startsWith("content://") -> {
                 runCatching {
                     openContentPfd?.close()

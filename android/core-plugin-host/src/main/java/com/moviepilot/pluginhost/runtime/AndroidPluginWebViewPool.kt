@@ -154,6 +154,7 @@ object AndroidPluginWebViewPool {
         }
     }
 
+    /** 创建预热容器，待直连配置生效后再加载插件壳。 */
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWarmingSlot(appContext: Context): PooledAndroidPluginWebView {
         val interceptor = PluginShellRequestInterceptor(appContext)
@@ -270,7 +271,7 @@ object AndroidPluginWebViewPool {
         slot = PooledAndroidPluginWebView(wv, interceptor, bridge)
         slot.state = PooledAndroidPluginWebView.State.WARMING
         bridge.onShellReady = { slot.markShellReady() }
-        wv.loadUrl(PluginShellRequestInterceptor.SHELL_ENTRY_URL)
+        wv.loadPluginUrl(PluginShellRequestInterceptor.SHELL_ENTRY_URL) { slot.state != PooledAndroidPluginWebView.State.DISPOSED }
         return slot
     }
 

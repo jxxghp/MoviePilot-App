@@ -1,13 +1,12 @@
 package com.moviepilot.media.bluray
 
 import android.util.Log
+import com.moviepilot.rustbridge.DirectHttp
 import com.moviepilot.rustbridge.MediaPlaybackManifestDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.HttpURLConnection
 import java.net.URI
-import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 
@@ -66,8 +65,9 @@ object BlurayProbe {
             null
         }
 
+    /** 直连媒体服务器获取盘型信息，禁止自动重定向。 */
     private fun httpGetJson(url: String, headers: Map<String, String>): JSONObject? {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+        val conn = DirectHttp.openConnection(url).apply {
             requestMethod = "GET"
             instanceFollowRedirects = false
             connectTimeout = 5_000

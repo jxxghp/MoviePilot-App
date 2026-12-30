@@ -93,6 +93,7 @@ import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.PetCardEdges
 import com.moviepilot.designsystem.LocalPetPageKey
 import com.moviepilot.pluginhost.VuePluginSessionPayload
+import com.moviepilot.rustbridge.DirectHttp
 import com.moviepilot.rustbridge.AgentPetDeclarationDto
 import com.moviepilot.rustbridge.AgentPetSelection
 import com.moviepilot.rustbridge.MoviePilotRepository
@@ -113,7 +114,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -478,7 +478,7 @@ private fun createDedicatedPetSlot(
             }
         }
     }
-    wv.loadUrl(PluginShellRequestInterceptor.SHELL_ENTRY_URL)
+    wv.loadPluginUrl(PluginShellRequestInterceptor.SHELL_ENTRY_URL) { !slot.disposed }
     return slot
 }
 
@@ -1072,7 +1072,7 @@ private fun AgentPetSpeechBubble(
 
 /** 根据插件声明解析远程模块入口地址。 */
 private fun discoverRemoteEntryUrl(session: VuePluginSessionPayload, targetPluginId: String): String? {
-    val client = OkHttpClient.Builder()
+    val client = DirectHttp.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

@@ -1,7 +1,7 @@
 package com.moviepilot.pluginhost.runtime
 
 import com.moviepilot.pluginhost.VuePluginSessionPayload
-import okhttp3.OkHttpClient
+import com.moviepilot.rustbridge.DirectHttp
 import okhttp3.Request
 import okhttp3.Response
 import java.util.concurrent.TimeUnit
@@ -11,7 +11,7 @@ internal class PluginResourceHttpClient(
     private val sessionProvider: () -> VuePluginSessionPayload?,
     private val refreshResourceCookie: (() -> Unit)? = null,
 ) {
-    private val client = OkHttpClient.Builder()
+    private val client = DirectHttp.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)

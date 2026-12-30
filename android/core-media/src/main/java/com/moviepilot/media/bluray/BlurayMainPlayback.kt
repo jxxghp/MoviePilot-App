@@ -1,6 +1,7 @@
 package com.moviepilot.media.bluray
 
 import com.moviepilot.media.engine.LoopbackAuthProxy
+import com.moviepilot.rustbridge.DirectHttp
 import com.moviepilot.rustbridge.PlaybackChapterDto
 import java.io.Closeable
 import java.io.IOException
@@ -8,7 +9,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -34,7 +34,7 @@ class BlurayMainPlayback private constructor(
     private val closed = AtomicBoolean(false)
     private val discLock = Any()
     private val audioJoins = Ac3Joins(BlurayNative.audioJoins(handle, playlist), size)
-    private val client = OkHttpClient.Builder().addInterceptor { respond(it.request()) }.build()
+    private val client = DirectHttp.newBuilder().addInterceptor { respond(it.request()) }.build()
     private val proxy = LoopbackAuthProxy(client, "http://127.0.0.1/disc")
     val url: String get() = proxy.streamUrl
 

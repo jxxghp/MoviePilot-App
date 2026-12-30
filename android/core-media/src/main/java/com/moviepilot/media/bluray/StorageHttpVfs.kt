@@ -1,5 +1,6 @@
 package com.moviepilot.media.bluray
 
+import com.moviepilot.rustbridge.DirectHttp
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.StorageFileDto
 import java.io.IOException
@@ -30,6 +31,7 @@ class StorageHttpVfs(
     private val storage: String,
     discRoot: String,
 ) : BlurayVfs {
+    /** 记录单个打开文件的读取位置和最近一次分段缓存。 */
     private class OpenFile(
         val url: String,
         val headers: Map<String, String>,
@@ -49,7 +51,7 @@ class StorageHttpVfs(
         val headers = repository.buildPlaybackHeaders(url)
         (url to headers).takeIf { repository.session.value === owner }
     }
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = DirectHttp.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .callTimeout(60, TimeUnit.SECONDS)

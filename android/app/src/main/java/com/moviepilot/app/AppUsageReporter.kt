@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import com.moviepilot.rustbridge.DirectHttp
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -25,6 +26,7 @@ interface UsageReportStore {
     fun putLong(key: String, value: Long)
 }
 
+/** 在应用私有偏好中保存匿名标识和上报时间。 */
 internal class SharedPrefsUsageReportStore(
     private val prefs: SharedPreferences,
 ) : UsageReportStore {
@@ -51,6 +53,7 @@ class AppUsageReporter(
 ) {
     private val sending = AtomicBoolean(false)
 
+    /** 仅为已启用统计的实例发送未被节流的版本信息。 */
     suspend fun report(
         enabled: Boolean,
         host: String,
@@ -95,7 +98,7 @@ class AppUsageReporter(
         private var cachedInstance: AppUsageReporter? = null
 
         private val isolatedClient: OkHttpClient by lazy {
-            OkHttpClient.Builder()
+            DirectHttp.newBuilder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)
@@ -106,6 +109,7 @@ class AppUsageReporter(
 
         private val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
 
+        /** 复用进程内上报器，避免并发重复发送。 */
         fun forContext(context: Context): AppUsageReporter {
             return cachedInstance ?: synchronized(this) {
                 cachedInstance ?: AppUsageReporter(

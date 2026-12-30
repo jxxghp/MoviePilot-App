@@ -1,5 +1,6 @@
 package com.moviepilot.media
 
+import com.moviepilot.rustbridge.DirectHttp
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.security.SecureRandom
@@ -66,7 +67,7 @@ object PlaybackHttpDataSource {
         activeStreamProvider: (() -> Pair<String, Map<String, String>>)? = null,
     ): OkHttpClient {
         val originHttpUrl = originUrl.toHttpUrlOrNull()
-        val clientBuilder = OkHttpClient.Builder()
+        val clientBuilder = DirectHttp.newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)

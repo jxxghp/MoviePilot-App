@@ -3,8 +3,7 @@ package com.moviepilot.media.playinfo
 import android.util.Log
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.PlaybackHttpDataSource
-import java.net.HttpURLConnection
-import java.net.URL
+import com.moviepilot.rustbridge.DirectHttp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -179,7 +178,7 @@ internal fun redactUrlForLog(url: String): String {
 
 /** GET JSON；非 2xx 或网络异常返回 null，鉴权头由调用方透传。 */
 private fun httpGetJson(url: String, headers: Map<String, String>): JSONObject? {
-    val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+    val connection = DirectHttp.openConnection(url).apply {
         requestMethod = "GET"
         connectTimeout = 4_000
         readTimeout = 6_000

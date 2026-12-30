@@ -21,9 +21,9 @@ import androidx.compose.ui.graphics.Path
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import com.moviepilot.pluginhost.runtime.loadPluginUrl
+import com.moviepilot.rustbridge.DirectHttp
 import java.io.ByteArrayInputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.UUID
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -2176,6 +2176,10 @@ private class AndroidVuePluginChromeHost(
         controller?.respondConfirmationHandler = { id, ok -> respondConfirmation(id, ok) }
     }
 
+    /** 仅允许仍由当前容器持有的页面完成首次加载。 */
+    fun owns(view: WebView): Boolean = webView === view
+
+    /** 销毁页面前清理回调并解除 WebView 绑定。 */
     fun stop() {
         phase = Phase.RELEASED
         dismissRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -2909,6 +2913,7 @@ private fun LegacyIsolatedVuePluginWebView(
                     }
                     cm.flush()
                     webViewClient = object : WebViewClient() {
+                        /** 直接读取允许的同源静态资源，其他请求交由 WebView。 */
                         override fun shouldInterceptRequest(
                             view: WebView?,
                             request: WebResourceRequest?,
@@ -2920,7 +2925,7 @@ private fun LegacyIsolatedVuePluginWebView(
                             val path = request.url?.path.orEmpty()
                             if (path.startsWith("/api/") || path.endsWith(".js") || path.endsWith(".css")) return null
                             return runCatching {
-                                val conn = (URL(reqUrl).openConnection() as HttpURLConnection).apply {
+                                val conn = DirectHttp.openConnection(reqUrl).apply {
                                     requestMethod = "GET"
                                     connectTimeout = 8000
                                     readTimeout = 8000
@@ -2979,7 +2984,7 @@ private fun LegacyIsolatedVuePluginWebView(
                             }
                         }
                     }
-                    loadUrl(targetUrl)
+                    loadPluginUrl(targetUrl) { chromeHost.owns(this) }
                 }
             },
             modifier = Modifier

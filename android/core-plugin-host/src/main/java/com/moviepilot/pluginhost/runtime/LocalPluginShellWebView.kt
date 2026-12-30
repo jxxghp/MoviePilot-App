@@ -70,6 +70,7 @@ import com.moviepilot.pluginhost.VuePluginChromeController
 import com.moviepilot.pluginhost.VuePluginConfirmation
 import com.moviepilot.pluginhost.VuePluginSessionPayload
 import com.moviepilot.pluginhost.VuePluginSurface
+import com.moviepilot.rustbridge.DirectHttp
 import com.moviepilot.rustbridge.RustCoreBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -81,7 +82,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
@@ -770,7 +770,7 @@ private fun fetchRemoteDescriptor(
     session: VuePluginSessionPayload,
     pluginId: String,
 ): Result<RemotePluginEntryMeta> = runCatching {
-    val client = OkHttpClient.Builder()
+    val client = DirectHttp.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()

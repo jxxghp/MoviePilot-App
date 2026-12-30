@@ -142,6 +142,7 @@ import com.moviepilot.media.SubtitleTrackItem
 import com.moviepilot.media.bluray.BlurayNative
 import com.moviepilot.media.bluray.BlurayProbe
 import com.moviepilot.media.bluray.BlurayProbeResult
+import com.moviepilot.rustbridge.DirectHttp
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MediaLibraryStatusDto
 import com.moviepilot.rustbridge.MediaPersonDto
@@ -155,8 +156,6 @@ import com.moviepilot.rustbridge.MediaPlaybackManifestDto
 import com.moviepilot.rustbridge.PlaybackChapterDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.SubscribeItemDto
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -186,7 +185,7 @@ private typealias BlurayPresence = BlurayProbeResult
 
 /** 使用指定请求头读取预检所需的媒体信息，结束时释放连接。 */
 private fun httpGetJson(url: String, headers: Map<String, String>): JSONObject? {
-    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+    val conn = DirectHttp.openConnection(url).apply {
         requestMethod = "GET"
         connectTimeout = 5_000
         readTimeout = 8_000

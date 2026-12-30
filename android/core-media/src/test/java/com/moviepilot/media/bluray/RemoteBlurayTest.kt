@@ -3,7 +3,10 @@ package com.moviepilot.media.bluray
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.PlaybackHttpDataSource
 import com.moviepilot.media.engine.LoopbackAuthProxy
+import com.moviepilot.media.engine.mpvHttpStreamUrl
+import java.net.Proxy
 import java.net.URL
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -18,6 +21,42 @@ import org.junit.Test
 
 /** 验证嵌套 STRM 保留真实文件类型，探测只取必要的区间。 */
 class RemoteBlurayTest {
+    /** 已有标题服务直接接收播放器的分段请求，避免重复转发。 */
+    @Test
+    fun discStreamUsesItsOwnLoopbackServer() {
+        MockWebServer().use { site ->
+            site.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 4-7/12").setBody("clip"))
+            LoopbackAuthProxy(OkHttpClient(), site.url("/disc").toString()).use { disc ->
+                val url = mpvHttpStreamUrl(disc.streamUrl, disc.streamUrl, emptyMap()) {
+                    error("当前光盘不应二次转发")
+                }
+                assertEquals(disc.streamUrl, url)
+                val connection = URL(url).openConnection(Proxy.NO_PROXY).apply { setRequestProperty("Range", "bytes=4-7") }
+                assertEquals("clip", connection.getInputStream().bufferedReader().use { it.readText() })
+                assertEquals("bytes=4-7", site.takeRequest().getHeader("Range"))
+            }
+        }
+    }
+
+    /** 换线、普通本机地址和其他会话的地址都要经过原有转发，保留本次线路的请求头。 */
+    @Test
+    fun onlyExactCurrentDiscUrlSkipsForwarding() {
+        val discUrl = "http://127.0.0.1:3456/current/stream"
+        val route = AtomicReference(discUrl to emptyMap<String, String>())
+        val headers = mapOf("X-Test" to "route")
+        LoopbackAuthProxy(OkHttpClient(), discUrl, route).use { proxy ->
+            for ((target, disc) in listOf(
+                discUrl to null,
+                "http://127.0.0.1:3456/other/stream" to discUrl,
+                "https://media.test/video" to discUrl,
+            )) {
+                val url = mpvHttpStreamUrl(target, disc, headers) { proxy }
+                assertEquals(proxy.streamUrl, url)
+                assertEquals(target to headers, route.get())
+            }
+        }
+    }
+
     /** 真实菜单背景独立于正片，不承接进度、字幕和分集队列。 */
     @Test
     fun menuBackgroundDoesNotReportOrAdvanceMovie() {
@@ -65,7 +104,10 @@ class RemoteBlurayTest {
                 .setBody(Buffer().write(header)))
             site.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes ${size - 2}-${size - 1}/$size")
                 .setBody("OK"))
-            val reader = HttpIsoReader(OkHttpClient(), site.url("/stream?sig=xyz").toString())
+            val url = site.url("/stream?sig=xyz").toString()
+            val client = PlaybackHttpDataSource.createOkHttpClient(url, emptyMap(), false)
+            assertSame(Proxy.NO_PROXY, client.proxy)
+            val reader = HttpIsoReader(client, url)
             assertTrue(reader.probe())
             assertEquals(size, reader.sizeBytes)
             val out = ByteArray(2)

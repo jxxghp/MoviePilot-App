@@ -149,6 +149,7 @@ class PlaybackRouteResolver(context: Context, private val onNetworkRestored: () 
         return plan
     }
 
+    /** 记录一次线路探测的结果和耗时。 */
     private suspend fun probeSingle(client: OkHttpClient, url: String): RouteProbeOutcomeDto =
         withContext(Dispatchers.IO) {
             val startedNs = System.nanoTime()
@@ -168,8 +169,9 @@ class PlaybackRouteResolver(context: Context, private val onNetworkRestored: () 
             }
         }
 
+    /** 直接探测设备到媒体服务器的网络可达性，避免代理响应影响线路选择。 */
     private fun buildProbeClient(allowSelfSignedTls: Boolean): OkHttpClient {
-        val builder = OkHttpClient.Builder()
+        val builder = DirectHttp.newBuilder()
             .connectTimeout(700, TimeUnit.MILLISECONDS)
             .readTimeout(700, TimeUnit.MILLISECONDS)
             .callTimeout(900, TimeUnit.MILLISECONDS)

@@ -14,6 +14,7 @@ import android.webkit.WebView
 import com.moviepilot.pluginhost.VuePluginConfirmation
 import com.moviepilot.pluginhost.VuePluginSessionPayload
 import com.moviepilot.pluginhost.VuePluginSheetAction
+import com.moviepilot.rustbridge.DirectHttp
 import com.moviepilot.rustbridge.RustCoreBridge
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -30,7 +31,6 @@ import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -64,7 +64,7 @@ class AndroidPluginHostBridgeV2(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val inFlightCalls = ConcurrentHashMap<String, Call>()
 
-    private val okHttp = OkHttpClient.Builder()
+    private val okHttp = DirectHttp.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
         .writeTimeout(35, TimeUnit.SECONDS)

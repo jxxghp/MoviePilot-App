@@ -116,7 +116,7 @@ private class CookieResponseBody(
 }
 
 /**
- * ADR-01 Android 原生网络传输实现：基于 OkHttp 完整尊重系统代理、VPN 与自签名证书选项，
+ * ADR-01 Android 原生网络传输实现：业务请求不使用 HTTP 或 SOCKS 代理，保留系统 VPN 路由与自签名证书选项，
  * 保存服务端短效资源 Cookie 供图片代理复用，并严格禁止携带认证头的跨源重定向。
  */
 class NativeHttpTransport(
@@ -607,7 +607,7 @@ class NativeHttpTransport(
             maxRequests = 64
             maxRequestsPerHost = 16
         }
-        val builder = OkHttpClient.Builder()
+        val builder = DirectHttp.newBuilder()
             .dispatcher(restDispatcher)
             .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
             .cookieJar(CookieJar.NO_COOKIES)
