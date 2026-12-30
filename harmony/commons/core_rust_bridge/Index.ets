@@ -170,6 +170,8 @@ export {
   MpChannelManageResult,
   MpNotificationSwitchItem,
   MpSubscribeItem,
+  MpSubscribeTypeCounts,
+  MpSubscribePageResult,
   MpSubscribeOption,
   MpSiteItem,
   MpResourceItem,
@@ -406,3 +408,17 @@ export {
   parsePluginSourceOptionsResponse,
   parsePluginSourceInstallResponse
 } from './src/main/ets/api/PluginSourceBinding';
+export {
+  SubscribeSortOption,
+  SubscribeSortableItem,
+  SUBSCRIBE_SORT_OPTIONS,
+  subscribeServerSortBy,
+  subscribeServerSortOrder,
+  subscribeOrderConfigKey,
+  mergeSubscribeOrderIds,
+  availableSubscribeSortOptions,
+  normalizeSubscribeSortMode,
+  parseSubscribeTimestamp,
+  compareSubscribeByDateDesc,
+  sortSubscriptions
+} from './src/main/ets/api/SubscribeSort';
