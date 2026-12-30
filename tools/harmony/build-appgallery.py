@@ -22,6 +22,23 @@ import zipfile
 BUNDLE = 'com.moviepilot.client'
 
 
+def verify_push_profile(path: Path) -> None:
+    """预检商店 Profile 的签名内容、包名与推送能力，最终验签仍由 SDK 完成。"""
+    try:
+        result = subprocess.run(['openssl', 'smime', '-verify', '-inform', 'DER', '-noverify', '-in', str(path)],
+                                check=True, capture_output=True)
+        profile = json.loads(result.stdout)
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        raise ValueError('无法读取鸿蒙发布 Profile，请检查 OpenSSL 和签名文件') from error
+    if (not isinstance(profile, dict) or profile.get('type') != 'release'
+            or not isinstance(profile.get('bundle-info'), dict)
+            or profile['bundle-info'].get('bundle-name') != BUNDLE):
+        raise ValueError(f'请使用 {BUNDLE} 的发布 Profile')
+    services = profile.get('app-services-capabilities')
+    if not isinstance(services, dict) or 'com.huawei.service.push.base_service' not in services:
+        raise ValueError('鸿蒙发布 Profile 缺少 Push Kit，请在开通推送后重新生成并替换 Profile')
+
+
 def verify_market_payload(package: Path, version: str) -> None:
     """在签名前校验商店 HAP 的手机/折叠屏/平板范围、身份、App Linking 与 WebAuthn 字节码。"""
     with zipfile.ZipFile(package) as archive:
@@ -169,6 +186,7 @@ def main() -> None:
                 path = private/name
                 path.write_bytes(base64.b64decode(os.environ[env], validate=True))
                 path.chmod(0o600)
+            verify_push_profile(private/'release.p7b')
             sign_app(java, jar, unsigned, output, private)
             verified = subprocess.run([java, '-jar', str(jar), 'verify-app', '-inFile', str(output),
                                        '-outCertChain', str(private/'verified.cer'),

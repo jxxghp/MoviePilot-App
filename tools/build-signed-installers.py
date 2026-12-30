@@ -367,6 +367,8 @@ def harmony_keys(directory):
     for path in (files['p12'], password):
         if path.stat().st_mode & 0o077:
             raise ValueError(f'请先将 {path.name} 设置为仅当前用户可读写（chmod 600）')
+    helper = load_helper(ROOT / 'tools/harmony/build-appgallery.py')
+    helper.verify_push_profile(files['p7b'])
     return files, password
 
 

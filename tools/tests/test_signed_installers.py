@@ -23,6 +23,20 @@ HELPER = PACKAGER['load_helper'](TOOLS / 'harmony/build-appgallery.py')
 class SignedInstallerTests(unittest.TestCase):
     """检查两种鸿蒙产物，以及 Apple 证书与不同设备描述文件的匹配。"""
 
+    def test_harmony_push_profile(self):
+        """发布 Profile 必须属于商店应用，并显式具备 Push Kit 空对象授权。"""
+        profile = {'type': 'release', 'bundle-info': {'bundle-name': HELPER.BUNDLE},
+                   'app-services-capabilities': {'com.huawei.service.push.base_service': {}}}
+        with patch.object(HELPER.subprocess, 'run') as run:
+            run.return_value.stdout = json.dumps(profile)
+            HELPER.verify_push_profile(Path('release.p7b'))
+            for change, message in [({'type': 'debug'}, '发布 Profile'),
+                                    ({'bundle-info': {'bundle-name': 'other'}}, '发布 Profile'),
+                                    ({'app-services-capabilities': {}}, 'Push Kit')]:
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, message):
+                    run.return_value.stdout = json.dumps({**profile, **change})
+                    HELPER.verify_push_profile(Path('release.p7b'))
+
     def harmony_package(self, devices, actual_devices=None):
         """生成内存 APP，可让模块设备声明和外层声明不一致。"""
         data = io.BytesIO()
