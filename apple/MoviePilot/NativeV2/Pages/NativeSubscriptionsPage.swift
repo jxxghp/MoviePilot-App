@@ -422,9 +422,9 @@ struct NativeSubscriptionsPage: View {
               if stats.washingCount > 0 {
                 NativeAdaptiveBadge("洗版 \(stats.washingCount) 部", tint: NativeTheme.warning)
               }
-              if stateFilter != .all || sortMode != .defaultOrder {
+              if stateFilter != .all || effectiveSortMode != .dateDesc {
                 NativeAdaptiveBadge(
-                  stateFilter != .all ? stateFilter.rawValue : sortMode.rawValue,
+                  stateFilter != .all ? stateFilter.rawValue : effectiveSortMode.rawValue,
                   tint: NativeTheme.info
                 )
               }
