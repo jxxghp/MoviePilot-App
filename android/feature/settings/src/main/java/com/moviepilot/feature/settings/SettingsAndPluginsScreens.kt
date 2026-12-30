@@ -186,6 +186,8 @@ import com.moviepilot.pluginhost.runtime.PluginRemoteDiskCache
 import com.moviepilot.rustbridge.DashboardStatsDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.PluginItemDto
+import com.moviepilot.rustbridge.PluginMarketPage
+import com.moviepilot.rustbridge.PluginMarketQuery
 import com.moviepilot.rustbridge.PluginMarketRefreshPollOutcome
 import com.moviepilot.rustbridge.PluginMarketRefreshScheduleSnapshot
 import com.moviepilot.rustbridge.PluginMarketRefreshTracker
@@ -1034,16 +1036,18 @@ fun PluginsCenterScreen(
     val pluginSession by repository.pluginFormSession.collectAsState()
     val installedListSync by repository.pluginInstalledListSync.collectAsState()
     val initialInstalledCache = remember(repository, pluginSession) { repository.installedPluginSnapshot(pluginSession) }
-    val initialMarketCache = remember(repository, pluginSession) { repository.cachedMarketPlugins }
-    var marketPlugins by remember(repository, pluginSession) { mutableStateOf(initialMarketCache.orEmpty()) }
-    // 尚未取得快照不等于市场为空；失败请求不能清掉恢复的筛选选择。
-    var hasMarketSnapshot by remember(repository, pluginSession) { mutableStateOf(initialMarketCache != null) }
-    var marketSnapshotIsFresh by remember(repository, pluginSession) { mutableStateOf(initialMarketCache != null) }
+    var marketHead by remember(repository, pluginSession) { mutableStateOf<PluginMarketPage?>(null) }
+    var marketPlugins by remember(repository, pluginSession) { mutableStateOf(emptyList<PluginItemDto>()) }
+    var marketUpdates by remember(repository, pluginSession) { mutableStateOf(emptyList<PluginItemDto>()) }
+    var loadedQuery by remember(repository, pluginSession) { mutableStateOf<PluginMarketQuery?>(null) }
+    var marketFailed by remember(repository, pluginSession) { mutableStateOf(false) }
+    val hasMarketSnapshot = marketHead != null
+    var marketSnapshotIsFresh by remember(repository, pluginSession) { mutableStateOf(false) }
     var completedUpdateIds by remember(repository, pluginSession) { mutableStateOf<Set<String>>(emptySet()) }
     var readState by remember(repository, pluginSession) { mutableStateOf(PluginCenterReadState()) }
     var startedInitialRead by remember(repository, pluginSession) { mutableStateOf(false) }
     var isLoadingInstalled by remember(repository, pluginSession) { mutableStateOf(initialInstalledCache == null) }
-    var isLoadingMarket by remember(repository, pluginSession) { mutableStateOf(initialMarketCache == null) }
+    var isLoadingMarket by remember(repository, pluginSession) { mutableStateOf(true) }
     var isRefreshing by remember(repository, pluginSession) { mutableStateOf(false) }
     var isRefreshingUpstream by remember(repository, pluginSession) { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -1094,15 +1098,17 @@ fun PluginsCenterScreen(
     LaunchedEffect(orderKey, pluginSession, installedOrder) {
         if (installedOrder != savedOrder) saveOrder(installedOrder)
     }
-    val installedPlugins = remember(authoritativeInstalled, marketPlugins, marketSnapshotIsFresh, completedUpdateIds, installedOrder) {
+    val marketQuery = PluginMarketQuery(searchQuery, marketSort, selectedMarketAuthors, selectedMarketLabels, selectedMarketRepositories)
+    val installedPlugins = remember(authoritativeInstalled, marketUpdates, marketSnapshotIsFresh, completedUpdateIds, installedOrder) {
         com.moviepilot.rustbridge.PluginUpdateReconciler.reconcileInstalledUpdates(
             installed = authoritativeInstalled,
-            freshMarket = marketPlugins.takeIf { marketSnapshotIsFresh },
-            fallbackMarket = marketPlugins,
+            freshMarket = marketUpdates.takeIf { marketSnapshotIsFresh },
+            fallbackMarket = marketUpdates,
             completedUpdateIds = completedUpdateIds,
         ).associateBy { it.id }.let { byId -> installedOrder.mapNotNull(byId::get) }
     }
 
+    /** 同一轮刷新只接收最新票据，筛选与翻页不会截断已安装更新。 */
     suspend fun readLists(installed: Boolean, market: Boolean, forceRefresh: Boolean): Boolean {
         val expectedSession = pluginSession ?: return false
         if (!repository.isPluginFormSessionCurrent(expectedSession)) return false
@@ -1119,17 +1125,21 @@ fun PluginsCenterScreen(
                     if (installed) repository.fetchPluginsOrNull(installedOnly = true, forceRefresh = forceRefresh) else null
                 }
                 val marketRead = async {
-                    if (market) repository.fetchPluginsOrNull(installedOnly = false, forceRefresh = forceRefresh) else null
+                    if (market) repository.fetchPluginMarketPage(marketQuery, 1, refresh = forceRefresh) else null
                 }
                 installedRead.await() to marketRead.await()
             }
             if (!repository.isPluginFormSessionCurrent(expectedSession)) return false
             successful = (!installed || loadedInstalled != null) && (!market || loadedMarket != null)
             if (readState.acceptsMarket(ticket)) {
+                marketFailed = loadedMarket == null
                 marketSnapshotIsFresh = loadedMarket != null
+                if (loadedMarket?.stale == true) successful = false
                 if (loadedMarket != null) {
-                    marketPlugins = loadedMarket
-                    hasMarketSnapshot = true
+                    marketHead = loadedMarket
+                    marketPlugins = loadedMarket.items
+                    marketUpdates = loadedMarket.updates
+                    loadedQuery = marketQuery
                     completedUpdateIds = emptySet()
                 }
             } else if (market) {
@@ -1161,8 +1171,8 @@ fun PluginsCenterScreen(
                 add(updatedPluginId.trim())
                 updatedSourcePluginId.trim().takeIf { it.isNotEmpty() }?.let(::add)
             }
-            marketPlugins = com.moviepilot.rustbridge.PluginUpdateReconciler.markPluginUpdated(
-                items = marketPlugins,
+            marketUpdates = com.moviepilot.rustbridge.PluginUpdateReconciler.markPluginUpdated(
+                items = marketUpdates,
                 pluginId = updatedPluginId,
                 sourcePluginId = updatedSourcePluginId,
             )
@@ -1227,16 +1237,22 @@ fun PluginsCenterScreen(
         if (!startedInitialRead || sync?.isPending == true) {
             startedInitialRead = true
             val needsInstalled = initialInstalledCache == null || sync?.isPending == true
-            val needsMarket = !hasMarketSnapshot
+            val needsMarket = sync?.isPending == true && hasMarketSnapshot
             if (needsInstalled || needsMarket) {
                 readLists(installed = needsInstalled, market = needsMarket, forceRefresh = sync?.isPending == true)
             }
         }
     }
 
-    val marketAuthors = remember(marketPlugins) { pluginMarketAuthorOptions(marketPlugins) }
-    val marketLabels = remember(marketPlugins) { pluginMarketLabelOptions(marketPlugins) }
-    val marketRepositories = remember(marketPlugins) { pluginMarketRepositoryOptions(marketPlugins) }
+    // 市场查询单独随筛选条件重启，取消旧搜索不会中断已安装列表读取。
+    LaunchedEffect(repository, pluginSession, marketQuery) {
+        if (pluginSession == null) return@LaunchedEffect
+        if (hasMarketSnapshot || searchQuery.isNotBlank()) delay(180)
+        readLists(installed = false, market = true, forceRefresh = false)
+    }
+    val marketAuthors = marketHead?.authors.orEmpty()
+    val marketLabels = marketHead?.labels.orEmpty()
+    val marketRepositories = marketHead?.repos.orEmpty().map { PluginMarketRepositoryOption(it, pluginMarketRepositoryLabel(it)) }
     val hasMarketFacetFilters = selectedMarketAuthors.isNotEmpty() ||
         selectedMarketLabels.isNotEmpty() || selectedMarketRepositories.isNotEmpty()
 
@@ -1249,7 +1265,7 @@ fun PluginsCenterScreen(
     }
 
     val installedTabTitle = if (isLoadingInstalled && installedPlugins.isEmpty()) "已安装" else "已安装 (${installedPlugins.size})"
-    val marketTabTitle = if (isLoadingMarket && marketPlugins.isEmpty()) "插件市场" else "插件市场 (${marketPlugins.size})"
+    val marketTabTitle = if (isLoadingMarket && marketPlugins.isEmpty()) "插件市场" else "插件市场 (${marketHead?.total ?: 0})"
 
     val sortOptions = remember {
         listOf(
@@ -1437,7 +1453,7 @@ fun PluginsCenterScreen(
             HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { pageIdx ->
                 val raw = if (pageIdx == 0) installedPlugins else marketPlugins
                 val pageSort = if (pageIdx == 0) installedSort else marketSort
-                val filtered = remember(raw, searchQuery, pageSort, selectedMarketAuthors, selectedMarketLabels, selectedMarketRepositories) {
+                val filtered = if (pageIdx == 1) raw else remember(raw, searchQuery, pageSort) {
                     val q = searchQuery.trim().lowercase()
                     val searched = if (q.isEmpty()) raw else raw.filter { p ->
                         p.name.lowercase().contains(q) ||
@@ -1445,14 +1461,7 @@ fun PluginsCenterScreen(
                             p.author.lowercase().contains(q) ||
                             p.labels.any { it.lowercase().contains(q) }
                     }
-                    val faceted = if (pageIdx == 1) {
-                        filterPluginMarketItems(
-                            items = searched,
-                            authors = selectedMarketAuthors,
-                            labels = selectedMarketLabels,
-                            repositories = selectedMarketRepositories,
-                        )
-                    } else searched
+                    val faceted = searched
                     when (pageSort) {
                         "latest" -> faceted.sortedWith { a, b ->
                             when {
@@ -1489,6 +1498,9 @@ fun PluginsCenterScreen(
                         )
                     } else {
                         val listState = rememberLazyListState()
+                        LaunchedEffect(loadedQuery, pageIdx) {
+                            if (pageIdx == 1) listState.scrollToItem(0)
+                        }
                         val reorderState = rememberReorderableLazyListState(
                             listState,
                             scrollThresholdPadding = PaddingValues(bottom = bottomOverlayInset),
@@ -1584,6 +1596,27 @@ fun PluginsCenterScreen(
                                         Card(if (dragging) handle.border(2.dp, colors.accent, RoundedCornerShape(colors.cardRadiusDp.dp)) else handle)
                                     }
                                 } else Card(Modifier)
+                            }
+                            if (pageIdx == 1 && marketFailed) {
+                                item { TextButton(onClick = { scope.launch { loadTab(false, false) } }) { Text("加载失败，重试") } }
+                            } else if (pageIdx == 1 && marketPlugins.size < (marketHead?.total ?: 0)) {
+                                // 尾项出现在视口时自动续页。追加后尾项仍可见，下一轮继续填充。
+                                item(key = "market-footer-" + marketPlugins.size) {
+                                    CircularProgressIndicator()
+                                    LaunchedEffect(marketQuery, loadedQuery, isLoadingMarket, pagerState.currentPage, marketHead) {
+                                        val expected = pluginSession ?: return@LaunchedEffect
+                                        if (pagerState.currentPage != 1 || loadedQuery != marketQuery || isLoadingMarket) return@LaunchedEffect
+                                        val sequence = readState.latestMarketSequence
+                                        val more = repository.fetchPluginMarketPage(marketQuery, marketPlugins.size / 20 + 1)
+                                        if (sequence != readState.latestMarketSequence || !repository.isPluginFormSessionCurrent(expected)) return@LaunchedEffect
+                                        when {
+                                            more == null -> marketFailed = true
+                                            more.revision != marketHead?.revision -> loadTab(false, false)
+                                            more.items.isEmpty() -> marketFailed = true
+                                            else -> marketPlugins = marketPlugins + more.items
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

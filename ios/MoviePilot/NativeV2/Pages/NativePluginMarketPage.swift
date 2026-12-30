@@ -714,7 +714,7 @@ struct NativePluginMarketPage: View {
       }
       NativePageDataCache.shared.set(merged, for: cacheKey, session: session)
       if syncMarketFromServer {
-        // 后端 `state=market`（不带 force=true）复用服务端索引缓存并按当前已装版本实时重算 has_update（约百毫秒），
+        // 后台只读取首屏附带的完整更新提示，
         // 避免携带 force=true 触发全仓库远端拉取超时导致其余插件更新标记丢失。
         scheduleMarketUpdateSync(refreshMarketFromServer: forceRefresh, forceRemoteIndex: false)
       }
@@ -792,22 +792,12 @@ struct NativePluginMarketPage: View {
     {
       marketItems = cached
     } else {
-      var query = [URLQueryItem(name: "state", value: "market")]
-      if forceRemoteIndex { query.append(URLQueryItem(name: "force", value: "true")) }
       guard
-        let endpoint = try? APIEndpoint(
-          path: ["plugin"],
-          query: query,
-          maximumResponseBytes: 8 * 1024 * 1024,
-          timeout: forceRemoteIndex ? 90 : 30,
-          trailingSlash: true
-        ),
-        let loaded = try? await session.request(
-          endpoint, as: [NativeMarketPluginRecord].self,
-          requiring: PermissionRequirement(category: .admin)
-        ).value
+        let loaded = try? await NativeMarketPage.fetch(
+          session: session, query: [URLQueryItem(name: "count", value: "1")],
+          force: forceRemoteIndex
+        ), let valid = loaded.options?.updates, !Task.isCancelled
       else { return }
-      let valid = loaded.filter { !$0.id.isEmpty }
       NativePageDataCache.shared.set(valid, for: marketCacheKey, session: session)
       marketItems = valid
     }
@@ -1142,7 +1132,36 @@ private struct NativeInstalledPluginOrderSheet: View {
   }
 }
 
-/// 点按任意插件卡片进入详情弹窗（含源绑定、版本列表安装、评分、文档），右上角提供过滤与同步菜单。
+/// 市场展示页与全局元数据。
+private struct NativeMarketPage: Decodable, Sendable {
+  /// 全市场筛选项与不受当前分页影响的更新候选。
+  struct Options: Decodable, Sendable {
+    let authors: [String]
+    let labels: [String]
+    let repos: [String]
+    let updates: [NativeMarketPluginRecord]
+  }
+  let items: [NativeMarketPluginRecord]
+  let total: Int
+  let revision: String
+  let stale: Bool
+  let options: Options?
+
+  /// 使用相同的管理员会话读取更新投影或市场卡片。
+  @MainActor static func fetch(
+    session: NativeSession, query: [URLQueryItem], force: Bool = false
+  ) async throws -> Self {
+    let endpoint = try APIEndpoint(
+      path: ["plugin", "market", "page"],
+      query: query + [URLQueryItem(name: "force", value: String(force))],
+      maximumResponseBytes: 8 * 1024 * 1024, timeout: force ? 90 : 30)
+    return try await session.request(
+      endpoint, as: Self.self, requiring: PermissionRequirement(category: .admin)
+    ).value
+  }
+}
+
+/// 原生市场页按需加载，筛选与排序均针对完整目录。
 @MainActor
 private struct NativePluginStorePage: View {
   enum MarketFilter: String, CaseIterable, Identifiable {
@@ -1160,10 +1179,12 @@ private struct NativePluginStorePage: View {
   @State private var marketFilter: MarketFilter = .all
   @State private var sortMode: NativePluginMarketPage.SortMode = .defaultOrder
   @State private var marketPlugins: [NativeMarketPluginRecord] = []
-  @State private var installStats: [String: Int] = [:]
-  @State private var ratings: [String: NativePluginRatingSummary] = [:]
   @State private var marketPage = 1
-  @State private var marketHasMore = true
+  @State private var marketHasMore = false
+  @State private var marketRevision = ""
+  @State private var generation = UUID()
+  @State private var loadedQuery: [URLQueryItem] = []
+  @State private var facetOptions = PluginMarketFacetOptions.make(from: [])
   @State private var isLoadingMore = false
   @State private var searchText = ""
   @State private var selectedAuthors: Set<String> = []
@@ -1204,7 +1225,7 @@ private struct NativePluginStorePage: View {
               }
             }
           }
-          if !marketPlugins.isEmpty {
+          if !marketPlugins.isEmpty || hasSelectedFacets {
             facetFilters
           }
           if isLoading && marketPlugins.isEmpty {
@@ -1218,7 +1239,7 @@ private struct NativePluginStorePage: View {
               }
               .frame(maxWidth: .infinity, alignment: .leading)
             }
-          } else if filteredItems.isEmpty {
+          } else if marketPlugins.isEmpty {
             CinematicPanel {
               VStack(spacing: 10) {
                 Image(systemName: "storefront")
@@ -1237,7 +1258,7 @@ private struct NativePluginStorePage: View {
             }
           } else {
             LazyVStack(spacing: 12) {
-              ForEach(Array(filteredItems.enumerated()), id: \.element.id) { index, plugin in
+              ForEach(marketPlugins) { plugin in
                 let downloads = resolvedDownloads(for: plugin)
                 let rating = resolvedRating(for: plugin)
                 NativePluginCardSurface(
@@ -1272,15 +1293,16 @@ private struct NativePluginStorePage: View {
                     }
                   }
                 }
-                .onAppear {
-                  if marketHasMore && !isLoadingMore && index >= max(0, filteredItems.count - 8) {
-                    Task { await loadMore() }
-                  }
-                }
+
                 .accessibilityIdentifier("native-market-card-\(plugin.id)")
               }
-              if isLoadingMore {
+              if loadFailed {
+                Button("重试") { reloadToken += 1 }
+              } else if marketHasMore {
+                // 尾项在视口内时自动续页，短页面会继续出现新的尾项直至铺满。
                 ProgressView().tint(.primary).padding(.vertical, 10)
+                  .id("\(generation)-\(marketPage)")
+                  .onAppear { Task { await loadMore() } }
               }
             }
           }
@@ -1371,7 +1393,7 @@ private struct NativePluginStorePage: View {
         if let idx = marketPlugins.firstIndex(where: { $0.id == plugin.id }) {
           marketPlugins[idx].installed = true
           marketPlugins[idx].hasUpdate = false
-          NativePageDataCache.shared.set(marketPlugins, for: "plugins|market", session: session)
+          reloadToken += 1
         }
         onMutated(plugin.id, plugin.sourcePluginID)
       }
@@ -1386,42 +1408,30 @@ private struct NativePluginStorePage: View {
         if let idx = marketPlugins.firstIndex(where: { $0.id == plugin.id }) {
           marketPlugins[idx].installed = true
           marketPlugins[idx].hasUpdate = false
-          NativePageDataCache.shared.set(marketPlugins, for: "plugins|market", session: session)
+          reloadToken += 1
         }
         onMutated(plugin.id, plugin.sourcePluginID)
       }
     }
-    .task(id: reloadToken) {
+    .task(id: pageQuery + [URLQueryItem(name: "reload", value: String(reloadToken))]) {
       resetFacetsForSessionIfNeeded()
-      await load(forceMarket: false, forceRefresh: reloadToken > 0)
+      if !searchText.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
+      guard !Task.isCancelled else { return }
+      await load(forceMarket: false, forceRefresh: false)
     }
     .onChange(of: session.scope) { _ in
       upstreamRefreshTask?.cancel()
       upstreamRefreshTask = nil
+      generation = UUID()
+      marketPlugins = []
+      facetOptions = .make(from: [])
+      reloadToken += 1
       resetFacetsForSessionIfNeeded()
     }
     .onDisappear {
       upstreamRefreshTask?.cancel()
       upstreamRefreshTask = nil
     }
-  }
-
-  /// 作者、标签与仓库选项来自完整市场快照，避免受当前筛选列表影响。
-  private var facetItems: [PluginMarketFacetItem] {
-    marketPlugins.map {
-      PluginMarketFacetItem(
-        id: $0.id, author: $0.author, labels: $0.labels, repositoryURL: $0.repoURL)
-    }
-  }
-
-  private var facetOptions: PluginMarketFacetOptions {
-    PluginMarketFacetOptions.make(from: facetItems)
-  }
-
-  private var facetMatchedIndices: Set<Int> {
-    PluginMarketFacetOptions.matchingIndices(
-      in: facetItems, authors: selectedAuthors, labels: selectedLabels,
-      repositories: selectedRepositories)
   }
 
   /// 筛选胶囊单行横滑，清除图标固定在尾部，避免窄屏或大字号时被挤出可视区域。
@@ -1491,7 +1501,8 @@ private struct NativePluginStorePage: View {
       .frame(minHeight: 34)
       .background(
         selectedCount == 0 ? Color.primary.opacity(0.055) : NativeTheme.brand.opacity(0.13),
-        in: Capsule())
+        in: Capsule()
+      )
       .overlay(Capsule().strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.7))
     }
     .buttonStyle(.plain)
@@ -1503,13 +1514,18 @@ private struct NativePluginStorePage: View {
   private func facetToggle(
     value: String, selection: Binding<Set<String>>, displayValue: @escaping (String) -> String
   ) -> some View {
-    let toggle = Toggle(isOn: Binding(
-      get: { selection.wrappedValue.contains(value) },
-      set: { isSelected in
-        if isSelected { selection.wrappedValue.insert(value) }
-        else { selection.wrappedValue.remove(value) }
-      }
-    )) { Text(displayValue(value)) }
+    let toggle = Toggle(
+      isOn: Binding(
+        get: { selection.wrappedValue.contains(value) },
+        set: { isSelected in
+          if isSelected {
+            selection.wrappedValue.insert(value)
+          } else {
+            selection.wrappedValue.remove(value)
+          }
+        }
+      )
+    ) { Text(displayValue(value)) }
     if #available(iOS 16.4, *) {
       toggle.menuActionDismissBehavior(.disabled)
     } else {
@@ -1541,108 +1557,71 @@ private struct NativePluginStorePage: View {
     clearAllFacets()
   }
 
-  private var filteredItems: [NativeMarketPluginRecord] {
-    let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    let matchedFacetIndices = facetMatchedIndices
-    let matched = marketPlugins.enumerated().compactMap { index, plugin -> NativeMarketPluginRecord? in
-      guard matchedFacetIndices.contains(index) else { return nil }
-      switch marketFilter {
-      case .all: break
-      case .updatable: guard plugin.hasUpdate else { return nil }
-      case .notInstalled: guard !plugin.installed else { return nil }
-      }
-      guard !trimmed.isEmpty else { return plugin }
-      guard plugin.displayName.lowercased().contains(trimmed)
-        || plugin.id.lowercased().contains(trimmed)
-        || plugin.summary.lowercased().contains(trimmed)
-        || plugin.author.lowercased().contains(trimmed)
-        || plugin.labels.contains(where: { $0.lowercased().contains(trimmed) })
-      else { return nil }
-      return plugin
-    }
+  /// 查询键包含完整筛选集合，排序之后避免集合遍历顺序触发无效刷新。
+  private var pageQuery: [URLQueryItem] {
+    let sort: String
     switch sortMode {
-    case .defaultOrder: return matched
-    case .latestPublished:
-      return matched.sorted { NativePluginMarketPage.compareLatestPublished($0, $1) }
-    case .nameAsc:
-      return matched.sorted {
-        $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
-      }
-    case .installsDesc:
-      return matched.sorted { resolvedDownloads(for: $0) > resolvedDownloads(for: $1) }
-    case .ratingDesc:
-      return matched.sorted {
-        (resolvedRating(for: $0)?.averageRating ?? $0.averageRating)
-          > (resolvedRating(for: $1)?.averageRating ?? $1.averageRating)
-      }
+    case .defaultOrder: sort = "default"
+    case .latestPublished: sort = "latest"
+    case .nameAsc: sort = "plugin_name"
+    case .installsDesc: sort = "count"
+    case .ratingDesc: sort = "average_rating"
     }
+    let view = marketFilter == .all ? "all" : (marketFilter == .updatable ? "updates" : "available")
+    var query = [
+      URLQueryItem(name: "count", value: "20"), URLQueryItem(name: "view", value: view),
+      URLQueryItem(
+        name: "keyword", value: searchText.trimmingCharacters(in: .whitespacesAndNewlines)),
+      URLQueryItem(name: "sort_by", value: sort),
+    ]
+    query += selectedAuthors.sorted().map { URLQueryItem(name: "author", value: $0) }
+    query += selectedLabels.sorted().map { URLQueryItem(name: "label", value: $0) }
+    query += selectedRepositories.sorted().map { URLQueryItem(name: "repo", value: $0) }
+    return query
   }
 
+  /// 卡片和详情共用服务端排序采用的统计值。
   private func resolvedDownloads(for plugin: NativeMarketPluginRecord) -> Int {
-    let byID = installStats[plugin.id] ?? installStats[plugin.id.lowercased()] ?? 0
-    let bySource: Int
-    if let src = plugin.sourcePluginID, !src.isEmpty {
-      bySource = installStats[src] ?? installStats[src.lowercased()] ?? 0
-    } else {
-      bySource = 0
-    }
-    return max(plugin.installCount, max(byID, bySource))
+    plugin.installCount
   }
 
+  /// 当前用户的评分由详情页按需读取。
   private func resolvedRating(for plugin: NativeMarketPluginRecord) -> NativePluginRatingSummary? {
-    if let found = ratings[plugin.id] ?? ratings[plugin.id.lowercased()] {
-      return found
-    }
-    if let src = plugin.sourcePluginID, !src.isEmpty {
-      return ratings[src] ?? ratings[src.lowercased()]
-    }
-    return nil
+    NativePluginRatingSummary(averageRating: plugin.averageRating, ratingCount: plugin.ratingCount)
   }
 
+  /// 首屏原子替换目录，刷新上游后只重建展示快照。
   @discardableResult
   private func load(forceMarket: Bool, forceRefresh: Bool) async -> Bool {
-    let cacheKey = "plugins|market"
-    if !forceRefresh && !forceMarket,
-      let cached: [NativeMarketPluginRecord] = NativePageDataCache.shared.get(
-        cacheKey, session: session)
-    {
-      marketPlugins = cached
-      reconcileFacetSelections()
-      marketHasMore = false
-      isLoading = false
-      loadFailed = false
-      if installStats.isEmpty || ratings.isEmpty {
-        Task { await loadStatsAndRatings(ids: cached.map(\.id)) }
-      }
-      return true
-    }
-    if marketPlugins.isEmpty { isLoading = true }
+    let token = UUID()
+    let key = pageQuery
+    generation = token
+    isLoading = true
+    isLoadingMore = false
     loadFailed = false
-    defer { isLoading = false }
-    marketPage = 1
     marketHasMore = false
-    var query = [URLQueryItem(name: "state", value: "market")]
-    if forceMarket { query.append(URLQueryItem(name: "force", value: "true")) }
+    defer { if token == generation { isLoading = false } }
     do {
-      let endpoint = try APIEndpoint(
-        path: ["plugin"],
-        query: query,
-        maximumResponseBytes: 8 * 1024 * 1024,
-        timeout: forceMarket ? 90 : 30,
-        trailingSlash: true)
-      let loaded = try await session.request(
-        endpoint, as: [NativeMarketPluginRecord].self,
-        requiring: PermissionRequirement(category: .admin)
-      ).value
-      let valid = loaded.filter { !$0.id.isEmpty }
-      marketPlugins = valid
+      let page = try await NativeMarketPage.fetch(
+        session: session, query: key + [URLQueryItem(name: "refresh", value: String(forceRefresh))],
+        force: forceMarket)
+      guard !Task.isCancelled, token == generation, key == pageQuery, let options = page.options
+      else { return false }
+      loadedQuery = key
+      marketPlugins = page.items
+      marketPage = 1
+      marketRevision = page.revision
+      marketHasMore = page.items.count < page.total && !page.items.isEmpty
+      facetOptions = PluginMarketFacetOptions(
+        authors: options.authors, labels: options.labels, repositories: options.repos)
       reconcileFacetSelections()
-      marketHasMore = false
-      NativePageDataCache.shared.set(valid, for: cacheKey, session: session)
-      Task { await loadStatsAndRatings(ids: valid.map(\.id)) }
-      return true
+      NativePageDataCache.shared.set(options.updates, for: "plugins|market", session: session)
+      if page.stale {
+        feedback = NativePluginMarketFeedback(isError: true, message: "仓库暂时不可用，正在显示上次的插件清单。")
+      }
+      return !page.stale
     } catch {
-      if marketPlugins.isEmpty { loadFailed = true }
+      if token == generation && !Task.isCancelled { loadFailed = true }
       return false
     }
   }
@@ -1743,70 +1722,26 @@ private struct NativePluginStorePage: View {
     ).value.first { $0.id == PluginMarketRefreshTracker.jobID }
   }
 
+  /// 只接纳当前查询的下一页，快照更换时重新加载首屏，避免遗漏或重复。
   private func loadMore() async {
-    guard marketHasMore, !isLoadingMore, !isLoading else { return }
+    guard marketHasMore, !isLoadingMore, !isLoading, loadedQuery == pageQuery else { return }
+    let token = generation
     isLoadingMore = true
-    defer { isLoadingMore = false }
-    let nextPage = marketPage + 1
+    defer { if token == generation { isLoadingMore = false } }
     do {
-      let endpoint = try APIEndpoint(
-        path: ["plugin"],
-        query: [
-          URLQueryItem(name: "state", value: "market"),
-          URLQueryItem(name: "page", value: String(nextPage)),
-          URLQueryItem(name: "count", value: "60"),
-        ],
-        maximumResponseBytes: 8 * 1024 * 1024,
-        trailingSlash: true)
-      let loaded = try await session.request(
-        endpoint, as: [NativeMarketPluginRecord].self,
-        requiring: PermissionRequirement(category: .admin)
-      ).value
-      let valid = loaded.filter { !$0.id.isEmpty }
-      if valid.isEmpty {
-        marketHasMore = false
+      let next = marketPage + 1
+      let page = try await NativeMarketPage.fetch(
+        session: session, query: loadedQuery + [URLQueryItem(name: "page", value: String(next))])
+      guard token == generation, loadedQuery == pageQuery else { return }
+      guard page.revision == marketRevision else {
+        reloadToken += 1
         return
       }
-      var seen = Set(marketPlugins.map(\.id))
-      let appended = valid.filter { seen.insert($0.id).inserted }
-      marketPlugins.append(contentsOf: appended)
-      marketPage = nextPage
-      marketHasMore = valid.count >= 60 && !appended.isEmpty
+      marketPlugins.append(contentsOf: page.items)
+      marketPage = next
+      marketHasMore = !page.items.isEmpty && marketPlugins.count < page.total
     } catch {
-      return
-    }
-  }
-
-  private func loadStatsAndRatings(ids _: [String]) async {
-    async let statsTask: [String: Int]? = {
-      guard let ep = try? APIEndpoint(path: ["plugin", "statistic"]) else { return nil }
-      return try? await session.request(
-        ep, as: [String: Int].self, requiring: PermissionRequirement(category: .admin)
-      ).value
-    }()
-    async let ratingsTask: [String: NativePluginRatingSummary]? = {
-      guard let ep = try? APIEndpoint(path: ["plugin", "rating"]) else { return nil }
-      return try? await session.request(
-        ep, as: [String: NativePluginRatingSummary].self,
-        requiring: PermissionRequirement(category: .admin)
-      ).value
-    }()
-    let (s, r) = await (statsTask, ratingsTask)
-    if let s {
-      var merged = installStats
-      for (k, v) in s {
-        merged[k] = v
-        merged[k.lowercased()] = v
-      }
-      installStats = merged
-    }
-    if let r {
-      var merged = ratings
-      for (k, v) in r {
-        merged[k] = v
-        merged[k.lowercased()] = v
-      }
-      ratings = merged
+      if token == generation { loadFailed = true }
     }
   }
 }
@@ -2627,7 +2562,8 @@ private struct NativePluginMarketDetailSheet: View {
                     .disabled(
                       !controlsEnabled
                         || PluginSourceBinding.confirmation(
-                          options: opts, selectedKey: selectedBindingKey) == nil)
+                          options: opts, selectedKey: selectedBindingKey) == nil
+                    )
                   }
                 }
               }
@@ -2917,7 +2853,8 @@ private struct NativePluginMarketDetailSheet: View {
       }
     } catch {
       sourceOptions = nil
-      sourceError = error.localizedDescription.isEmpty
+      sourceError =
+        error.localizedDescription.isEmpty
         ? "来源信息暂时无法读取，请稍后重试" : error.localizedDescription
     }
   }
@@ -4169,6 +4106,13 @@ private struct NativePluginRatingSummary: Decodable, Sendable {
   let averageRating: Double
   let ratingCount: Int
   let userRating: Double?
+
+  /// 从市场页公开指标初始化详情，个人评分留待详情接口补齐。
+  init(averageRating: Double, ratingCount: Int) {
+    self.averageRating = averageRating
+    self.ratingCount = ratingCount
+    userRating = nil
+  }
 
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)

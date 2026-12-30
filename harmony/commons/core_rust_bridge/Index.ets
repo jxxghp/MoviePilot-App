@@ -184,6 +184,7 @@ export {
   MpTransferHistoryItem,
   MpTransferHistoryPage,
   MpWorkflowItem,
+  MpPluginMarketPage,
   MpPluginItem,
   MpRecommendSource,
   MpOperationOutcome,
