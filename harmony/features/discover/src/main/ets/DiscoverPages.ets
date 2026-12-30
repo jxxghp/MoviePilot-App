@@ -2232,7 +2232,7 @@ export struct HarmonyMediaServerLibraryPage {
   @State private selectedLetter: number = -1;
   @State private indexStatus: string = '';
   @State private gridAreaHeight: number = 0;
-  private readonly pageSize: number = 48;
+  private readonly pageSize: number = 20;
   private readonly alphabetLabels: string[] = '#ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
   private readonly scroller: Scroller = new Scroller();
   private jumpRevision: number = 0;
@@ -2245,8 +2245,7 @@ export struct HarmonyMediaServerLibraryPage {
   @State private loadingMore: boolean = false;
   @State private loadMoreFailed: boolean = false;
   @State private firstStartIndex: number = 0;
-  @State private pagedLocalLibrary: boolean = false;
-  private nextStartIndex: number = 0;
+  @State private nextStartIndex: number = 0;
   private queryGeneration: number = 0;
   private hasLoadedLibraries: boolean = false;
   private committedKeyword: string = '';
@@ -2460,7 +2459,6 @@ export struct HarmonyMediaServerLibraryPage {
     this.hasMore = false;
     this.nextStartIndex = 0;
     this.firstStartIndex = 0;
-    this.pagedLocalLibrary = false;
     this.totalCount = 0;
     this.items = [];
     this.committedKeyword = this.keyword.trim();
@@ -2500,7 +2498,6 @@ export struct HarmonyMediaServerLibraryPage {
       const page = await this.fetchBrowsePage(lib, start);
       if (generation !== this.queryGeneration) { return; }
       this.applyBrowsePage(page, start, true);
-      if (this.pagedLocalLibrary) { this.scrollToItem(0); }
     } catch {
       if (generation === this.queryGeneration) { this.loadMoreFailed = true; }
     } finally {
@@ -2598,11 +2595,6 @@ export struct HarmonyMediaServerLibraryPage {
     try {
       const page = await this.fetchBrowsePage(lib, start);
       if (generation !== this.queryGeneration) { return; }
-      if (this.pagedLocalLibrary) {
-        this.applyBrowsePage(page, start, false);
-        this.scrollToItem(0);
-        return;
-      }
       const anchor = this.items[0]?.id;
       const existing = new Set<string>(this.items.map((item: MpMediaItem) => item.id));
       const preceding: MpMediaItem[] = [];
@@ -2630,10 +2622,7 @@ export struct HarmonyMediaServerLibraryPage {
 
   /** 海报按条目编号去重，但总数和续页偏移仍取服务端原始分页数据。 */
   private applyBrowsePage(page: MpMediaServerBrowsePage, start: number, append: boolean): void {
-    if (this.activeLib()?.serverName === 'MoviePilot Local' && page.totalCount > this.pageSize * 6) {
-      this.pagedLocalLibrary = true;
-    }
-    const keepPrevious = append && !this.pagedLocalLibrary;
+    const keepPrevious = append;
     const merged: MpMediaItem[] = keepPrevious ? this.items.slice() : [];
     const seen = new Set<string>(merged.map((item: MpMediaItem) => item.id));
     for (let i = 0; i < page.items.length; i++) {
@@ -2932,29 +2921,33 @@ export struct HarmonyMediaServerLibraryPage {
               }
             }, (it: MpMediaItem) => it.id)
           }
-          if (this.pagedLocalLibrary && this.hasMore && !this.loading && !this.loadingMore && !this.loadMoreFailed) {
-            GridItem() {
-              NativeAdaptivePill({
-                title: this.label('加载下一页'),
-                onTap: () => { this.loadNextPage(); }
-              })
-            }
-            .columnStart(0)
-            .columnEnd(this.posterColsCount() - 1)
-          }
-          if (this.loadingMore || this.loadMoreFailed) {
-            GridItem() {
-              if (this.loadingMore) {
-                LoadingProgress().width(24).height(24).color(this.accentHex)
-              } else {
-                Text('加载失败，点击重试')
-                  .fontSize(13)
-                  .fontColor(this.accentHex)
-                  .onClick(() => { this.loadNextPage(true); })
+          if (!this.loading && (this.hasMore || this.loadingMore || this.loadMoreFailed)) {
+            ForEach([this.nextStartIndex], (sentinelOffset: number) => {
+              GridItem() {
+                Row() {
+                  if (this.loadingMore) {
+                    LoadingProgress().width(24).height(24).color(this.accentHex)
+                  } else if (this.loadMoreFailed) {
+                    Text('加载失败，点击重试')
+                      .fontSize(13)
+                      .fontColor(this.accentHex)
+                      .onClick(() => { this.loadNextPage(true); })
+                  } else {
+                    Blank().height(1)
+                  }
+                }
+                .width('100%')
+                .justifyContent(FlexAlign.Center)
+                .padding({ top: 8, bottom: 8 })
               }
-            }
-            .columnStart(0)
-            .columnEnd(this.posterColsCount() - 1)
+              .columnStart(0)
+              .columnEnd(this.posterColsCount() - 1)
+              .onVisibleAreaChange([0.0, 0.5], (visible: boolean) => {
+                if (visible && sentinelOffset === this.nextStartIndex && this.hasMore && !this.loadingMore && !this.loadMoreFailed) {
+                  this.loadNextPage();
+                }
+              })
+            }, (sentinelOffset: number): string => `lib-sentinel-${sentinelOffset}`)
           }
         }
         .columnsTemplate(this.gridColumnsTemplate())
@@ -2977,8 +2970,13 @@ export struct HarmonyMediaServerLibraryPage {
           if (this.items.length > 0 && last >= this.items.length - 1) {
             HarmonyBottomNavScrollBridge.reportReachBoundary('media_library', 'end');
           }
+          const prefetchThreshold = Math.max(4, this.posterColsCount() * 2);
+          if (this.hasMore && !this.loading && !this.loadingMore && !this.loadMoreFailed &&
+            this.items.length > 0 && last >= this.items.length - prefetchThreshold) {
+            this.loadNextPage();
+          }
         })
-        .onReachEnd(() => { if (!this.pagedLocalLibrary) { this.loadNextPage(); } })
+        .onReachEnd(() => { this.loadNextPage(); })
       }
       .width('100%')
       .height('100%')

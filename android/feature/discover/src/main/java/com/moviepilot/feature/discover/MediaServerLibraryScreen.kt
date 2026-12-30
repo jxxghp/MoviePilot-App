@@ -431,17 +431,21 @@ fun MediaServerLibraryScreen(
         }
     }
 
-    // 在页面作用域观察触底，避免网格单元的重组、回收或加载标记变化取消网络请求。
+    // 在页面作用域观察触底与未满屏状态，数据充足时自动续载直至铺满视口。
     LaunchedEffect(pager, gridState, musicFeatureEnabled) {
         if (!musicFeatureEnabled && isMusicLib) return@LaunchedEffect
         combine(pager.state, snapshotFlow {
             val layout = gridState.layoutInfo
-            (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) to layout.totalItemsCount
-        }) { state, (lastVisible, totalVisible) ->
+            Triple(
+                layout.visibleItemsInfo.lastOrNull()?.index ?: -1,
+                layout.totalItemsCount,
+                gridState.canScrollForward,
+            )
+        }) { state, (lastVisible, totalVisible, canScrollForward) ->
             state.nextStartIndex.takeIf {
-                !state.paged && !state.isLoading && !state.isLoadingMore && state.hasMore &&
+                !state.isLoading && !state.isLoadingMore && state.hasMore &&
                     state.items.isNotEmpty() && totalVisible >= state.items.size &&
-                    lastVisible >= totalVisible - 6
+                    (!canScrollForward || lastVisible >= totalVisible - 6)
             }
         }.distinctUntilChanged().collect { nextIndex ->
             if (nextIndex != null) pager.loadMore()
@@ -1040,17 +1044,6 @@ fun MediaServerLibraryScreen(
                             }
                         }
                         }
-                    }
-                }
-                if (browseState.paged && browseState.hasMore && !isLoading) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Button(
-                            enabled = !isLoadingMore,
-                            onClick = {
-                                jumpJob?.cancel()
-                                jumpJob = scope.launch { jumpTarget = pager.loadMore() }
-                            },
-                        ) { Text(strings.text("加载下一页")) }
                     }
                 }
                 if (isLoadingMore) {

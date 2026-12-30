@@ -345,6 +345,7 @@ struct TVSubscribeItem: Decodable, Identifiable, Hashable, Sendable {
   let lackEpisode: Int?
   let nextAirDate: String?
   let date: String?
+  let lastUpdate: String?
 
   enum CodingKeys: String, CodingKey {
     case id, name, year, type, season, poster, backdrop, state, vote, overview, date
@@ -355,6 +356,7 @@ struct TVSubscribeItem: Decodable, Identifiable, Hashable, Sendable {
     case totalEpisode = "total_episode"
     case lackEpisode = "lack_episode"
     case nextAirDate = "next_air_date"
+    case lastUpdate = "last_update"
   }
 
   var completedEpisodes: Int {
@@ -376,6 +378,56 @@ struct TVSubscribeItem: Decodable, Identifiable, Hashable, Sendable {
     if raw.isEmpty { return "剧集" }
     return raw
   }
+}
+
+/// 订阅分页接口返回的各媒体类型计数。
+struct TVSubscribeTypeCountsDTO: Decodable, Sendable, Equatable {
+  let all: Int
+  let movie: Int
+  let tv: Int
+  let music: Int
+
+  init(all: Int = 0, movie: Int = 0, tv: Int = 0, music: Int = 0) {
+    self.all = all
+    self.movie = movie
+    self.tv = tv
+    self.music = music
+  }
+}
+
+/// `GET /api/v1/subscribe/page` 服务端分页响应。
+struct TVSubscribePagePayloadDTO: Decodable, Sendable {
+  let items: [TVSubscribeItem]
+  let total: Int
+  let page: Int
+  let count: Int
+  let hasMore: Bool
+  let typeCounts: TVSubscribeTypeCountsDTO
+
+  enum CodingKeys: String, CodingKey {
+    case items, total, page, count
+    case hasMore = "has_more"
+    case typeCounts = "type_counts"
+  }
+
+  init(
+    items: [TVSubscribeItem],
+    total: Int,
+    page: Int,
+    count: Int,
+    hasMore: Bool,
+    typeCounts: TVSubscribeTypeCountsDTO = TVSubscribeTypeCountsDTO()
+  ) {
+    self.items = items
+    self.total = total
+    self.page = page
+    self.count = count
+    self.hasMore = hasMore
+    self.typeCounts = typeCounts
+  }
+}
+
+extension TVSubscribeItem {
 
   var targetMediaCard: TVMediaCard? {
     let mSource =

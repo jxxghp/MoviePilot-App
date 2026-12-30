@@ -60,37 +60,62 @@ struct TVSubscribeView: View {
   @State private var activeActionTarget: ActionTarget?
   @State private var pendingCancel: TVSubscribeItem?
   @State private var isLoading = true
+  @State private var isLoadingMore = false
+  @State private var loadMoreFailed = false
+  @State private var currentPage = 1
+  @State private var hasMore = false
+  @State private var totalCount = 0
+  @State private var typeCounts = TVSubscribeTypeCountsDTO()
+  @State private var queryGeneration = UUID()
+  @State private var viewportHeight: CGFloat = 0
+  @State private var sortOption: SubscribeSortOption = .dateDesc
+  @State private var searchText = ""
+  @State private var committedSearch = ""
+  @State private var searchDebounceTask: Task<Void, Never>?
+  @State private var isBatchMode = false
+  @State private var selectedIDs: Set<Int> = []
+  @State private var isBatchMutating = false
+  @State private var confirmBatchDelete = false
+  @State private var isSortMode = false
+  @State private var customOrderIDs: [Int] = []
+  @State private var isSavingOrder = false
   @State private var errorMessage: String?
   @State private var busyID: String?
   @State private var toastMessage: String?
   @State private var toastIsError = false
   @State private var didAutoOpenSheet = false
 
-  private var filteredSubscriptions: [TVSubscribeItem] {
-    let matched: [TVSubscribeItem] =
-      switch activeTab {
-      case .all: subscriptions
-      case .tv:
-        subscriptions.filter {
-          ($0.type ?? "").contains("电视") || ($0.type ?? "").lowercased().contains("tv")
-        }
-      case .movie:
-        subscriptions.filter {
-          ($0.type ?? "").contains("电影") || ($0.type ?? "").lowercased().contains("movie")
-        }
-      case .music:
-        subscriptions.filter {
-          ($0.type ?? "").contains("音乐") || ($0.type ?? "").lowercased().contains("music")
-        }
-      case .discover: []
-      }
-    // 默认按添加时间倒序展示最新订阅，与 Web 端保持一致。
-    return matched.sorted { lhs, rhs in
-      SubscribeSortModel.isOrderedBeforeByDateDesc(
-        lhsID: lhs.id, lhsDate: lhs.date,
-        rhsID: rhs.id, rhsDate: rhs.date
-      )
+  /// 6 列海报墙按 24 条分页加载，首屏未满或滚至底部时自动续载下一页。
+  private let pageSize = 24
+  private static let scrollCoordinateSpace = "tv-subscribe-scroll-space"
+
+  private var serverTypeParam: String? {
+    switch activeTab {
+    case .all, .discover: nil
+    case .tv: "电视剧"
+    case .movie: "电影"
+    case .music: "音乐"
     }
+  }
+
+  private var allowsLackEpisodeSort: Bool {
+    activeTab == .all || activeTab == .tv
+  }
+
+  private var availableSortOptions: [SubscribeSortOption] {
+    SubscribeSortModel.availableOptions(allowsLackEpisode: allowsLackEpisodeSort)
+  }
+
+  private var effectiveSortOption: SubscribeSortOption {
+    SubscribeSortModel.normalizeOption(sortOption, allowsLackEpisode: allowsLackEpisodeSort)
+  }
+
+  private var canEnterSortMode: Bool {
+    activeTab != .all && activeTab != .discover && committedSearch.isEmpty && !isBatchMode
+  }
+
+  private var filteredSubscriptions: [TVSubscribeItem] {
+    subscriptions
   }
 
   private var totalCompletedEpisodes: Int {
@@ -128,8 +153,17 @@ struct TVSubscribeView: View {
               ForEach(Tab.allCases) { tab in
                 Button {
                   activeTab = tab
-                  if tab == .discover && discoverPool.isEmpty {
-                    Task { await loadDiscover() }
+                  if tab == .discover {
+                    isBatchMode = false
+                    isSortMode = false
+                    selectedIDs.removeAll()
+                    if discoverPool.isEmpty {
+                      Task { await loadDiscover() }
+                    }
+                  } else {
+                    if !canEnterSortMode { isSortMode = false }
+                    selectedIDs.removeAll()
+                    Task { await loadSubscriptions(reset: true) }
                   }
                 } label: {
                   HStack(spacing: 6) {
@@ -154,9 +188,52 @@ struct TVSubscribeView: View {
 
             Spacer()
 
-            HStack(spacing: 20) {
+            HStack(spacing: 14) {
+              if activeTab != .discover {
+                HStack(spacing: 8) {
+                  Image(systemName: "magnifyingglass")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.65))
+                  TextField("搜索订阅…", text: $searchText)
+                    .font(.system(size: 18))
+                    .frame(width: 220)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .tvLiquidGlass(cornerRadius: 999, tintOpacity: 0.06, rimOpacity: 0.18, shadowOpacity: 0.2)
+
+                Button {
+                  let all = availableSortOptions
+                  let nextIdx = ((all.firstIndex(of: effectiveSortOption) ?? 0) + 1) % all.count
+                  sortOption = all[nextIdx]
+                  if sortOption != .custom { isSortMode = false }
+                  Task { await loadSubscriptions(reset: true) }
+                } label: {
+                  Text("排序 · \(effectiveSortOption.rawValue)")
+                }
+                .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 16, verticalPadding: 10))
+
+                if canEnterSortMode || isSortMode {
+                  Button {
+                    toggleSortMode()
+                  } label: {
+                    Text(isSortMode ? "完成排序" : "排序模式")
+                  }
+                  .buttonStyle(
+                    TVTabItemButtonStyle(isSelected: isSortMode, horizontalPadding: 16, verticalPadding: 9))
+                }
+
+                Button {
+                  toggleBatchMode()
+                } label: {
+                  Text(isBatchMode ? "退出多选" : "多选")
+                }
+                .buttonStyle(
+                  TVTabItemButtonStyle(isSelected: isBatchMode, horizontalPadding: 16, verticalPadding: 9))
+              }
+
               HStack(spacing: 8) {
-                Text("\(TVFormatters.count(subscriptions.count))")
+                Text("\(TVFormatters.count(totalCount > 0 ? totalCount : subscriptions.count))")
                   .font(.system(size: 22, weight: .bold))
                   .foregroundStyle(.white)
                   .monospacedDigit()
@@ -165,29 +242,12 @@ struct TVSubscribeView: View {
                   .foregroundStyle(Color.white.opacity(0.54))
               }
 
-              if totalEpisodes > 0 {
-                Text("·")
-                  .foregroundStyle(Color.white.opacity(0.28))
-                HStack(spacing: 8) {
-                  Text("\(overallPercent)%")
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(.white)
-                    .monospacedDigit()
-                  Text(
-                    "(\(TVFormatters.count(totalCompletedEpisodes))/\(TVFormatters.count(totalEpisodes)) 集)"
-                  )
-                  .font(.system(size: 16, weight: .medium))
-                  .foregroundStyle(Color.white.opacity(0.50))
-                  .monospacedDigit()
-                }
-              }
-
               Button {
                 Task {
                   if activeTab == .discover {
                     await loadDiscover()
                   } else {
-                    await loadSubscriptions()
+                    await loadSubscriptions(reset: true)
                   }
                 }
               } label: {
@@ -196,6 +256,12 @@ struct TVSubscribeView: View {
               }
               .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 16, verticalPadding: 10))
             }
+          }
+
+          if activeTab != .discover && isBatchMode {
+            tvBatchActionBar
+          } else if activeTab != .discover && isSortMode {
+            tvSortModeBar
           }
 
           if activeTab == .discover {
@@ -207,6 +273,13 @@ struct TVSubscribeView: View {
         .padding(.horizontal, 84)
         .padding(.top, 178)
         .padding(.bottom, 100)
+        .background(alignment: .bottom) { tvSubscribePaginationTrigger }
+      }
+      .coordinateSpace(name: Self.scrollCoordinateSpace)
+      .onGeometryChange(for: CGFloat.self) { geometry in
+        geometry.size.height
+      } action: { height in
+        viewportHeight = height
       }
       .ignoresSafeArea(edges: .top)
       .disabled(activeActionTarget != nil)
@@ -253,6 +326,31 @@ struct TVSubscribeView: View {
       Button("保留", role: .cancel) { pendingCancel = nil }
     } message: {
       Text("确定要取消订阅《\(pendingCancel?.name ?? "")》吗？已入库的本地影片不会被删除。")
+    }
+    .alert("批量取消订阅确认", isPresented: $confirmBatchDelete) {
+      Button("确认删除（\(selectedIDs.count)）", role: .destructive) {
+        Task { await performBatchDelete() }
+      }
+      Button("取消", role: .cancel) {}
+    } message: {
+      Text("确定要取消选中的 \(selectedIDs.count) 项订阅吗？已入库的本地影片不会被删除。")
+    }
+    .onChange(of: searchText) { _, newValue in
+      searchDebounceTask?.cancel()
+      let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      if trimmed == committedSearch { return }
+      if trimmed.isEmpty {
+        committedSearch = ""
+        if activeTab != .discover { Task { await loadSubscriptions(reset: true) } }
+        return
+      }
+      searchDebounceTask = Task {
+        try? await Task.sleep(for: .milliseconds(280))
+        guard !Task.isCancelled else { return }
+        committedSearch = trimmed
+        isSortMode = false
+        if activeTab != .discover { await loadSubscriptions(reset: true) }
+      }
     }
     .overlay(alignment: .bottom) {
       if let toastMessage {
@@ -312,25 +410,159 @@ struct TVSubscribeView: View {
         }
       } else {
         LazyVGrid(columns: columns, spacing: 38) {
-          ForEach(filteredSubscriptions) { item in
+          ForEach(Array(filteredSubscriptions.enumerated()), id: \.element.id) { index, item in
             let card = makeCard(from: item)
-            let badge = makeStatusBadge(for: item)
-            TVPosterCardView(
-              card: card,
-              width: 262,
-              badgeOverride: badge,
-              onFocusChanged: { focused in
-                if focused {
-                  focusedBackdropURL = item.backdrop ?? item.poster
+            let isSelected = selectedIDs.contains(item.id)
+            let badge: (String, TVBadgeTone)? =
+              isBatchMode
+              ? (isSelected ? ("已选", .success) : ("选择", .neutral))
+              : (isSortMode ? ("#\(index + 1)", .neutral) : makeStatusBadge(for: item))
+            VStack(spacing: 10) {
+              TVPosterCardView(
+                card: card,
+                width: 262,
+                badgeOverride: badge,
+                onFocusChanged: { focused in
+                  if focused {
+                    focusedBackdropURL = item.backdrop ?? item.poster
+                  }
+                }
+              ) {
+                if isBatchMode {
+                  if selectedIDs.contains(item.id) {
+                    selectedIDs.remove(item.id)
+                  } else {
+                    selectedIDs.insert(item.id)
+                  }
+                } else if !isSortMode {
+                  activeActionTarget = .subscribed(item)
                 }
               }
-            ) {
-              activeActionTarget = .subscribed(item)
+              .onAppear {
+                if hasMore, !isLoading, !isLoadingMore, !loadMoreFailed,
+                  index >= max(filteredSubscriptions.count - 12, 0)
+                {
+                  Task { await loadSubscriptions(reset: false) }
+                }
+              }
+
+              if isSortMode {
+                HStack(spacing: 10) {
+                  Button("前移") {
+                    Task { await moveSubscription(at: index, offset: -1) }
+                  }
+                  .disabled(index <= 0 || isSavingOrder)
+                  .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 14, verticalPadding: 6))
+
+                  Button("后移") {
+                    Task { await moveSubscription(at: index, offset: 1) }
+                  }
+                  .disabled(index + 1 >= filteredSubscriptions.count || isSavingOrder)
+                  .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 14, verticalPadding: 6))
+                }
+              }
             }
           }
         }
         .padding(.top, 8)
+        if isLoadingMore {
+          HStack {
+            Spacer()
+            ProgressView().tint(.white)
+            Spacer()
+          }
+          .padding(.vertical, 24)
+        } else if loadMoreFailed && hasMore {
+          HStack {
+            Spacer()
+            Button("加载失败，重试下一页") {
+              Task { await loadSubscriptions(reset: false) }
+            }
+            .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 24, verticalPadding: 12))
+            Spacer()
+          }
+          .padding(.vertical, 16)
+        }
       }
+    }
+  }
+
+  /// 多选批量操作条（遥控器友好）。
+  private var tvBatchActionBar: some View {
+    let loadedIDs = Set(filteredSubscriptions.map(\.id))
+    let allSelected = !loadedIDs.isEmpty && loadedIDs.isSubset(of: selectedIDs)
+    return HStack(spacing: 16) {
+      Text("已选择 \(selectedIDs.count) / \(filteredSubscriptions.count) 项")
+        .font(.system(size: 18, weight: .semibold))
+        .foregroundStyle(.white)
+      Spacer()
+      Button(allSelected ? "取消全选" : "全选当前") {
+        if allSelected {
+          selectedIDs.subtract(loadedIDs)
+        } else {
+          selectedIDs.formUnion(loadedIDs)
+        }
+      }
+      .disabled(filteredSubscriptions.isEmpty || isBatchMutating)
+      .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 18, verticalPadding: 8))
+
+      Button("批量启用") {
+        Task { await performBatchStatus(state: "R") }
+      }
+      .disabled(selectedIDs.isEmpty || isBatchMutating)
+      .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 18, verticalPadding: 8))
+
+      Button("批量暂停") {
+        Task { await performBatchStatus(state: "S") }
+      }
+      .disabled(selectedIDs.isEmpty || isBatchMutating)
+      .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 18, verticalPadding: 8))
+
+      Button("批量取消订阅") {
+        confirmBatchDelete = true
+      }
+      .disabled(selectedIDs.isEmpty || isBatchMutating)
+      .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 18, verticalPadding: 8))
+    }
+    .padding(.horizontal, 24)
+    .padding(.vertical, 14)
+    .tvLiquidGlass(cornerRadius: 24, tintOpacity: 0.08, rimOpacity: 0.22, shadowOpacity: 0.28)
+  }
+
+  /// 排序模式提示条。
+  private var tvSortModeBar: some View {
+    HStack(spacing: 16) {
+      Text(isSavingOrder ? "正在保存自定义排序…" : "排序模式：使用每张海报下方的「前移 / 后移」调整顺序并自动保存")
+        .font(.system(size: 18, weight: .medium))
+        .foregroundStyle(Color.white.opacity(0.9))
+      Spacer()
+      Button("完成排序") {
+        isSortMode = false
+      }
+      .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 18, verticalPadding: 8))
+    }
+    .padding(.horizontal, 24)
+    .padding(.vertical, 14)
+    .tvLiquidGlass(cornerRadius: 24, tintOpacity: 0.08, rimOpacity: 0.22, shadowOpacity: 0.28)
+  }
+
+  /// 检测订阅墙底部是否处于视口内，确保大屏首屏未满或滚至底部时自动加载下一页。
+  @ViewBuilder
+  private var tvSubscribePaginationTrigger: some View {
+    if activeTab != .discover, hasMore, !isLoading, !isLoadingMore, !loadMoreFailed, !filteredSubscriptions.isEmpty {
+      let height = viewportHeight
+      Color.clear
+        .frame(height: 1)
+        .accessibilityHidden(true)
+        .onGeometryChange(for: Bool.self) { geometry in
+          let bottom = geometry.frame(in: .named(Self.scrollCoordinateSpace)).maxY
+          return height > 0 && bottom >= 0 && bottom <= height + 320
+        } action: { reachedEnd in
+          if reachedEnd {
+            Task { await loadSubscriptions(reset: false) }
+          }
+        }
+        .id("\(queryGeneration.uuidString)-\(currentPage)")
     }
   }
 
@@ -654,16 +886,164 @@ struct TVSubscribeView: View {
 
   // MARK: - API
 
-  private func loadSubscriptions() async {
+  private func loadSubscriptions(reset: Bool = true) async {
     guard let api = TVMediaAPI.current() else { return }
-    isLoading = true
-    errorMessage = nil
-    defer { isLoading = false }
-    do {
-      subscriptions = try await api.fetchSubscriptions()
-    } catch {
-      errorMessage = error.localizedDescription
+    let targetPage: Int
+    if reset {
+      queryGeneration = UUID()
+      targetPage = 1
+      currentPage = 1
+      hasMore = false
+      isLoading = true
+      isLoadingMore = false
+      loadMoreFailed = false
+      errorMessage = nil
+    } else {
+      guard !isLoading, !isLoadingMore, hasMore else { return }
+      targetPage = currentPage + 1
+      isLoadingMore = true
+      loadMoreFailed = false
     }
+    let gen = queryGeneration
+    defer {
+      if queryGeneration == gen {
+        isLoading = false
+        isLoadingMore = false
+      }
+    }
+    do {
+      let page = try await api.fetchSubscriptionsPage(
+        page: targetPage,
+        count: pageSize,
+        type: serverTypeParam,
+        keyword: committedSearch,
+        sort: effectiveSortOption
+      )
+      guard !Task.isCancelled, queryGeneration == gen else { return }
+      if reset {
+        subscriptions = page.items
+      } else {
+        var seen = Set(subscriptions.map(\.id))
+        subscriptions.append(contentsOf: page.items.filter { seen.insert($0.id).inserted })
+      }
+      currentPage = targetPage
+      totalCount = page.total
+      typeCounts = page.typeCounts
+      hasMore = page.hasMore && !page.items.isEmpty
+    } catch {
+      guard !Task.isCancelled, queryGeneration == gen else { return }
+      if reset {
+        errorMessage = error.localizedDescription
+      } else {
+        loadMoreFailed = true
+      }
+    }
+  }
+
+  private func toggleBatchMode() {
+    if isBatchMode {
+      isBatchMode = false
+      selectedIDs.removeAll()
+    } else {
+      isSortMode = false
+      isBatchMode = true
+    }
+  }
+
+  private func toggleSortMode() {
+    if isSortMode {
+      isSortMode = false
+      return
+    }
+    guard canEnterSortMode else { return }
+    isBatchMode = false
+    selectedIDs.removeAll()
+    sortOption = .custom
+    isSortMode = true
+    Task {
+      if let api = TVMediaAPI.current(),
+        let key = SubscribeOrderMerger.configKey(forMediaType: serverTypeParam)
+      {
+        customOrderIDs = await api.fetchUserConfigOrder(key: key)
+      }
+      await loadSubscriptions(reset: true)
+    }
+  }
+
+  private func moveSubscription(at index: Int, offset: Int) async {
+    let target = index + offset
+    guard let api = TVMediaAPI.current(),
+      subscriptions.indices.contains(index),
+      subscriptions.indices.contains(target),
+      let key = SubscribeOrderMerger.configKey(forMediaType: serverTypeParam),
+      !isSavingOrder
+    else { return }
+    let previous = subscriptions
+    let previousOrder = customOrderIDs
+    subscriptions.swapAt(index, target)
+    let merged = SubscribeOrderMerger.merge(
+      loadedIDs: subscriptions.map(\.id),
+      existingOrderIDs: customOrderIDs
+    )
+    customOrderIDs = merged
+    isSavingOrder = true
+    defer { isSavingOrder = false }
+    do {
+      try await api.saveUserConfigOrder(key: key, ids: merged)
+      showToast("已保存自定义排序")
+    } catch {
+      subscriptions = previous
+      customOrderIDs = previousOrder
+      showToast("保存排序失败：\(error.localizedDescription)", isError: true)
+    }
+  }
+
+  private func performBatchStatus(state: String) async {
+    guard let api = TVMediaAPI.current(), !selectedIDs.isEmpty, !isBatchMutating else { return }
+    isBatchMutating = true
+    defer { isBatchMutating = false }
+    var succeeded = 0
+    var failed = 0
+    for id in selectedIDs {
+      do {
+        try await api.updateSubscriptionStatus(id: id, state: state)
+        succeeded += 1
+      } catch {
+        failed += 1
+      }
+    }
+    let label = state == "S" ? "暂停" : "启用"
+    showToast(
+      failed == 0 ? "已\(label) \(succeeded) 项订阅" : "已\(label) \(succeeded) 项，失败 \(failed) 项",
+      isError: failed > 0 && succeeded == 0
+    )
+    isBatchMode = false
+    selectedIDs.removeAll()
+    await loadSubscriptions(reset: true)
+  }
+
+  private func performBatchDelete() async {
+    guard let api = TVMediaAPI.current(), !selectedIDs.isEmpty, !isBatchMutating else { return }
+    isBatchMutating = true
+    defer { isBatchMutating = false }
+    var succeeded = 0
+    var failedIDs = Set<Int>()
+    for id in selectedIDs {
+      do {
+        try await api.cancelSubscription(id: id)
+        succeeded += 1
+      } catch {
+        failedIDs.insert(id)
+      }
+    }
+    selectedIDs = failedIDs
+    if failedIDs.isEmpty {
+      isBatchMode = false
+      showToast("已取消 \(succeeded) 项订阅")
+    } else {
+      showToast("已取消 \(succeeded) 项，\(failedIDs.count) 项失败", isError: true)
+    }
+    await loadSubscriptions(reset: true)
   }
 
   private func loadDiscover() async {

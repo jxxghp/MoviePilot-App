@@ -82,4 +82,25 @@ test('仅全部与电视剧分类保留缺失集数排序', () => {
   assert.ok(!mod.availableSubscribeSortOptions(false).some(o => o.value === 'lack_episode'))
   assert.equal(mod.normalizeSubscribeSortMode('lack_episode', false), 'date')
   assert.equal(mod.normalizeSubscribeSortMode('last_update', false), 'last_update')
+  assert.equal(mod.normalizeSubscribeSortMode('custom', false), 'custom')
+})
+
+test('支持自定义排序、服务端参数映射与分页排序合并', () => {
+  const items = [
+    { id: 10, name: 'Beta', type: '电影', season: 0, totalEpisode: 0, lackEpisode: 0, date: '2026-01-01 00:00:00' },
+    { id: 11, name: 'Alpha', type: '电影', season: 0, totalEpisode: 0, lackEpisode: 0, date: '2026-05-01 00:00:00' },
+    { id: 12, name: 'Gamma', type: '电影', season: 0, totalEpisode: 0, lackEpisode: 0, date: '2026-06-01 00:00:00' },
+  ]
+  assert.deepEqual(mod.sortSubscriptions(items, 'custom', [12, 10]).map(i => i.id), [12, 10, 11])
+  assert.equal(mod.subscribeServerSortBy('custom'), 'custom')
+  assert.equal(mod.subscribeServerSortOrder('custom'), 'asc')
+  assert.equal(mod.subscribeServerSortBy('title'), 'name')
+  assert.equal(mod.subscribeServerSortOrder('title'), 'asc')
+  assert.equal(mod.subscribeServerSortBy('date'), 'date')
+  assert.equal(mod.subscribeServerSortOrder('date'), 'desc')
+  assert.equal(mod.subscribeOrderConfigKey('电影'), 'SubscribeMovieOrder')
+  assert.equal(mod.subscribeOrderConfigKey('电视剧'), 'SubscribeTvOrder')
+  assert.equal(mod.subscribeOrderConfigKey('音乐'), 'SubscribeMusicOrder')
+  assert.equal(mod.subscribeOrderConfigKey('全部'), null)
+  assert.deepEqual(Array.from(mod.mergeSubscribeOrderIds([20, 10, 20], [10, 30, 20, 40])), [20, 10, 30, 40])
 })

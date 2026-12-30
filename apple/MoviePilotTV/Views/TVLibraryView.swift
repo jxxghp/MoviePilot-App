@@ -23,14 +23,13 @@ struct TVLibraryView: View {
   @State private var focusedBackdropURL: String?
   @State private var isLoading: Bool = true
   @State private var isLoadingMore: Bool = false
+  @State private var loadMoreFailed: Bool = false
   @State private var errorMessage: String?
+  @State private var viewportHeight: CGFloat = 0
 
-  private let pageSize = 42
-
-  /// 大型本地库保持单页海报，前后翻页由遥控器明确触发。
-  private var usesPageNavigation: Bool {
-    selectedServer == LocalPlaybackOutbox.server && totalCount > pageSize * 6
-  }
+  /// 6 列海报墙每次加载 4 行（24 条），滚至底部或首屏未满时自动续载下一页。
+  private let pageSize = 24
+  private static let scrollCoordinateSpace = "tv-library-scroll-space"
 
   private let columns = Array(
     repeating: GridItem(.flexible(), spacing: 28, alignment: .top), count: 6)
@@ -168,14 +167,8 @@ struct TVLibraryView: View {
               message: "尝试切换分库或将观看状态改回「全部」。"
             )
           } else {
-            if usesPageNavigation && currentOffset > 0 {
-              Button("加载上一页") {
-                Task { await loadPage(reset: false, offset: max(0, currentOffset - pageSize)) }
-              }
-              .disabled(isLoadingMore)
-            }
             LazyVGrid(columns: columns, spacing: 38) {
-              ForEach(items) { card in
+              ForEach(Array(items.enumerated()), id: \.element.id) { index, card in
                 TVPosterCardView(
                   card: card,
                   width: 262,
@@ -188,8 +181,8 @@ struct TVLibraryView: View {
                   onOpenDetail(card)
                 }
                 .onAppear {
-                  if !usesPageNavigation, card.id == items.last?.id, nextOffset != nil,
-                    !isLoadingMore
+                  if nextOffset != nil, !isLoading, !isLoadingMore, !loadMoreFailed,
+                    index >= max(items.count - 12, 0)
                   {
                     Task { await loadPage(reset: false) }
                   }
@@ -198,9 +191,6 @@ struct TVLibraryView: View {
             }
             .padding(.top, 8)
 
-            if nextOffset != nil && (usesPageNavigation || items.isEmpty) && !isLoadingMore {
-              Button("加载下一页") { Task { await loadPage(reset: false) } }
-            }
             if isLoadingMore {
               HStack {
                 Spacer()
@@ -208,12 +198,27 @@ struct TVLibraryView: View {
                 Spacer()
               }
               .padding(.vertical, 24)
+            } else if loadMoreFailed && nextOffset != nil {
+              HStack {
+                Spacer()
+                Button("加载失败，重试下一页") { Task { await loadPage(reset: false) } }
+                  .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 24, verticalPadding: 12))
+                Spacer()
+              }
+              .padding(.vertical, 16)
             }
           }
         }
         .padding(.horizontal, 84)
         .padding(.top, 178)
         .padding(.bottom, 100)
+        .background(alignment: .bottom) { tvLibraryPaginationTrigger }
+      }
+      .coordinateSpace(name: Self.scrollCoordinateSpace)
+      .onGeometryChange(for: CGFloat.self) { geometry in
+        geometry.size.height
+      } action: { height in
+        viewportHeight = height
       }
       .ignoresSafeArea(edges: .top)
     }
@@ -286,11 +291,13 @@ struct TVLibraryView: View {
       nextOffset = nil
       isLoading = true
       isLoadingMore = false
+      loadMoreFailed = false
       errorMessage = nil
     } else {
       guard !isLoading, !isLoadingMore, let target = offset ?? nextOffset else { return }
       start = target
       isLoadingMore = true
+      loadMoreFailed = false
     }
     let id = requestID
     let server = selectedServer
@@ -316,15 +323,40 @@ struct TVLibraryView: View {
       guard !Task.isCancelled, requestID == id, selectedServer == server,
         selectedLibrary?.id == library?.id, selectedSort == sort, selectedPlayed == played
       else { return }
-      let replace = reset || (server == LocalPlaybackOutbox.server && res.total > pageSize * 6)
-      if replace { items = [] }
+      if reset { items = [] }
       var seen = Set(items.map(\.id))
       items.append(contentsOf: res.items.filter { seen.insert($0.id).inserted })
       currentOffset = start
       nextOffset = res.nextOffset
       totalCount = res.total
     } catch {
-      if reset, requestID == id, !Task.isCancelled { errorMessage = error.localizedDescription }
+      if requestID == id, !Task.isCancelled {
+        if reset {
+          errorMessage = error.localizedDescription
+        } else {
+          loadMoreFailed = true
+        }
+      }
+    }
+  }
+
+  /// 检测海报墙底部是否仍在视口内，确保大屏首屏未满或滚动到底部时自动加载下一页。
+  @ViewBuilder
+  private var tvLibraryPaginationTrigger: some View {
+    if let next = nextOffset, !isLoading, !isLoadingMore, !loadMoreFailed, !items.isEmpty {
+      let height = viewportHeight
+      Color.clear
+        .frame(height: 1)
+        .accessibilityHidden(true)
+        .onGeometryChange(for: Bool.self) { geometry in
+          let bottom = geometry.frame(in: .named(Self.scrollCoordinateSpace)).maxY
+          return height > 0 && bottom >= 0 && bottom <= height + 320
+        } action: { reachedEnd in
+          if reachedEnd {
+            Task { await loadPage(reset: false) }
+          }
+        }
+        .id("\(requestID.uuidString)-\(next)")
     }
   }
 }

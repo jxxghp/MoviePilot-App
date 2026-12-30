@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -26,7 +28,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,38 +120,27 @@ fun TvLibraryScreen(
     val currentSort = sortCycle[sortIndex]
     val currentPlayed = playedCycle[playedIndex]
 
-    var offset by remember(selectedLib, sortIndex, playedIndex) {
-        mutableStateOf(
-            if (cached != null && cached.selectedLib == selectedLib && cached.sortIndex == sortIndex && cached.playedIndex == playedIndex) cached.offset else 0,
-        )
-    }
+    val pageSize = 24
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
     var next by remember(selectedLib, sortIndex, playedIndex) {
         mutableStateOf(
             if (cached != null && cached.selectedLib == selectedLib && cached.sortIndex == sortIndex && cached.playedIndex == playedIndex) cached.next else 0,
         )
     }
-    var previous by remember(selectedLib, sortIndex, playedIndex) {
+    var hasMore by remember(selectedLib, sortIndex, playedIndex) {
         mutableStateOf(
-            if (cached != null && cached.selectedLib == selectedLib && cached.sortIndex == sortIndex && cached.playedIndex == playedIndex) cached.previous else emptyList(),
+            if (cached != null && cached.selectedLib == selectedLib && cached.sortIndex == sortIndex && cached.playedIndex == playedIndex) cached.next > cached.offset else false,
         )
     }
-    LaunchedEffect(selectedLib, sortIndex, playedIndex, offset, collections, cache) {
-        val lib = selectedLib ?: return@LaunchedEffect
-        val existing = if (collections) cache?.collections else cache?.library
-        if (existing != null &&
-            existing.selectedLib == lib &&
-            existing.sortIndex == sortIndex &&
-            existing.playedIndex == playedIndex &&
-            existing.offset == offset &&
-            existing.items.isNotEmpty()
-        ) {
-            items = existing.items
-            totalCount = existing.totalCount
-            next = existing.next
-            loadingItems = false
-            return@LaunchedEffect
-        }
-        loadingItems = true
+    var loadingMore by remember(selectedLib, sortIndex, playedIndex) { mutableStateOf(false) }
+    var loadMoreFailed by remember(selectedLib, sortIndex, playedIndex) { mutableStateOf(false) }
+
+    suspend fun fetchNextPage(lib: MediaServerLibraryDto) {
+        if (loadingItems || loadingMore || !hasMore) return
+        val startOffset = next
+        loadingMore = true
+        loadMoreFailed = false
         val page = runCatching {
             repository.fetchMediaServerBrowse(
                 server = lib.server,
@@ -154,12 +149,71 @@ fun TvLibraryScreen(
                 sortBy = currentSort.first,
                 sortOrder = if (currentSort.first == "name") "asc" else "desc",
                 playedFilter = currentPlayed.first,
-                startIndex = offset,
-                limit = 60,
+                startIndex = startOffset,
+                limit = pageSize,
+            )
+        }.getOrNull()
+        loadingMore = false
+        if (page == null) {
+            loadMoreFailed = true
+            return
+        }
+        val merged = (items + page.items).distinctBy { "${it.server}_${it.itemId}" }
+        items = merged
+        totalCount = page.totalCount
+        val nextCursor = page.takeIf { it.hasMore && it.nextStartIndex > startOffset }?.nextStartIndex ?: 0
+        next = nextCursor
+        hasMore = nextCursor > startOffset
+        val snap = TvLibraryCacheSnapshot(
+            allLibraries = allLibraries,
+            selectedServer = selectedServer,
+            selectedLib = lib,
+            items = merged,
+            totalCount = totalCount,
+            sortIndex = sortIndex,
+            playedIndex = playedIndex,
+            offset = 0,
+            next = next,
+            previous = emptyList(),
+        )
+        if (collections) cache?.collections = snap else cache?.library = snap
+    }
+
+    LaunchedEffect(selectedLib, sortIndex, playedIndex, collections, cache) {
+        val lib = selectedLib ?: return@LaunchedEffect
+        val existing = if (collections) cache?.collections else cache?.library
+        if (existing != null &&
+            existing.selectedLib == lib &&
+            existing.sortIndex == sortIndex &&
+            existing.playedIndex == playedIndex &&
+            existing.items.isNotEmpty()
+        ) {
+            items = existing.items
+            totalCount = existing.totalCount
+            next = existing.next
+            hasMore = existing.next > 0
+            loadingItems = false
+            return@LaunchedEffect
+        }
+        loadingItems = true
+        loadingMore = false
+        loadMoreFailed = false
+        val page = runCatching {
+            repository.fetchMediaServerBrowse(
+                server = lib.server,
+                libraryId = lib.id.takeUnless { collections },
+                itemType = if (collections) "BoxSet" else null,
+                sortBy = currentSort.first,
+                sortOrder = if (currentSort.first == "name") "asc" else "desc",
+                playedFilter = currentPlayed.first,
+                startIndex = 0,
+                limit = pageSize,
             )
         }.getOrNull()
         if (!isActive) return@LaunchedEffect
-        next = page?.takeIf { it.hasMore && it.nextStartIndex > offset }?.nextStartIndex ?: 0
+        val nextCursor = page?.takeIf { it.hasMore && it.nextStartIndex > 0 }?.nextStartIndex ?: 0
+        next = nextCursor
+        hasMore = nextCursor > 0
         totalCount = page?.totalCount
         items = page?.items.orEmpty()
         val snap = TvLibraryCacheSnapshot(
@@ -170,14 +224,30 @@ fun TvLibraryScreen(
             totalCount = totalCount,
             sortIndex = sortIndex,
             playedIndex = playedIndex,
-            offset = offset,
+            offset = 0,
             next = next,
-            previous = previous,
+            previous = emptyList(),
         )
         if (collections) cache?.collections = snap else cache?.library = snap
         val firstBg = items.firstOrNull()?.let { it.backdrop ?: it.poster ?: it.imageUrl }
         onBackdropChanged(lib.imageUrl?.takeIf { lib.hasLocalCover } ?: firstBg)
         loadingItems = false
+    }
+
+    // 监听滚动到底部或首屏未满状态，数据充足时自动续载下一页直至满屏。
+    LaunchedEffect(selectedLib, sortIndex, playedIndex, gridState) {
+        val lib = selectedLib ?: return@LaunchedEffect
+        snapshotFlow {
+            val layout = gridState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val totalVisible = layout.totalItemsCount
+            val shouldLoad = !loadingItems && !loadingMore && !loadMoreFailed && hasMore &&
+                items.isNotEmpty() && totalVisible >= items.size &&
+                (!gridState.canScrollForward || lastVisible >= totalVisible - 12)
+            if (shouldLoad) next else -1
+        }.distinctUntilChanged().collect { targetNext ->
+            if (targetNext > 0) fetchNextPage(lib)
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -240,18 +310,6 @@ fun TvLibraryScreen(
                     text = currentPlayed.second,
                     onClick = { playedIndex = (playedIndex + 1) % playedCycle.size },
                 )
-                if (previous.isNotEmpty()) {
-                    TvGlassPillButton(text = "上一页", enabled = !loadingItems, onClick = {
-                        offset = previous.last()
-                        previous = previous.dropLast(1)
-                    })
-                }
-                if (next > offset) {
-                    TvGlassPillButton(text = "下一页", enabled = !loadingItems, onClick = {
-                        previous = previous + offset
-                        offset = next
-                    })
-                }
 
                 val effectiveCount = totalCount ?: active.itemCount ?: items.size
                 val countText = "${NumberFormat.getIntegerInstance().format(effectiveCount)} 项"
@@ -272,6 +330,7 @@ fun TvLibraryScreen(
             }
             else -> {
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(6),
                     contentPadding = PaddingValues(horizontal = 48.dp, vertical = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -288,6 +347,28 @@ fun TvLibraryScreen(
                             onFocused = { onBackdropChanged(entry.backdrop ?: poster) },
                             onClick = { onOpenServerItem(entry.itemId, entry.server, entry.title, poster) },
                         )
+                    }
+                    if (loadingMore) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(color = TvPalette.PrimaryFill, modifier = Modifier.size(26.dp))
+                            }
+                        }
+                    } else if (loadMoreFailed && hasMore && selectedLib != null) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                TvGlassPillButton(
+                                    text = "加载失败，重试下一页",
+                                    onClick = { scope.launch { fetchNextPage(selectedLib!!) } },
+                                )
+                            }
+                        }
                     }
                 }
             }

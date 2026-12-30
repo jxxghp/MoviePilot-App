@@ -7,8 +7,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** 海报分页和字母跳转使用同一个分界。 */
-private const val MEDIA_SERVER_LIBRARY_PAGE_SIZE = 30
+/** 海报分页和字母跳转使用同一个分界，控制在合理较小页长以加速首屏并通过触底/未满屏自动续载。 */
+const val MEDIA_SERVER_LIBRARY_PAGE_SIZE = 20
 
 /** 按名称排序的完整列表中，某个字母首次出现的位置。 */
 data class MediaServerBrowseIndexEntry(val letter: String, val offset: Int, val itemId: String)
@@ -175,17 +175,15 @@ class MediaServerBrowsePager(
         )
     }
 
-    /** 合并可见条目但按原始响应推进偏移，重复条目不提前截断后续页面。 */
+    /** 合并可见条目但按原始响应推进偏移，重复条目不提前截断后续页面，本地库同样保持连续追加自动续载。 */
     private fun applyPage(page: MediaServerBrowsePageDto, startIndex: Int, append: Boolean) {
-        val paged = state.value.paged || (boundLocalLibrary && page.totalCount > MEDIA_SERVER_LIBRARY_PAGE_SIZE * 6)
-        val keepPrevious = append && !paged
-        val previous = if (keepPrevious) state.value.items else emptyList()
+        val previous = if (append) state.value.items else emptyList()
         mutableState.value = state.value.copy(
             items = (previous + page.items).distinctBy { it.itemId },
             totalCount = page.totalCount,
             nextStartIndex = page.nextStartIndex.coerceAtLeast(startIndex),
-            firstStartIndex = if (keepPrevious) state.value.firstStartIndex else startIndex,
-            paged = paged,
+            firstStartIndex = if (append) state.value.firstStartIndex else startIndex,
+            paged = false,
             hasMore = page.hasMore && page.nextStartIndex > startIndex,
         )
     }

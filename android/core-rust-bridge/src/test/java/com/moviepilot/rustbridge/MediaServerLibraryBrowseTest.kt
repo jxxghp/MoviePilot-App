@@ -25,13 +25,13 @@ class MediaServerLibraryBrowseTest {
         }
     }
 
-    /** 模拟 300 项媒体库，连续十页完整推进且不重复请求首屏。 */
+    /** 模拟 300 项媒体库，按 20 条/页连续推进且不重复请求首屏。 */
     @Test fun loadsAllThreeHundredItems() = runBlocking {
         val offsets = mutableListOf<Int>()
         val pager = MediaServerBrowsePager { start -> offsets += start; page(start) }
         pager.reload()
         while (pager.state.value.hasMore) pager.loadMore()
-        assertEquals((0 until 300 step 30).toList(), offsets)
+        assertEquals((0 until 300 step 20).toList(), offsets)
         assertEquals((0 until 300).map(Int::toString), pager.state.value.items.map { it.itemId })
         assertEquals(300, pager.state.value.totalCount)
         assertFalse(pager.state.value.isLoading)
@@ -45,7 +45,7 @@ class MediaServerLibraryBrowseTest {
         val offsets = mutableListOf<Int>()
         val pager = MediaServerBrowsePager { start ->
             offsets += start
-            if (start == 30) { entered.complete(Unit); release.await() }
+            if (start == 20) { entered.complete(Unit); release.await() }
             page(start)
         }
         pager.reload()
@@ -53,10 +53,10 @@ class MediaServerLibraryBrowseTest {
         entered.await()
         assertTrue(pager.state.value.isLoadingMore)
         pager.loadMore()
-        assertEquals(listOf(0, 30), offsets)
+        assertEquals(listOf(0, 20), offsets)
         release.complete(Unit)
         loading.await()
-        assertEquals(60, pager.state.value.items.size)
+        assertEquals(40, pager.state.value.items.size)
         assertFalse(pager.state.value.isLoadingMore)
     }
 
@@ -66,7 +66,7 @@ class MediaServerLibraryBrowseTest {
         val offsets = mutableListOf<Int>()
         val pager = MediaServerBrowsePager { start ->
             offsets += start
-            if (start == 30 && attempts++ == 0) awaitCancellation()
+            if (start == 20 && attempts++ == 0) awaitCancellation()
             page(start)
         }
         pager.reload()
@@ -74,11 +74,11 @@ class MediaServerLibraryBrowseTest {
         assertTrue(pager.state.value.isLoadingMore)
         loading.cancelAndJoin()
         assertFalse(pager.state.value.isLoadingMore)
-        assertEquals(30, pager.state.value.nextStartIndex)
-        assertEquals(30, pager.state.value.items.size)
+        assertEquals(20, pager.state.value.nextStartIndex)
+        assertEquals(20, pager.state.value.items.size)
         pager.loadMore()
-        assertEquals(listOf(0, 30, 30), offsets)
-        assertEquals(60, pager.state.value.items.size)
+        assertEquals(listOf(0, 20, 20), offsets)
+        assertEquals(40, pager.state.value.items.size)
     }
 
     /** 重复或被丢弃的原始条目也占服务端偏移，重复页不能提前宣告加载结束。 */
@@ -113,7 +113,7 @@ class MediaServerLibraryBrowseTest {
         loading.cancelAndJoin()
         assertFalse(pager.state.value.isLoading)
         pager.reload()
-        assertEquals(30, pager.state.value.items.size)
+        assertEquals(20, pager.state.value.items.size)
         assertTrue(pager.state.value.hasMore)
     }
 
@@ -129,34 +129,35 @@ class MediaServerLibraryBrowseTest {
         assertEquals(listOf(0, 240), offsets)
         assertEquals("240", pager.loadPrevious())
         pager.loadMore()
-        assertEquals(listOf(0, 240, 210, 270), offsets)
-        assertEquals((210 until 300).map(Int::toString), pager.state.value.items.map { it.itemId })
+        assertEquals(listOf(0, 240, 220, 260), offsets)
+        assertEquals((220 until 280).map(Int::toString), pager.state.value.items.map { it.itemId })
         assertFalse(pager.jumpTo(MediaServerBrowseIndexEntry("Z", 295, "stale")))
-        assertEquals("210", pager.state.value.items.first().itemId)
+        assertEquals("220", pager.state.value.items.first().itemId)
     }
 
-    /** 十万项本地库仍只保留一页，深页跳转后可以双向浏览。 */
-    @Test fun largeLocalLibraryRetainsOnlyTheCurrentPage() = runBlocking {
+    /** 大型本地库同样连续自动追加分页，不再切回手动翻页按钮，且支持深页字母跳转。 */
+    @Test fun largeLocalLibraryContinuouslyAppendsWithoutManualPaging() = runBlocking {
         val offsets = mutableListOf<Int>()
         val pager = MediaServerBrowsePager(boundLocalLibrary = true) { start ->
             offsets += start
             page(start, total = 100_000)
         }
         pager.reload()
-        repeat(20) { pager.loadMore() }
-        assertEquals((0..600 step 30).toList(), offsets)
-        assertEquals((600 until 630).map(Int::toString), pager.state.value.items.map { it.itemId })
+        repeat(8) { pager.loadMore() }
+        assertFalse(pager.state.value.paged)
+        assertEquals((0..160 step 20).toList(), offsets)
+        assertEquals((0 until 180).map(Int::toString), pager.state.value.items.map { it.itemId })
         assertTrue(pager.jumpTo(MediaServerBrowseIndexEntry("Z", 90005, "90005")))
-        assertEquals("89970", pager.loadPrevious())
-        assertEquals("90000", pager.loadMore())
-        assertEquals(listOf(90000, 89970, 90000), offsets.takeLast(3))
-        assertEquals(30, pager.state.value.items.size)
+        assertEquals("90000", pager.loadPrevious())
+        pager.loadMore()
+        assertEquals(listOf(90000, 89980, 90020), offsets.takeLast(3))
+        assertEquals(60, pager.state.value.items.size)
         assertEquals(100_000, pager.state.value.totalCount)
     }
 
     /** 构造真实零基偏移的合成分页响应，保留最后不足一页的语义。 */
     private fun page(start: Int, total: Int = 300): MediaServerBrowsePageDto {
-        val end = minOf(start + 30, total)
+        val end = minOf(start + 20, total)
         return MediaServerBrowsePageDto(
             items = (start until end).map { MediaServerBrowseItemDto(itemId = it.toString()) },
             totalCount = total,

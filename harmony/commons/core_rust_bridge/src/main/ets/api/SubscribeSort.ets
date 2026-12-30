@@ -19,12 +19,58 @@ export interface SubscribeSortableItem {
 
 /** 订阅列表可选排序项。 */
 export const SUBSCRIBE_SORT_OPTIONS: SubscribeSortOption[] = [
+  { value: 'custom', label: '自定义排序' },
   { value: 'date', label: '添加时间' },
   { value: 'last_update', label: '最后更新时间' },
   { value: 'lack_episode', label: '缺失集数' },
   { value: 'progress', label: '完成进度' },
   { value: 'title', label: '名称排序' }
 ];
+
+/** 映射客户端排序键至服务端 `sort_by` 参数。 */
+export function subscribeServerSortBy(mode: string): string {
+  if (mode === 'custom') { return 'custom'; }
+  if (mode === 'last_update') { return 'last_update'; }
+  if (mode === 'lack_episode') { return 'lack_episode'; }
+  if (mode === 'progress') { return 'progress'; }
+  if (mode === 'title') { return 'name'; }
+  return 'date';
+}
+
+/** 映射客户端排序键至服务端 `sort_order` 参数。 */
+export function subscribeServerSortOrder(mode: string): string {
+  if (mode === 'custom' || mode === 'title') { return 'asc'; }
+  return 'desc';
+}
+
+/** 返回指定媒体类型对应的自定义排序配置键（全部类型下不适用）。 */
+export function subscribeOrderConfigKey(mediaType: string): string | null {
+  if (mediaType === '电影') { return 'SubscribeMovieOrder'; }
+  if (mediaType === '电视剧') { return 'SubscribeTvOrder'; }
+  if (mediaType === '音乐') { return 'SubscribeMusicOrder'; }
+  return null;
+}
+
+/** 合并已加载页调整后的顺序与尚未加载页的历史顺序，避免分页排序覆盖未加载条目。 */
+export function mergeSubscribeOrderIds(loadedIds: number[], existingOrderIds: number[]): number[] {
+  const seen = new Set<number>();
+  const result: number[] = [];
+  for (let i = 0; i < loadedIds.length; i++) {
+    const id = loadedIds[i];
+    if (!seen.has(id)) {
+      seen.add(id);
+      result.push(id);
+    }
+  }
+  for (let i = 0; i < existingOrderIds.length; i++) {
+    const id = existingOrderIds[i];
+    if (!seen.has(id)) {
+      seen.add(id);
+      result.push(id);
+    }
+  }
+  return result;
+}
 
 const NAIVE_DATE_PATTERN = /^(\d{4})[-/](\d{2})[-/](\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?$/;
 
@@ -100,10 +146,28 @@ function sortableDisplayTitle(item: SubscribeSortableItem): string {
 }
 
 /** 按指定排序条件返回新的有序订阅列表，不修改原数组。 */
-export function sortSubscriptions<T extends SubscribeSortableItem>(items: T[], mode: string = 'date'): T[] {
+export function sortSubscriptions<T extends SubscribeSortableItem>(
+  items: T[],
+  mode: string = 'date',
+  customOrderIds?: number[]
+): T[] {
   const next = items.slice();
   if (next.length < 2) { return next; }
+  const customRank = new Map<number, number>();
+  if (mode === 'custom' && customOrderIds && customOrderIds.length > 0) {
+    for (let i = 0; i < customOrderIds.length; i++) {
+      if (!customRank.has(customOrderIds[i])) {
+        customRank.set(customOrderIds[i], i);
+      }
+    }
+  }
   next.sort((a: T, b: T): number => {
+    if (mode === 'custom') {
+      const rankA = customRank.has(a.id) ? customRank.get(a.id)! : Number.MAX_SAFE_INTEGER;
+      const rankB = customRank.has(b.id) ? customRank.get(b.id)! : Number.MAX_SAFE_INTEGER;
+      if (rankA !== rankB) { return rankA - rankB; }
+      return compareSubscribeByDateDesc(a, b);
+    }
     if (mode === 'last_update') {
       const diff = parseSubscribeTimestamp(b.lastUpdate) - parseSubscribeTimestamp(a.lastUpdate);
       return diff !== 0 ? diff : compareSubscribeByDateDesc(a, b);

@@ -132,6 +132,10 @@ struct NativeMediaServerLibraryPage: View {
   @State private var busyActionItemID: String?
   @State private var feedbackMessage: (text: String, isError: Bool)?
   @State private var feedbackDismissTask: Task<Void, Never>?
+  @State private var viewportHeight: CGFloat = 0
+  @State private var loadMoreFailed = false
+
+  private static let scrollCoordinateSpace = "native-mediaserver-library-scroll-space"
 
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -139,12 +143,8 @@ struct NativeMediaServerLibraryPage: View {
   @Environment(\.locale) private var locale
   @ObservedObject private var appearance = NativeAppearanceStore.shared
 
-  private let pageSize = 30
-
-  /// 大型本地库逐页展示，避免上万张海报长期占用客户端内存。
-  private var usesPageNavigation: Bool {
-    activeServer == LocalPlaybackOutbox.server && totalCount > pageSize * 6
-  }
+  /// 合理控制单页条数以加快首屏响应，视口未满或滚至底部时自动续载下一页。
+  private let pageSize = 20
 
   /// 按浏览条件隔离索引任务，搜索、风格及排序变化自动取消旧请求。
   private struct IndexRequest: Equatable {
@@ -401,6 +401,13 @@ struct NativeMediaServerLibraryPage: View {
       .padding(.vertical, 12)
       .frame(maxWidth: 1240, alignment: .leading)
       .frame(maxWidth: .infinity)
+      .background(alignment: .bottom) { libraryPaginationTrigger }
+    }
+    .coordinateSpace(name: Self.scrollCoordinateSpace)
+    .onGeometryChange(for: CGFloat.self) { geometry in
+      geometry.size.height
+    } action: { height in
+      viewportHeight = height
     }
     .nativeTrackContainerWidth($containerWidth)
     .scrollIndicators(.hidden)
@@ -681,7 +688,7 @@ struct NativeMediaServerLibraryPage: View {
       .padding(.horizontal, CinematicStyle.margin)
     } else {
       LazyVGrid(columns: gridColumns, spacing: 16) {
-        ForEach(items) { item in
+        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
           let zoomSourceID = "ms-library|\(item.id)"
           NavigationLink {
             NativeMediaServerDetailPage(
@@ -703,7 +710,9 @@ struct NativeMediaServerLibraryPage: View {
           .id(item.itemId)
           .accessibilityIdentifier("native-mediaserver-item-\(item.itemId)")
           .onAppear {
-            if !usesPageNavigation, item.id == items.last?.id, hasMore, !isLoadingMore {
+            if hasMore, !isLoading, !isLoadingMore, !loadMoreFailed,
+              index >= max(items.count - 4, 0)
+            {
               Task { await loadNextPage() }
             }
           }
@@ -716,12 +725,34 @@ struct NativeMediaServerLibraryPage: View {
           .tint(.primary)
           .frame(maxWidth: .infinity)
           .padding(.vertical, 16)
-      }
-    }
-    if usesPageNavigation && hasMore && !isLoading && !isLoadingMore {
-      Button(L10n.text("加载下一页")) { Task { await loadNextPage() } }
+      } else if loadMoreFailed && hasMore {
+        Button("加载失败，点击重试") {
+          Task { await loadNextPage() }
+        }
         .buttonStyle(.bordered)
         .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+      }
+    }
+  }
+
+  /// 检测列表底部是否仍在视口内或接近视口底边，确保数据足够时自动续载至满屏。
+  @ViewBuilder
+  private var libraryPaginationTrigger: some View {
+    if hasMore, !isLoading, !isLoadingMore, !loadFailed, !loadMoreFailed, !items.isEmpty {
+      let height = viewportHeight
+      Color.clear
+        .frame(height: 1)
+        .accessibilityHidden(true)
+        .onGeometryChange(for: Bool.self) { geometry in
+          let bottom = geometry.frame(in: .named(Self.scrollCoordinateSpace)).maxY
+          return height > 0 && bottom >= 0 && bottom <= height + 240
+        } action: { reachedEnd in
+          if reachedEnd {
+            Task { await loadNextPage() }
+          }
+        }
+        .id("\(queryGeneration.uuidString)-\(nextStartIndex)")
     }
   }
 
@@ -1115,6 +1146,7 @@ struct NativeMediaServerLibraryPage: View {
     isLoading = true
     isLoadingMore = false
     loadFailed = false
+    loadMoreFailed = false
     nextStartIndex = 0
     firstStartIndex = 0
     hasMore = false
@@ -1137,18 +1169,15 @@ struct NativeMediaServerLibraryPage: View {
     let gen = queryGeneration
     let start = nextStartIndex
     isLoadingMore = true
+    loadMoreFailed = false
     defer { if queryGeneration == gen { isLoadingMore = false } }
     do {
       let page = try await fetchBrowsePage(startIndex: start)
       guard !Task.isCancelled, queryGeneration == gen else { return }
-      let replace =
-        usesPageNavigation
-        || (activeServer == LocalPlaybackOutbox.server && page.totalCount > pageSize * 6)
-      applyBrowsePage(page, startIndex: start, append: !replace)
-      if replace { jumpItemID = items.first?.itemId }
+      applyBrowsePage(page, startIndex: start, append: true)
     } catch {
       guard !Task.isCancelled, queryGeneration == gen else { return }
-      if !usesPageNavigation { hasMore = false }
+      loadMoreFailed = true
     }
   }
 
@@ -1185,11 +1214,6 @@ struct NativeMediaServerLibraryPage: View {
     guard let page = try? await fetchBrowsePage(startIndex: start),
       !Task.isCancelled, queryGeneration == gen
     else { return }
-    if usesPageNavigation {
-      applyBrowsePage(page, startIndex: start, append: false)
-      jumpItemID = items.first?.itemId
-      return
-    }
     var ids = Set<String>()
     items = (page.items + items).filter {
       policyStore.policy.allowsMediaType($0.itemType) && ids.insert($0.itemId).inserted

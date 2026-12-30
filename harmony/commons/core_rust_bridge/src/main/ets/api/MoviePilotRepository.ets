@@ -703,6 +703,24 @@ export interface MpSubscribeItem extends SubscribeAirInput {
   rawJson?: string;
 }
 
+/** 各媒体类型订阅数量汇总（对应服务端 `SubscribeTypeCounts`）。 */
+export interface MpSubscribeTypeCounts {
+  all: number;
+  movie: number;
+  tv: number;
+  music: number;
+}
+
+/** 分页订阅查询结果（对应服务端 `GET /api/v1/subscribe/page`）。 */
+export interface MpSubscribePageResult {
+  items: MpSubscribeItem[];
+  total: number;
+  page: number;
+  count: number;
+  hasMore: boolean;
+  typeCounts: MpSubscribeTypeCounts;
+}
+
 export interface MpSiteItem {
   id: number;
   name: string;
@@ -5797,6 +5815,214 @@ export class MoviePilotRepository {
     }
   }
 
+  /** 分页查询订阅列表（服务端筛选、搜索与排序；旧后端返回 404/405/422 时回退至全量接口兼容）。 */
+  async fetchSubscriptionsPage(
+    page: number = 1,
+    count: number = 20,
+    mediaType: string = '',
+    status: string = 'all',
+    keyword: string = '',
+    sortBy: string = 'date',
+    sortOrder: string = 'desc',
+    forceRefresh: boolean = false
+  ): Promise<MpSubscribePageResult> {
+    const safePage = Math.max(1, Math.floor(page));
+    const safeCount = Math.max(1, Math.min(100, Math.floor(count)));
+    const q: Record<string, string> = {
+      'page': String(safePage),
+      'count': String(safeCount),
+      'sort_by': sortBy || 'date',
+      'sort_order': sortOrder || 'desc'
+    };
+    const trimmedType = mediaType.trim();
+    if (trimmedType.length > 0 && trimmedType !== '全部') {
+      q['type'] = trimmedType;
+    }
+    const trimmedStatus = status.trim();
+    if (trimmedStatus.length > 0 && trimmedStatus !== 'all') {
+      q['status'] = trimmedStatus;
+    }
+    const trimmedKeyword = keyword.trim();
+    if (trimmedKeyword.length > 0) {
+      q['keyword'] = trimmedKeyword;
+    }
+
+    const resp = await this.get(['subscribe', 'page'], q, true);
+    if (resp.status === 200) {
+      const root = unwrapObject(parseJsonSafe(resp.body));
+      if (root && Array.isArray(root['items'])) {
+        const rawItems = asArr(root['items']);
+        const parsedItems: MpSubscribeItem[] = [];
+        for (let i = 0; i < rawItems.length; i++) {
+          const parsed = this.parseSubscribeRecord(asRec(rawItems[i]));
+          if (parsed && MoviePilotRepository.allowsMediaType(parsed.type)) {
+            parsedItems.push(parsed);
+          }
+        }
+        const total = Math.max(0, numVal(root, 'total', parsedItems.length));
+        const hasMore = root['has_more'] === true || (safePage * safeCount < total);
+        const countsRec = asRec(root['type_counts']);
+        const typeCounts: MpSubscribeTypeCounts = {
+          all: countsRec ? numVal(countsRec, 'all', total) : total,
+          movie: countsRec ? numVal(countsRec, 'movie', 0) : 0,
+          tv: countsRec ? numVal(countsRec, 'tv', 0) : 0,
+          music: countsRec ? numVal(countsRec, 'music', 0) : 0
+        };
+        return {
+          items: parsedItems,
+          total: total,
+          page: numVal(root, 'page', safePage),
+          count: numVal(root, 'count', safeCount),
+          hasMore: hasMore,
+          typeCounts: typeCounts
+        };
+      }
+    }
+
+    if (resp.status === 404 || resp.status === 405 || resp.status === 422) {
+      const all = (await this.fetchSubscriptions(false, forceRefresh || safePage === 1))
+        .filter((item: MpSubscribeItem) => MoviePilotRepository.allowsMediaType(item.type));
+      const typeCounts: MpSubscribeTypeCounts = {
+        all: all.length,
+        movie: all.filter((i: MpSubscribeItem) => i.type === '电影').length,
+        tv: all.filter((i: MpSubscribeItem) => i.type === '电视剧').length,
+        music: all.filter((i: MpSubscribeItem) => i.type === '音乐').length
+      };
+      const kw = trimmedKeyword.toLowerCase();
+      let filtered = all.filter((item: MpSubscribeItem) => {
+        if (trimmedType.length > 0 && trimmedType !== '全部' && item.type !== trimmedType) {
+          return false;
+        }
+        if (trimmedStatus === 'enabled' && item.state === 'S') { return false; }
+        if (trimmedStatus === 'paused' && item.state !== 'S') { return false; }
+        if (trimmedStatus === 'best_version' && !item.bestVersion) { return false; }
+        if (kw.length > 0) {
+          const hay = `${item.name} ${item.keyword ?? ''} ${item.year} ${item.description}`.toLowerCase();
+          if (!hay.includes(kw)) { return false; }
+        }
+        return true;
+      });
+      const clientMode = sortBy === 'name' ? 'title' : (sortBy || 'date');
+      let customOrderIds: number[] = [];
+      if (clientMode === 'custom') {
+        const key = trimmedType === '电影' ? 'SubscribeMovieOrder'
+          : (trimmedType === '电视剧' ? 'SubscribeTvOrder' : (trimmedType === '音乐' ? 'SubscribeMusicOrder' : ''));
+        if (key.length > 0) {
+          customOrderIds = await this.fetchUserConfigOrder(key).catch((): number[] => []);
+        }
+      }
+      filtered = this.sortLegacySubscriptions(filtered, clientMode, customOrderIds);
+      const start = (safePage - 1) * safeCount;
+      const sliced = filtered.slice(start, start + safeCount);
+      return {
+        items: sliced,
+        total: filtered.length,
+        page: safePage,
+        count: safeCount,
+        hasMore: start + sliced.length < filtered.length,
+        typeCounts: typeCounts
+      };
+    }
+
+    throw new Error(`加载订阅列表失败（HTTP ${resp.status}）`);
+  }
+
+  /** 旧后端兼容兜底排序（与 SubscribeSort 规则一致，避免为仓库引入额外模块依赖）。 */
+  private sortLegacySubscriptions(items: MpSubscribeItem[], mode: string, customOrderIds: number[]): MpSubscribeItem[] {
+    const next = items.slice();
+    if (next.length < 2) { return next; }
+    const rank = new Map<number, number>();
+    for (let i = 0; i < customOrderIds.length; i++) {
+      if (!rank.has(customOrderIds[i])) { rank.set(customOrderIds[i], i); }
+    }
+    const ts = (raw?: string): number => {
+      const s = (raw ?? '').trim();
+      if (!s) { return 0; }
+      const parsed = Date.parse(s.replace(' ', 'T'));
+      return Number.isNaN(parsed) ? 0 : parsed;
+    };
+    const byDateDesc = (a: MpSubscribeItem, b: MpSubscribeItem): number => {
+      const diff = ts(b.date) - ts(a.date);
+      return diff !== 0 ? diff : b.id - a.id;
+    };
+    const progressOf = (it: MpSubscribeItem): number => {
+      const total = Math.max(0, it.totalEpisode);
+      if (total <= 0) { return 0; }
+      const lack = Math.max(0, Math.min(total, it.lackEpisode));
+      return (total - lack) / total;
+    };
+    next.sort((a: MpSubscribeItem, b: MpSubscribeItem): number => {
+      if (mode === 'custom') {
+        const ra = rank.has(a.id) ? rank.get(a.id)! : Number.MAX_SAFE_INTEGER;
+        const rb = rank.has(b.id) ? rank.get(b.id)! : Number.MAX_SAFE_INTEGER;
+        return ra !== rb ? ra - rb : byDateDesc(a, b);
+      }
+      if (mode === 'last_update') {
+        const diff = ts(b.lastUpdate) - ts(a.lastUpdate);
+        return diff !== 0 ? diff : byDateDesc(a, b);
+      }
+      if (mode === 'lack_episode') {
+        const diff = Math.max(0, b.lackEpisode) - Math.max(0, a.lackEpisode);
+        return diff !== 0 ? diff : byDateDesc(a, b);
+      }
+      if (mode === 'progress') {
+        const diff = progressOf(b) - progressOf(a);
+        return diff !== 0 ? diff : byDateDesc(a, b);
+      }
+      if (mode === 'title') {
+        const cmp = a.name.localeCompare(b.name, 'zh-CN');
+        return cmp !== 0 ? cmp : b.id - a.id;
+      }
+      return byDateDesc(a, b);
+    });
+    return next;
+  }
+
+  /** 读取当前用户的订阅自定义排序 ID 列表（`GET /api/v1/user/config/{key}`）。 */
+  async fetchUserConfigOrder(configKey: string): Promise<number[]> {
+    if (!configKey) { return []; }
+    try {
+      const resp = await this.get(['user', 'config', configKey], {}, true);
+      if (resp.status < 200 || resp.status >= 300) { return []; }
+      const root = parseJsonSafe(resp.body);
+      const rootRec = asRec(root);
+      const dataRec = rootRec ? asRec(rootRec['data']) : null;
+      const rawValue: Object | null | undefined = dataRec && dataRec['value'] !== undefined
+        ? dataRec['value']
+        : (rootRec && rootRec['value'] !== undefined ? rootRec['value'] : root);
+      const arr = asArr(rawValue);
+      const ids: number[] = [];
+      for (let i = 0; i < arr.length; i++) {
+        const entry = arr[i];
+        if (typeof entry === 'number' && Number.isFinite(entry)) {
+          ids.push(Math.floor(entry));
+        } else {
+          const rec = asRec(entry);
+          const id = rec ? numVal(rec, 'id', -1) : -1;
+          if (id > 0) { ids.push(id); }
+        }
+      }
+      return ids;
+    } catch {
+      return [];
+    }
+  }
+
+  /** 保存当前用户的订阅自定义排序 ID 列表（`POST /api/v1/user/config/{key}`）。 */
+  async saveUserConfigOrder(configKey: string, ids: number[]): Promise<boolean> {
+    if (!configKey) { return false; }
+    const payload: Record<string, number>[] = [];
+    for (let i = 0; i < ids.length; i++) {
+      payload.push({ 'id': ids[i] });
+    }
+    const resp = await this.postJson(['user', 'config', configKey], JSON.stringify(payload));
+    if (resp.status >= 200 && resp.status < 300) {
+      this.invalidateSubscriptionsCache();
+      return true;
+    }
+    return false;
+  }
+
   /** 按订阅 ID 拉取单条订阅完整规则（`GET /api/v1/subscribe/{id}`）。 */
   async fetchSubscriptionDetail(subId: number): Promise<MpSubscribeItem | null> {
     if (!Number.isInteger(subId) || subId <= 0) { return null; }
@@ -6073,13 +6299,22 @@ export class MoviePilotRepository {
     };
   }
 
+  /** 将单条订阅更新为指定运行状态（`R` 启用 / `S` 暂停）。 */
+  async updateSubscribeStatus(subId: number, state: string): Promise<boolean> {
+    const q: Record<string, string> = {};
+    q['state'] = state;
+    const resp = await this.putJsonQuery(['subscribe', 'status', String(subId)], q, '{}');
+    if (resp.status >= 200 && resp.status < 300) {
+      this.invalidateSubscriptionsCache();
+      return true;
+    }
+    return false;
+  }
+
   /** 切换订阅启用/暂停状态（严格使用 V3 `PUT /api/v1/subscribe/status/{id}?state=R|S`）。 */
   async toggleSubscribeStatus(sub: MpSubscribeItem): Promise<boolean> {
     const next = sub.state === 'S' ? 'R' : 'S';
-    const q: Record<string, string> = {};
-    q['state'] = next;
-    const resp = await this.putJsonQuery(['subscribe', 'status', String(sub.id)], q, '{}');
-    return resp.status >= 200 && resp.status < 300;
+    return this.updateSubscribeStatus(sub.id, next);
   }
 
   async toggleSubscribeState(sub: MpSubscribeItem): Promise<boolean> {

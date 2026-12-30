@@ -9,21 +9,70 @@ import java.time.ZoneOffset
 import java.util.Locale
 
 /** 订阅列表排序条件（对齐 Web `SubscribeListView` 规则并保留移动端常用选项）。 */
-enum class SubscribeSortMode(val label: String) {
+enum class SubscribeSortMode(
+    val label: String,
+    val serverSortBy: String,
+    val serverSortOrder: String,
+) {
+    /** 按用户自定义顺序排序，未配置项按添加时间倒序补齐。 */
+    CUSTOM("自定义排序", "custom", "asc"),
+
     /** 按添加时间倒序（与 Web 默认一致，最新订阅排在最前）。 */
-    DATE_DESC("添加时间"),
+    DATE_DESC("添加时间", "date", "desc"),
 
     /** 按最后更新时间倒序。 */
-    LAST_UPDATE_DESC("最后更新时间"),
+    LAST_UPDATE_DESC("最后更新时间", "last_update", "desc"),
 
     /** 按缺失集数倒序（仅「全部 / 电视剧」展示与生效）。 */
-    LACK_EPISODE_DESC("缺失集数"),
+    LACK_EPISODE_DESC("缺失集数", "lack_episode", "desc"),
 
     /** 按完成进度倒序。 */
-    PROGRESS_DESC("完成进度"),
+    PROGRESS_DESC("完成进度", "progress", "desc"),
 
     /** 按名称升序。 */
-    TITLE_ASC("名称排序"),
+    TITLE_ASC("名称排序", "name", "asc"),
+}
+
+/** 服务端订阅分页接口返回的各媒体类型统计。 */
+data class SubscribeTypeCountsDto(
+    val all: Int = 0,
+    val movie: Int = 0,
+    val tv: Int = 0,
+    val music: Int = 0,
+)
+
+/** 服务端订阅分页查询结果。 */
+data class SubscribePageResult(
+    val items: List<SubscribeItemDto> = emptyList(),
+    val total: Int = 0,
+    val page: Int = 1,
+    val count: Int = 20,
+    val hasMore: Boolean = false,
+    val typeCounts: SubscribeTypeCountsDto = SubscribeTypeCountsDto(),
+)
+
+/** 翻页状态下合并订阅自定义顺序的工具，保证拖拽调整当前已加载页时保留未加载页的原有顺序。 */
+object SubscribeOrderMerger {
+    /** 合并已加载条目的新顺序与既有完整顺序配置并去重。 */
+    fun merge(loadedIds: List<Int>, existingOrderIds: List<Int>): List<Int> {
+        val result = ArrayList<Int>(loadedIds.size + existingOrderIds.size)
+        val seen = HashSet<Int>(loadedIds.size + existingOrderIds.size)
+        for (id in loadedIds) {
+            if (seen.add(id)) result.add(id)
+        }
+        for (id in existingOrderIds) {
+            if (seen.add(id)) result.add(id)
+        }
+        return result
+    }
+
+    /** 根据媒体类型返回对应的用户自定义排序配置键。 */
+    fun configKey(mediaType: String?): String? = when (mediaType) {
+        "电影" -> "SubscribeMovieOrder"
+        "电视剧" -> "SubscribeTvOrder"
+        "音乐" -> "SubscribeMusicOrder"
+        else -> null
+    }
 }
 
 /** 跨手机端与 TV 端共用的订阅时间解析与排序工具。 */
@@ -72,11 +121,20 @@ object SubscribeSort {
     }
 
     /** 按指定排序条件返回新的有序订阅列表，不修改原列表。 */
-    fun sort(items: List<SubscribeItemDto>, mode: SubscribeSortMode): List<SubscribeItemDto> {
+    fun sort(
+        items: List<SubscribeItemDto>,
+        mode: SubscribeSortMode,
+        customOrderMap: Map<Int, Int> = emptyMap(),
+    ): List<SubscribeItemDto> {
         if (items.size < 2) return items
         val collator = Collator.getInstance(Locale.CHINA)
         return items.sortedWith { a, b ->
             when (mode) {
+                SubscribeSortMode.CUSTOM -> {
+                    val aRank = customOrderMap[a.id] ?: Int.MAX_VALUE
+                    val bRank = customOrderMap[b.id] ?: Int.MAX_VALUE
+                    if (aRank != bRank) aRank.compareTo(bRank) else compareByDateDesc(a, b)
+                }
                 SubscribeSortMode.DATE_DESC -> compareByDateDesc(a, b)
                 SubscribeSortMode.LAST_UPDATE_DESC -> {
                     val updateDiff = parseTimestamp(b.lastUpdate).compareTo(parseTimestamp(a.lastUpdate))

@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -47,6 +48,8 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -54,11 +57,14 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
@@ -84,6 +90,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import com.moviepilot.rustbridge.SubscribeOrderMerger
+import com.moviepilot.rustbridge.SubscribeTypeCountsDto
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -234,11 +244,49 @@ fun SubscriptionsScreen(
     val foregroundRevision = rememberForegroundRevision()
     val isResumed = rememberIsResumed()
     val cardCols = AdaptiveDeviceLayout.cardGridColumns()
-    var items by remember { mutableStateOf(initialCached.orEmpty()) }
-    var isLoading by remember { mutableStateOf(initialCached == null) }
+    val pageSize = 20
+    var items by remember { mutableStateOf<List<SubscribeItemDto>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var isLoadingMore by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
+    var currentPage by remember { mutableIntStateOf(1) }
+    var hasMore by remember { mutableStateOf(false) }
+    var totalMatchedCount by remember { mutableIntStateOf(0) }
+    var typeCounts by remember { mutableStateOf(SubscribeTypeCountsDto()) }
+    var queryGeneration by remember { mutableIntStateOf(0) }
     var lastLoadedAtMs by remember { mutableLongStateOf(initialCachedAtMs) }
     var isAutoReloading by remember { mutableStateOf(false) }
+
+    var filterKeyword by rememberSaveable { mutableStateOf("") }
+    var committedKeyword by rememberSaveable { mutableStateOf("") }
+    var statusFilter by rememberSaveable { mutableStateOf("all") }
+    var sortModeName by rememberSaveable { mutableStateOf(SubscribeSortMode.DATE_DESC.name) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var isBatchMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var isBatchMutating by remember { mutableStateOf(false) }
+    var confirmBatchDelete by remember { mutableStateOf(false) }
+    var isSortMode by remember { mutableStateOf(false) }
+    var customOrderIds by remember { mutableStateOf<List<Int>>(emptyList()) }
+    var isSavingOrder by remember { mutableStateOf(false) }
+
+    val allowsLackEpisodeSort = selectedCategory == "all" || selectedCategory == "tv"
+    val rawSortMode = remember(sortModeName) {
+        runCatching { SubscribeSortMode.valueOf(sortModeName) }.getOrDefault(SubscribeSortMode.DATE_DESC)
+    }
+    val availableSortOptions = remember(allowsLackEpisodeSort) {
+        SubscribeSort.availableOptions(allowsLackEpisodeSort)
+    }
+    val effectiveSortMode = remember(rawSortMode, allowsLackEpisodeSort) {
+        SubscribeSort.normalizeMode(rawSortMode, allowsLackEpisodeSort)
+    }
+    val serverTypeParam = when (selectedCategory) {
+        "movie" -> "电影"
+        "tv" -> "电视剧"
+        "music" -> "音乐"
+        else -> null
+    }
+    val canEnterSortMode = serverTypeParam != null && committedKeyword.isEmpty() && statusFilter == "all" && !isBatchMode
     val avatarSession = session as? SessionState.Authenticated
     val avatarIdentity = avatarSession?.identity
     // 完整凭据仅在 remember 内存作用域中比较；资料头像水合不更换目录缓存代次。
@@ -297,12 +345,151 @@ fun SubscriptionsScreen(
     /** 下拉刷新时递增，驱动卡片上线时间条丢弃缓存重新拉取。 */
     var airRefreshToken by remember { mutableIntStateOf(0) }
 
-    /** 拉取订阅列表，并复用原有刷新与前台补拉生命周期。 */
+    /** 服务端分页拉取订阅首屏；保留旧的刷新与前台补拉生命周期。 */
     suspend fun loadSubs(forceRefresh: Boolean = true) {
-        items = repository.fetchSubscriptions(forceRefresh = forceRefresh)
-        lastLoadedAtMs = System.currentTimeMillis()
-        isLoading = false
-        isRefreshing = false
+        val gen = ++queryGeneration
+        if (items.isEmpty()) isLoading = true
+        isLoadingMore = false
+        hasMore = false
+        currentPage = 1
+        try {
+            val result = repository.fetchSubscriptionsPage(
+                page = 1,
+                count = pageSize,
+                type = serverTypeParam,
+                status = statusFilter.takeUnless { it == "all" },
+                keyword = committedKeyword,
+                sortMode = effectiveSortMode,
+                customOrderIds = customOrderIds,
+            )
+            if (gen != queryGeneration) return
+            items = result.items.filter { repository.allowsMediaType(it.type) }
+            totalMatchedCount = result.total
+            typeCounts = result.typeCounts
+            hasMore = result.hasMore && result.items.isNotEmpty()
+            currentPage = 1
+            val visibleSet = items.map { it.id }.toSet()
+            selectedIds = selectedIds.intersect(visibleSet)
+            lastLoadedAtMs = System.currentTimeMillis()
+        } finally {
+            if (gen == queryGeneration) {
+                isLoading = false
+                isRefreshing = false
+            }
+        }
+    }
+
+    /** 滚动触底或首屏未满时继续加载下一页，按 ID 去重追加并保持当前多选状态。 */
+    suspend fun loadMoreSubs() {
+        if (isLoading || isLoadingMore || !hasMore) return
+        val gen = queryGeneration
+        val nextPage = currentPage + 1
+        isLoadingMore = true
+        try {
+            val result = repository.fetchSubscriptionsPage(
+                page = nextPage,
+                count = pageSize,
+                type = serverTypeParam,
+                status = statusFilter.takeUnless { it == "all" },
+                keyword = committedKeyword,
+                sortMode = effectiveSortMode,
+                customOrderIds = customOrderIds,
+            )
+            if (gen != queryGeneration) return
+            val existingIds = items.map { it.id }.toHashSet()
+            val additions = result.items.filter { repository.allowsMediaType(it.type) && existingIds.add(it.id) }
+            items = items + additions
+            totalMatchedCount = result.total
+            typeCounts = result.typeCounts
+            currentPage = nextPage
+            hasMore = result.hasMore && result.items.isNotEmpty()
+        } finally {
+            if (gen == queryGeneration) {
+                isLoadingMore = false
+            }
+        }
+    }
+
+    /** 在排序模式下移动已加载订阅并把合并后的完整顺序提交到服务端。 */
+    fun moveSubItem(index: Int, offset: Int) {
+        val target = index + offset
+        val configKey = SubscribeOrderMerger.configKey(serverTypeParam) ?: return
+        if (isSavingOrder || index !in items.indices || target !in items.indices) return
+        val previous = items
+        val previousOrder = customOrderIds
+        val updated = items.toMutableList().apply {
+            val moved = removeAt(index)
+            add(target, moved)
+        }
+        val merged = SubscribeOrderMerger.merge(updated.map { it.id }, customOrderIds)
+        items = updated
+        customOrderIds = merged
+        isSavingOrder = true
+        scope.launch {
+            try {
+                val ok = repository.saveUserConfigOrder(configKey, merged)
+                if (!ok) {
+                    items = previous
+                    customOrderIds = previousOrder
+                    snackbar?.showSnackbar("保存订阅排序失败，已恢复原顺序")
+                }
+            } finally {
+                isSavingOrder = false
+            }
+        }
+    }
+
+    /** 批量启用或暂停已选订阅。 */
+    fun performBatchStatus(targetState: String) {
+        val ids = selectedIds.toList()
+        if (ids.isEmpty() || isBatchMutating) return
+        isBatchMutating = true
+        scope.launch {
+            var ok = 0
+            var failed = 0
+            try {
+                for (id in ids) {
+                    val result = runCatching { repository.toggleSubscriptionState(id, targetState) }
+                    if (result.isSuccess) ok++ else failed++
+                }
+                val label = if (targetState == "S") "暂停" else "启用"
+                snackbar?.showSnackbar(
+                    if (failed == 0) "已${label} $ok 项订阅" else "已${label} $ok 项，失败 $failed 项",
+                )
+                isBatchMode = false
+                selectedIds = emptySet()
+                loadSubs(forceRefresh = true)
+            } finally {
+                isBatchMutating = false
+            }
+        }
+    }
+
+    /** 批量删除已选订阅，删除失败的条目保留选中便于重试。 */
+    fun performBatchDelete() {
+        val ids = selectedIds.toList()
+        if (ids.isEmpty() || isBatchMutating) return
+        isBatchMutating = true
+        scope.launch {
+            var ok = 0
+            val failedIds = LinkedHashSet<Int>()
+            try {
+                for (id in ids) {
+                    val result = runCatching { repository.deleteSubscription(id) }
+                    if (result.isSuccess) ok++ else failedIds.add(id)
+                }
+                selectedIds = failedIds
+                if (failedIds.isEmpty()) {
+                    isBatchMode = false
+                    snackbar?.showSnackbar("已删除 $ok 项订阅")
+                } else {
+                    snackbar?.showSnackbar("已删除 $ok 项，${failedIds.size} 项失败并保留选中")
+                }
+                loadSubs(forceRefresh = true)
+            } finally {
+                isBatchMutating = false
+            }
+        }
     }
 
     /** 通知标记或回到前台时的一次性补拉：仅前台消费标记，且不与手动下拉、并发信号重复请求。 */
@@ -319,11 +506,33 @@ fun SubscriptionsScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        if (items.isEmpty()) {
-            loadSubs(forceRefresh = true)
-        } else {
-            autoReloadIfNeeded()
+    // 关键词防抖后提交服务端搜索，清空时立即生效。
+    LaunchedEffect(filterKeyword) {
+        val trimmed = filterKeyword.trim()
+        if (trimmed == committedKeyword) return@LaunchedEffect
+        if (trimmed.isNotEmpty()) delay(250L)
+        committedKeyword = trimmed
+    }
+
+    // 任意查询条件变化时重置分页并从服务端重新读取第 1 页。
+    LaunchedEffect(selectedCategory, statusFilter, committedKeyword, effectiveSortMode, musicFeatureEnabled) {
+        if (!canEnterSortMode) isSortMode = false
+        selectedIds = emptySet()
+        loadSubs(forceRefresh = true)
+    }
+
+    // 观察列表触底与未满屏状态，数据充足时自动续载下一页直至铺满屏幕。
+    LaunchedEffect(listState, queryGeneration, hasMore) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val totalVisible = layout.totalItemsCount
+            val shouldLoad = !isLoading && !isLoadingMore && hasMore &&
+                items.isNotEmpty() && totalVisible >= items.size &&
+                (!listState.canScrollForward || lastVisible >= totalVisible - 4)
+            if (shouldLoad) currentPage + 1 else -1
+        }.distinctUntilChanged().collect { nextPage ->
+            if (nextPage > 1) loadMoreSubs()
         }
     }
 
@@ -413,6 +622,41 @@ fun SubscriptionsScreen(
             )
         },
         actions = {
+            if (canEnterSortMode || isSortMode) {
+                ExpressiveHeaderActionButton(
+                    icon = if (isSortMode) Icons.Rounded.Check else Icons.Rounded.SwapVert,
+                    contentDescription = if (isSortMode) "完成排序" else "排序模式",
+                    onClick = {
+                        if (isSortMode) {
+                            isSortMode = false
+                        } else if (canEnterSortMode) {
+                            isBatchMode = false
+                            selectedIds = emptySet()
+                            sortModeName = SubscribeSortMode.CUSTOM.name
+                            isSortMode = true
+                            val key = SubscribeOrderMerger.configKey(serverTypeParam)
+                            if (key != null) {
+                                scope.launch {
+                                    customOrderIds = repository.fetchUserConfigOrder(key)
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+            ExpressiveHeaderActionButton(
+                icon = Icons.Rounded.Checklist,
+                contentDescription = if (isBatchMode) "退出多选" else "多选模式",
+                onClick = {
+                    if (isBatchMode) {
+                        isBatchMode = false
+                        selectedIds = emptySet()
+                    } else {
+                        isSortMode = false
+                        isBatchMode = true
+                    }
+                },
+            )
             ExpressiveHeaderActionButton(
                 icon = Icons.Rounded.History,
                 contentDescription = "订阅历史",
@@ -427,50 +671,20 @@ fun SubscriptionsScreen(
             )
         },
     ) {
-        val movieCnt = items.count { it.type == "电影" }
-        val tvCnt = items.count { it.type == "电视剧" }
-        val musicCnt = items.count { it.type == "音乐" }
-        val showCounts = !isLoading || items.isNotEmpty()
-        var filterKeyword by rememberSaveable { mutableStateOf("") }
-        var sortModeName by rememberSaveable { mutableStateOf(SubscribeSortMode.DATE_DESC.name) }
-        var sortMenuExpanded by remember { mutableStateOf(false) }
-        val allowsLackEpisodeSort = selectedCategory == "all" || selectedCategory == "tv"
-        val rawSortMode = remember(sortModeName) {
-            runCatching { SubscribeSortMode.valueOf(sortModeName) }.getOrDefault(SubscribeSortMode.DATE_DESC)
-        }
-        val availableSortOptions = remember(allowsLackEpisodeSort) {
-            SubscribeSort.availableOptions(allowsLackEpisodeSort)
-        }
-        val effectiveSortMode = remember(rawSortMode, allowsLackEpisodeSort) {
-            SubscribeSort.normalizeMode(rawSortMode, allowsLackEpisodeSort)
-        }
+        val allCnt = if (typeCounts.all > 0) {
+            if (musicFeatureEnabled) typeCounts.all else (typeCounts.all - typeCounts.music).coerceAtLeast(0)
+        } else items.count { repository.allowsMediaType(it.type) }
+        val movieCnt = if (typeCounts.all > 0) typeCounts.movie else items.count { it.type == "电影" }
+        val tvCnt = if (typeCounts.all > 0) typeCounts.tv else items.count { it.type == "电视剧" }
+        val musicCnt = if (typeCounts.all > 0) typeCounts.music else items.count { it.type == "音乐" }
+        val showCounts = !isLoading || items.isNotEmpty() || typeCounts.all > 0
         val filterChips = listOf(
-            "all" to if (showCounts) "全部 ${items.count { repository.allowsMediaType(it.type) }}" else "全部",
+            "all" to if (showCounts) "全部 $allCnt" else "全部",
             "movie" to if (showCounts) "电影 $movieCnt" else "电影",
             "tv" to if (showCounts) "电视剧 $tvCnt" else "电视剧",
             "music" to if (showCounts) "音乐 $musicCnt" else "音乐",
         ).filter { musicFeatureEnabled || it.first != "music" }
-        val filtered = remember(items, selectedCategory, musicFeatureEnabled, filterKeyword, effectiveSortMode) {
-            val byCategory = when (selectedCategory) {
-                "movie" -> items.filter { it.type == "电影" }
-                "tv" -> items.filter { it.type == "电视剧" }
-                "music" -> items.filter { it.type == "音乐" }
-                else -> items.filter { repository.allowsMediaType(it.type) }
-            }
-            val needle = filterKeyword.trim().lowercase()
-            val matched = if (needle.isEmpty()) {
-                byCategory
-            } else {
-                byCategory.filter { sub ->
-                    sub.name.lowercase().contains(needle) ||
-                        sub.year.lowercase().contains(needle) ||
-                        sub.username.lowercase().contains(needle) ||
-                        sub.type.lowercase().contains(needle) ||
-                        sub.description.lowercase().contains(needle)
-                }
-            }
-            SubscribeSort.sort(matched, effectiveSortMode)
-        }
+        val filtered = items
 
         Column(modifier = Modifier.fillMaxSize()) {
             LazyRow(
@@ -528,7 +742,7 @@ fun SubscriptionsScreen(
                         }
                     }
                 }
-                val isCustomSort = effectiveSortMode != SubscribeSortMode.DATE_DESC
+                val isCustomSort = effectiveSortMode != SubscribeSortMode.DATE_DESC || statusFilter != "all"
                 Box {
                     Box(
                         modifier = Modifier
@@ -545,7 +759,7 @@ fun SubscriptionsScreen(
                     ) {
                         Icon(
                             Icons.Rounded.SwapVert,
-                            contentDescription = "排序方式：${effectiveSortMode.label}",
+                            contentDescription = "筛选与排序：${effectiveSortMode.label}",
                             tint = if (isCustomSort) colors.accent else colors.textSecondary,
                             modifier = Modifier.size(20.dp),
                         )
@@ -554,6 +768,33 @@ fun SubscriptionsScreen(
                         expanded = sortMenuExpanded,
                         onDismissRequest = { sortMenuExpanded = false },
                     ) {
+                        listOf("all" to "全部状态", "active" to "仅启用", "paused" to "仅暂停", "best_version" to "仅洗版").forEach { (key, label) ->
+                            val selected = statusFilter == key
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        label,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) colors.accent else colors.textPrimary,
+                                    )
+                                },
+                                trailingIcon = if (selected) {
+                                    {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = colors.accent,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    statusFilter = key
+                                    sortMenuExpanded = false
+                                },
+                            )
+                        }
+                        HorizontalDivider()
                         availableSortOptions.forEach { option ->
                             val selected = option == effectiveSortMode
                             DropdownMenuItem(
@@ -576,10 +817,33 @@ fun SubscriptionsScreen(
                                 } else null,
                                 onClick = {
                                     sortModeName = option.name
+                                    if (option != SubscribeSortMode.CUSTOM) isSortMode = false
                                     sortMenuExpanded = false
                                 },
                             )
                         }
+                    }
+                }
+            }
+
+            if (isSortMode) {
+                CinematicPanel(
+                    padding = 10.dp,
+                    showsShadow = false,
+                    modifier = Modifier.padding(horizontal = margin).padding(bottom = 8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            if (isSavingOrder) "正在保存自定义顺序…" else "排序模式：点击卡片右侧上下箭头调序",
+                            color = colors.textPrimary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { isSortMode = false }) { Text("完成") }
                     }
                 }
             }
@@ -635,12 +899,13 @@ fun SubscriptionsScreen(
                         contentPadding = PaddingValues(
                             start = margin,
                             end = margin,
-                            bottom = bottomOverlayInset + 20.dp,
+                            bottom = bottomOverlayInset + (if (isBatchMode) 88.dp else 20.dp),
                         ),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(filtered, key = { "${selectedCategory}-${it.id}-${it.name}" }) { sub ->
+                        itemsIndexed(filtered, key = { _, it -> "${selectedCategory}-${it.id}-${it.name}" }) { index, sub ->
+                            val isSelected = sub.id in selectedIds
                             val progress = remember(sub.totalEpisode, sub.lackEpisode) {
                                 RustCoreBridge.subscribeProgress(sub.totalEpisode, sub.lackEpisode)
                             }
@@ -667,18 +932,26 @@ fun SubscriptionsScreen(
                             CinematicPanel(
                                 padding = 0.dp,
                                 showsShadow = !colors.isDark,
-                                borderColor = if (colors.isDark) {
-                                    Color.White.copy(alpha = 0.10f)
-                                } else {
-                                    Color.Black.copy(alpha = 0.12f)
+                                borderColor = when {
+                                    isBatchMode && isSelected -> colors.accent
+                                    colors.isDark -> Color.White.copy(alpha = 0.10f)
+                                    else -> Color.Black.copy(alpha = 0.12f)
                                 },
                                 modifier = Modifier.combinedClickable(
-                                    onClickLabel = "查看关联下载与媒体库文件",
-                                    onClick = { viewingFilesItem = sub },
+                                    onClickLabel = if (isBatchMode) "选中或取消选中订阅" else "查看关联下载与媒体库文件",
+                                    onClick = {
+                                        if (isBatchMode) {
+                                            selectedIds = if (isSelected) selectedIds - sub.id else selectedIds + sub.id
+                                        } else if (!isSortMode) {
+                                            viewingFilesItem = sub
+                                        }
+                                    },
                                     onLongClickLabel = "更多订阅操作",
                                     onLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        actionSheetSub = sub
+                                        if (!isBatchMode && !isSortMode) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            actionSheetSub = sub
+                                        }
                                     },
                                 ),
                             ) {
@@ -772,13 +1045,45 @@ fun SubscriptionsScreen(
                                                     maxLines = 1,
                                                 )
                                             }
-                                            IconButton(onClick = { actionSheetSub = sub }) {
+                                            if (isBatchMode) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.MoreVert,
-                                                    contentDescription = "更多订阅操作",
-                                                    tint = onMediaPrimary.copy(alpha = 0.90f),
-                                                    modifier = Modifier.size(20.dp),
+                                                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                                    contentDescription = if (isSelected) "已选中" else "未选中",
+                                                    tint = if (isSelected) colors.accent else onMediaPrimary.copy(alpha = 0.80f),
+                                                    modifier = Modifier.size(22.dp),
                                                 )
+                                            } else if (isSortMode) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    IconButton(
+                                                        enabled = index > 0 && !isSavingOrder,
+                                                        onClick = { moveSubItem(index, -1) },
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Rounded.KeyboardArrowUp,
+                                                            contentDescription = "上移",
+                                                            tint = onMediaPrimary.copy(alpha = if (index > 0) 0.95f else 0.35f),
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        enabled = index + 1 < filtered.size && !isSavingOrder,
+                                                        onClick = { moveSubItem(index, 1) },
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Rounded.KeyboardArrowDown,
+                                                            contentDescription = "下移",
+                                                            tint = onMediaPrimary.copy(alpha = if (index + 1 < filtered.size) 0.95f else 0.35f),
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                IconButton(onClick = { actionSheetSub = sub }) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.MoreVert,
+                                                        contentDescription = "更多订阅操作",
+                                                        tint = onMediaPrimary.copy(alpha = 0.90f),
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                }
                                             }
                                         }
 
@@ -849,6 +1154,61 @@ fun SubscriptionsScreen(
                                 }
                             }
                         }
+                        if (isLoadingMore) {
+                            item {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(color = colors.accent, modifier = Modifier.size(24.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (isBatchMode) {
+                val loadedIds = filtered.map { it.id }.toSet()
+                val allSelected = loadedIds.isNotEmpty() && selectedIds.containsAll(loadedIds)
+                CinematicPanel(
+                    padding = 10.dp,
+                    showsShadow = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = margin)
+                        .padding(bottom = bottomOverlayInset + 8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        TextButton(
+                            enabled = filtered.isNotEmpty() && !isBatchMutating,
+                            onClick = {
+                                selectedIds = if (allSelected) selectedIds - loadedIds else selectedIds + loadedIds
+                            },
+                        ) {
+                            Text(if (allSelected) "取消全选" else "全选")
+                        }
+                        Text(
+                            "已选 ${selectedIds.size}",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        TextButton(
+                            enabled = selectedIds.isNotEmpty() && !isBatchMutating,
+                            onClick = { performBatchStatus("R") },
+                        ) { Text("启用") }
+                        TextButton(
+                            enabled = selectedIds.isNotEmpty() && !isBatchMutating,
+                            onClick = { performBatchStatus("S") },
+                        ) { Text("暂停") }
+                        TextButton(
+                            enabled = selectedIds.isNotEmpty() && !isBatchMutating,
+                            onClick = { confirmBatchDelete = true },
+                        ) { Text("删除", color = colors.danger) }
                     }
                 }
             }
@@ -1043,8 +1403,29 @@ fun SubscriptionsScreen(
                     scope.launch {
                         repository.deleteSubscription(target.id)
                         items = items.filterNot { it.id == target.id }
+                        selectedIds = selectedIds - target.id
+                        totalMatchedCount = (totalMatchedCount - 1).coerceAtLeast(items.size)
                         snackbar?.showSnackbar("已删除订阅「${target.name}」")
                     }
+                }) {
+                    Text("确认删除", color = colors.danger)
+                }
+            },
+        )
+    }
+
+    if (confirmBatchDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmBatchDelete = false },
+            title = { Text("批量取消订阅（${selectedIds.size}）？") },
+            text = { Text("确认取消选中的 ${selectedIds.size} 项订阅吗？已下载到媒体库的文件不会受影响。") },
+            dismissButton = {
+                TextButton(onClick = { confirmBatchDelete = false }) { Text("取消") }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmBatchDelete = false
+                    performBatchDelete()
                 }) {
                     Text("确认删除", color = colors.danger)
                 }

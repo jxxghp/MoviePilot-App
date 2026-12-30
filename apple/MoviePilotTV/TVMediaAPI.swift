@@ -858,6 +858,125 @@ final class TVMediaAPI {
     try await requestDecoded([TVSubscribeItem].self, path: ["subscribe"], trailingSlash: true)
   }
 
+  /// 调用服务端订阅分页接口（含筛选、搜索与排序）；连接旧版后端时自动回退至全量列表本地切片。
+  func fetchSubscriptionsPage(
+    page: Int,
+    count: Int,
+    type: String? = nil,
+    status: String? = nil,
+    keyword: String? = nil,
+    sort: SubscribeSortOption = .dateDesc
+  ) async throws -> TVSubscribePagePayloadDTO {
+    var query: [URLQueryItem] = [
+      URLQueryItem(name: "page", value: String(max(1, page))),
+      URLQueryItem(name: "count", value: String(max(1, count))),
+      URLQueryItem(name: "sort_by", value: sort.serverSortBy),
+      URLQueryItem(name: "sort_order", value: sort.serverSortOrder),
+    ]
+    if let type, !type.isEmpty {
+      query.append(URLQueryItem(name: "type", value: type))
+    }
+    if let status, !status.isEmpty, status != "all" {
+      query.append(URLQueryItem(name: "status", value: status))
+    }
+    let cleanKeyword = keyword?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if !cleanKeyword.isEmpty {
+      query.append(URLQueryItem(name: "keyword", value: cleanKeyword))
+    }
+    do {
+      return try await requestDecoded(
+        TVSubscribePagePayloadDTO.self, path: ["subscribe", "page"], query: query)
+    } catch {
+      // 兼容旧版后端未提供 `/subscribe/page` 时退回全量列表并按同样条件筛选排序切片。
+      let all = try await fetchSubscriptions()
+      let counts = TVSubscribeTypeCountsDTO(
+        all: all.count,
+        movie: all.filter { ($0.type ?? "").contains("电影") || ($0.type ?? "").lowercased().contains("movie") }.count,
+        tv: all.filter { ($0.type ?? "").contains("电视") || ($0.type ?? "").lowercased().contains("tv") }.count,
+        music: all.filter { ($0.type ?? "").contains("音乐") || ($0.type ?? "").lowercased().contains("music") }.count
+      )
+      let lowered = cleanKeyword.lowercased()
+      let matched = all.filter { item in
+        if let type, !type.isEmpty {
+          let raw = (item.type ?? "").lowercased()
+          switch type {
+          case "电影": guard raw.contains("电影") || raw.contains("movie") else { return false }
+          case "电视剧": guard raw.contains("电视") || raw.contains("tv") else { return false }
+          case "音乐": guard raw.contains("音乐") || raw.contains("music") else { return false }
+          default: guard item.type == type else { return false }
+          }
+        }
+        if let status, !status.isEmpty, status != "all" {
+          if status == "paused", !item.isPaused { return false }
+          if status == "active", item.isPaused { return false }
+        }
+        if !lowered.isEmpty {
+          let hit =
+            item.name.lowercased().contains(lowered)
+            || (item.year?.value.lowercased().contains(lowered) ?? false)
+            || (item.overview?.lowercased().contains(lowered) ?? false)
+          if !hit { return false }
+        }
+        return true
+      }
+      let sorted = matched.sorted { lhs, rhs in
+        SubscribeSortModel.isOrderedBefore(
+          mode: sort,
+          lhsID: lhs.id,
+          lhsTitle: lhs.name,
+          lhsDate: lhs.date,
+          lhsLastUpdate: lhs.lastUpdate,
+          lhsLackEpisode: lhs.lackEpisode,
+          lhsProgress: lhs.progressFraction,
+          rhsID: rhs.id,
+          rhsTitle: rhs.name,
+          rhsDate: rhs.date,
+          rhsLastUpdate: rhs.lastUpdate,
+          rhsLackEpisode: rhs.lackEpisode,
+          rhsProgress: rhs.progressFraction
+        )
+      }
+      let safePage = max(1, page)
+      let safeCount = max(1, count)
+      let start = (safePage - 1) * safeCount
+      let slice = start < sorted.count ? Array(sorted[start..<min(start + safeCount, sorted.count)]) : []
+      return TVSubscribePagePayloadDTO(
+        items: slice,
+        total: sorted.count,
+        page: safePage,
+        count: safeCount,
+        hasMore: start + slice.count < sorted.count,
+        typeCounts: counts
+      )
+    }
+  }
+
+  /// 更新单条订阅的运行/暂停状态（`PUT /api/v1/subscribe/status/{id}?state=R|S`）。
+  func updateSubscriptionStatus(id: Int, state: String) async throws {
+    _ = try await requestData(
+      method: "PUT",
+      path: ["subscribe", "status", String(id)],
+      query: [URLQueryItem(name: "state", value: state)]
+    )
+  }
+
+  /// 读取用户订阅自定义排序配置（`GET /api/v1/user/config/{key}`）。
+  func fetchUserConfigOrder(key: String) async -> [Int] {
+    struct EntryDTO: Decodable { let id: Int? }
+    struct ValueDTO: Decodable { let value: [EntryDTO]? }
+    guard let dto = try? await requestDecoded(ValueDTO.self, path: ["user", "config", key]) else {
+      return []
+    }
+    return (dto.value ?? []).compactMap(\.id)
+  }
+
+  /// 保存用户订阅自定义排序配置（`POST /api/v1/user/config/{key}`）。
+  func saveUserConfigOrder(key: String, ids: [Int]) async throws {
+    let payload = ids.map { ["id": $0] }
+    let body = try JSONSerialization.data(withJSONObject: payload)
+    _ = try await requestData(method: "POST", path: ["user", "config", key], body: body)
+  }
+
   func checkSubscribeStatus(mediaSource: String, mediaID: String, mediaType: String) async throws
     -> TVMediaStatusDTO?
   {

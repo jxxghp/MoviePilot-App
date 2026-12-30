@@ -68,6 +68,7 @@ discover_and_media:
   mediaserver_account_unbind: "DELETE /mediaserver/account-bindings/{server}"
 subscribe:
   list: "GET /subscribe/"
+  page: "GET /subscribe/page"
   create: "POST /subscribe/"
   update: "PUT /subscribe/"
   status: "PUT /subscribe/status/{subscribe_id}?state={R|S}"

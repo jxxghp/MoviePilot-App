@@ -2,6 +2,8 @@ import Foundation
 
 /// 订阅列表排序条件（对齐 Web `SubscribeListView` 规则并保留移动端常用选项）。
 public enum SubscribeSortOption: String, CaseIterable, Identifiable, Sendable {
+  /// 按用户拖拽配置的自定义顺序排序，未配置项按添加时间倒序补齐。
+  case custom = "自定义排序"
   /// 按添加时间倒序（与 Web 默认一致，最新订阅排在最前）。
   case dateDesc = "添加时间"
   /// 按最后更新时间倒序。
@@ -15,6 +17,52 @@ public enum SubscribeSortOption: String, CaseIterable, Identifiable, Sendable {
 
   /// 使用固定中文标签作为标识。
   public var id: String { rawValue }
+
+  /// 对应的服务端 `sort_by` 查询字段名。
+  public var serverSortBy: String {
+    switch self {
+    case .custom: "custom"
+    case .dateDesc: "date"
+    case .lastUpdateDesc: "last_update"
+    case .lackEpisodeDesc: "lack_episode"
+    case .progressDesc: "progress"
+    case .titleAsc: "name"
+    }
+  }
+
+  /// 对应的服务端 `sort_order` 查询方向。
+  public var serverSortOrder: String {
+    switch self {
+    case .custom, .titleAsc: "asc"
+    case .dateDesc, .lastUpdateDesc, .lackEpisodeDesc, .progressDesc: "desc"
+    }
+  }
+}
+
+/// 翻页状态下合并订阅自定义顺序的工具，确保拖拽调整当前已加载页时保留未加载页的原顺序。
+public enum SubscribeOrderMerger {
+  /// 根据当前已加载条目的新顺序与既有完整顺序配置生成待提交的去重 ID 列表。
+  public static func merge(loadedIDs: [Int], existingOrderIDs: [Int]) -> [Int] {
+    var result: [Int] = []
+    var seen = Set<Int>()
+    for id in loadedIDs where seen.insert(id).inserted {
+      result.append(id)
+    }
+    for id in existingOrderIDs where seen.insert(id).inserted {
+      result.append(id)
+    }
+    return result
+  }
+
+  /// 根据媒体类型返回对应的用户配置键名；全部视图不对应单一配置键。
+  public static func configKey(forMediaType type: String?) -> String? {
+    switch type {
+    case "电影": "SubscribeMovieOrder"
+    case "电视剧": "SubscribeTvOrder"
+    case "音乐": "SubscribeMusicOrder"
+    default: nil
+    }
+  }
 }
 
 /// 跨端对齐的订阅时间解析与排序工具，与 UI 解耦以便单元测试。
@@ -75,15 +123,22 @@ public enum SubscribeSortModel {
     return lhsID > rhsID
   }
 
-  /// 按指定条件比较两条订阅，用于 `sorted(by:)`。
+  /// 按指定条件比较两条订阅，用于 `sorted(by:)`（连接旧后端回退本地排序时使用）。
   public static func isOrderedBefore(
     mode: SubscribeSortOption,
     lhsID: Int, lhsTitle: String, lhsDate: String?, lhsLastUpdate: String?,
     lhsLackEpisode: Int?, lhsProgress: Double,
     rhsID: Int, rhsTitle: String, rhsDate: String?, rhsLastUpdate: String?,
-    rhsLackEpisode: Int?, rhsProgress: Double
+    rhsLackEpisode: Int?, rhsProgress: Double,
+    customOrderMap: [Int: Int] = [:]
   ) -> Bool {
     switch mode {
+    case .custom:
+      let lhsRank = customOrderMap[lhsID] ?? Int.max
+      let rhsRank = customOrderMap[rhsID] ?? Int.max
+      if lhsRank != rhsRank { return lhsRank < rhsRank }
+      return isOrderedBeforeByDateDesc(
+        lhsID: lhsID, lhsDate: lhsDate, rhsID: rhsID, rhsDate: rhsDate)
     case .dateDesc:
       return isOrderedBeforeByDateDesc(
         lhsID: lhsID, lhsDate: lhsDate, rhsID: rhsID, rhsDate: rhsDate)

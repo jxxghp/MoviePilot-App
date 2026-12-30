@@ -1,6 +1,7 @@
 package com.moviepilot.feature.subscribe
 
 import com.moviepilot.rustbridge.SubscribeItemDto
+import com.moviepilot.rustbridge.SubscribeOrderMerger
 import com.moviepilot.rustbridge.SubscribeSort
 import com.moviepilot.rustbridge.SubscribeSortMode
 import org.junit.Assert.assertEquals
@@ -66,5 +67,21 @@ class SubscribeSortTest {
         assertFalse(SubscribeSort.availableOptions(false).contains(SubscribeSortMode.LACK_EPISODE_DESC))
         assertEquals(SubscribeSortMode.DATE_DESC, SubscribeSort.normalizeMode(SubscribeSortMode.LACK_EPISODE_DESC, false))
         assertEquals(SubscribeSortMode.LAST_UPDATE_DESC, SubscribeSort.normalizeMode(SubscribeSortMode.LAST_UPDATE_DESC, false))
+        assertEquals("custom", SubscribeSortMode.CUSTOM.serverSortBy)
+        assertEquals("name", SubscribeSortMode.TITLE_ASC.serverSortBy)
+        assertEquals("asc", SubscribeSortMode.TITLE_ASC.serverSortOrder)
+    }
+
+    @Test
+    fun mergesCustomOrderPreservingUnloadedTrailingIds() {
+        val merged = SubscribeOrderMerger.merge(
+            loadedIds = listOf(3, 1, 2),
+            existingOrderIds = listOf(1, 2, 3, 4, 5, 6),
+        )
+        assertEquals(listOf(3, 1, 2, 4, 5, 6), merged)
+        assertEquals("SubscribeMovieOrder", SubscribeOrderMerger.configKey("电影"))
+        assertEquals("SubscribeTvOrder", SubscribeOrderMerger.configKey("电视剧"))
+        assertEquals("SubscribeMusicOrder", SubscribeOrderMerger.configKey("音乐"))
+        assertEquals(null, SubscribeOrderMerger.configKey(null))
     }
 }

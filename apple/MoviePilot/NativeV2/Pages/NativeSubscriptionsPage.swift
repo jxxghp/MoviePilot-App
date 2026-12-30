@@ -38,19 +38,36 @@ struct NativeSubscriptionsPage: View {
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   @State private var containerWidth: CGFloat = 0
+  @State private var viewportHeight: CGFloat = 0
   @State private var items: [NativeSubscribeItem] = []
   @State private var filter: Filter
   @State private var stateFilter: StateFilter = .all
   @State private var sortMode: SubscribeSortOption = .dateDesc
   @State private var searchText = ""
+  @State private var committedSearch = ""
+  @State private var searchDebounceTask: Task<Void, Never>?
   @State private var pullSearchState = SubscribePullSearchState()
   @State private var isScrollIdle = true
   @FocusState private var isSearchFocused: Bool
   @State private var isLoading = true
+  @State private var isLoadingMore = false
   @State private var loadFailed = false
+  @State private var loadMoreFailed = false
   /// 当前载入失败的固定安全说明，仅在尚无缓存列表时随失败卡片展示。
   @State private var failureReason: String?
   @State private var attempt = 0
+  @State private var currentPage = 1
+  @State private var hasMore = false
+  @State private var totalMatchedCount = 0
+  @State private var typeCounts = NativeSubscribeTypeCountsDTO()
+  @State private var queryGeneration = UUID()
+  @State private var isBatchMode = false
+  @State private var selectedIDs: Set<Int> = []
+  @State private var isBatchMutating = false
+  @State private var confirmBatchDelete = false
+  @State private var isSortMode = false
+  @State private var customOrderIDs: [Int] = []
+  @State private var isSavingOrder = false
   @State private var mutatingID: Int?
   @State private var viewingFilesItem: NativeSubscribeItem?
   /// 文件详情弹窗内点击摘要卡后待跳转的订阅，等弹窗收起后再推入影片详情页。
@@ -63,6 +80,10 @@ struct NativeSubscriptionsPage: View {
   /// 下拉刷新时递增，驱动卡片上映/播出时间条丢弃缓存重新拉取。
   @State private var airRefreshToken = 0
   @Namespace private var detailZoomNamespace
+
+  /// 每页拉取 20 条，首屏未满或滚至底部时自动续载下一页。
+  private let pageSize = 20
+  private static let scrollCoordinateSpace = "native-subscriptions-scroll-space"
 
   /// 初始化订阅主页面，支持作为主标签挂载或按指定初始分类推入，并响应外部深链切换请求。
   init(
@@ -125,6 +146,26 @@ struct NativeSubscriptionsPage: View {
       }
 
       ToolbarItemGroup(placement: .topBarTrailing) {
+        if canEnterSortMode || isSortMode {
+          Button {
+            toggleSortMode()
+          } label: {
+            Image(systemName: isSortMode ? "checkmark.circle.fill" : "arrow.up.arrow.down")
+          }
+          .tint(isSortMode ? appearance.accentColor : .primary)
+          .accessibilityLabel(isSortMode ? "退出排序模式" : "排序模式")
+          .accessibilityIdentifier("native-subscriptions-sort-mode")
+        }
+
+        Button {
+          toggleBatchMode()
+        } label: {
+          Image(systemName: isBatchMode ? "checklist.checked" : "checklist")
+        }
+        .tint(isBatchMode ? appearance.accentColor : .primary)
+        .accessibilityLabel(isBatchMode ? "退出多选模式" : "多选模式")
+        .accessibilityIdentifier("native-subscriptions-batch-mode")
+
         NavigationLink {
           NativeSubscribeHistoryPage(
             session: session,
@@ -140,6 +181,11 @@ struct NativeSubscriptionsPage: View {
         .tint(.primary)
         .accessibilityLabel(L10n.text("订阅历史"))
         .accessibilityIdentifier("native-subscriptions-history")
+      }
+    }
+    .safeAreaInset(edge: .bottom) {
+      if isBatchMode {
+        batchActionBar
       }
     }
     .onAppear {
@@ -160,11 +206,38 @@ struct NativeSubscriptionsPage: View {
     .onChange(of: isSearchFocused) { _ in
       syncPullSearchAvailability()
     }
-    .onChange(of: searchText) { _ in
+    .onChange(of: searchText) { newValue in
       syncPullSearchAvailability()
+      searchDebounceTask?.cancel()
+      let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      if trimmed == committedSearch { return }
+      if trimmed.isEmpty {
+        committedSearch = ""
+        return
+      }
+      searchDebounceTask = Task {
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
+        committedSearch = trimmed
+      }
     }
-    .task(id: attempt) {
-      await load(forceRefresh: attempt > 0)
+    .onChange(of: filter) { _ in
+      if !canEnterSortMode { isSortMode = false }
+      selectedIDs.removeAll()
+    }
+    .onChange(of: stateFilter) { _ in
+      if !canEnterSortMode { isSortMode = false }
+      selectedIDs.removeAll()
+    }
+    .onChange(of: committedSearch) { _ in
+      if !canEnterSortMode { isSortMode = false }
+      selectedIDs.removeAll()
+    }
+    .onChange(of: sortMode) { _ in
+      if effectiveSortMode != .custom { isSortMode = false }
+    }
+    .task(id: serverQueryKey) {
+      await load(forceRefresh: true)
     }
     .navigationDestination(
       isPresented: Binding(
@@ -222,6 +295,14 @@ struct NativeSubscriptionsPage: View {
     } message: { item in
       Text("确认删除「\(item.displayTitle)」订阅吗？")
     }
+    .alert("批量取消订阅", isPresented: $confirmBatchDelete) {
+      Button("删除所选（\(selectedIDs.count)）", role: .destructive) {
+        Task { await performBatchDelete() }
+      }
+      Button("取消", role: .cancel) {}
+    } message: {
+      Text("确认取消选中的 \(selectedIDs.count) 项订阅吗？")
+    }
   }
 
   /// 文件详情弹窗收起后，推入其摘要卡请求的影片详情页（与卡片菜单「媒体详情」同一路径）。
@@ -252,8 +333,20 @@ struct NativeSubscriptionsPage: View {
 
   // MARK: - 「我的订阅」主视图与全景总览卡
 
-  /// 是否有可筛选的订阅条目。
-  private var canRevealPullSearch: Bool { !items.isEmpty }
+  /// 是否有可筛选的订阅条目（分页或有条件筛选时仍允许展开搜索与排序栏）。
+  private var canRevealPullSearch: Bool {
+    !items.isEmpty || typeCounts.all > 0 || !committedSearch.isEmpty || stateFilter != .all
+  }
+
+  /// 是否具备进入自定义排序模式的条件（单一分类、无搜索词、全部状态、非多选模式）。
+  private var canEnterSortMode: Bool {
+    filter != .all && committedSearch.isEmpty && stateFilter == .all && !isBatchMode
+  }
+
+  /// 服务端查询复合键，任一查询条件变化或手动刷新时自动重置并重新请求第 1 页。
+  private var serverQueryKey: String {
+    "\(attempt)|\(filter.rawValue)|\(stateFilter.rawValue)|\(effectiveSortMode.serverSortBy)|\(committedSearch)|\(policyStore.isMusicEnabled)"
+  }
 
   /// 搜索框处于输入焦点或存在非空筛选关键词时始终保持展开。
   private var isSearchActive: Bool {
@@ -276,6 +369,9 @@ struct NativeSubscriptionsPage: View {
           searchAndSortRow
             .transition(.move(edge: .top).combined(with: .opacity))
         }
+        if isSortMode {
+          sortModeBanner
+        }
         if let feedback {
           feedbackBanner(feedback)
         }
@@ -284,7 +380,7 @@ struct NativeSubscriptionsPage: View {
             .transition(.opacity)
         } else if loadFailed && items.isEmpty {
           failureCard
-        } else if items.isEmpty {
+        } else if items.isEmpty && typeCounts.all == 0 && committedSearch.isEmpty && stateFilter == .all {
           welcomingEmptyCard
         } else {
           subscriptionHeroCard
@@ -295,9 +391,29 @@ struct NativeSubscriptionsPage: View {
             let gridColumns = Array(
               repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: columnCount)
             LazyVGrid(columns: gridColumns, spacing: 12) {
-              ForEach(filteredItems) { item in
-                subscribeCard(item)
+              ForEach(Array(filteredItems.enumerated()), id: \.element.id) { index, item in
+                subscribeCard(item, index: index, totalVisible: filteredItems.count)
+                  .onAppear {
+                    if hasMore, !isLoading, !isLoadingMore, !loadMoreFailed,
+                      index >= max(filteredItems.count - 4, 0)
+                    {
+                      Task { await loadNextPage() }
+                    }
+                  }
               }
+            }
+            if isLoadingMore {
+              ProgressView()
+                .tint(.primary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+            } else if loadMoreFailed && hasMore {
+              Button("加载下一页失败，点击重试") {
+                Task { await loadNextPage() }
+              }
+              .buttonStyle(.bordered)
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 8)
             }
           }
         }
@@ -305,11 +421,17 @@ struct NativeSubscriptionsPage: View {
       .frame(maxWidth: contentMaxWidth, alignment: .leading)
       .padding(.horizontal, margin)
       .padding(.top, 8)
-      .padding(.bottom, 34)
+      .padding(.bottom, isBatchMode ? 92 : 34)
       .frame(maxWidth: .infinity)
+      .background(alignment: .bottom) { subscriptionsPaginationTrigger }
       .modifier(NativeSubscriptionsLegacyScrollProbe())
     }
-    .coordinateSpace(name: "native-subscriptions-scroll-space")
+    .coordinateSpace(name: Self.scrollCoordinateSpace)
+    .onGeometryChange(for: CGFloat.self) { geometry in
+      geometry.size.height
+    } action: { height in
+      viewportHeight = height
+    }
     .scrollIndicators(.hidden)
     .scrollDismissesKeyboard(.interactively)
     .modifier(NativeSubscriptionsVerticalBounce())
@@ -645,47 +767,9 @@ struct NativeSubscriptionsPage: View {
     SubscribeSortModel.normalizeOption(sortMode, allowsLackEpisode: allowsLackEpisodeSort)
   }
 
-  /// 按所选类型、状态、关键字与排序整理后的订阅列表。
+  /// 服务端已完成筛选与排序，此处仅按当前账号音乐开关兜底。
   private var filteredItems: [NativeSubscribeItem] {
-    let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    let matched = items.filter { item in
-      guard policyStore.isMusicEnabled || item.type != "音乐" else { return false }
-      let matchesKind: Bool =
-        switch filter {
-        case .all: true
-        case .movie: item.type == "电影"
-        case .tv: item.type == "电视剧"
-        case .music: item.type == "音乐"
-        }
-      guard matchesKind else { return false }
-      let matchesState: Bool =
-        switch stateFilter {
-        case .all: true
-        case .running: !item.isPaused
-        case .paused: item.isPaused
-        }
-      guard matchesState else { return false }
-      guard !trimmed.isEmpty else { return true }
-      return item.displayTitle.lowercased().contains(trimmed)
-    }
-    let activeSort = effectiveSortMode
-    return matched.sorted { lhs, rhs in
-      SubscribeSortModel.isOrderedBefore(
-        mode: activeSort,
-        lhsID: lhs.id,
-        lhsTitle: lhs.displayTitle,
-        lhsDate: lhs.date,
-        lhsLastUpdate: lhs.lastUpdate,
-        lhsLackEpisode: lhs.lackEpisode,
-        lhsProgress: lhs.progressProjection?.fraction ?? 0,
-        rhsID: rhs.id,
-        rhsTitle: rhs.displayTitle,
-        rhsDate: rhs.date,
-        rhsLastUpdate: rhs.lastUpdate,
-        rhsLackEpisode: rhs.lackEpisode,
-        rhsProgress: rhs.progressProjection?.fraction ?? 0
-      )
-    }
+    items.filter { policyStore.isMusicEnabled || $0.type != "音乐" }
   }
 
   /// 顶部分类胶囊筛选栏，同时展示各分类真实条数。
@@ -729,25 +813,120 @@ struct NativeSubscriptionsPage: View {
     }
   }
 
-  /// 统计单个分类下的真实订阅条目数。
+  /// 统计单个分类下的真实订阅条目数（优先使用服务端返回的完整分类统计）。
   private func countFor(_ option: Filter) -> Int {
+    if typeCounts.all > 0 {
+      switch option {
+      case .all: return policyStore.isMusicEnabled ? typeCounts.all : max(0, typeCounts.all - typeCounts.music)
+      case .movie: return typeCounts.movie
+      case .tv: return typeCounts.tv
+      case .music: return typeCounts.music
+      }
+    }
     switch option {
-    case .all: items.count
-    case .movie: items.filter { $0.type == "电影" }.count
-    case .tv: items.filter { $0.type == "电视剧" }.count
-    case .music: items.filter { $0.type == "音乐" }.count
+    case .all: return items.count
+    case .movie: return items.filter { $0.type == "电影" }.count
+    case .tv: return items.filter { $0.type == "电视剧" }.count
+    case .music: return items.filter { $0.type == "音乐" }.count
+    }
+  }
+
+  /// 检测底部是否位于视口内，确保订阅数据足够时自动续载至满屏。
+  @ViewBuilder
+  private var subscriptionsPaginationTrigger: some View {
+    if hasMore, !isLoading, !isLoadingMore, !loadFailed, !loadMoreFailed, !filteredItems.isEmpty {
+      let height = viewportHeight
+      Color.clear
+        .frame(height: 1)
+        .accessibilityHidden(true)
+        .onGeometryChange(for: Bool.self) { geometry in
+          let bottom = geometry.frame(in: .named(Self.scrollCoordinateSpace)).maxY
+          return height > 0 && bottom >= 0 && bottom <= height + 240
+        } action: { reachedEnd in
+          if reachedEnd {
+            Task { await loadNextPage() }
+          }
+        }
+        .id("\(queryGeneration.uuidString)-\(currentPage)")
+    }
+  }
+
+  /// 排序模式提示条，提供保存状态和退出入口。
+  private var sortModeBanner: some View {
+    CinematicPanel(padding: 12) {
+      HStack(spacing: 10) {
+        Image(systemName: "arrow.up.arrow.down.circle.fill")
+          .foregroundStyle(appearance.accentColor)
+        Text(isSavingOrder ? "正在保存自定义顺序…" : "排序模式：点击卡片右侧上下按钮调整顺序")
+          .font(.footnote.weight(.medium))
+          .foregroundStyle(.primary)
+        Spacer()
+        Button("完成") {
+          isSortMode = false
+        }
+        .font(.footnote.weight(.semibold))
+        .buttonStyle(.bordered)
+      }
+    }
+  }
+
+  /// 多选批量操作悬浮底栏，支持全选、批量启用、批量暂停与批量删除。
+  private var batchActionBar: some View {
+    let loadedIDs = Set(filteredItems.map(\.id))
+    let allSelected = !loadedIDs.isEmpty && loadedIDs.isSubset(of: selectedIDs)
+    return HStack(spacing: 10) {
+      Button(allSelected ? "取消全选" : "全选") {
+        if allSelected {
+          selectedIDs.subtract(loadedIDs)
+        } else {
+          selectedIDs.formUnion(loadedIDs)
+        }
+      }
+      .font(.footnote.weight(.semibold))
+      .disabled(filteredItems.isEmpty || isBatchMutating)
+
+      Text("已选 \(selectedIDs.count)")
+        .font(.caption.monospacedDigit())
+        .foregroundStyle(.secondary)
+
+      Spacer(minLength: 4)
+
+      Button("启用") {
+        Task { await performBatchStatus(state: "R") }
+      }
+      .font(.footnote.weight(.semibold))
+      .disabled(selectedIDs.isEmpty || isBatchMutating)
+
+      Button("暂停") {
+        Task { await performBatchStatus(state: "S") }
+      }
+      .font(.footnote.weight(.semibold))
+      .disabled(selectedIDs.isEmpty || isBatchMutating)
+
+      Button("删除", role: .destructive) {
+        confirmBatchDelete = true
+      }
+      .font(.footnote.weight(.semibold))
+      .disabled(selectedIDs.isEmpty || isBatchMutating)
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+    .background(.ultraThinMaterial)
+    .overlay(alignment: .top) {
+      Divider()
     }
   }
 
   // MARK: - 单条订阅卡片
 
-  /// 单条订阅影院暗卡：海报主色深底 + 右侧增强可读性横版画窗（缺失横图时氛围柔焦防套娃）、`76×114pt` 2:3 海报、压图高对比状态胶囊、离散胶片刻度与上线时间条；全部操作通过长按菜单进入。
-  private func subscribeCard(_ item: NativeSubscribeItem) -> some View {
+  /// 单条订阅影院暗卡：支持普通浏览、多选勾选以及自定义排序模式上下调序。
+  private func subscribeCard(_ item: NativeSubscribeItem, index: Int, totalVisible: Int) -> some View {
     let poster = NativeMediaDetailPage.resolveArtwork(
       item.poster, source: item.mediaSource ?? "themoviedb")
     let backdrop = NativeMediaDetailPage.resolveArtwork(
       item.backdrop, source: item.mediaSource ?? "themoviedb")
     let isMutating = mutatingID == item.id
+    let isSelected = selectedIDs.contains(item.id)
     return NativeSubscribeRowCardContainer(
       session: session,
       posterReference: poster,
@@ -784,22 +963,52 @@ struct NativeSubscriptionsPage: View {
                 .tint(.white.opacity(0.85))
                 .controlSize(.mini)
             }
-            HStack(spacing: 2) {
-              stateBadge(item)
-              Menu {
-                cardMenuActions(for: item)
-              } label: {
-                Image(systemName: "ellipsis.circle")
-                  .font(.subheadline.weight(.semibold))
-                  .foregroundStyle(Color.white.opacity(0.88))
-                  .shadow(color: .black.opacity(0.50), radius: 2, y: 1)
-                  .frame(minWidth: 44, minHeight: 44)
-                  .contentShape(Rectangle())
+            if isBatchMode {
+              Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(isSelected ? appearance.accentColor : Color.white.opacity(0.75))
+            } else if isSortMode {
+              HStack(spacing: 4) {
+                Button {
+                  Task { await moveSubscribeItem(at: index, offset: -1) }
+                } label: {
+                  Image(systemName: "arrow.up.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(index > 0 ? Color.white.opacity(0.92) : Color.white.opacity(0.32))
+                }
+                .buttonStyle(.plain)
+                .disabled(index <= 0 || isSavingOrder)
+
+                Button {
+                  Task { await moveSubscribeItem(at: index, offset: 1) }
+                } label: {
+                  Image(systemName: "arrow.down.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(
+                      index + 1 < totalVisible ? Color.white.opacity(0.92) : Color.white.opacity(0.32)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(index + 1 >= totalVisible || isSavingOrder)
               }
-              .padding(.vertical, -10)
-              .padding(.trailing, -10)
-              .accessibilityLabel("更多订阅操作")
-              .accessibilityIdentifier("native-subscribe-more-\(item.id)")
+            } else {
+              HStack(spacing: 2) {
+                stateBadge(item)
+                Menu {
+                  cardMenuActions(for: item)
+                } label: {
+                  Image(systemName: "ellipsis.circle")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .shadow(color: .black.opacity(0.50), radius: 2, y: 1)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .padding(.vertical, -10)
+                .padding(.trailing, -10)
+                .accessibilityLabel("更多订阅操作")
+                .accessibilityIdentifier("native-subscribe-more-\(item.id)")
+              }
             }
           }
 
@@ -848,12 +1057,28 @@ struct NativeSubscriptionsPage: View {
         .frame(minHeight: 114, alignment: .top)
       }
     }
+    .overlay {
+      if isBatchMode && isSelected {
+        RoundedRectangle(cornerRadius: 20, style: .continuous)
+          .strokeBorder(appearance.accentColor, lineWidth: 2)
+      }
+    }
     .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     .onTapGesture {
-      viewingFilesItem = item
+      if isBatchMode {
+        if selectedIDs.contains(item.id) {
+          selectedIDs.remove(item.id)
+        } else {
+          selectedIDs.insert(item.id)
+        }
+      } else if !isSortMode {
+        viewingFilesItem = item
+      }
     }
     .contextMenu {
-      cardMenuActions(for: item)
+      if !isBatchMode && !isSortMode {
+        cardMenuActions(for: item)
+      }
     }
     .accessibilityElement(children: .contain)
     .accessibilityAddTraits(.isButton)
@@ -1233,42 +1458,310 @@ struct NativeSubscriptionsPage: View {
   /// 响应上限，因此仅对该已认证端点放宽至 APIEndpoint 允许的上限，同时保留通用传输保护。
   private static let subscriptionsResponseLimit = 32 * 1024 * 1024
 
-  /// 从 `GET /api/v1/subscribe/` 拉取当前用户可见的全部订阅；命中缓存时静默复用，下拉刷新强制重拉。
-  private func load(forceRefresh: Bool = false) async {
-    let cacheKey = "subscriptions|list"
-    if !forceRefresh,
-      let cached: [NativeSubscribeItem] = NativePageDataCache.shared.get(cacheKey, session: session)
-    {
-      items = cached
-      isLoading = false
-      loadFailed = false
-      failureReason = nil
-      return
+  /// 当前筛选条件对应的服务端 `type` 参数。
+  private var serverTypeParam: String? {
+    switch filter {
+    case .all: nil
+    case .movie: "电影"
+    case .tv: "电视剧"
+    case .music: "音乐"
     }
+  }
+
+  /// 当前状态过滤对应的服务端 `status` 参数。
+  private var serverStatusParam: String? {
+    switch stateFilter {
+    case .all: nil
+    case .running: "active"
+    case .paused: "paused"
+    }
+  }
+
+  /// 从 `GET /api/v1/subscribe/page` 分页加载第 1 页；连接旧版后端时自动回退至 `GET /api/v1/subscribe/` 本地筛选排序切片。
+  private func load(forceRefresh: Bool = false) async {
+    let gen = UUID()
+    queryGeneration = gen
     if items.isEmpty { isLoading = true }
+    isLoadingMore = false
     loadFailed = false
+    loadMoreFailed = false
     failureReason = nil
-    defer { isLoading = false }
+    currentPage = 1
+    hasMore = false
+    defer { if queryGeneration == gen { isLoading = false } }
     do {
-      let endpoint = try APIEndpoint(
-        path: ["subscribe"],
-        maximumResponseBytes: Self.subscriptionsResponseLimit,
-        trailingSlash: true
-      )
-      let loaded = try await session.request(
-        endpoint, as: [NativeSubscribeItem].self, requiring: .init(category: .subscribe)
-      ).value
-      try Task.checkCancellation()
-      items = loaded
-      NativePageDataCache.shared.set(loaded, for: cacheKey, session: session)
+      let page = try await fetchSubscribePage(page: 1)
+      guard !Task.isCancelled, queryGeneration == gen else { return }
+      items = page.items
+      totalMatchedCount = page.total
+      typeCounts = page.typeCounts
+      hasMore = page.hasMore
+      currentPage = 1
+      let visibleIDs = Set(items.map(\.id))
+      selectedIDs = selectedIDs.intersection(visibleIDs)
     } catch is CancellationError {
       return
     } catch {
+      guard queryGeneration == gen else { return }
       if items.isEmpty {
         loadFailed = true
         failureReason = Self.loadFailureMessage(error)
       }
     }
+  }
+
+  /// 滚动触底或首屏未满时继续加载下一页，按 ID 去重追加并保留当前多选状态。
+  private func loadNextPage() async {
+    guard !isLoading, !isLoadingMore, hasMore else { return }
+    let gen = queryGeneration
+    let nextPage = currentPage + 1
+    isLoadingMore = true
+    loadMoreFailed = false
+    defer { if queryGeneration == gen { isLoadingMore = false } }
+    do {
+      let page = try await fetchSubscribePage(page: nextPage)
+      guard !Task.isCancelled, queryGeneration == gen else { return }
+      var seen = Set(items.map(\.id))
+      let additions = page.items.filter { seen.insert($0.id).inserted }
+      items.append(contentsOf: additions)
+      totalMatchedCount = page.total
+      typeCounts = page.typeCounts
+      currentPage = nextPage
+      hasMore = page.hasMore && !page.items.isEmpty
+    } catch is CancellationError {
+      return
+    } catch {
+      guard queryGeneration == gen else { return }
+      loadMoreFailed = true
+    }
+  }
+
+  /// 请求指定页的服务端订阅数据，兼容旧版后端自动回退。
+  private func fetchSubscribePage(page: Int) async throws -> NativeSubscribePageDTO {
+    var query: [URLQueryItem] = [
+      URLQueryItem(name: "page", value: String(max(1, page))),
+      URLQueryItem(name: "count", value: String(pageSize)),
+      URLQueryItem(name: "sort_by", value: effectiveSortMode.serverSortBy),
+      URLQueryItem(name: "sort_order", value: effectiveSortMode.serverSortOrder),
+    ]
+    if let typeParam = serverTypeParam {
+      query.append(URLQueryItem(name: "type", value: typeParam))
+    }
+    if let statusParam = serverStatusParam {
+      query.append(URLQueryItem(name: "status", value: statusParam))
+    }
+    if !committedSearch.isEmpty {
+      query.append(URLQueryItem(name: "keyword", value: committedSearch))
+    }
+    do {
+      let endpoint = try APIEndpoint(path: ["subscribe", "page"], query: query)
+      return try await session.request(
+        endpoint, as: NativeSubscribePageDTO.self, requiring: .init(category: .subscribe)
+      ).value
+    } catch {
+      // 仅对旧服务端缺失端点（404/422）回退至全量列表，避免吞掉鉴权或网络错误。
+      guard Self.shouldFallbackLegacySubscribeList(error) else { throw error }
+      let endpoint = try APIEndpoint(
+        path: ["subscribe"],
+        maximumResponseBytes: Self.subscriptionsResponseLimit,
+        trailingSlash: true
+      )
+      let all = try await session.request(
+        endpoint, as: [NativeSubscribeItem].self, requiring: .init(category: .subscribe)
+      ).value
+      return buildLegacySubscribePage(from: all, page: page)
+    }
+  }
+
+  /// 判断错误是否来自旧服务端尚未提供 `/subscribe/page`。
+  private static func shouldFallbackLegacySubscribeList(_ error: any Error) -> Bool {
+    if case NativeSessionFailure.api(let apiError) = error {
+      return shouldFallbackLegacySubscribeList(apiError)
+    }
+    if let apiError = error as? APIError {
+      switch apiError {
+      case .notFound: return true
+      case .httpStatus(let code): return code == 404 || code == 422
+      default: return false
+      }
+    }
+    return false
+  }
+
+  /// 连接旧服务端时在本地按同一条件筛选、排序并切片，保证降级可用。
+  private func buildLegacySubscribePage(from all: [NativeSubscribeItem], page: Int) -> NativeSubscribePageDTO {
+    let counts = NativeSubscribeTypeCountsDTO(
+      all: all.count,
+      movie: all.filter { $0.type == "电影" }.count,
+      tv: all.filter { $0.type == "电视剧" }.count,
+      music: all.filter { $0.type == "音乐" }.count
+    )
+    let lowered = committedSearch.lowercased()
+    let matched = all.filter { item in
+      guard policyStore.isMusicEnabled || item.type != "音乐" else { return false }
+      if let typeParam = serverTypeParam, item.type != typeParam { return false }
+      switch stateFilter {
+      case .all: break
+      case .running: if item.isPaused { return false }
+      case .paused: if !item.isPaused { return false }
+      }
+      if !lowered.isEmpty && !item.displayTitle.lowercased().contains(lowered) { return false }
+      return true
+    }
+    let orderMap = Dictionary(uniqueKeysWithValues: customOrderIDs.enumerated().map { ($1, $0) })
+    let sorted = matched.sorted { lhs, rhs in
+      SubscribeSortModel.isOrderedBefore(
+        mode: effectiveSortMode,
+        lhsID: lhs.id,
+        lhsTitle: lhs.displayTitle,
+        lhsDate: lhs.date,
+        lhsLastUpdate: lhs.lastUpdate,
+        lhsLackEpisode: lhs.lackEpisode,
+        lhsProgress: lhs.progressProjection?.fraction ?? 0,
+        rhsID: rhs.id,
+        rhsTitle: rhs.displayTitle,
+        rhsDate: rhs.date,
+        rhsLastUpdate: rhs.lastUpdate,
+        rhsLackEpisode: rhs.lackEpisode,
+        rhsProgress: rhs.progressProjection?.fraction ?? 0,
+        customOrderMap: orderMap
+      )
+    }
+    let start = max(0, (page - 1) * pageSize)
+    let slice = start < sorted.count ? Array(sorted[start..<min(start + pageSize, sorted.count)]) : []
+    return NativeSubscribePageDTO(
+      items: slice,
+      total: sorted.count,
+      page: page,
+      count: pageSize,
+      hasMore: start + slice.count < sorted.count,
+      typeCounts: counts
+    )
+  }
+
+  /// 切换多选模式，与排序模式互斥。
+  private func toggleBatchMode() {
+    if isBatchMode {
+      isBatchMode = false
+      selectedIDs.removeAll()
+    } else {
+      isSortMode = false
+      isBatchMode = true
+    }
+  }
+
+  /// 切换自定义排序模式，与多选模式互斥；进入时加载完整顺序配置以保护未加载页顺序。
+  private func toggleSortMode() {
+    if isSortMode {
+      isSortMode = false
+      return
+    }
+    guard canEnterSortMode else { return }
+    isBatchMode = false
+    selectedIDs.removeAll()
+    sortMode = .custom
+    isSortMode = true
+    Task { await loadCustomOrderConfig() }
+  }
+
+  /// 读取当前分类的用户自定义排序配置，供翻页场景合并保存。
+  private func loadCustomOrderConfig() async {
+    guard let key = SubscribeOrderMerger.configKey(forMediaType: serverTypeParam) else { return }
+    guard let endpoint = try? APIEndpoint(path: ["user", "config", key]) else { return }
+    if let dto = try? await session.request(
+      endpoint, as: NativeUserOrderValueDTO.self, requiring: .init(category: .subscribe)
+    ).value {
+      customOrderIDs = (dto.value ?? []).compactMap(\.id)
+    }
+  }
+
+  /// 在排序模式下移动已加载订阅并把合并后的完整顺序提交到服务端。
+  private func moveSubscribeItem(at index: Int, offset: Int) async {
+    let target = index + offset
+    guard items.indices.contains(index), items.indices.contains(target), !isSavingOrder else { return }
+    guard let key = SubscribeOrderMerger.configKey(forMediaType: serverTypeParam) else { return }
+    let previousItems = items
+    let previousOrder = customOrderIDs
+    items.swapAt(index, target)
+    let merged = SubscribeOrderMerger.merge(
+      loadedIDs: items.map(\.id),
+      existingOrderIDs: customOrderIDs
+    )
+    customOrderIDs = merged
+    isSavingOrder = true
+    defer { isSavingOrder = false }
+    do {
+      let body = try JSONEncoder().encode(merged.map { NativeUserOrderEntryDTO(id: $0) })
+      let endpoint = try APIEndpoint(path: ["user", "config", key], method: .post, body: body)
+      try await session.perform(endpoint, requiring: .init(category: .subscribe))
+    } catch {
+      items = previousItems
+      customOrderIDs = previousOrder
+      feedback = NativeSubscribeFeedback(isError: true, message: "保存订阅排序失败，已恢复原顺序。")
+    }
+  }
+
+  /// 批量启用或暂停所选订阅。
+  private func performBatchStatus(state: String) async {
+    let targets = Array(selectedIDs)
+    guard !targets.isEmpty, !isBatchMutating else { return }
+    isBatchMutating = true
+    defer { isBatchMutating = false }
+    var succeeded = 0
+    var failed = 0
+    for id in targets {
+      do {
+        let endpoint = try APIEndpoint(
+          path: ["subscribe", "status", String(id)],
+          method: .put,
+          query: [URLQueryItem(name: "state", value: state)]
+        )
+        try await session.perform(endpoint, requiring: .init(category: .subscribe))
+        succeeded += 1
+      } catch {
+        failed += 1
+      }
+    }
+    let actionText = state == "S" ? "暂停" : "启用"
+    feedback = NativeSubscribeFeedback(
+      isError: failed > 0 && succeeded == 0,
+      message: failed == 0
+        ? "已\(actionText) \(succeeded) 项订阅。"
+        : "已\(actionText) \(succeeded) 项，失败 \(failed) 项。"
+    )
+    isBatchMode = false
+    selectedIDs.removeAll()
+    attempt += 1
+  }
+
+  /// 批量取消所选订阅，删除失败的条目保留选中便于重试。
+  private func performBatchDelete() async {
+    let targets = Array(selectedIDs)
+    guard !targets.isEmpty, !isBatchMutating else { return }
+    isBatchMutating = true
+    defer { isBatchMutating = false }
+    var succeeded = 0
+    var failedIDs = Set<Int>()
+    for id in targets {
+      do {
+        let endpoint = try APIEndpoint(path: ["subscribe", String(id)], method: .delete)
+        try await session.perform(endpoint, requiring: .init(category: .subscribe))
+        succeeded += 1
+      } catch {
+        failedIDs.insert(id)
+      }
+    }
+    selectedIDs = failedIDs
+    if failedIDs.isEmpty {
+      isBatchMode = false
+      feedback = NativeSubscribeFeedback(isError: false, message: "已删除 \(succeeded) 项订阅。")
+    } else {
+      feedback = NativeSubscribeFeedback(
+        isError: true,
+        message: "已删除 \(succeeded) 项，\(failedIDs.count) 项失败并保留选中。"
+      )
+    }
+    attempt += 1
   }
 
   /// 将订阅列表载入失败转换为固定安全说明，不暴露服务端正文、地址、凭据或底层错误信息。
@@ -1412,6 +1905,47 @@ struct NativeSubscriptionsPage: View {
 private struct NativeSubscribeFeedback {
   let isError: Bool
   let message: String
+}
+
+/// 订阅分页接口返回的各媒体类型计数。
+private struct NativeSubscribeTypeCountsDTO: Decodable, Sendable, Equatable {
+  let all: Int
+  let movie: Int
+  let tv: Int
+  let music: Int
+
+  init(all: Int = 0, movie: Int = 0, tv: Int = 0, music: Int = 0) {
+    self.all = all
+    self.movie = movie
+    self.tv = tv
+    self.music = music
+  }
+}
+
+/// `GET /api/v1/subscribe/page` 服务端分页响应。
+private struct NativeSubscribePageDTO: Decodable, Sendable {
+  let items: [NativeSubscribeItem]
+  let total: Int
+  let page: Int
+  let count: Int
+  let hasMore: Bool
+  let typeCounts: NativeSubscribeTypeCountsDTO
+
+  enum CodingKeys: String, CodingKey {
+    case items, total, page, count
+    case hasMore = "has_more"
+    case typeCounts = "type_counts"
+  }
+}
+
+/// 用户订阅自定义排序项。
+private struct NativeUserOrderEntryDTO: Codable, Sendable {
+  let id: Int?
+}
+
+/// `GET /api/v1/user/config/{key}` 排序配置值解包。
+private struct NativeUserOrderValueDTO: Decodable, Sendable {
+  let value: [NativeUserOrderEntryDTO]?
 }
 
 /// 单条订阅搜索接口 `POST /api/v1/subscribe/search/{id}` 响应包装。

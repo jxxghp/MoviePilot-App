@@ -142,13 +142,13 @@ test('真实媒体库页面触底连续加载全部 300 项，数量取本次筛
   page.libraries[0].itemCount = 999
   await page.loadActiveLibrary()
   while (page.hasMore) await page.loadNextPage()
-  assert.deepEqual(offsets, [0, 48, 96, 144, 192, 240, 288])
+  assert.deepEqual(offsets, [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240, 260, 280])
   assert.equal(page.items.length, 300)
   assert.equal(page.totalCount, 300)
   assert.equal(new Set(Array.from(page.items, item => item.id)).size, 300)
   assert.equal(page.loadingMore, false)
   assert.match(componentSource.slice(0, componentSource.indexOf('export struct HarmonyExplorePage')),
-    /\.onReachEnd\(\(\) => \{ if \(!this\.pagedLocalLibrary\) \{ this\.loadNextPage\(\); \} \}\)/)
+    /\.onReachEnd\(\(\) => \{ this\.loadNextPage\(\); \}\)/)
 })
 
 test('触底请求串行，切换分库后旧续页响应不能混入新库或覆盖加载状态', async () => {
@@ -157,7 +157,7 @@ test('触底请求串行，切换分库后旧续页响应不能混入新库或�
   let releaseOld
   repo.get = async (segments, query) => {
     requests.push({ ...query })
-    if (query.library_id === 'old' && query.start_index === '48') {
+    if (query.library_id === 'old' && query.start_index === '20') {
       return new Promise(resolve => { releaseOld = () => resolve(libraryResponse(query)) })
     }
     return libraryResponse(query)
@@ -174,11 +174,11 @@ test('触底请求串行，切换分库后旧续页响应不能混入新库或�
   await page.loadActiveLibrary()
   releaseOld()
   await loading
-  assert.equal(page.items.length, 48)
+  assert.equal(page.items.length, 20)
   assert.ok(Array.from(page.items, item => item.id).every(id => id.startsWith('new-')))
   assert.equal(page.loading, false)
   assert.equal(page.loadingMore, false)
-  assert.equal(page.nextStartIndex, 48)
+  assert.equal(page.nextStartIndex, 20)
   assert.equal(requests.at(-1).item_type, 'Movie')
   assert.equal(requests.at(-1).server, 'Other')
 })
@@ -190,7 +190,7 @@ test('续页失败保留海报和偏移，显式重试后继续；未提交搜�
   repo.get = async (segments, query) => {
     offsets.push(Number(query.start_index))
     assert.equal(query.keyword, '合成')
-    if (query.start_index === '48' && fail) { fail = false; return { status: 503, body: '{}' } }
+    if (query.start_index === '20' && fail) { fail = false; return { status: 503, body: '{}' } }
     return libraryResponse(query)
   }
   const page = libraryPage(repo)
@@ -199,15 +199,15 @@ test('续页失败保留海报和偏移，显式重试后继续；未提交搜�
   page.keyword = '尚未提交的新词'
   await page.loadNextPage()
   assert.equal(page.loadMoreFailed, true)
-  assert.equal(page.items.length, 48)
-  assert.equal(page.nextStartIndex, 48)
+  assert.equal(page.items.length, 20)
+  assert.equal(page.nextStartIndex, 20)
   assert.equal(page.loadingMore, false)
   await page.loadNextPage()
-  assert.deepEqual(offsets, [0, 48])
+  assert.deepEqual(offsets, [0, 20])
   await page.loadNextPage(true)
-  assert.equal(page.items.length, 96)
+  assert.equal(page.items.length, 40)
   assert.equal(page.loadMoreFailed, false)
-  assert.deepEqual(offsets, [0, 48, 48])
+  assert.deepEqual(offsets, [0, 20, 20])
 })
 
 test('旧分库未返回类型或类型为空时，媒体库菜单使用服务器名称', () => {
@@ -316,12 +316,12 @@ test('名称索引从全库定位到繁体标题所在的后页，前后翻页�
   assert.equal(page.scrolls.at(-1), 9)
   await page.loadPreviousPage()
   await page.loadNextPage()
-  assert.deepEqual(requests.slice(1).map(([, query]) => query.start_index), ['0', '240', '192', '288'])
-  assert.equal(page.items[0].id, 'tv-192')
-  assert.equal(page.items.at(-1).id, 'tv-299')
+  assert.deepEqual(requests.slice(1).map(([, query]) => query.start_index), ['0', '240', '220', '260'])
+  assert.equal(page.items[0].id, 'tv-220')
+  assert.equal(page.items.at(-1).id, 'tv-279')
 })
 
-test('大型本地库只保留当前页，名称跳转后仍可向前和向后读取', async () => {
+test('大型本地库按较小页容连续自动追加，名称跳转后仍可向前和向后读取', async () => {
   const { repo } = harness()
   const offsets = []
   repo.get = async (segments, query) => {
@@ -334,16 +334,17 @@ test('大型本地库只保留当前页，名称跳转后仍可向前和向后�
   const page = libraryPage(repo, [{ id: 'tv', name: '本地', type: '电视剧', serverName: 'MoviePilot Local' }])
   page.activeSort = 'SortName'
   await page.loadActiveLibrary()
-  assert.equal(page.pagedLocalLibrary, true)
-  for (let i = 0; i < 12; i++) await page.loadNextPage()
-  assert.equal(page.items.length, 48)
-  assert.equal(page.items[0].id, 'tv-576')
+  assert.equal(page.items.length, 20)
+  for (let i = 0; i < 3; i++) await page.loadNextPage()
+  assert.equal(page.items.length, 80)
+  assert.equal(page.items[0].id, 'tv-0')
+  assert.equal(page.items.at(-1).id, 'tv-79')
   await page.jumpToLetter('Z', page.jumpRevision)
   assert.equal(page.items.some(item => item.id === 'tv-91206'), true)
   await page.loadPreviousPage()
   await page.loadNextPage()
-  assert.deepEqual(offsets.slice(-3), [91200, 91152, 91200])
-  assert.equal(page.items.length, 48)
+  assert.deepEqual(offsets.slice(-3), [91200, 91180, 91220])
+  assert.equal(page.items.length, 60)
 })
 
 test('媒体库、最近入库和继续观看保留 Cookie 图片代理，缓存开关不改变鉴权需求', async () => {

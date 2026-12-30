@@ -81,5 +81,21 @@ struct SubscribeSortModelTests {
     #expect(
       SubscribeSortModel.normalizeOption(.lastUpdateDesc, allowsLackEpisode: false)
         == .lastUpdateDesc)
+    #expect(SubscribeSortOption.custom.serverSortBy == "custom")
+    #expect(SubscribeSortOption.titleAsc.serverSortBy == "name")
+    #expect(SubscribeSortOption.titleAsc.serverSortOrder == "asc")
+    #expect(SubscribeSortOption.dateDesc.serverSortOrder == "desc")
+  }
+
+  @Test func mergesCustomOrderPreservingUnloadedTrailingIDs() {
+    let merged = SubscribeOrderMerger.merge(
+      loadedIDs: [3, 1, 2],
+      existingOrderIDs: [1, 2, 3, 4, 5, 6]
+    )
+    #expect(merged == [3, 1, 2, 4, 5, 6])
+    #expect(SubscribeOrderMerger.configKey(forMediaType: "电影") == "SubscribeMovieOrder")
+    #expect(SubscribeOrderMerger.configKey(forMediaType: "电视剧") == "SubscribeTvOrder")
+    #expect(SubscribeOrderMerger.configKey(forMediaType: "音乐") == "SubscribeMusicOrder")
+    #expect(SubscribeOrderMerger.configKey(forMediaType: nil) == nil)
   }
 }

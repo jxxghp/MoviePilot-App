@@ -17,28 +17,39 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,8 +59,11 @@ import com.moviepilot.rustbridge.CalendarEntryDto
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.SubscribeItemDto
+import com.moviepilot.rustbridge.SubscribeOrderMerger
 import com.moviepilot.rustbridge.SubscribeSort
 import com.moviepilot.rustbridge.SubscribeSortMode
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -70,53 +84,176 @@ fun TvSubscribeScreen(
     onSelectSubscription: (SubscribeItemDto) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val gridState = rememberLazyGridState()
+    val pageSize = 24
     var filter by remember(cache) { mutableStateOf(cache?.subscribeFilter ?: "全部") }
-    var items by remember(cache) { mutableStateOf(cache?.subscriptions.orEmpty()) }
-    var loading by remember(cache) { mutableStateOf(cache?.subscriptions == null) }
+    var sortMode by remember { mutableStateOf(SubscribeSortMode.DATE_DESC) }
+    var searchKeyword by remember { mutableStateOf("") }
+    var committedKeyword by remember { mutableStateOf("") }
+    var items by remember(cache) { mutableStateOf<List<SubscribeItemDto>>(emptyList()) }
+    var totalCount by remember { mutableIntStateOf(0) }
+    var currentPage by remember { mutableIntStateOf(1) }
+    var hasMore by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var loadMoreFailed by remember { mutableStateOf(false) }
+    var queryGeneration by remember { mutableIntStateOf(0) }
+    var isBatchMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var isBatchMutating by remember { mutableStateOf(false) }
+    var confirmBatchDelete by remember { mutableStateOf(false) }
+    var isSortMode by remember { mutableStateOf(false) }
+    var customOrderIds by remember { mutableStateOf<List<Int>>(emptyList()) }
+    var isSavingOrder by remember { mutableStateOf(false) }
 
-    fun reload(force: Boolean = true) {
-        loading = items.isEmpty()
-        scope.launch {
-            // 默认按添加时间倒序展示最新订阅，与 Web 端保持一致。
-            val fetched = SubscribeSort.sort(
-                runCatching { repository.fetchSubscriptions(forceRefresh = force) }.getOrDefault(emptyList()),
-                SubscribeSortMode.DATE_DESC,
-            )
-            items = fetched
-            cache?.subscriptions = fetched
-            cache?.subscribeLoadedNonce = refreshNonce
-            val first = fetched.firstOrNull()
-            onBackdropChanged(first?.backdrop?.takeIf { it.isNotBlank() } ?: first?.poster)
-            loading = false
-        }
+    val serverTypeParam = when (filter) {
+        "电影", "电视剧", "音乐" -> filter
+        else -> null
     }
+    val allowsLackEpisode = filter == "全部" || filter == "电视剧"
+    val availableSorts = remember(allowsLackEpisode) { SubscribeSort.availableOptions(allowsLackEpisode) }
+    val effectiveSort = remember(sortMode, allowsLackEpisode) { SubscribeSort.normalizeMode(sortMode, allowsLackEpisode) }
+    val canEnterSortMode = serverTypeParam != null && committedKeyword.isEmpty() && !isBatchMode
 
-    LaunchedEffect(repository, refreshNonce, cache) {
-        val cachedSubs = cache?.subscriptions
-        if (cachedSubs != null && cache.subscribeLoadedNonce == refreshNonce) {
-            val sortedCached = SubscribeSort.sort(cachedSubs, SubscribeSortMode.DATE_DESC)
-            items = sortedCached
-            loading = false
-            val first = sortedCached.firstOrNull()
-            onBackdropChanged(first?.backdrop?.takeIf { it.isNotBlank() } ?: first?.poster)
+    suspend fun loadPage(reset: Boolean) {
+        val targetPage = if (reset) 1 else currentPage + 1
+        if (!reset && (loading || loadingMore || !hasMore)) return
+        val gen = if (reset) ++queryGeneration else queryGeneration
+        if (reset) {
+            loading = true
+            loadingMore = false
+            loadMoreFailed = false
+            hasMore = false
+            currentPage = 1
         } else {
-            reload(force = refreshNonce > 0 || cachedSubs == null)
+            loadingMore = true
+            loadMoreFailed = false
+        }
+        val result = runCatching {
+            repository.fetchSubscriptionsPage(
+                page = targetPage,
+                count = pageSize,
+                type = serverTypeParam,
+                keyword = committedKeyword,
+                sortMode = effectiveSort,
+                customOrderIds = customOrderIds,
+            )
+        }.getOrNull()
+        if (gen != queryGeneration) return
+        if (reset) loading = false else loadingMore = false
+        if (result == null) {
+            if (!reset) loadMoreFailed = true
+            return
+        }
+        items = if (reset) {
+            result.items
+        } else {
+            val seen = items.map { it.id }.toHashSet()
+            items + result.items.filter { seen.add(it.id) }
+        }
+        currentPage = targetPage
+        totalCount = result.total
+        hasMore = result.hasMore && result.items.isNotEmpty()
+        cache?.subscriptions = items
+        cache?.subscribeLoadedNonce = refreshNonce
+        if (reset) {
+            val first = items.firstOrNull()
+            onBackdropChanged(first?.backdrop?.takeIf { it.isNotBlank() } ?: first?.poster)
         }
     }
 
-    val filtered = remember(items, filter) {
-        val matched = when (filter) {
-            "电影" -> items.filter { it.type == "电影" }
-            "电视剧" -> items.filter { it.type == "电视剧" }
-            "音乐" -> items.filter { it.type == "音乐" }
-            else -> items
+    fun moveItem(index: Int, offset: Int) {
+        val target = index + offset
+        val key = SubscribeOrderMerger.configKey(serverTypeParam) ?: return
+        if (isSavingOrder || index !in items.indices || target !in items.indices) return
+        val previous = items
+        val previousOrder = customOrderIds
+        val updated = items.toMutableList().apply {
+            val moved = removeAt(index)
+            add(target, moved)
         }
-        SubscribeSort.sort(matched, SubscribeSortMode.DATE_DESC)
+        val merged = SubscribeOrderMerger.merge(updated.map { it.id }, customOrderIds)
+        items = updated
+        customOrderIds = merged
+        isSavingOrder = true
+        scope.launch {
+            try {
+                val ok = repository.saveUserConfigOrder(key, merged)
+                if (!ok) {
+                    items = previous
+                    customOrderIds = previousOrder
+                }
+            } finally {
+                isSavingOrder = false
+            }
+        }
     }
 
-    val totalEps = remember(items) { items.sumOf { it.totalEpisode.coerceAtLeast(0) } }
-    val doneEps = remember(items) { items.sumOf { (it.totalEpisode - it.lackEpisode).coerceAtLeast(0) } }
-    val overallPct = if (totalEps > 0) (doneEps * 100 / totalEps) else 0
+    fun runBatchStatus(state: String) {
+        val targets = selectedIds.toList()
+        if (targets.isEmpty() || isBatchMutating) return
+        isBatchMutating = true
+        scope.launch {
+            try {
+                for (id in targets) {
+                    runCatching { repository.toggleSubscriptionState(id, state) }
+                }
+                isBatchMode = false
+                selectedIds = emptySet()
+                loadPage(reset = true)
+            } finally {
+                isBatchMutating = false
+            }
+        }
+    }
+
+    fun runBatchDelete() {
+        val targets = selectedIds.toList()
+        if (targets.isEmpty() || isBatchMutating) return
+        isBatchMutating = true
+        scope.launch {
+            try {
+                for (id in targets) {
+                    runCatching { repository.deleteSubscription(id) }
+                }
+                isBatchMode = false
+                selectedIds = emptySet()
+                loadPage(reset = true)
+            } finally {
+                isBatchMutating = false
+            }
+        }
+    }
+
+    LaunchedEffect(searchKeyword) {
+        val trimmed = searchKeyword.trim()
+        if (trimmed == committedKeyword) return@LaunchedEffect
+        if (trimmed.isNotEmpty()) delay(280L)
+        committedKeyword = trimmed
+    }
+
+    LaunchedEffect(repository, refreshNonce, filter, effectiveSort, committedKeyword) {
+        if (!canEnterSortMode) isSortMode = false
+        selectedIds = emptySet()
+        loadPage(reset = true)
+    }
+
+    // 监听滚动到底部或大屏首屏未满状态，数据充足时自动续载下一页直至满屏。
+    LaunchedEffect(gridState, queryGeneration, hasMore) {
+        snapshotFlow {
+            val layout = gridState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val totalVisible = layout.totalItemsCount
+            val shouldLoad = !loading && !loadingMore && !loadMoreFailed && hasMore &&
+                items.isNotEmpty() && totalVisible >= items.size &&
+                (!gridState.canScrollForward || lastVisible >= totalVisible - 12)
+            if (shouldLoad) currentPage + 1 else -1
+        }.distinctUntilChanged().collect { nextPage ->
+            if (nextPage > 1) loadPage(reset = false)
+        }
+    }
+
+    val filtered = items
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -124,7 +261,7 @@ fun TvSubscribeScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 48.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             TvSegmentedBar(
                 items = listOf("全部", "电视剧", "电影", "音乐"),
@@ -136,20 +273,83 @@ fun TvSubscribeScreen(
                 },
             )
 
+            Row(
+                modifier = Modifier
+                    .width(190.dp)
+                    .clip(CircleShape)
+                    .background(TvPalette.GlassCapsule)
+                    .border(0.8.dp, TvPalette.Hairline, CircleShape)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = TvPalette.TextMuted, modifier = Modifier.size(14.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (searchKeyword.isEmpty()) {
+                        Text("搜索订阅…", color = TvPalette.TextMuted, fontSize = 12.5.sp, maxLines = 1)
+                    }
+                    BasicTextField(
+                        value = searchKeyword,
+                        onValueChange = { searchKeyword = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = TvPalette.TextPrimary, fontSize = 12.5.sp),
+                        cursorBrush = SolidColor(TvPalette.PrimaryFill),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            TvGlassPillButton(
+                text = "排序 · ${effectiveSort.label}",
+                onClick = {
+                    val idx = ((availableSorts.indexOf(effectiveSort).coerceAtLeast(0)) + 1) % availableSorts.size
+                    sortMode = availableSorts[idx]
+                    if (sortMode != SubscribeSortMode.CUSTOM) isSortMode = false
+                },
+            )
+
+            if (canEnterSortMode || isSortMode) {
+                TvGlassPillButton(
+                    text = if (isSortMode) "完成排序" else "排序模式",
+                    onClick = {
+                        if (isSortMode) {
+                            isSortMode = false
+                        } else {
+                            isBatchMode = false
+                            selectedIds = emptySet()
+                            sortMode = SubscribeSortMode.CUSTOM
+                            isSortMode = true
+                            val key = SubscribeOrderMerger.configKey(serverTypeParam)
+                            if (key != null) {
+                                scope.launch { customOrderIds = repository.fetchUserConfigOrder(key) }
+                            }
+                        }
+                    },
+                )
+            }
+
+            TvGlassPillButton(
+                text = if (isBatchMode) "退出多选" else "多选",
+                onClick = {
+                    if (isBatchMode) {
+                        isBatchMode = false
+                        selectedIds = emptySet()
+                    } else {
+                        isSortMode = false
+                        isBatchMode = true
+                    }
+                },
+            )
+
             TvGlassPillButton(text = "＋ 发现订阅", onClick = onDiscover)
             Spacer(Modifier.weight(1f))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("${items.size}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text("项订阅", color = TvPalette.TextMuted, fontSize = 12.5.sp)
-                if (totalEps > 0) {
-                    Text("·", color = TvPalette.TextMuted, fontSize = 13.sp)
-                    Text("$overallPct%", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Text("($doneEps/$totalEps 集)", color = TvPalette.TextMuted, fontSize = 12.5.sp)
-                }
+                Text("${if (totalCount > 0) totalCount else items.size}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("项", color = TvPalette.TextMuted, fontSize = 12.5.sp)
                 var refreshFocused by remember { mutableStateOf(false) }
                 Box(
                     modifier = Modifier
@@ -158,7 +358,7 @@ fun TvSubscribeScreen(
                         .background(if (refreshFocused) Color.White else TvPalette.GlassCapsule)
                         .border(0.8.dp, if (refreshFocused) Color.White else TvPalette.Hairline, CircleShape)
                         .onFocusChanged { refreshFocused = it.isFocused }
-                        .clickable { reload() },
+                        .clickable { scope.launch { loadPage(reset = true) } },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -168,6 +368,56 @@ fun TvSubscribeScreen(
                         modifier = Modifier.size(16.dp),
                     )
                 }
+            }
+        }
+
+        if (isBatchMode) {
+            val loadedIds = filtered.map { it.id }.toSet()
+            val allSelected = loadedIds.isNotEmpty() && selectedIds.containsAll(loadedIds)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 48.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("已选 ${selectedIds.size} / ${filtered.size}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.weight(1f))
+                TvGlassPillButton(
+                    text = if (allSelected) "取消全选" else "全选当前",
+                    enabled = filtered.isNotEmpty() && !isBatchMutating,
+                    onClick = { selectedIds = if (allSelected) selectedIds - loadedIds else selectedIds + loadedIds },
+                )
+                TvGlassPillButton(
+                    text = "批量启用",
+                    enabled = selectedIds.isNotEmpty() && !isBatchMutating,
+                    onClick = { runBatchStatus("R") },
+                )
+                TvGlassPillButton(
+                    text = "批量暂停",
+                    enabled = selectedIds.isNotEmpty() && !isBatchMutating,
+                    onClick = { runBatchStatus("S") },
+                )
+                TvGlassPillButton(
+                    text = "批量取消订阅",
+                    enabled = selectedIds.isNotEmpty() && !isBatchMutating,
+                    onClick = { confirmBatchDelete = true },
+                )
+            }
+        } else if (isSortMode) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 48.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    if (isSavingOrder) "正在保存自定义排序…" else "排序模式：使用卡片下方「前移 / 后移」调整顺序并自动保存",
+                    color = TvPalette.TextSecondary,
+                    fontSize = 13.sp,
+                )
+                TvGlassPillButton(text = "完成排序", onClick = { isSortMode = false })
             }
         }
 
@@ -184,13 +434,15 @@ fun TvSubscribeScreen(
             }
             else -> {
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(6),
                     contentPadding = PaddingValues(horizontal = 48.dp, vertical = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(filtered, key = { it.id }) { sub ->
+                    itemsIndexed(filtered, key = { _, it -> it.id }) { index, sub ->
+                        val isSelected = sub.id in selectedIds
                         val frac = if (sub.totalEpisode > 0) {
                             (sub.totalEpisode - sub.lackEpisode).coerceAtLeast(0).toFloat() / sub.totalEpisode
                         } else null
@@ -202,19 +454,89 @@ fun TvSubscribeScreen(
                             sub.season?.let { "第 $it 季" },
                             epText.takeIf { it.isNotBlank() },
                         ).joinToString(" · ")
-                        TvPosterCard(
-                            title = sub.name,
-                            subtitle = subLine,
-                            imageUrl = sub.poster ?: sub.backdrop,
-                            badge = if (sub.vote > 0.0) "★ ${"%.1f".format(sub.vote)}" else "",
-                            bottomProgressFraction = frac,
-                            onFocused = { onBackdropChanged(sub.backdrop?.takeIf { it.isNotBlank() } ?: sub.poster) },
-                            onClick = { onSelectSubscription(sub) },
-                        )
+                        val badge = when {
+                            isBatchMode -> if (isSelected) "已选" else "选择"
+                            isSortMode -> "#${index + 1}"
+                            sub.vote > 0.0 -> "★ ${"%.1f".format(sub.vote)}"
+                            else -> ""
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TvPosterCard(
+                                title = sub.name,
+                                subtitle = subLine,
+                                imageUrl = sub.poster ?: sub.backdrop,
+                                badge = badge,
+                                bottomProgressFraction = frac,
+                                onFocused = { onBackdropChanged(sub.backdrop?.takeIf { it.isNotBlank() } ?: sub.poster) },
+                                onClick = {
+                                    if (isBatchMode) {
+                                        selectedIds = if (isSelected) selectedIds - sub.id else selectedIds + sub.id
+                                    } else if (!isSortMode) {
+                                        onSelectSubscription(sub)
+                                    }
+                                },
+                            )
+                            if (isSortMode) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    TvGlassPillButton(
+                                        text = "前移",
+                                        enabled = index > 0 && !isSavingOrder,
+                                        onClick = { moveItem(index, -1) },
+                                    )
+                                    TvGlassPillButton(
+                                        text = "后移",
+                                        enabled = index + 1 < filtered.size && !isSavingOrder,
+                                        onClick = { moveItem(index, 1) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (loadingMore) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(color = TvPalette.PrimaryFill, modifier = Modifier.size(26.dp))
+                            }
+                        }
+                    } else if (loadMoreFailed && hasMore) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                TvGlassPillButton(
+                                    text = "加载失败，重试下一页",
+                                    onClick = { scope.launch { loadPage(reset = false) } },
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (confirmBatchDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmBatchDelete = false },
+            title = { Text("批量取消订阅（${selectedIds.size}）") },
+            text = { Text("确认取消选中的 ${selectedIds.size} 项订阅吗？已入库影片不会被删除。") },
+            dismissButton = {
+                TextButton(onClick = { confirmBatchDelete = false }) { Text("取消") }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmBatchDelete = false
+                    runBatchDelete()
+                }) { Text("确认删除") }
+            },
+        )
     }
 }
 

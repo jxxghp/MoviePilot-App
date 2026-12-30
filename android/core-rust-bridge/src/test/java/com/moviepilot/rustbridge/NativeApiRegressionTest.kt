@@ -3840,9 +3840,9 @@ class NativeApiRegressionTest {
                 assertEquals("2026", query.queryParameter("year"))
                 assertEquals("unplayed", query.queryParameter("played_filter"))
                 assertEquals("合成", query.queryParameter("keyword"))
-                assertEquals("30", query.queryParameter("limit"))
+                assertEquals("20", query.queryParameter("limit"))
                 offsets += library to start
-                val end = minOf(start + 30, 33)
+                val end = minOf(start + 20, 33)
                 val rows = (start until end).joinToString(",") { """{"item_id":"$library-$it","title":"合成 $it"}""" }
                 exchange.reply(200, """{"data":{"items":[$rows],"total_count":33,"has_more":${end < 33}}}""")
             }
@@ -3855,7 +3855,7 @@ class NativeApiRegressionTest {
                 assertEquals(33, pager.state.value.items.size)
                 assertEquals(33, pager.state.value.totalCount)
                 assertFalse(pager.state.value.hasMore)
-                assertEquals(listOf(0, 30), offsets.filter { it.first == library }.map { it.second })
+                assertEquals(listOf(0, 20), offsets.filter { it.first == library }.map { it.second })
             }
         }
     }
