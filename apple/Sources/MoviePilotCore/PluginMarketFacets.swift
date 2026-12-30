@@ -22,15 +22,23 @@ public struct PluginMarketFacetOptions: Equatable, Sendable {
   public let labels: [String]
   public let repositories: [String]
 
+  /// 保留服务端提供的仓库标识，避免分页后仅显示当前页的筛选选项。
+  public init(authors: [String], labels: [String], repositories: [String]) {
+    self.authors = authors
+    self.labels = labels
+    self.repositories = repositories
+  }
+
   /// 根据快照提取并稳定排序作者、标签与原始仓库地址。
   public static func make(from items: [PluginMarketFacetItem]) -> Self {
     let authors = Set(items.flatMap { splitAuthors($0.author) })
     let labels = Set(items.flatMap(\.labels).flatMap(Self.splitLabels).filter { !$0.isEmpty })
-    let repositories = Set(items.compactMap { item -> String? in
-      guard let value = item.repositoryURL else { return nil }
-      let normalized = normalizedRepositoryKey(value)
-      return normalized.isEmpty ? nil : normalized
-    })
+    let repositories = Set(
+      items.compactMap { item -> String? in
+        guard let value = item.repositoryURL else { return nil }
+        let normalized = normalizedRepositoryKey(value)
+        return normalized.isEmpty ? nil : normalized
+      })
     return Self(
       authors: authors.sorted(by: facetValuePrecedes),
       labels: labels.sorted(by: facetValuePrecedes),
@@ -44,16 +52,19 @@ public struct PluginMarketFacetOptions: Equatable, Sendable {
     labels selectedLabels: Set<String>,
     repositories selectedRepositories: Set<String>
   ) -> Set<Int> {
-    Set(items.enumerated().compactMap { index, item in
-      let itemAuthors = Set(splitAuthors(item.author))
-      let itemLabels = Set(item.labels.flatMap(Self.splitLabels).filter { !$0.isEmpty })
-      let authorMatches = selectedAuthors.isEmpty || !selectedAuthors.isDisjoint(with: itemAuthors)
-      let labelMatches = selectedLabels.isEmpty || !selectedLabels.isDisjoint(with: itemLabels)
-      let repositoryKey = item.repositoryURL.map(normalizedRepositoryKey)
-      let repositoryMatches = selectedRepositories.isEmpty
-        || repositoryKey.map(selectedRepositories.contains) == true
-      return authorMatches && labelMatches && repositoryMatches ? index : nil
-    })
+    Set(
+      items.enumerated().compactMap { index, item in
+        let itemAuthors = Set(splitAuthors(item.author))
+        let itemLabels = Set(item.labels.flatMap(Self.splitLabels).filter { !$0.isEmpty })
+        let authorMatches =
+          selectedAuthors.isEmpty || !selectedAuthors.isDisjoint(with: itemAuthors)
+        let labelMatches = selectedLabels.isEmpty || !selectedLabels.isDisjoint(with: itemLabels)
+        let repositoryKey = item.repositoryURL.map(normalizedRepositoryKey)
+        let repositoryMatches =
+          selectedRepositories.isEmpty
+          || repositoryKey.map(selectedRepositories.contains) == true
+        return authorMatches && labelMatches && repositoryMatches ? index : nil
+      })
   }
 
   /// 兼容调用方按插件 ID 获取匹配结果；页面筛选应优先使用 `matchingIndices`。
@@ -85,6 +96,7 @@ public struct PluginMarketFacetOptions: Equatable, Sendable {
   /// 将仓库地址显示为来源域名与完整路径，保留分支及查询信息以区分来源。
   public static func repositoryTitle(for rawValue: String) -> String {
     let value = cleanFacetValue(rawValue)
+    if value == "local://" { return "本地插件" }
     if value.lowercased().hasPrefix("github:") {
       return String(value.dropFirst("github:".count))
     }
@@ -103,7 +115,9 @@ public struct PluginMarketFacetOptions: Equatable, Sendable {
 
   /// 标签按逗号、中文逗号及空白拆分并去重。
   public static func splitLabels(_ rawValue: String) -> [String] {
-    uniqueValues(rawValue.split(whereSeparator: { $0 == "," || $0 == "，" || $0.isWhitespace }).map(String.init))
+    uniqueValues(
+      rawValue.split(whereSeparator: { $0 == "," || $0 == "，" || $0.isWhitespace }).map(String.init)
+    )
   }
 
   private static func uniqueValues(_ values: [String]) -> [String] {

@@ -8536,7 +8536,25 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             } else {
                 emptyMap()
             }
-            pluginRows.mapNotNull { el ->
+            parsePluginRows(pluginRows, installedOnly, remoteVueIds, statsMap, ratingsMap)
+        } ?: return null
+        return synchronized(sessionLock) {
+            if (pluginFormAuth(expectedSession) == null) return@synchronized null
+            if (installedOnly) {
+                val ticket = installedReadTicket ?: return@synchronized null
+                if (!completeInstalledPluginListReadLocked(ticket, parsed)) return@synchronized null
+            } else {
+                cachedMarketPlugins = parsed
+            }
+            parsed
+        }
+    }
+
+    /** 复用完整插件协议，分页卡片直接使用本页随附的统计与评分。 */
+    private fun parsePluginRows(
+        pluginRows: JsonArray, installedOnly: Boolean = false, remoteVueIds: Set<String> = emptySet(),
+        statsMap: Map<String, Int> = emptyMap(), ratingsMap: Map<String, Pair<Double, Int>> = emptyMap(),
+    ): List<PluginItemDto> = pluginRows.mapNotNull { el ->
                 val obj = el.asObj() ?: return@mapNotNull null
                 val id = obj.str("id") ?: return@mapNotNull null
                 val rawSourceId = obj.str("source_plugin_id")
@@ -8597,17 +8615,29 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     releaseSupported = obj.bool("release") ?: false,
                 )
             }.distinctBy { it.id }
-        } ?: return null
-        return synchronized(sessionLock) {
-            if (pluginFormAuth(expectedSession) == null) return@synchronized null
-            if (installedOnly) {
-                val ticket = installedReadTicket ?: return@synchronized null
-                if (!completeInstalledPluginListReadLocked(ticket, parsed)) return@synchronized null
-            } else {
-                cachedMarketPlugins = parsed
-            }
-            parsed
-        }
+
+    /** 按会话读取市场指定页，独立保留已安装插件更新和全目录筛选项。 */
+    suspend fun fetchPluginMarketPage(query: PluginMarketQuery, page: Int, refresh: Boolean = false): PluginMarketPage? {
+        val expected = capturePluginFormSession() ?: return null
+        val auth = synchronized(sessionLock) { pluginFormAuth(expected) } ?: return null
+        val response = authedRequest(
+            listOf("plugin", "market", "page"), query = query.parameters(page, refresh),
+            expectedSession = auth, cancellable = true,
+        ).getOrNull() ?: return null
+        currentCoroutineContext().ensureActive()
+        if (!isPluginFormSessionCurrent(expected) || response.status !in 200..299) return null
+        val root = extractObject(response.body) ?: return null
+        val options = root["options"].asObj()
+        if (page == 1 && options == null) return null
+        /** 只在首屏以服务端完整选项初始化菜单。 */
+        fun values(key: String) = options?.get(key).asArr().orEmpty().mapNotNull { it.asPrim()?.content }
+        return PluginMarketPage(
+            items = parsePluginRows(root["items"].asArr() ?: return null),
+            updates = options?.get("updates").asArr()?.let { parsePluginRows(it) }.orEmpty(),
+            total = root.int("total") ?: return null, revision = root.str("revision") ?: return null,
+            authors = values("authors"), labels = values("labels"), repos = values("repos"),
+            stale = root.bool("stale") == true,
+        )
     }
 
     /** 从市场安装或更新插件（`GET /api/v1/plugin/install/{plugin_id}?repo_url=...&force=...`）。 */

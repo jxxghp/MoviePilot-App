@@ -26,11 +26,9 @@ import {
   PluginMarketFacetOption,
   PluginMarketFacetSelection,
   PluginMarketFacetSnapshot,
-  filterPluginMarketItems,
   parseHarmonyPluginLabels as parseHarmonyPluginFacetLabels,
   pluginMarketFacetSelectionCount,
-  pluginMarketFacetSnapshot,
-  pluginMarketRepositoryKey,
+  pluginMarketRepositoryLabel,
   prunePluginMarketFacetSelection
 } from './PluginMarketFacets';
 import { common, Want } from '@kit.AbilityKit';
@@ -79,6 +77,7 @@ import {
   MpUserSavePayload,
   MpSiteItem,
   MpMediaSearchSource,
+  MpPluginMarketPage,
   MpPluginItem,
   MpCommunityState,
   MpCommunityMedal,
@@ -939,6 +938,16 @@ export struct HarmonyPluginsPage {
   @State private loadingPluginLogs: boolean = false;
   @State private showMarketDetailSheet: boolean = false;
   @State private marketDetailTarget: MpPluginItem | null = null;
+  @State private marketTotal: number = 0;
+  @State private marketOptions: PluginMarketFacetSnapshot = { authors: [], labels: [], repositories: [] };
+  private marketUpdates: MpPluginItem[] = [];
+  private marketRevision: string = '';
+  private marketPage: number = 0;
+  private marketReadSequence: number = 0;
+  private marketPending: boolean = false;
+  private pendingMarketKey: string = '';
+  private marketTimer: number = -1;
+  private marketQueryKey: string = '';
   private marketSessionGeneration: number = 0;
   private vueChromeController: HarmonyVueChromeController = new HarmonyVueChromeController();
   onBack: () => void = () => {};
@@ -946,6 +955,8 @@ export struct HarmonyPluginsPage {
   /** 服务或账号切换时清除上一会话的市场筛选，避免跨实例复用旧值。 */
   onPluginMarketSessionChanged(): void {
     this.marketSessionGeneration++;
+    clearTimeout(this.marketTimer);
+    this.marketPending = false;
     this.installedReadSequence++;
     this.showInstalledOrderSheet = false;
     this.installedPlugins = [];
@@ -955,6 +966,11 @@ export struct HarmonyPluginsPage {
     this.clearAllMarketFacets();
     this.showMarketFacetSheet = false;
     this.marketPlugins = [];
+    this.marketUpdates = [];
+    this.marketOptions = { authors: [], labels: [], repositories: [] };
+    this.marketTotal = 0;
+    this.marketPage = 0;
+    this.marketQueryKey = '';
     this.marketLoadedOnce = false;
     if (this.pluginPageVisible) {
       this.restoreInstalledOrder();
@@ -965,7 +981,7 @@ export struct HarmonyPluginsPage {
 
   /** 返回当前完整市场快照生成的三维选项。 */
   private currentMarketFacetSnapshot(): PluginMarketFacetSnapshot {
-    return pluginMarketFacetSnapshot(this.marketPlugins);
+    return this.marketOptions;
   }
 
   /** 返回当前市场筛选选择的可序列化副本。 */
@@ -1012,10 +1028,11 @@ export struct HarmonyPluginsPage {
     if (this.marketFacetKind === 'label') {
       this.selectedMarketLabels = current;
     } else if (this.marketFacetKind === 'repository') {
-      this.selectedMarketRepositories = current.map((value: string) => pluginMarketRepositoryKey(value));
+      this.selectedMarketRepositories = current;
     } else {
       this.selectedMarketAuthors = current;
     }
+    this.queueMarketQuery();
   }
 
   /** 清空当前维度筛选。 */
@@ -1027,6 +1044,7 @@ export struct HarmonyPluginsPage {
     } else {
       this.selectedMarketAuthors = [];
     }
+    this.queueMarketQuery();
   }
 
   /** 清空市场全部三维筛选。 */
@@ -1034,6 +1052,7 @@ export struct HarmonyPluginsPage {
     this.selectedMarketAuthors = [];
     this.selectedMarketLabels = [];
     this.selectedMarketRepositories = [];
+    this.queueMarketQuery();
   }
 
   /** 打开指定维度的原生 bindSheet 多选层。 */
@@ -1065,8 +1084,15 @@ export struct HarmonyPluginsPage {
   }
 
   /** 将刷新后的完整市场快照同步到筛选选择，剔除失效值并保留有效值。 */
-  private reconcileMarketFacets(items: MpPluginItem[]): void {
-    const snapshot = pluginMarketFacetSnapshot(items);
+  private reconcileMarketFacets(page: MpPluginMarketPage): void {
+    const option = (key: string): PluginMarketFacetOption => { return { key: key, label: key }; };
+    const snapshot: PluginMarketFacetSnapshot = {
+      authors: page.authors.map(option), labels: page.labels.map(option),
+      repositories: page.repos.map((key: string): PluginMarketFacetOption => {
+        return { key: key, label: key === 'local://' ? '本地插件' : pluginMarketRepositoryLabel(key) };
+      })
+    };
+    this.marketOptions = snapshot;
     const pruned = prunePluginMarketFacetSelection(this.currentMarketFacetSelection(), snapshot);
     this.selectedMarketAuthors = pruned.authors;
     this.selectedMarketLabels = pruned.labels;
@@ -1086,6 +1112,8 @@ export struct HarmonyPluginsPage {
   aboutToDisappear(): void {
     this.pluginPageVisible = false;
     this.marketSessionGeneration++;
+    clearTimeout(this.marketTimer);
+    this.marketPending = false;
     this.installedReadSequence++;
     this.showInstalledOrderSheet = false;
     this.syncDetailBackFlag(false);
@@ -1136,6 +1164,7 @@ export struct HarmonyPluginsPage {
     };
   }
 
+  /** 安装完成时仅清除目标插件及对应来源的更新提示。 */
   private static markPluginUpdatedInList(
     items: MpPluginItem[],
     pluginId: string,
@@ -1163,8 +1192,9 @@ export struct HarmonyPluginsPage {
     return next;
   }
 
+  /** 全局更新候选独立于市场筛选，空候选也要消除旧的更新提示。 */
   private mergeMarketUpdatesOntoInstalled(installed: MpPluginItem[], market: MpPluginItem[]): MpPluginItem[] {
-    if (installed.length === 0 || market.length === 0) {
+    if (installed.length === 0) {
       return installed;
     }
     const updateById = new Map<string, MpPluginItem>();
@@ -1191,23 +1221,9 @@ export struct HarmonyPluginsPage {
     return merged;
   }
 
+  /** 首次进入插件页时读取首页的全局更新候选。 */
   private async loadMarketForUpdatesSilently(): Promise<void> {
-    if (this.marketLoadedOnce) { return; }
-    const generation = this.marketSessionGeneration;
-    try {
-      const market = await MoviePilotRepository.shared().fetchPluginsOrNull('market');
-      if (generation !== this.marketSessionGeneration) { return; }
-      if (market !== null) {
-        this.marketPlugins = market;
-        this.reconcileMarketFacets(market);
-        this.marketLoadedOnce = true;
-        if (this.installedPlugins.length > 0) {
-          this.installedPlugins = this.mergeMarketUpdatesOntoInstalled(this.installedPlugins, market);
-        }
-      }
-    } catch {
-      // silent background check
-    }
+    await this.loadMarketIfNeeded();
   }
 
   /** 根据实例地址及账号生成固定长度的偏好键。 */
@@ -1276,8 +1292,8 @@ export struct HarmonyPluginsPage {
     try {
       const loaded = await repo.fetchPluginsOrNull('installed');
       if (current() && loaded !== null) {
-        this.setInstalledPlugins(this.marketPlugins.length > 0
-          ? this.mergeMarketUpdatesOntoInstalled(loaded, this.marketPlugins) : loaded);
+        this.setInstalledPlugins(this.marketLoadedOnce
+          ? this.mergeMarketUpdatesOntoInstalled(loaded, this.marketUpdates) : loaded);
         return true;
       }
     } catch {
@@ -1301,30 +1317,20 @@ export struct HarmonyPluginsPage {
     const fallbackInstalled = HarmonyPluginsPage.markPluginUpdatedInList(
       this.installedPlugins, mutatedPluginId, mutatedSourcePluginId
     );
-    const fallbackMarket = HarmonyPluginsPage.markPluginUpdatedInList(
-      this.marketPlugins, mutatedPluginId, mutatedSourcePluginId
+    this.marketUpdates = HarmonyPluginsPage.markPluginUpdatedInList(
+      this.marketUpdates, mutatedPluginId, mutatedSourcePluginId
     );
     this.installedPlugins = fallbackInstalled;
-    this.marketPlugins = fallbackMarket;
-
+    this.marketPlugins = HarmonyPluginsPage.markPluginUpdatedInList(
+      this.marketPlugins, mutatedPluginId, mutatedSourcePluginId
+    );
     try {
-      const results = await Promise.all([
-        repo.fetchPluginsOrNull('installed'),
-        repo.fetchPluginsOrNull('market')
-      ]);
+      const installed = repo.fetchPluginsOrNull('installed');
+      await this.loadMarketIfNeeded(true);
+      const freshInstalled = await installed;
       if (!this.pluginPageVisible || generation !== this.marketSessionGeneration ||
         sequence !== this.installedReadSequence || auth !== repo.settingsSessionGeneration()) { return; }
-      const freshInstalled = results[0];
-      const freshMarket = results[1];
-      const effectiveMarket = freshMarket !== null ? freshMarket : fallbackMarket;
-      if (freshMarket !== null) {
-        this.marketPlugins = freshMarket;
-        this.reconcileMarketFacets(freshMarket);
-        this.marketLoadedOnce = true;
-      }
-      const baseInstalled = freshInstalled !== null ? freshInstalled : fallbackInstalled;
-      this.setInstalledPlugins(this.mergeMarketUpdatesOntoInstalled(baseInstalled,
-        effectiveMarket.length > 0 ? effectiveMarket : fallbackInstalled));
+      this.setInstalledPlugins(this.mergeMarketUpdatesOntoInstalled(freshInstalled ?? fallbackInstalled, this.marketUpdates));
     } catch {
       // 保留已在本地消标的兜底快照，不覆盖其余插件的更新状态
     }
@@ -1349,27 +1355,86 @@ export struct HarmonyPluginsPage {
     }
   }
 
-  private async loadMarketIfNeeded(force: boolean = false, forceRemote: boolean = false): Promise<boolean> {
-    if (!force && this.marketPlugins.length > 0) { return true; }
-    const generation = this.marketSessionGeneration;
-    this.loading = true;
-    try {
-      const loaded = await MoviePilotRepository.shared().fetchPluginsOrNull('market', forceRemote);
-      if (generation !== this.marketSessionGeneration) { return false; }
-      if (loaded !== null) {
-        this.marketPlugins = loaded;
-        this.reconcileMarketFacets(loaded);
-        this.marketLoadedOnce = true;
-        if (this.installedPlugins.length > 0) {
-          this.installedPlugins = this.mergeMarketUpdatesOntoInstalled(this.installedPlugins, loaded);
-        }
-        this.loading = false;
-        return true;
-      }
-    } catch {
-      // 拉取失败保留既有市场缓存，避免覆盖已安装列表的更新状态
-    }
+  /** 筛选变化立即废弃在途旧请求，连续输入只提交最后一次。 */
+  private queueMarketQuery(): void {
+    if (!this.pluginPageVisible || this.activeTabIdx !== 1) { return; }
+    clearTimeout(this.marketTimer);
+    this.marketReadSequence++;
+    this.marketPending = false;
     this.loading = false;
+    this.marketTimer = setTimeout(() => { this.loadMarketIfNeeded(); }, 180);
+  }
+
+  /** 全部筛选条件使用重复参数，保留仓库和作者原值。 */
+  private marketQuery(): string[][] {
+    const sorts: Record<string, string> = {
+      'default': 'default', 'installs': 'count', 'name': 'plugin_name', 'latest': 'latest', 'rating': 'average_rating'
+    };
+    const query: string[][] = [['keyword', this.searchQuery.trim()], ['sort_by', sorts[this.marketSortMode]]];
+    this.selectedMarketAuthors.forEach((value: string) => { query.push(['author', value]); });
+    this.selectedMarketLabels.forEach((value: string) => { query.push(['label', value]); });
+    this.selectedMarketRepositories.forEach((value: string) => { query.push(['repo', value]); });
+    return query;
+  }
+
+  /** 触底和末项可见统一进入此处，短屏连续补页，同一查询只允许一个续页请求。 */
+  private async loadMarketIfNeeded(force: boolean = false, append: boolean = false): Promise<boolean> {
+    const query = this.marketQuery();
+    const key = JSON.stringify(query);
+    if (append && (this.activeTabIdx !== 1 || this.marketPending || this.marketQueryKey !== key ||
+      this.marketPage * 20 >= this.marketTotal)) { return false; }
+    if (!force && !append && this.marketPending && this.pendingMarketKey === key) { return false; }
+    if (!force && !append && this.marketLoadedOnce && this.marketQueryKey === key) { return true; }
+    const generation = this.marketSessionGeneration;
+    const repo = MoviePilotRepository.shared();
+    const auth = repo.settingsSessionGeneration();
+    const sequence = ++this.marketReadSequence;
+    const current = (): boolean => this.pluginPageVisible && generation === this.marketSessionGeneration &&
+      sequence === this.marketReadSequence && auth === repo.settingsSessionGeneration();
+    const page = append ? this.marketPage + 1 : 1;
+    this.pendingMarketKey = key;
+    this.marketPending = true;
+    if (this.activeTabIdx === 1 && !append) { this.loading = true; }
+    try {
+      const loaded = await repo.fetchPluginMarketPage(query, page, force);
+      if (!current()) { return false; }
+      if (!loaded) { throw new Error('市场读取失败'); }
+      if (append && this.marketRevision !== loaded.revision) {
+        // 读取另一客户端刚发布的新首页，避免互相强刷导致快照版本不断变化。
+        this.marketLoadedOnce = false;
+        this.marketPending = false;
+        return await this.loadMarketIfNeeded();
+      }
+      if (!append) {
+        this.marketUpdates = loaded.updates;
+        this.reconcileMarketFacets(loaded);
+        if (JSON.stringify(this.marketQuery()) !== key) {
+          // 刷新后选项被移除，使用仍然有效的筛选条件重新查询首页。
+          this.marketLoadedOnce = false;
+          return await this.loadMarketIfNeeded();
+        }
+        this.marketLoadedOnce = true;
+        this.marketRevision = loaded.revision;
+        this.marketQueryKey = key;
+        this.installedPlugins = this.mergeMarketUpdatesOntoInstalled(this.installedPlugins, loaded.updates);
+      }
+      this.marketPage = page;
+      this.marketTotal = loaded.total;
+      this.marketPlugins = append ? this.marketPlugins.concat(loaded.items) : loaded.items;
+      if (!loaded.stale) { return true; }
+      this.listNotice = '仓库暂时不可用，正在显示上次的插件清单。';
+      this.listNoticeIsError = true;
+    } catch {
+      if (current()) {
+        this.listNoticeIsError = true;
+        this.listNotice = '插件市场加载失败，请下拉重试。';
+      }
+    } finally {
+      if (current()) {
+        this.marketPending = false;
+        if (!append && this.activeTabIdx === 1) { this.loading = false; }
+      }
+    }
     return false;
   }
 
@@ -1460,20 +1525,10 @@ export struct HarmonyPluginsPage {
     return this.installedPlugins.some((p: MpPluginItem) => p.id === pluginId);
   }
 
-  private static compareLatestPublished(a: MpPluginItem, b: MpPluginItem): number {
-    const aTime = a.addTime ?? 0;
-    const bTime = b.addTime ?? 0;
-    if (aTime > 0 && bTime > 0 && aTime !== bTime) {
-      return aTime - bTime;
-    }
-    if (aTime > 0 && bTime <= 0) { return -1; }
-    if (aTime <= 0 && bTime > 0) { return 1; }
-    return a.pluginName.localeCompare(b.pluginName);
-  }
-
-  /** 搜索只投影可见插件，默认列表使用本机保存顺序。 */
+  /** 已安装列表保留本地排序，市场直接展示服务端筛选和排序后的分页结果。 */
   private filteredPlugins(): MpPluginItem[] {
-    const src = this.activeTabIdx === 0 ? this.installedPlugins : this.marketPlugins;
+    if (this.activeTabIdx === 1) { return this.marketPlugins; }
+    const src = this.installedPlugins;
     const q = this.searchQuery.trim().toLowerCase();
     const searched: MpPluginItem[] = !q
       ? src.slice()
@@ -1490,21 +1545,7 @@ export struct HarmonyPluginsPage {
         .forEach((id: string) => { const item = matching.get(id); if (item) { ordered.push(item); } });
       return ordered;
     }
-    const matched = filterPluginMarketItems(searched, this.currentMarketFacetSelection());
-    if (this.marketSortMode === 'default') { return matched; }
-    if (this.marketSortMode === 'latest') {
-      return matched.sort((a: MpPluginItem, b: MpPluginItem) => HarmonyPluginsPage.compareLatestPublished(a, b));
-    }
-    if (this.marketSortMode === 'installs') {
-      return matched.sort((a: MpPluginItem, b: MpPluginItem) => (b.installCount ?? 0) - (a.installCount ?? 0));
-    }
-    if (this.marketSortMode === 'rating') {
-      return matched.sort((a: MpPluginItem, b: MpPluginItem) => (b.averageRating ?? 0) - (a.averageRating ?? 0));
-    }
-    if (this.marketSortMode === 'name') {
-      return matched.sort((a: MpPluginItem, b: MpPluginItem) => a.pluginName.localeCompare(b.pluginName));
-    }
-    return matched;
+    return searched;
   }
 
   /** 冻结搜索可见项和认证代次，其他插件的槽位不会进入拖动列表。 */
@@ -1666,7 +1707,7 @@ export struct HarmonyPluginsPage {
       this.syncDetailBackFlag(false);
       this.listNoticeIsError = false;
       this.listNotice = `已卸载插件「${pl.pluginName}」`;
-      await Promise.all([this.loadInstalled(), this.marketPlugins.length > 0 ? this.loadMarketIfNeeded(true) : Promise.resolve()]);
+      await Promise.all([this.loadInstalled(), this.loadMarketIfNeeded(true)]);
     } else {
       this.saveNotice = '卸载插件失败，请检查后端状态';
     }
@@ -2351,6 +2392,11 @@ export struct HarmonyPluginsPage {
               }
             })
           }
+          .onVisibleAreaChange([0.0, 0.5], (visible: boolean) => {
+            if (visible && pl.id === this.marketPlugins[this.marketPlugins.length - 1]?.id) {
+              this.loadMarketIfNeeded(false, true);
+            }
+          })
         }, (pl: MpPluginItem) => `${this.activeTabIdx}_${pl.id}_${this.isInstalledInList(pl.id)}_${Boolean(pl.hasUpdate)}_${this.installingId === pl.id}`)
       }
       .cachedCount(6)
@@ -2372,6 +2418,7 @@ export struct HarmonyPluginsPage {
       })
       .onReachEnd(() => {
         HarmonyBottomNavScrollBridge.reportReachBoundary('plugins', 'end');
+        this.loadMarketIfNeeded(false, true);
       })
       .width('100%')
       .height('100%')
@@ -2516,7 +2563,7 @@ export struct HarmonyPluginsPage {
               : `已安装 (${this.installedPlugins.length})`,
             ((this.loading && this.activeTabIdx === 1 && this.marketPlugins.length === 0) || (!this.marketLoadedOnce && this.marketPlugins.length === 0))
               ? '插件市场'
-              : `插件市场 (${this.marketPlugins.length})`
+              : `插件市场 (${this.marketTotal})`
           ],
           selectedIndex: this.activeTabIdx,
           onSelect: (idx: number) => {
@@ -2529,7 +2576,7 @@ export struct HarmonyPluginsPage {
           HarmonyFormSearchBar({
             value: this.searchQuery,
             placeholder: '搜索插件名称、作者或标签…',
-            onChange: (v: string) => { this.searchQuery = v; }
+            onChange: (v: string) => { this.searchQuery = v; this.queueMarketQuery(); }
           }).layoutWeight(1)
           if (this.activeTabIdx === 0 && this.filteredPlugins().length >= 2) {
             NativeAdaptivePill({ title: '排序', onTap: () => this.openInstalledOrder() })
@@ -2544,7 +2591,7 @@ export struct HarmonyPluginsPage {
                 NativeAdaptivePill({
                   title: opt.label,
                   selected: this.marketSortMode === opt.id,
-                  onTap: () => { this.marketSortMode = opt.id; }
+                  onTap: () => { this.marketSortMode = opt.id; this.queueMarketQuery(); }
                 })
               }, (opt: MpPluginMarketSortOption) => opt.id)
             }

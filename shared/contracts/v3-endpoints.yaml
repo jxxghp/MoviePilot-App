@@ -168,6 +168,7 @@ plugin:
   list: "GET /plugin/"
   installed: "GET /plugin/?state=installed"
   market: "GET /plugin/?state=market"
+  market_page: "GET /plugin/market/page"
   form: "GET /plugin/form/{plugin_id}"
   save: "PUT /plugin/{plugin_id}"
   page: "GET /plugin/page/{plugin_id}"

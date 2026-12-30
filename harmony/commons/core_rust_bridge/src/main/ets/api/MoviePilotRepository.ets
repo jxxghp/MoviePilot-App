@@ -896,6 +896,18 @@ export interface MpWorkflowItem {
   definitionRevision?: number;
 }
 
+/** 市场首屏携带完整筛选项与独立的已安装更新列表。 */
+export interface MpPluginMarketPage {
+  items: MpPluginItem[];
+  updates: MpPluginItem[];
+  authors: string[];
+  labels: string[];
+  repos: string[];
+  total: number;
+  revision: string;
+  stale: boolean;
+}
+
 export interface MpPluginItem {
   id: string;
   pluginName: string;
@@ -7457,6 +7469,33 @@ export class MoviePilotRepository {
     const ratingsMap = await ratingsPromise;
     if (resp.status !== 200) { return null; }
     const arr = unwrapArray(parseJsonSafe(resp.body));
+    return this.parsePluginRows(arr, state, remoteVueIds, statsMap, ratingsMap);
+  }
+
+  /** 复用会话鉴权和同名参数编码，拒绝异常信封和不完整的首屏。 */
+  async fetchPluginMarketPage(query: string[][], page: number, refresh: boolean): Promise<MpPluginMarketPage | null> {
+    const params = query.slice();
+    params.push(['page', String(page)], ['count', '20'], ['view', 'all'], ['refresh', String(refresh)]);
+    const response = await this.getMultiQuery(['plugin', 'market', 'page'], params);
+    if (response.status !== 200) { return null; }
+    const root = unwrapObject(parseJsonSafe(response.body));
+    if (!root || !Array.isArray(root['items']) || !strVal(root, 'revision')) { return null; }
+    const options = asRec(root['options']);
+    if (!options && page === 1) { return null; }
+    return {
+      items: this.parsePluginRows(unwrapArray(root['items'])),
+      updates: options ? this.parsePluginRows(unwrapArray(options['updates'])) : [],
+      authors: options ? unwrapArray(options['authors']).map((value: Object) => String(value)) : [],
+      labels: options ? unwrapArray(options['labels']).map((value: Object) => String(value)) : [],
+      repos: options ? unwrapArray(options['repos']).map((value: Object) => String(value)) : [],
+      total: numVal(root, 'total', 0), revision: strVal(root, 'revision'), stale: boolVal(root, 'stale', false)
+    };
+  }
+
+  /** 已安装项和市场分页共用字段映射，市场卡片直接取本页随附的安装量与评分。 */
+  private parsePluginRows(arr: Object[], state: string = 'market', remoteVueIds: Set<string> = new Set<string>(),
+    statsMap: Map<string, number> = new Map<string, number>(),
+    ratingsMap: Map<string, [number, number]> = new Map<string, [number, number]>()): MpPluginItem[] {
     const out: MpPluginItem[] = [];
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);
