@@ -18,6 +18,14 @@ struct NativeSubscriptionsPage: View {
     var id: String { rawValue }
   }
 
+  /// 订阅状态过滤。
+  private enum StateFilter: String, CaseIterable, Identifiable {
+    case all = "全部状态"
+    case running = "仅启用"
+    case paused = "仅暂停"
+    var id: String { rawValue }
+  }
+
   let session: NativeSession
   let isRootTab: Bool
   @Binding private var requestedFilter: Filter?
