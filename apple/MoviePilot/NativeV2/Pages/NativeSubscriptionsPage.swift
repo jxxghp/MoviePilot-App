@@ -18,23 +18,6 @@ struct NativeSubscriptionsPage: View {
     var id: String { rawValue }
   }
 
-  /// 订阅排序方式。
-  private enum SortMode: String, CaseIterable, Identifiable {
-    case defaultOrder = "默认顺序"
-    case titleAsc = "名称排序"
-    case progressDesc = "完成进度"
-    case dateDesc = "最近更新"
-    var id: String { rawValue }
-  }
-
-  /// 订阅状态过滤。
-  private enum StateFilter: String, CaseIterable, Identifiable {
-    case all = "全部状态"
-    case running = "仅启用"
-    case paused = "仅暂停"
-    var id: String { rawValue }
-  }
-
   let session: NativeSession
   let isRootTab: Bool
   @Binding private var requestedFilter: Filter?
@@ -50,7 +33,7 @@ struct NativeSubscriptionsPage: View {
   @State private var items: [NativeSubscribeItem] = []
   @State private var filter: Filter
   @State private var stateFilter: StateFilter = .all
-  @State private var sortMode: SortMode = .defaultOrder
+  @State private var sortMode: SubscribeSortOption = .dateDesc
   @State private var searchText = ""
   @State private var pullSearchState = SubscribePullSearchState()
   @State private var isScrollIdle = true
@@ -521,11 +504,11 @@ struct NativeSubscriptionsPage: View {
           }
         }
         Section("排序方式") {
-          ForEach(SortMode.allCases) { option in
+          ForEach(availableSortOptions) { option in
             Button {
               sortMode = option
             } label: {
-              if sortMode == option {
+              if effectiveSortMode == option {
                 Label(option.rawValue, systemImage: "checkmark")
               } else {
                 Text(option.rawValue)
@@ -534,7 +517,7 @@ struct NativeSubscriptionsPage: View {
           }
         }
       } label: {
-        let hasActiveSortOrState = stateFilter != .all || sortMode != .defaultOrder
+        let hasActiveSortOrState = stateFilter != .all || effectiveSortMode != .dateDesc
         filterMenuButtonFace(hasActiveSortOrState: hasActiveSortOrState)
       }
       .accessibilityLabel("筛选与排序")
@@ -639,6 +622,21 @@ struct NativeSubscriptionsPage: View {
     }
   }
 
+  /// 当前分类是否允许按缺失集数排序（电影、音乐不适用，对齐 Web 规则）。
+  private var allowsLackEpisodeSort: Bool {
+    filter == .all || filter == .tv
+  }
+
+  /// 当前分类下可见的排序选项。
+  private var availableSortOptions: [SubscribeSortOption] {
+    SubscribeSortModel.availableOptions(allowsLackEpisode: allowsLackEpisodeSort)
+  }
+
+  /// 当前实际生效的排序方式。
+  private var effectiveSortMode: SubscribeSortOption {
+    SubscribeSortModel.normalizeOption(sortMode, allowsLackEpisode: allowsLackEpisodeSort)
+  }
+
   /// 按所选类型、状态、关键字与排序整理后的订阅列表。
   private var filteredItems: [NativeSubscribeItem] {
     let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -662,19 +660,23 @@ struct NativeSubscriptionsPage: View {
       guard !trimmed.isEmpty else { return true }
       return item.displayTitle.lowercased().contains(trimmed)
     }
-    switch sortMode {
-    case .defaultOrder:
-      return matched
-    case .titleAsc:
-      return matched.sorted {
-        $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending
-      }
-    case .progressDesc:
-      return matched.sorted {
-        ($0.progressProjection?.fraction ?? 0) > ($1.progressProjection?.fraction ?? 0)
-      }
-    case .dateDesc:
-      return matched.sorted { $0.id > $1.id }
+    let activeSort = effectiveSortMode
+    return matched.sorted { lhs, rhs in
+      SubscribeSortModel.isOrderedBefore(
+        mode: activeSort,
+        lhsID: lhs.id,
+        lhsTitle: lhs.displayTitle,
+        lhsDate: lhs.date,
+        lhsLastUpdate: lhs.lastUpdate,
+        lhsLackEpisode: lhs.lackEpisode,
+        lhsProgress: lhs.progressProjection?.fraction ?? 0,
+        rhsID: rhs.id,
+        rhsTitle: rhs.displayTitle,
+        rhsDate: rhs.date,
+        rhsLastUpdate: rhs.lastUpdate,
+        rhsLackEpisode: rhs.lackEpisode,
+        rhsProgress: rhs.progressProjection?.fraction ?? 0
+      )
     }
   }
 
@@ -1448,6 +1450,8 @@ private struct NativeSubscribeItem: Decodable, Sendable, Identifiable {
   let totalTracks: Int?
   let completedTracks: Int?
   let episodeGroup: String?
+  let date: String?
+  let lastUpdate: String?
 
   /// 标题附带季号（供搜索过滤与编辑弹窗标题使用）。
   var displayTitle: String {
@@ -1566,6 +1570,8 @@ private struct NativeSubscribeItem: Decodable, Sendable, Identifiable {
     totalTracks = try? container.decodeIfPresent(Int.self, forKey: .totalTracks)
     completedTracks = try? container.decodeIfPresent(Int.self, forKey: .completedTracks)
     episodeGroup = try? container.decodeIfPresent(String.self, forKey: .episodeGroup)
+    date = try? container.decodeIfPresent(String.self, forKey: .date)
+    lastUpdate = try? container.decodeIfPresent(String.self, forKey: .lastUpdate)
   }
 
   /// 对应 `_SchemaSubscribe` 字段。
@@ -1594,6 +1600,8 @@ private struct NativeSubscribeItem: Decodable, Sendable, Identifiable {
     case totalTracks = "total_tracks"
     case completedTracks = "completed_tracks"
     case episodeGroup = "episode_group"
+    case date
+    case lastUpdate = "last_update"
   }
 }
 

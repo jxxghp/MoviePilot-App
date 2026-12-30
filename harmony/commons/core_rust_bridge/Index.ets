@@ -413,3 +413,13 @@ export {
   parseTvPairingTarget,
   submitTvPairingAuthorization
 } from './src/main/ets/api/TVPairingHelper';
+export {
+  SubscribeSortOption,
+  SubscribeSortableItem,
+  SUBSCRIBE_SORT_OPTIONS,
+  availableSubscribeSortOptions,
+  normalizeSubscribeSortMode,
+  parseSubscribeTimestamp,
+  compareSubscribeByDateDesc,
+  sortSubscriptions
+} from './src/main/ets/api/SubscribeSort';

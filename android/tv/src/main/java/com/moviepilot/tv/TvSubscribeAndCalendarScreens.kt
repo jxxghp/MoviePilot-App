@@ -48,6 +48,8 @@ import com.moviepilot.rustbridge.CalendarEntryDto
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.SubscribeItemDto
+import com.moviepilot.rustbridge.SubscribeSort
+import com.moviepilot.rustbridge.SubscribeSortMode
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -75,7 +77,11 @@ fun TvSubscribeScreen(
     fun reload(force: Boolean = true) {
         loading = items.isEmpty()
         scope.launch {
-            val fetched = runCatching { repository.fetchSubscriptions(forceRefresh = force) }.getOrDefault(emptyList())
+            // 默认按添加时间倒序展示最新订阅，与 Web 端保持一致。
+            val fetched = SubscribeSort.sort(
+                runCatching { repository.fetchSubscriptions(forceRefresh = force) }.getOrDefault(emptyList()),
+                SubscribeSortMode.DATE_DESC,
+            )
             items = fetched
             cache?.subscriptions = fetched
             cache?.subscribeLoadedNonce = refreshNonce
@@ -88,9 +94,10 @@ fun TvSubscribeScreen(
     LaunchedEffect(repository, refreshNonce, cache) {
         val cachedSubs = cache?.subscriptions
         if (cachedSubs != null && cache.subscribeLoadedNonce == refreshNonce) {
-            items = cachedSubs
+            val sortedCached = SubscribeSort.sort(cachedSubs, SubscribeSortMode.DATE_DESC)
+            items = sortedCached
             loading = false
-            val first = cachedSubs.firstOrNull()
+            val first = sortedCached.firstOrNull()
             onBackdropChanged(first?.backdrop?.takeIf { it.isNotBlank() } ?: first?.poster)
         } else {
             reload(force = refreshNonce > 0 || cachedSubs == null)
@@ -98,12 +105,13 @@ fun TvSubscribeScreen(
     }
 
     val filtered = remember(items, filter) {
-        when (filter) {
+        val matched = when (filter) {
             "电影" -> items.filter { it.type == "电影" }
             "电视剧" -> items.filter { it.type == "电视剧" }
             "音乐" -> items.filter { it.type == "音乐" }
             else -> items
         }
+        SubscribeSort.sort(matched, SubscribeSortMode.DATE_DESC)
     }
 
     val totalEps = remember(items) { items.sumOf { it.totalEpisode.coerceAtLeast(0) } }

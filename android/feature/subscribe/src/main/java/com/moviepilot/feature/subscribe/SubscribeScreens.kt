@@ -46,6 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -62,6 +63,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
@@ -163,6 +165,8 @@ import com.moviepilot.rustbridge.SubscribeDownloadFileDto
 import com.moviepilot.rustbridge.SubscribeEpisodeFileGroupDto
 import com.moviepilot.rustbridge.SubscribeFilesInfoDto
 import com.moviepilot.rustbridge.SubscribeItemDto
+import com.moviepilot.rustbridge.SubscribeSort
+import com.moviepilot.rustbridge.SubscribeSortMode
 import com.moviepilot.rustbridge.SubscribeLibraryFileDto
 import com.moviepilot.rustbridge.StorageConfigDto
 import com.moviepilot.rustbridge.StorageIdentity
@@ -428,13 +432,25 @@ fun SubscriptionsScreen(
         val musicCnt = items.count { it.type == "音乐" }
         val showCounts = !isLoading || items.isNotEmpty()
         var filterKeyword by rememberSaveable { mutableStateOf("") }
+        var sortModeName by rememberSaveable { mutableStateOf(SubscribeSortMode.DATE_DESC.name) }
+        var sortMenuExpanded by remember { mutableStateOf(false) }
+        val allowsLackEpisodeSort = selectedCategory == "all" || selectedCategory == "tv"
+        val rawSortMode = remember(sortModeName) {
+            runCatching { SubscribeSortMode.valueOf(sortModeName) }.getOrDefault(SubscribeSortMode.DATE_DESC)
+        }
+        val availableSortOptions = remember(allowsLackEpisodeSort) {
+            SubscribeSort.availableOptions(allowsLackEpisodeSort)
+        }
+        val effectiveSortMode = remember(rawSortMode, allowsLackEpisodeSort) {
+            SubscribeSort.normalizeMode(rawSortMode, allowsLackEpisodeSort)
+        }
         val filterChips = listOf(
             "all" to if (showCounts) "全部 ${items.count { repository.allowsMediaType(it.type) }}" else "全部",
             "movie" to if (showCounts) "电影 $movieCnt" else "电影",
             "tv" to if (showCounts) "电视剧 $tvCnt" else "电视剧",
             "music" to if (showCounts) "音乐 $musicCnt" else "音乐",
         ).filter { musicFeatureEnabled || it.first != "music" }
-        val filtered = remember(items, selectedCategory, musicFeatureEnabled, filterKeyword) {
+        val filtered = remember(items, selectedCategory, musicFeatureEnabled, filterKeyword, effectiveSortMode) {
             val byCategory = when (selectedCategory) {
                 "movie" -> items.filter { it.type == "电影" }
                 "tv" -> items.filter { it.type == "电视剧" }
@@ -442,7 +458,7 @@ fun SubscriptionsScreen(
                 else -> items.filter { repository.allowsMediaType(it.type) }
             }
             val needle = filterKeyword.trim().lowercase()
-            if (needle.isEmpty()) {
+            val matched = if (needle.isEmpty()) {
                 byCategory
             } else {
                 byCategory.filter { sub ->
@@ -453,6 +469,7 @@ fun SubscriptionsScreen(
                         sub.description.lowercase().contains(needle)
                 }
             }
+            SubscribeSort.sort(matched, effectiveSortMode)
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
@@ -469,39 +486,99 @@ fun SubscriptionsScreen(
                 }
             }
 
-            // 本地关键词快速过滤条
-            CinematicPanel(
-                padding = 0.dp,
-                cornerRadius = 18.dp,
-                showsShadow = false,
+            // 本地关键词快速过滤条 + 排序菜单按钮（默认按添加时间倒序，与 Web 端一致）
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = margin, end = margin, bottom = if (compactHeight) 6.dp else 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                CinematicPanel(
+                    padding = 0.dp,
+                    cornerRadius = 18.dp,
+                    showsShadow = false,
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
-                    Box(modifier = Modifier.weight(1f).padding(vertical = 10.dp)) {
-                        if (filterKeyword.isEmpty()) {
-                            Text("按片名、年份或订阅者过滤…", color = colors.textMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                        Box(modifier = Modifier.weight(1f).padding(vertical = 10.dp)) {
+                            if (filterKeyword.isEmpty()) {
+                                Text("按片名、年份或订阅者过滤…", color = colors.textMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            BasicTextField(
+                                value = filterKeyword,
+                                onValueChange = { filterKeyword = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = colors.textPrimary, fontSize = 14.sp),
+                                cursorBrush = SolidColor(colors.accent),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
-                        BasicTextField(
-                            value = filterKeyword,
-                            onValueChange = { filterKeyword = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = colors.textPrimary, fontSize = 14.sp),
-                            cursorBrush = SolidColor(colors.accent),
-                            modifier = Modifier.fillMaxWidth(),
+                        if (filterKeyword.isNotEmpty()) {
+                            IconButton(onClick = { filterKeyword = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "清除筛选关键词", tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+                val isCustomSort = effectiveSortMode != SubscribeSortMode.DATE_DESC
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(if (isCustomSort) colors.accent.copy(alpha = if (colors.isDark) 0.22f else 0.14f) else colors.chipFill)
+                            .border(
+                                0.75.dp,
+                                if (isCustomSort) colors.accent.copy(alpha = 0.45f) else colors.divider,
+                                CircleShape,
+                            )
+                            .clickable { sortMenuExpanded = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.SwapVert,
+                            contentDescription = "排序方式：${effectiveSortMode.label}",
+                            tint = if (isCustomSort) colors.accent else colors.textSecondary,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                    if (filterKeyword.isNotEmpty()) {
-                        IconButton(onClick = { filterKeyword = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "清除筛选关键词", tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                    DropdownMenu(
+                        expanded = sortMenuExpanded,
+                        onDismissRequest = { sortMenuExpanded = false },
+                    ) {
+                        availableSortOptions.forEach { option ->
+                            val selected = option == effectiveSortMode
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        option.label,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) colors.accent else colors.textPrimary,
+                                    )
+                                },
+                                trailingIcon = if (selected) {
+                                    {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = colors.accent,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    sortModeName = option.name
+                                    sortMenuExpanded = false
+                                },
+                            )
                         }
                     }
                 }

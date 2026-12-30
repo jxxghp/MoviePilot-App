@@ -3103,6 +3103,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             mediaCategory = obj.str("media_category") ?: "",
             customWords = obj.str("custom_words") ?: "",
             date = obj.str("date") ?: "",
+            lastUpdate = obj.str("last_update") ?: "",
             username = obj.str("username") ?: "",
             description = obj.str("description") ?: "",
             startEpisode = obj.int("start_episode"),

@@ -1,3 +1,4 @@
+import MoviePilotCore
 import SwiftUI
 
 /// TV 订阅中心：纯海报墙浏览 + 遥控器点击弹出 Apple TV Liquid Glass 操作浮层，卡片零冗余按钮。
@@ -66,21 +67,29 @@ struct TVSubscribeView: View {
   @State private var didAutoOpenSheet = false
 
   private var filteredSubscriptions: [TVSubscribeItem] {
-    switch activeTab {
-    case .all: subscriptions
-    case .tv:
-      subscriptions.filter {
-        ($0.type ?? "").contains("电视") || ($0.type ?? "").lowercased().contains("tv")
+    let matched: [TVSubscribeItem] =
+      switch activeTab {
+      case .all: subscriptions
+      case .tv:
+        subscriptions.filter {
+          ($0.type ?? "").contains("电视") || ($0.type ?? "").lowercased().contains("tv")
+        }
+      case .movie:
+        subscriptions.filter {
+          ($0.type ?? "").contains("电影") || ($0.type ?? "").lowercased().contains("movie")
+        }
+      case .music:
+        subscriptions.filter {
+          ($0.type ?? "").contains("音乐") || ($0.type ?? "").lowercased().contains("music")
+        }
+      case .discover: []
       }
-    case .movie:
-      subscriptions.filter {
-        ($0.type ?? "").contains("电影") || ($0.type ?? "").lowercased().contains("movie")
-      }
-    case .music:
-      subscriptions.filter {
-        ($0.type ?? "").contains("音乐") || ($0.type ?? "").lowercased().contains("music")
-      }
-    case .discover: []
+    // 默认按添加时间倒序展示最新订阅，与 Web 端保持一致。
+    return matched.sorted { lhs, rhs in
+      SubscribeSortModel.isOrderedBeforeByDateDesc(
+        lhsID: lhs.id, lhsDate: lhs.date,
+        rhsID: rhs.id, rhsDate: rhs.date
+      )
     }
   }
 

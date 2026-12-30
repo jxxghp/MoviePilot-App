@@ -158,6 +158,7 @@ data class SubscribeItemDto(
     val mediaCategory: String = "",
     val customWords: String = "",
     val date: String = "",
+    @SerialName("last_update") val lastUpdate: String = "",
     val username: String = "",
     val description: String = "",
     val startEpisode: Int? = null,

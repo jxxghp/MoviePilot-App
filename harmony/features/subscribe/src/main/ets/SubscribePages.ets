@@ -19,7 +19,11 @@ import {
   MpSubscribeFilesInfo,
   MpStorageConfig,
   findStorage,
-  MpRemoteImage
+  MpRemoteImage,
+  SubscribeSortOption,
+  availableSubscribeSortOptions,
+  normalizeSubscribeSortMode,
+  sortSubscriptions
 } from '@moviepilot/core_rust_bridge';
 import {
   CinematicPanel,
@@ -128,6 +132,7 @@ export struct HarmonySubscriptionsPage {
   @State private squareModeIndex: number = 0; // 0: 热门电影, 1: 热门剧集, 2: 社区分享
   @State private filter: string = '全部';
   @State private subscriptionQuery: string = '';
+  @State private sortMode: string = 'date';
   @State private loading: boolean = true;
   @State private popularItems: MpPopularSubscription[] = [];
   @State private popularMovieFilters: MpPopularSubscriptionFilters = defaultPopularFilters();
@@ -941,11 +946,35 @@ export struct HarmonySubscriptionsPage {
     return this.items.filter((i: MpSubscribeItem) => i.type === t).length;
   }
 
-  /** 根据当前媒体筛选与音乐可用状态展示订阅列表。 */
+  /** 当前分类是否允许按缺失集数排序（电影、音乐不适用，对齐 Web 规则）。 */
+  private allowsLackEpisodeSort(): boolean {
+    return this.filter === '全部' || this.filter === '电视剧';
+  }
+
+  /** 当前分类下实际生效的排序模式。 */
+  private effectiveSortMode(): string {
+    return normalizeSubscribeSortMode(this.sortMode, this.allowsLackEpisodeSort());
+  }
+
+  /** 根据当前媒体筛选、关键字与排序条件展示订阅列表（默认按添加时间倒序，与 Web 一致）。 */
   private filteredItems(): MpSubscribeItem[] {
     const q = this.subscriptionQuery.trim().toLowerCase();
-    return this.items.filter((item: MpSubscribeItem) => MoviePilotRepository.allowsMediaType(item.type) &&
+    const matched = this.items.filter((item: MpSubscribeItem) => MoviePilotRepository.allowsMediaType(item.type) &&
       (this.filter === '全部' || item.type === this.filter) && (!q || item.name.toLowerCase().includes(q)));
+    return sortSubscriptions(matched, this.effectiveSortMode());
+  }
+
+  /** 订阅列表排序按钮的原生系统菜单。 */
+  @Builder
+  private subscribeSortMenuBuilder() {
+    Menu() {
+      ForEach(availableSubscribeSortOptions(this.allowsLackEpisodeSort()), (option: SubscribeSortOption) => {
+        MenuItem({
+          content: option.value === this.effectiveSortMode() ? '✓ ' + option.label : option.label
+        })
+          .onClick(() => { this.sortMode = option.value; })
+      }, (option: SubscribeSortOption): string => option.value)
+    }
   }
 
   private posterColumnsTemplate(): string {
@@ -2242,9 +2271,30 @@ export struct HarmonySubscriptionsPage {
           .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
           .scrollBar(BarState.Off)
 
-          TextInput({ placeholder: '搜索我的订阅', text: this.subscriptionQuery })
-            .width('92%').cancelButton({ style: CancelButtonStyle.INPUT })
-            .onChange((value: string) => { this.subscriptionQuery = value; })
+          Row({ space: 8 }) {
+            TextInput({ placeholder: '搜索我的订阅', text: this.subscriptionQuery })
+              .layoutWeight(1)
+              .cancelButton({ style: CancelButtonStyle.INPUT })
+              .onChange((value: string) => { this.subscriptionQuery = value; })
+            Button() {
+              SymbolGlyph($r('sys.symbol.sort'))
+                .fontSize(18)
+                .fontColor([this.effectiveSortMode() !== 'date'
+                  ? this.accentHex
+                  : mpPrimaryText(this.isDark)])
+            }
+            .width(40)
+            .height(40)
+            .borderRadius(20)
+            .backgroundColor(this.effectiveSortMode() !== 'date'
+              ? HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '33' : '22')
+              : HarmonyThemeColors.chipFill(this.isDark))
+            .accessibilityText('排序方式')
+            .bindMenu(this.subscribeSortMenuBuilder())
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16 })
+          .alignItems(VerticalAlign.Center)
 
           if (this.loading && this.items.length === 0) {
             HarmonyPosterRowCardGridSkeleton({

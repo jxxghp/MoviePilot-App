@@ -10,7 +10,8 @@ import {
   MpMusicTrackItem,
   MpMusicAlbum,
   MpRemoteImage,
-  MpSubscribeItem
+  MpSubscribeItem,
+  sortSubscriptions
 } from '@moviepilot/core_rust_bridge';
 import {
   editionSignature, recommendedEdition, playbackEditionLabel, supportsHdr,
@@ -309,7 +310,8 @@ struct TvIndex {
     this.continueWatching = results[0];
     this.latestItems = results[1];
     this.favoriteItems = results[2];
-    this.subscriptions = results[3];
+    // 默认按添加时间倒序展示最新订阅，与 Web 端保持一致。
+    this.subscriptions = sortSubscriptions(results[3], 'date');
 
     const firstHero = this.latestItems.length > 0 ? this.latestItems[0]
       : (this.favoriteItems.length > 0 ? this.favoriteItems[0] : null);
@@ -668,13 +670,15 @@ struct TvIndex {
   }
 
   private filteredSubscriptions(): MpSubscribeItem[] {
+    let matched: MpSubscribeItem[];
     if (this.subFilter === '电影') {
-      return this.subscriptions.filter((s: MpSubscribeItem) => s.type === '电影');
+      matched = this.subscriptions.filter((s: MpSubscribeItem) => s.type === '电影');
+    } else if (this.subFilter === '电视剧' || this.subFilter === '音乐') {
+      matched = this.subscriptions.filter((s: MpSubscribeItem) => s.type === this.subFilter);
+    } else {
+      matched = this.subscriptions;
     }
-    if (this.subFilter === '电视剧' || this.subFilter === '音乐') {
-      return this.subscriptions.filter((s: MpSubscribeItem) => s.type === this.subFilter);
-    }
-    return this.subscriptions;
+    return sortSubscriptions(matched, 'date');
   }
 
   private totalSubEpisodes(): number {
@@ -1630,7 +1634,7 @@ struct TvIndex {
                     this.subscriptions = this.subscriptions.filter((s: MpSubscribeItem) => s.id !== target.id);
                     this.loadedCalendarTab = false;
                     MoviePilotRepository.shared().fetchSubscriptions(false, true).then((fresh: MpSubscribeItem[]) => {
-                      this.subscriptions = fresh;
+                      this.subscriptions = sortSubscriptions(fresh, 'date');
                     }).catch(() => {});
                   }).catch(() => {});
                 }

@@ -699,6 +699,7 @@ export interface MpSubscribeItem extends SubscribeAirInput {
   showEditDialog?: boolean;
   interval?: number;
   date?: string;
+  lastUpdate?: string;
   rawJson?: string;
 }
 
@@ -5695,6 +5696,7 @@ export class MoviePilotRepository {
       showEditDialog: isEnabledSubscribeFlag(r['show_edit_dialog']),
       interval: numVal(r, 'search_interval', numVal(r, 'interval', 0)),
       date: strVal(r, 'date'),
+      lastUpdate: strVal(r, 'last_update'),
       rawJson: JSON.stringify(r)
     };
   }
