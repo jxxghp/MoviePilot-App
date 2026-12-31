@@ -1543,6 +1543,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private let orientationButton = UIButton(type: .system)
   private let aspectButton = UIButton(type: .system)
   private let audioTrackButton = UIButton(type: .system)
+  private let subtitleTrackButton = UIButton(type: .system)
   private let pictureInPictureButton = UIButton(type: .system)
   /// 播放器初始化完成前隐藏的顶部辅助操作。
   private var videoTopActionsStack: UIStackView?
@@ -2206,6 +2207,12 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       updateAspectButton()
 
       let airPlayTopControl = makeVideoAirPlayControl(diameter: topButtonDiameter)
+      // 保留隐藏的原生 AVRoutePickerView 在视图层级中，供「更多」菜单触发隔空播放。
+      airPlayTopControl.isHidden = true
+      airPlayTopControl.alpha = 0
+      airPlayTopControl.isUserInteractionEnabled = false
+      view.addSubview(airPlayTopControl)
+
       configureVideoIconDockButton(
         pictureInPictureButton, symbol: "pip.enter", accessibility: L10n.text("小窗播放"),
         pointSize: topIconPointSize, weight: .regular)
@@ -2215,6 +2222,20 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         UIAction { [weak self] _ in self?.minimizePlayback() }, for: .touchUpInside)
 
       configureVideoIconDockButton(
+        subtitleTrackButton, symbol: "captions.bubble", accessibility: L10n.text("字幕"),
+        pointSize: topIconPointSize, weight: .regular)
+      subtitleTrackButton.accessibilityIdentifier = "video-playback-subtitles"
+      subtitleTrackButton.showsMenuAsPrimaryAction = true
+      subtitleTrackButton.menu = makeVideoSubtitleMenu()
+
+      configureVideoIconDockButton(
+        audioTrackButton, symbol: "waveform", accessibility: L10n.text("音轨"),
+        pointSize: topIconPointSize, weight: .regular)
+      audioTrackButton.accessibilityIdentifier = "video-playback-audio"
+      audioTrackButton.showsMenuAsPrimaryAction = true
+      audioTrackButton.menu = makeVideoAudioMenu()
+
+      configureVideoIconDockButton(
         videoMoreButton, symbol: "ellipsis", accessibility: L10n.text("更多播放选项"),
         pointSize: topIconPointSize, weight: .regular)
       videoMoreButton.accessibilityIdentifier = "video-playback-more"
@@ -2222,14 +2243,16 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       playbackMenuButton = videoMoreButton
       videoMoreButton.menu = makePlaybackMenu()
 
-      let aspectTopContainer = fixedSquareControl(aspectButton, diameter: topButtonDiameter)
       let pipTopContainer = fixedSquareControl(pictureInPictureButton, diameter: topButtonDiameter)
-      videoLandscapeOnlyTopControls = [aspectTopContainer, pipTopContainer, airPlayTopControl]
+      let subtitleTopContainer = fixedSquareControl(
+        subtitleTrackButton, diameter: topButtonDiameter)
+      let audioTopContainer = fixedSquareControl(audioTrackButton, diameter: topButtonDiameter)
+      videoLandscapeOnlyTopControls = [pipTopContainer, subtitleTopContainer, audioTopContainer]
 
       let topActionsStack = UIStackView(arrangedSubviews: [
-        aspectTopContainer,
         pipTopContainer,
-        airPlayTopControl,
+        subtitleTopContainer,
+        audioTopContainer,
         fixedSquareControl(videoMoreButton, diameter: topButtonDiameter),
       ])
       topActionsStack.axis = .horizontal
@@ -2665,37 +2688,35 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     let speedMenu = makeSpeedSubmenu()
     var elements: [UIMenuElement] = []
 
-    // 竖屏宽度有限：顶栏快捷入口（画面填充、小窗播放、隔空播放）全部折进更多菜单。
-    if !isVideoLandscape {
-      var portraitTopActions: [UIMenuElement] = [
-        UIAction(
-          title: isAspectFill ? L10n.text("适应屏幕") : L10n.text("铺满屏幕"),
-          subtitle: isAspectFill ? L10n.text("当前：铺满裁剪") : L10n.text("当前：自适应"),
-          image: UIImage(systemName: aspectSymbolName())
-        ) { [weak self] _ in
-          self?.toggleAspectMode()
-        }
-      ]
-      if pictureInPictureAvailable {
-        portraitTopActions.append(
-          UIAction(
-            title: L10n.text("小窗播放"),
-            image: UIImage(systemName: "pip.enter")
-          ) { [weak self] _ in
-            self?.minimizePlayback()
-          }
-        )
+    // 画面填充与隔空播放统一收进更多菜单；小窗播放在竖屏宽度有限时折叠进更多菜单。
+    var quickActions: [UIMenuElement] = [
+      UIAction(
+        title: isAspectFill ? L10n.text("适应屏幕") : L10n.text("铺满屏幕"),
+        subtitle: isAspectFill ? L10n.text("当前：铺满裁剪") : L10n.text("当前：自适应"),
+        image: UIImage(systemName: aspectSymbolName())
+      ) { [weak self] _ in
+        self?.toggleAspectMode()
       }
-      portraitTopActions.append(
+    ]
+    if !isVideoLandscape, pictureInPictureAvailable {
+      quickActions.append(
         UIAction(
-          title: L10n.text("投屏与隔空播放"),
-          image: UIImage(systemName: "airplayvideo")
+          title: L10n.text("小窗播放"),
+          image: UIImage(systemName: "pip.enter")
         ) { [weak self] _ in
-          self?.triggerVideoAirPlayPicker()
+          self?.minimizePlayback()
         }
       )
-      elements.append(UIMenu(title: "", options: .displayInline, children: portraitTopActions))
     }
+    quickActions.append(
+      UIAction(
+        title: L10n.text("投屏与隔空播放"),
+        image: UIImage(systemName: "airplayvideo")
+      ) { [weak self] _ in
+        self?.triggerVideoAirPlayPicker()
+      }
+    )
+    elements.append(UIMenu(title: "", options: .displayInline, children: quickActions))
 
     if infoOptions.enabled("menu") {
       elements.append(
@@ -3526,21 +3547,21 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     ])
   }
 
-  /// 视频控制布局：中央固定三键（章节/剧集切换），底部以时间轴和纯图标工具栏自适应横竖屏。
+  /// 视频控制布局：中央固定三键（快退 10s / 播放暂停 / 快进 10s），底部仅保留时间轴、切集、选集与方向切换。
   private func configureVideoControlsLayout() {
     configureVideoTransportButton(
-      skipBackButton, symbol: "backward.end.fill",
-      accessibility: L10n.text("上一章节"), diameter: 54, pointSize: 22)
+      skipBackButton, symbol: "gobackward.10",
+      accessibility: L10n.text("快退 10 秒"), diameter: 54, pointSize: 22)
     configureVideoTransportButton(
       playButton, symbol: "pause.fill", accessibility: L10n.text("暂停"), diameter: 68, pointSize: 26)
     configureVideoTransportButton(
-      skipForwardButton, symbol: "forward.end.fill",
-      accessibility: L10n.text("下一章节"), diameter: 54, pointSize: 22)
+      skipForwardButton, symbol: "goforward.10",
+      accessibility: L10n.text("快进 10 秒"), diameter: 54, pointSize: 22)
     skipBackButton.addAction(
-      UIAction { [weak self] _ in self?.handleVideoPreviousAction() }, for: .touchUpInside)
+      UIAction { [weak self] _ in self?.skip(seconds: -10, showHud: true) }, for: .touchUpInside)
     playButton.addAction(UIAction { [weak self] _ in self?.togglePlayback() }, for: .touchUpInside)
     skipForwardButton.addAction(
-      UIAction { [weak self] _ in self?.handleVideoNextAction() }, for: .touchUpInside)
+      UIAction { [weak self] _ in self?.skip(seconds: 10, showHud: true) }, for: .touchUpInside)
 
     transport.axis = .horizontal
     transport.alignment = .center
@@ -3559,36 +3580,44 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     configureUpNextOverlay()
 
     configureVideoIconDockButton(
+      prevEpisodeButton, symbol: "backward.end.fill", accessibility: L10n.text("上一集"),
+      pointSize: 16, weight: .light)
+    prevEpisodeButton.accessibilityIdentifier = "video-playback-prev-episode"
+    prevEpisodeButton.addAction(
+      UIAction { [weak self] _ in self?.playPreviousTrack() }, for: .touchUpInside)
+    configureVideoIconDockButton(
+      nextEpisodeButton, symbol: "forward.end.fill", accessibility: L10n.text("下一集"),
+      pointSize: 16, weight: .light)
+    nextEpisodeButton.accessibilityIdentifier = "video-playback-next-episode"
+    nextEpisodeButton.addAction(
+      UIAction { [weak self] _ in self?.playNextTrack() }, for: .touchUpInside)
+    configureVideoIconDockButton(
       episodeListButton, symbol: "list.bullet", accessibility: L10n.text("选集"), pointSize: 16,
       weight: .light)
     episodeListButton.accessibilityIdentifier = "video-playback-episodes"
-    episodeListButton.isHidden = queue.count <= 1
     episodeListButton.showsMenuAsPrimaryAction = true
     episodeListButton.menu = makeVideoQueueMenu()
-    let subtitles = UIButton(type: .system)
-    configureVideoIconDockButton(
-      subtitles, symbol: "captions.bubble", accessibility: L10n.text("字幕"), pointSize: 16,
-      weight: .light)
-    subtitles.accessibilityIdentifier = "video-playback-subtitles"
-    subtitles.showsMenuAsPrimaryAction = true
-    subtitles.menu = makeVideoSubtitleMenu()
-    configureVideoIconDockButton(
-      audioTrackButton, symbol: "waveform", accessibility: L10n.text("音轨"), pointSize: 16,
-      weight: .light)
-    audioTrackButton.accessibilityIdentifier = "video-playback-audio"
-    audioTrackButton.showsMenuAsPrimaryAction = true
-    audioTrackButton.menu = makeVideoAudioMenu()
     configureVideoIconDockButton(
       orientationButton, symbol: "rectangle.portrait.rotate",
       accessibility: L10n.text("切换横竖屏"), pointSize: 16, weight: .light)
     orientationButton.accessibilityIdentifier = "video-playback-orientation"
     orientationButton.addAction(
       UIAction { [weak self] _ in self?.toggleVideoOrientation() }, for: .touchUpInside)
+    let hasQueue = queue.count > 1
+    let prevEpisodeContainer = fixedSquareControl(prevEpisodeButton, diameter: 44)
+    let nextEpisodeContainer = fixedSquareControl(nextEpisodeButton, diameter: 44)
+    let episodeListContainer = fixedSquareControl(episodeListButton, diameter: 44)
+    prevEpisodeContainer.isHidden = !hasQueue
+    nextEpisodeContainer.isHidden = !hasQueue
+    episodeListContainer.isHidden = !hasQueue
     let tools = UIStackView(
-      arrangedSubviews: [videoToolsSpacer]
-        + [episodeListButton, subtitles, audioTrackButton, orientationButton].map {
-          fixedSquareControl($0, diameter: 44)
-        })
+      arrangedSubviews: [
+        videoToolsSpacer,
+        prevEpisodeContainer,
+        nextEpisodeContainer,
+        episodeListContainer,
+        fixedSquareControl(orientationButton, diameter: 44),
+      ])
     tools.axis = .horizontal
     tools.alignment = .center
     tools.spacing = 6
@@ -6475,24 +6504,26 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       center.previousTrackCommand.isEnabled = skipBackButton.isEnabled
       center.nextTrackCommand.isEnabled = skipForwardButton.isEnabled
     } else {
+      let hasQueue = queue.count > 1
       let hasPrevEpisode = queueIndex > 0
       let hasNextEpisode = queue.indices.contains(queueIndex + 1)
-      let prevChapter = targetPreviousChapter(from: current)
-      let nextChapter = targetNextChapter(from: current)
-      let canGoPrev = (prevChapter != nil || hasPrevEpisode) && trackSwitchTask == nil
-      let canGoNext = (nextChapter != nil || hasNextEpisode) && trackSwitchTask == nil
-      skipBackButton.isEnabled = canGoPrev
-      skipBackButton.alpha = canGoPrev ? 1.0 : 0.42
-      skipBackButton.accessibilityLabel =
-        prevChapter != nil ? L10n.text("上一章节") : L10n.text("上一集")
-      skipForwardButton.isEnabled = canGoNext
-      skipForwardButton.alpha = canGoNext ? 1.0 : 0.42
-      skipForwardButton.accessibilityLabel =
-        nextChapter != nil ? L10n.text("下一章节") : L10n.text("下一集")
-      prevEpisodeButton.isEnabled = hasPrevEpisode
-      prevEpisodeButton.alpha = hasPrevEpisode ? 1.0 : 0.42
-      nextEpisodeButton.isEnabled = hasNextEpisode
-      nextEpisodeButton.alpha = hasNextEpisode ? 1.0 : 0.42
+      let canSeek = trackSwitchTask == nil && engine?.isSeekable != false
+      skipBackButton.isEnabled = canSeek
+      skipBackButton.alpha = canSeek ? 1.0 : 0.42
+      skipBackButton.accessibilityLabel = L10n.text("快退 10 秒")
+      skipForwardButton.isEnabled = canSeek
+      skipForwardButton.alpha = canSeek ? 1.0 : 0.42
+      skipForwardButton.accessibilityLabel = L10n.text("快进 10 秒")
+      prevEpisodeButton.superview?.isHidden = !hasQueue
+      nextEpisodeButton.superview?.isHidden = !hasQueue
+      episodeListButton.superview?.isHidden = !hasQueue
+      prevEpisodeButton.isHidden = !hasQueue
+      nextEpisodeButton.isHidden = !hasQueue
+      episodeListButton.isHidden = !hasQueue
+      prevEpisodeButton.isEnabled = hasPrevEpisode && trackSwitchTask == nil
+      prevEpisodeButton.alpha = prevEpisodeButton.isEnabled ? 1.0 : 0.42
+      nextEpisodeButton.isEnabled = hasNextEpisode && trackSwitchTask == nil
+      nextEpisodeButton.alpha = nextEpisodeButton.isEnabled ? 1.0 : 0.42
       center.previousTrackCommand.isEnabled = hasPrevEpisode
       center.nextTrackCommand.isEnabled = hasNextEpisode
     }

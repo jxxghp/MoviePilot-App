@@ -3450,10 +3450,22 @@ export struct NativeMediaPlayerView {
   private videoUtilityBuilder() {
     Row({ space: 6 }) {
       if (this.videoQueue.length > 1) {
+        this.videoControlIcon(
+          $r('sys.symbol.backward_end_fill'),
+          '上一集',
+          false,
+          () => this.playPreviousVideoEpisode(),
+          this.videoQueueIdx > 0
+        )
+        this.videoControlIcon(
+          $r('sys.symbol.forward_end_fill'),
+          '下一集',
+          false,
+          () => this.playNextVideoEpisode(),
+          this.videoQueueIdx + 1 < this.videoQueue.length
+        )
         this.videoControlIcon($r('sys.symbol.list_bullet'), this.activeVideoReq.partGroupId ? '选段' : '选集', false, () => this.openSheet('queue'))
       }
-      this.videoControlIcon($r('sys.symbol.AI_subtitles'), '字幕', false, () => this.openSheet('subtitles'))
-      this.videoControlIcon($r('sys.symbol.waveform'), '音轨', false, () => this.openSheet('audioTracks'))
       if (!this.television) {
         this.videoControlIcon($r('sys.symbol.screen_rotation_1'), '切换横竖屏', false, () => this.handleToggleFullscreenOrientation())
       }
@@ -3527,19 +3539,17 @@ export struct NativeMediaPlayerView {
       if (this.activeSheetKind === 'more') {
         Scroll() {
           Column({ space: 8 }) {
-            if (!this.effectiveLandscape()) {
-              this.videoMoreOption(this.scaleModeSymbol(), `画面比例 · ${this.scaleModeLabel()}`, () => {
+            this.videoMoreOption(this.scaleModeSymbol(), `画面比例 · ${this.scaleModeLabel()}`, () => {
+              this.showPlayerSheet = false;
+              this.handleToggleAspectFill();
+            })
+            if (!this.effectiveLandscape() && this.pipSupported) {
+              this.videoMoreOption($r('sys.symbol.dual_view_PIP'), '小窗播放', () => {
                 this.showPlayerSheet = false;
-                this.handleToggleAspectFill();
+                this.handleStartManualPip();
               })
-              if (this.pipSupported) {
-                this.videoMoreOption($r('sys.symbol.dual_view_PIP'), '小窗播放', () => {
-                  this.showPlayerSheet = false;
-                  this.handleStartManualPip();
-                })
-              }
-              this.videoMoreOption($r('sys.symbol.TV_tv'), '投屏', () => this.openSheet('cast'))
             }
+            this.videoMoreOption($r('sys.symbol.TV_tv'), '投屏', () => this.openSheet('cast'))
             if (this.discMainId >= 0 && this.remoteDiscTitles.length > 0) {
               this.videoMoreOption($r('sys.symbol.list_bullet'), '原盘菜单', () => this.beginDiscMenu())
             }
@@ -3557,12 +3567,12 @@ export struct NativeMediaPlayerView {
               this.videoMoreOption($r('sys.symbol.list_bullet'), '切换播放版本', () => this.openSheet('editions'))
             }
             this.videoMoreOption($r('sys.symbol.list_bullet'), '复制脱敏播放诊断', () => this.copyPlaybackDiagnostics())
-            if (this.television) {
+            if (this.television || !this.effectiveLandscape()) {
               this.videoMoreOption($r('sys.symbol.AI_subtitles'), '字幕', () => this.openSheet('subtitles'))
               this.videoMoreOption($r('sys.symbol.waveform'), '音轨', () => this.openSheet('audioTracks'))
-              if (this.videoQueue.length > 1) {
-                this.videoMoreOption($r('sys.symbol.list_bullet'), '播放队列', () => this.openSheet('queue'))
-              }
+            }
+            if (this.television && this.videoQueue.length > 1) {
+              this.videoMoreOption($r('sys.symbol.list_bullet'), '播放队列', () => this.openSheet('queue'))
             }
             if (this.videoChapters().length > 0) {
               this.videoMoreOption($r('sys.symbol.list_bullet'), '章节', () => this.openSheet('chapters'))
@@ -4699,10 +4709,10 @@ export struct NativeMediaPlayerView {
         }
 
         if (!this.isHoverSplit() && this.videoReadyForControls && this.controlsVisible && !this.isLocked) {
-            // 中央左右键统一采用上一项/下一项：优先章节定位，无章节时直接切换上一集/下一集。
+            // 中央固定三键：快退 10 秒 / 播放暂停 / 快进 10 秒。
             Row({ space: 28 }) {
               Stack() {
-                SymbolGlyph($r('sys.symbol.backward_end_fill'))
+                SymbolGlyph($r('sys.symbol.gobackward_10'))
                   .fontSize(22)
                   .fontColor([Color.White])
               }
@@ -4711,10 +4721,8 @@ export struct NativeMediaPlayerView {
               .borderRadius(27)
               .backgroundColor('#47000000')
               .border({ width: 0.7, color: '#1AFFFFFF', radius: 27 })
-              .enabled(this.targetPreviousVideoChapter() !== undefined || this.videoQueueIdx > 0)
-              .opacity(this.targetPreviousVideoChapter() !== undefined || this.videoQueueIdx > 0 ? 1 : 0.42)
-              .accessibilityText(this.targetPreviousVideoChapter() !== undefined ? '上一章节' : '上一集')
-              .onClick(() => this.handleVideoPrevChapterOrEpisode())
+              .accessibilityText('快退 10 秒')
+              .onClick(() => this.seekVideoRelativeMs(-10000))
 
               Stack() {
                 if (this.isBuffering) {
@@ -4737,7 +4745,7 @@ export struct NativeMediaPlayerView {
               .onClick(() => this.handleTogglePlay())
 
               Stack() {
-                SymbolGlyph($r('sys.symbol.forward_end_fill'))
+                SymbolGlyph($r('sys.symbol.goforward_10'))
                   .fontSize(22)
                   .fontColor([Color.White])
               }
@@ -4746,10 +4754,8 @@ export struct NativeMediaPlayerView {
               .borderRadius(27)
               .backgroundColor('#47000000')
               .border({ width: 0.7, color: '#1AFFFFFF', radius: 27 })
-              .enabled(this.targetNextVideoChapter() !== undefined || this.videoQueueIdx + 1 < this.videoQueue.length)
-              .opacity(this.targetNextVideoChapter() !== undefined || this.videoQueueIdx + 1 < this.videoQueue.length ? 1 : 0.42)
-              .accessibilityText(this.targetNextVideoChapter() !== undefined ? '下一章节' : '下一集')
-              .onClick(() => this.handleVideoNextChapterOrEpisode())
+              .accessibilityText('快进 10 秒')
+              .onClick(() => this.seekVideoRelativeMs(10000))
             }
             .alignItems(VerticalAlign.Center)
 
@@ -4771,7 +4777,8 @@ export struct NativeMediaPlayerView {
                 .backgroundColor('#33317AF7')
               if (this.videoReadyForControls) {
                 this.videoControlIcon($r('sys.symbol.dual_view_PIP'), '小窗播放', false, () => this.handleStartManualPip(), this.pipSupported)
-                this.videoControlIcon($r('sys.symbol.TV_tv'), '投屏', false, () => this.openSheet('cast'))
+                this.videoControlIcon($r('sys.symbol.AI_subtitles'), '字幕', false, () => this.openSheet('subtitles'))
+                this.videoControlIcon($r('sys.symbol.waveform'), '音轨', false, () => this.openSheet('audioTracks'))
                 this.videoControlIcon($r('sys.symbol.dot_grid_1x2'), '更多播放选项', false, () => this.openSheet('more'))
               }
             }
@@ -4782,14 +4789,12 @@ export struct NativeMediaPlayerView {
 
               Row({ space: 28 }) {
                 Stack() {
-                  SymbolGlyph($r('sys.symbol.backward_end_fill')).fontSize(22).fontColor([Color.White])
+                  SymbolGlyph($r('sys.symbol.gobackward_10')).fontSize(22).fontColor([Color.White])
                 }
                 .width(50).height(50).borderRadius(25)
                 .backgroundColor('#24FFFFFF')
-                .enabled(this.targetPreviousVideoChapter() !== undefined || this.videoQueueIdx > 0)
-                .opacity(this.targetPreviousVideoChapter() !== undefined || this.videoQueueIdx > 0 ? 1 : 0.42)
-                .accessibilityText(this.targetPreviousVideoChapter() !== undefined ? '上一章节' : '上一集')
-                .onClick(() => this.handleVideoPrevChapterOrEpisode())
+                .accessibilityText('快退 10 秒')
+                .onClick(() => this.seekVideoRelativeMs(-10000))
 
                 Stack() {
                   if (this.isBuffering) {
@@ -4806,14 +4811,12 @@ export struct NativeMediaPlayerView {
                 .onClick(() => this.handleTogglePlay())
 
                 Stack() {
-                  SymbolGlyph($r('sys.symbol.forward_end_fill')).fontSize(22).fontColor([Color.White])
+                  SymbolGlyph($r('sys.symbol.goforward_10')).fontSize(22).fontColor([Color.White])
                 }
                 .width(50).height(50).borderRadius(25)
                 .backgroundColor('#24FFFFFF')
-                .enabled(this.targetNextVideoChapter() !== undefined || this.videoQueueIdx + 1 < this.videoQueue.length)
-                .opacity(this.targetNextVideoChapter() !== undefined || this.videoQueueIdx + 1 < this.videoQueue.length ? 1 : 0.42)
-                .accessibilityText(this.targetNextVideoChapter() !== undefined ? '下一章节' : '下一集')
-                .onClick(() => this.handleVideoNextChapterOrEpisode())
+                .accessibilityText('快进 10 秒')
+                .onClick(() => this.seekVideoRelativeMs(10000))
               }
               .width('100%')
               .justifyContent(FlexAlign.Center)
@@ -4841,14 +4844,9 @@ export struct NativeMediaPlayerView {
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
               if (this.videoReadyForControls) {
                 if (this.effectiveLandscape()) {
-                  this.videoControlIcon(
-                    this.scaleModeSymbol(),
-                    `画面比例 · ${this.scaleModeLabel()}`,
-                    this.scaleMode !== 'fit',
-                    () => this.handleToggleAspectFill()
-                  )
                   this.videoControlIcon($r('sys.symbol.dual_view_PIP'), '小窗播放', false, () => this.handleStartManualPip(), this.pipSupported)
-                  this.videoControlIcon($r('sys.symbol.TV_tv'), '投屏', false, () => this.openSheet('cast'))
+                  this.videoControlIcon($r('sys.symbol.AI_subtitles'), '字幕', false, () => this.openSheet('subtitles'))
+                  this.videoControlIcon($r('sys.symbol.waveform'), '音轨', false, () => this.openSheet('audioTracks'))
                 }
                 this.videoControlIcon($r('sys.symbol.dot_grid_1x2'), '更多播放选项', false, () => this.openSheet('more'))
               }

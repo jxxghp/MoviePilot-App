@@ -7771,38 +7771,45 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
     XCTAssertEqual(app.staticTexts["playback-elapsed"].firstMatch.label, "00:10")
     XCTAssertTrue(app.buttons["播放"].firstMatch.exists)
-    let aspect = app.buttons["video-playback-aspect"].firstMatch
     let orientation = app.buttons["video-playback-orientation"].firstMatch
     let pip = app.buttons["video-playback-pip"].firstMatch
+    let subtitles = app.buttons["video-playback-subtitles"].firstMatch
+    let audio = app.buttons["video-playback-audio"].firstMatch
     let more = app.buttons["video-playback-more"].firstMatch
-    // 默认横屏显示顶栏快捷按钮，竖屏将它们收进更多菜单。
-    XCTAssertTrue(aspect.isHittable)
+    // 默认横屏顶栏外露小窗、字幕、音轨与更多；画面比例和投屏收进更多菜单。
     XCTAssertTrue(orientation.isHittable)
     XCTAssertTrue(pip.exists)
-    XCTAssertEqual(aspect.value as? String, "适应")
-    aspect.tap()
-    XCTAssertEqual(aspect.value as? String, "铺满裁剪")
+    XCTAssertTrue(subtitles.isHittable)
+    XCTAssertTrue(audio.isHittable)
     XCTAssertGreaterThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
     XCTAssertTrue(app.buttons["播放"].firstMatch.exists)
     XCTAssertEqual(app.staticTexts["playback-elapsed"].firstMatch.label, "00:10")
-    aspect.tap()
-    XCTAssertEqual(aspect.value as? String, "适应")
     try await assertVideoScreenLockRecovery(app, landscape: true)
     capture("player-refined-landscape-chapters")
     more.tap()
     XCTAssertTrue(app.buttons["章节"].firstMatch.waitForExistence(timeout: 5))
-    XCTAssertFalse(app.buttons["画面填充"].firstMatch.exists)
-    XCTAssertFalse(app.buttons["画面适应"].firstMatch.exists)
+    let landscapeFill = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "铺满屏幕"))
+      .firstMatch
+    XCTAssertTrue(landscapeFill.exists)
+    XCTAssertTrue(app.buttons["投屏与隔空播放"].firstMatch.exists)
     capture("player-more-landscape")
-    app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.4)).tap()
+    landscapeFill.tap()
+    XCTAssertGreaterThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
+    XCTAssertEqual(app.staticTexts["playback-elapsed"].firstMatch.label, "00:10")
+    more.tap()
+    let landscapeFit = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "适应屏幕"))
+      .firstMatch
+    XCTAssertTrue(landscapeFit.waitForExistence(timeout: 5))
+    landscapeFit.tap()
     orientation.tap()
     let portrait = XCTNSPredicateExpectation(
       predicate: NSPredicate { _, _ in
         app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width
       }, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [portrait], timeout: 8), .completed)
-    XCTAssertFalse(aspect.exists)
     XCTAssertFalse(pip.exists)
+    XCTAssertFalse(subtitles.exists)
+    XCTAssertFalse(audio.exists)
     try await assertVideoScreenLockRecovery(app, landscape: false)
     capture("player-refined-portrait-chapters")
     more.tap()
