@@ -1,3 +1,4 @@
+import { createPlaybackControl } from './playback-control-fixture.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -287,16 +288,10 @@ test('换集时自有库已清零的进度优先于旧队列，其他服务器�
 
 /** 使用生产 ArkTS 控制器并替换宿主时钟和会话网络，不依赖设备登录。 */
 function leaseFixture(exchange, duration = 15000) {
-  const source = fs.readFileSync(path.join(mediaPath, 'LocalPlaybackControl.ets'), 'utf8')
-  const code = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 },
-  }).outputText
-  const exports = {}
   const replies = []
   const clock = { now: 0 }
   const bridge = { playbackNow: () => clock.now, MoviePilotRepository: { shared: () => ({ playbackExchange: exchange }) } }
-  vm.runInNewContext(code, { exports, require: () => bridge, setTimeout, clearTimeout })
-  const control = new exports.LocalPlaybackControl()
+  const control = createPlaybackControl(ts, bridge)
   const grant = { deadline: duration, session: 'video', reason: '截止', owner: 1, state: 'ready' }
   assert.equal(control.start(grant, () => 100, message => replies.push(message)), true)
   return { control, replies, clock }

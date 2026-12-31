@@ -1,4 +1,5 @@
 /** 执行真实 ArkTS 初始化方法，验证异步 seek 回执前没有起播及旧页面回调隔离。 */
+import { createPlaybackControl } from './playback-control-fixture.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -67,6 +68,7 @@ async function harness({ resumeMs = 120000, seekFails = false, cachedMs = 0, ser
     closeLocalPlaybackFd() {},
   })
   const host = Object.assign(new exports.PlayerHarness(), {
+    control: createPlaybackControl(ts),
     videoLoadGeneration: 0, preservePlaybackSession: false, enhancedPlayer: player, transcodeSession: null,
     videoSyncTracker: { reset() {} }, externalSubCueCache: new Map(), subtitleLoadSeq: 0,
     /** 本组只测试起播顺序，面板回归单独执行实际采样。 */

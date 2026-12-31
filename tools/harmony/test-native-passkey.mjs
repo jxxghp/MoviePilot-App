@@ -1,4 +1,5 @@
 /** 对实际 ArkTS 固定 RP 协议与系统适配器执行单元回归；不冒充真机或生产域名关联验收。 */
+import { basicServices } from './playback-control-fixture.mjs'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -174,6 +175,7 @@ function repositoryHarness(current = { id: 7, name: 'member', is_active: true })
   }
   const protocol = load('NativePasskeyProtocol', {})
   const repository = load('MoviePilotRepository', { imports: {
+    '@kit.BasicServicesKit': basicServices,
     '@kit.ImageKit': {}, './PasskeyAuthManager': {},
     './HarmonyPlaybackProgressReporter': {}, './HarmonyPlaybackRouteResolver': {},
     '../network/NativeRcpTransport': { NativeRcpTransport: transport },

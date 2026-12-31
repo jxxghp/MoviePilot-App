@@ -1,4 +1,5 @@
 /** 运行鸿蒙真实进度上报器、数据仓库与网络恢复监听，隔离系统偏好与 HTTP。 */
+import { basicServices } from './playback-control-fixture.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -46,6 +47,7 @@ function harness(disk = new Map()) {
     saveUsagePreference: async (key, value) => disk.set(key, value),
   }
   const native = {
+    '@kit.BasicServicesKit': basicServices,
     '@kit.ArkTS': { util: { TextEncoder: class {
       /** 模拟设备的 UTF-8 编码。 */
       encodeInto(text) { return Buffer.from(text) }

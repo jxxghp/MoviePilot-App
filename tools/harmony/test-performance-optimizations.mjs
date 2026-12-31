@@ -1,4 +1,5 @@
 /** 验证鸿蒙端 P0 + P1 性能优化：持久化 RCP 连接复用、401 单飞刷新、外站熔断、图片磁盘缓存与 640px 降采样、无卡片跳过同步、仓库缓存/并发及 TV 懒加载。 */
+import { basicServices } from './playback-control-fixture.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -378,6 +379,7 @@ test('MoviePilotRepository：并发水合、策略合并、媒体服务器缓存
   const pureCache = new Map()
   const storage = new Map()
   const mocks = {
+    '@kit.BasicServicesKit': basicServices,
     '@kit.ImageKit': {}, '@kit.CryptoArchitectureKit': {},
     '@kit.ArkTS': { util: {
       Base64Helper: class { decodeSync(v) { return Uint8Array.from(Buffer.from(v, 'base64')) } },

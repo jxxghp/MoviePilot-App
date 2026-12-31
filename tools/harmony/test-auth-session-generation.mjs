@@ -1,4 +1,5 @@
 /** 执行真实仓库、HUKS 队列和认证/根页方法，控制网络、加密和 Preferences 挂起顺序。 */
+import { basicServices } from './playback-control-fixture.mjs'
 import assert from 'node:assert/strict'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
@@ -173,6 +174,7 @@ function repositoryHarness(store, execute = async url => ({ status: 200, body: u
   }
   const storage = new Map()
   const { MoviePilotRepository } = compile(source(api + 'api/MoviePilotRepository.ets'), {
+    '@kit.BasicServicesKit': basicServices,
     '@kit.ImageKit': {}, '@kit.ArkTS': { util: {} }, '@kit.CryptoArchitectureKit': {},
     './NativePasskeyAuthenticator': { NativePasskeyAuthenticator: { errorMessage: () => 'failed' } },
     './NativePasskeyProtocol': { NativePasskeyProtocol: { parse: async () => ({ optionsJson: '{}' }) } },
