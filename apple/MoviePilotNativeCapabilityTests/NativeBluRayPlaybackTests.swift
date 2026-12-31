@@ -242,8 +242,12 @@ final class NativeBluRayPlaybackTests: XCTestCase {
     XCTAssertTrue(engine.needsVideoRestore)
     engine.restoreVideoIfNeeded()
     engine.restoreVideoIfNeeded()
+    // 原生路径在载入返回后才完成首次定位，时钟可能短暂为零。等待实际断点并持续核对暂停意图。
     let restoredBy = ContinuousClock.now + .seconds(30)
-    while !engine.isReady && ContinuousClock.now < restoredBy {
+    while !engine.isReady || abs(engine.currentTimeMs - pausedAt) > 1_000,
+      ContinuousClock.now < restoredBy
+    {
+      XCTAssertFalse(engine.wantsPlayback)
       try await Task.sleep(for: .milliseconds(50))
     }
     XCTAssertTrue(engine.isReady)
