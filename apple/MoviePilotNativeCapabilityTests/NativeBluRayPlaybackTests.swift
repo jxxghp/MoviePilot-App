@@ -137,7 +137,23 @@ final class NativeBluRayPlaybackTests: XCTestCase {
       }
       XCTAssertTrue(engine.hasRenderedFrame, profile)
       XCTAssertGreaterThanOrEqual(engine.currentTimeMs, 500, profile)
-      await engine.stop()?.value
+      let lease = try JSONDecoder().decode(
+        LocalPlaybackLease.self, from: Data(#"{"state":"playing","remaining_ms":250}"#.utf8))
+      let offline = try XCTUnwrap(URL(string: "http://127.0.0.1:1/playback"))
+      var stopped = false
+      let control = LocalPlaybackControl(
+        request: URLRequest(url: offline), session: .shared,
+        position: { engine.currentTimeMs },
+        terminate: { _ in
+          engine.stop()
+          stopped = true
+        })
+      XCTAssertTrue(control.start(lease))
+      try await Task.sleep(for: .milliseconds(500))
+      XCTAssertTrue(stopped)
+      XCTAssertFalse(engine.wantsPlayback)
+      XCTAssertFalse(engine.isReady)
+      XCTAssertTrue(view.subviews.isEmpty)
     }
   }
 

@@ -61,16 +61,24 @@ final class TVMusicPlayerController: ObservableObject {
     }
   }
 
+  private var playbackControl: LocalPlaybackControl?
+
+  /// 遥控器恢复播放须先获取新授权。
   func togglePlayPause() {
     guard let engine else { return }
     if isPlaying {
       engine.pause()
+      playbackControl?.pause()
       isPlaying = false
       reportProgress(event: "paused")
     } else {
-      engine.play()
-      isPlaying = true
-      reportProgress(event: "resumed")
+      let play = { [weak self, weak engine] in
+        guard let self, let engine, self.engine === engine else { return }
+        engine.play()
+        self.isPlaying = true
+        self.reportProgress(event: "resumed")
+      }
+      if let playbackControl { playbackControl.resume(play) } else { play() }
     }
   }
 
@@ -107,6 +115,8 @@ final class TVMusicPlayerController: ObservableObject {
 
   /// 结束当前曲目资源，切歌时保留全屏播放器，退出时关闭播放器。
   private func finishCurrentTrack(dismiss: Bool) {
+    playbackControl?.close()
+    playbackControl = nil
     if hasReportedStart {
       reportProgress(event: "stopped")
     }
@@ -153,6 +163,14 @@ final class TVMusicPlayerController: ObservableObject {
       guard generation == playbackGeneration, !Task.isCancelled else { return }
       streamInfo = info
       progressAPI = api
+      playbackControl = try api.control(info, position: { [weak self] in
+        Int((self?.currentTimeSec ?? 0) * 1000)
+      }, terminate: { [weak self] reason in
+        guard let self else { return }
+        self.stop()
+        self.statusText = reason ?? "播放授权已结束"
+      })
+      if let lease = info.playbackLease, playbackControl?.start(lease) != true { return }
       if let durationMs = info.durationMs, durationMs > 0 {
         durationSec = Double(durationMs) / 1000.0
       }

@@ -688,6 +688,7 @@ struct TVStreamInfoDTO: Decodable, Sendable {
   let strmURL: String?
   let lyricsURL: String?
   let playSessionID: String?
+  var playbackLease: LocalPlaybackLease?
   let mediaSourceID: String?
   let progressSyncMode: String?
   let resumePositionMs: Int?
@@ -746,6 +747,7 @@ struct TVStreamInfoDTO: Decodable, Sendable {
     case strmURL = "strm_url"
     case lyricsURL = "lyrics_url"
     case playSessionID = "play_session_id"
+    case playbackLease = "playback_lease"
     case mediaSourceID = "media_source_id"
     case progressSyncMode = "progress_sync_mode"
     case resumePositionMs = "resume_position_ms"

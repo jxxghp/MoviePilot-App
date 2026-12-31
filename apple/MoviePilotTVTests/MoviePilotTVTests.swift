@@ -10,6 +10,20 @@ import XCTest
 /// 验证电视端播控、媒体解析和遥控器交互依赖的数据。
 @MainActor
 final class MoviePilotTVTests: XCTestCase {
+  /// 受控本地清单在电视端按原始下划线字段解码，过期后不能恢复。
+  func testLocalLeaseStopsTVPlayback() async throws {
+    let body = #"{"play_session_id":"sample","playback_lease":{"state":"ready","remaining_ms":250}}"#
+    let info = try JSONDecoder().decode(TVStreamInfoDTO.self, from: Data(body.utf8))
+    let api = TVMediaAPI(address: try ServerAddress("http://127.0.0.1:1"), accessToken: "test")
+    var stopped = false
+    let control = try XCTUnwrap(
+      try api.control(info, position: { 10 }, terminate: { _ in stopped = true }))
+    XCTAssertTrue(control.start(try XCTUnwrap(info.playbackLease)))
+    try await Task.sleep(for: .milliseconds(500))
+    XCTAssertTrue(stopped)
+    control.resume { XCTFail("过期会话不允许继续播放") }
+  }
+
   /// 实例名仅用于展示，连接地址必须来自解析结果，兼容自定义 API 端口。
   func testBonjourUsesResolvedEndpoint() throws {
     let name = "客厅 NAS"

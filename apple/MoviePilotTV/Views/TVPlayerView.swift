@@ -192,16 +192,24 @@ final class TVVideoPlayerController: ObservableObject {
   }
 
   /// 同步遥控器的播放状态与进度上报。
+  private var playbackControl: LocalPlaybackControl?
+
+  /// 遥控器恢复播放须先获取新授权。
   func togglePlayPause() {
     guard let engine else { return }
     if isPlaying {
       engine.pause()
+      playbackControl?.pause()
       isPlaying = false
       reportProgress(event: "paused")
     } else {
-      engine.play()
-      isPlaying = true
-      reportProgress(event: "resumed")
+      let play = { [weak self, weak engine] in
+        guard let self, let engine, self.engine === engine else { return }
+        engine.play()
+        self.isPlaying = true
+        self.reportProgress(event: "resumed")
+      }
+      if let playbackControl { playbackControl.resume(play) } else { play() }
     }
   }
 
@@ -385,6 +393,8 @@ final class TVVideoPlayerController: ObservableObject {
 
   /// 退出、换集时先保留停止位置，再关闭视频和环回代理。
   func stop() {
+    playbackControl?.close()
+    playbackControl = nil
     guard !didStop else { return }
     didStop = true
     cancelPreview()
@@ -449,6 +459,16 @@ final class TVVideoPlayerController: ObservableObject {
       guard !Task.isCancelled else { return }
       currentStreamInfo = info
       progressAPI = api
+      playbackControl = try api.control(info, position: { [weak self] in
+        Int((self?.currentTimeSec ?? 0) * 1000)
+      }, terminate: { [weak self] reason in
+        guard let self else { return }
+        self.stop()
+        self.upNextSecondsLeft = nil
+        self.isBuffering = false
+        self.errorMessage = reason ?? "播放授权已结束"
+      })
+      if let lease = info.playbackLease, playbackControl?.start(lease) != true { return }
       chapters = info.navigationChapters
       if let d = info.durationMs, d > 0 {
         durationSec = Double(d) / 1000.0
