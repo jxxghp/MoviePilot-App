@@ -1083,6 +1083,7 @@ struct NativeDiscoverPage: View {
                   }
                   .padding(.horizontal, 11).padding(.bottom, 10)
                 }
+                .frame(width: cardWidth, height: cardHeight)
                 .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                 .overlay {
                   RoundedRectangle(cornerRadius: 15, style: .continuous)
