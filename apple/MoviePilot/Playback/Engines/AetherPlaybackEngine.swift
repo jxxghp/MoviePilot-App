@@ -106,7 +106,8 @@ final class AetherPlaybackEngine {
     get { currentRate }
     set {
       currentRate = min(max(0.5, newValue), maxRate)
-      if isReady { player.setRate(currentRate) }
+      // 兼容内核会把非零倍速直接写入 AVPlayer，暂停时只记录选择。
+      if isReady && wantsPlayback { player.setRate(currentRate) }
     }
   }
 
@@ -266,7 +267,8 @@ final class AetherPlaybackEngine {
   ) async throws {
     var options = LoadOptions(audioOnly: context.isAudio)
     if !context.isAudio { PlaybackEnginePreferences.applyCinemaOptions(&options) }
-    options.autoplay = wantsPlayback
+    // 内核在后台释放视频后会重用首次加载的选项。视频始终由宿主在加载完成后决定是否播放。
+    options.autoplay = context.isAudio && wantsPlayback
     options.preferredDecodePath = forceSoftware ? .software : .automatic
     options.forwardBufferSegments = PlaybackEnginePreferences.usesLargeBuffer ? 25 : nil
     options.prepareNativeSubtitles = !context.isAudio
@@ -320,12 +322,11 @@ final class AetherPlaybackEngine {
     isReady = true
     adjustDelay(audio: true, delta: 0)
     adjustDelay(audio: false, delta: 0)
-    rate = currentRate
     if let subtitle = pendingSubtitle {
       addExternalSubtitle(fileURL: subtitle)
     }
     if wantsPlayback {
-      player.play()
+      startReadyPlayback()
     } else {
       player.pause()
     }
@@ -358,8 +359,14 @@ final class AetherPlaybackEngine {
     if needsVideoRestore {
       restoreVideoIfNeeded()
     } else if isReady {
-      player.play()
+      startReadyPlayback()
     }
+  }
+
+  /// 显式开始播放后再应用倍速，避免载入时的速率回调覆盖暂停状态。
+  private func startReadyPlayback() {
+    player.play()
+    rate = currentRate
   }
 
   /// 旋转后只接续意外暂停的同一视频，不对正常播放、缓冲或用户暂停的会话发出命令。

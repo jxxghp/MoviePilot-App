@@ -585,7 +585,9 @@ final class NativeBluRayPlaybackTests: XCTestCase {
         source: EngineMediaSource(url: file, bluRayPlaylistID: UInt32(target)),
         isAudio: false, startPositionMs: start, autoPlay: true, aspectFill: false, rate: 1,
         subtitle: nil)
-      try await waitForPlayback(engine, after: start + 300, before: start + 3500)
+      // 两次都使用新内核读取原盘，沿用原盘冷启动的等待上限，仍须命中所选标题的断点区间。
+      try await waitForPlayback(
+        engine, after: start + 300, before: start + 3500, timeout: .seconds(45))
       XCTAssertEqual(engine.selectedDiscTitleID, target)
       XCTAssertEqual(engine.durationMs, target == main ? 12_000 : 11_000, accuracy: 100)
       XCTAssertTrue(engine.hasRenderedFrame)

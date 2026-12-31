@@ -198,7 +198,7 @@ final class MoviePilotTVTests: XCTestCase {
     for playing in [true, false] {
       let engine = try AetherEngine()
       var options = LoadOptions(audioOnly: false)
-      options.autoplay = true
+      options.autoplay = false
       try await engine.load(
         url: root.appendingPathComponent("avc.mp4"), startPosition: 5, options: options)
       if playing { engine.play() } else { engine.pause() }

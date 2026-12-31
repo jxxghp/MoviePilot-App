@@ -225,10 +225,14 @@ final class TVVideoPlayerController: ObservableObject {
         guard !Task.isCancelled, self.engine === engine, !self.didStop,
           self.playbackControl?.validate() != false
         else { return }
-        self.setSpeed(self.playbackSpeed)
         self.adjustDelay(audio: true, milliseconds: 0)
         self.adjustDelay(audio: false, milliseconds: 0)
-        if resume { engine.play() } else { engine.pause() }
+        if resume {
+          engine.play()
+          self.setSpeed(self.playbackSpeed)
+        } else {
+          engine.pause()
+        }
         self.isBuffering = false
         self.refreshTracks()
       } catch {
@@ -252,6 +256,7 @@ final class TVVideoPlayerController: ObservableObject {
       let play = { [weak self, weak engine] in
         guard let self, let engine, self.engine === engine else { return }
         engine.play()
+        self.setSpeed(self.playbackSpeed)
         self.isPlaying = true
         self.reportProgress(event: "resumed")
       }
@@ -688,7 +693,8 @@ final class TVVideoPlayerController: ObservableObject {
       // LoopbackAuthProxy 已负责同源头注入，仅直连非代理地址时再透传 options.httpHeaders
       var options = LoadOptions(audioOnly: false)
       PlaybackEnginePreferences.applyCinemaOptions(&options)
-      options.autoplay = true
+      // 后台重建会沿用该选项，电视首次播放和恢复播放都由控制器显式启动。
+      options.autoplay = false
       options.preferredDecodePath = useSoftware ? .software : .automatic
       options.prepareNativeSubtitles = true
       options.externalSubtitles = playingExtra ? [] : externalSubtitles()
