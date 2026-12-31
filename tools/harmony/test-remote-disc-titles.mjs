@@ -1,4 +1,5 @@
 /** 以真实播放器切换、进度和路由状态机验证远程原盘多标题。 */
+import { createPlaybackControl } from './playback-control-fixture.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -89,6 +90,7 @@ async function harness() {
   })
   const noop = () => {}
   const host = Object.assign(new exports.Player(), {
+    control: createPlaybackControl(ts),
     videoLoadGeneration: 0, episodeEpoch: 0, transcodeSession: null, speedIndex: 0, preservePlaybackSession: false,
     externalSubCueCache: new Map(), danmakuController: { clearAll: noop }, subtitleLoadSeq: 0, request: { isAudio: false },
     enhancedPlayer: {

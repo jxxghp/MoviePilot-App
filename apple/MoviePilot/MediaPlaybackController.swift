@@ -123,6 +123,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
   let lyricsUrl: URL?
   let mediaSourceId: String?
   let playSessionId: String?
+  var playbackLease: LocalPlaybackLease?
   let progressSyncMode: String?
   let resumePositionMs: Int?
   let durationMs: Int?
@@ -156,7 +157,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     case chapters
     case lyricsUrl
     case mediaSourceId
-    case playSessionId
+    case playSessionId, playbackLease
     case progressSyncMode
     case resumePositionMs
     case durationMs
@@ -262,6 +263,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     lyricsUrl = try container.decodeIfPresent(URL.self, forKey: .lyricsUrl)
     mediaSourceId = try container.decodeIfPresent(String.self, forKey: .mediaSourceId)
     playSessionId = try container.decodeIfPresent(String.self, forKey: .playSessionId)
+    playbackLease = try container.decodeIfPresent(LocalPlaybackLease.self, forKey: .playbackLease)
     progressSyncMode = try container.decodeIfPresent(String.self, forKey: .progressSyncMode)
     resumePositionMs = try container.decodeIfPresent(Int.self, forKey: .resumePositionMs)
     durationMs = try container.decodeIfPresent(Int.self, forKey: .durationMs)
@@ -543,6 +545,8 @@ final class MediaPlaybackClient {
     if let mediaSourceId, !mediaSourceId.isEmpty {
       queryItems.append(URLQueryItem(name: "media_source_id", value: mediaSourceId))
     }
+    queryItems.append(URLQueryItem(name: "playback_control", value: "1"))
+    let opened = ContinuousClock.now
     let url = endpoint(
       ["api", "v1", "mediaserver", "stream-info"],
       queryItems: queryItems)
@@ -577,7 +581,9 @@ final class MediaPlaybackClient {
         MediaPlaybackEnvelope<MediaPlaybackManifest>.self, from: data),
       envelope.success, let rawManifest = envelope.data
     else { throw MediaPlaybackError.unavailable }
-    let manifest = rawManifest.rebased(for: address)
+    var manifest = rawManifest.rebased(for: address)
+    manifest.playbackLease = rawManifest.playbackLease
+    manifest.playbackLease?.issued = opened
     guard
       manifest.itemId == itemId,
       manifest.mediaType == nil || manifest.mediaType == "video" || manifest.mediaType == "audio",
@@ -600,6 +606,17 @@ final class MediaPlaybackClient {
       throw MediaPlaybackError.unavailable
     }
     return await resolvePlaybackRoutes(for: manifest)
+  }
+
+  /// 只使用签发清单时的实例凭据和同源控制路径。
+  func control(_ id: String, position: @escaping () -> Int, terminate: @escaping (String?) -> Void)
+    -> LocalPlaybackControl
+  {
+    let url = endpoint(["api", "v1", "mediaserver", "playback", id])
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 13)
+    request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
+    return LocalPlaybackControl(request: request, session: session, position: position, terminate: terminate)
   }
 
   /// 使用流清单返回的同源资源 Cookie 拉取章节缩略图，避免把访问令牌写入图片 URL。
@@ -938,7 +955,9 @@ final class MediaPlaybackClient {
   func loadMusicManifest(title: String, artist: String?, album: String?) async throws
     -> MediaPlaybackManifest
   {
-    let url = endpoint(["api", "v1", "mediaserver", "stream-info", "music"])
+    let opened = ContinuousClock.now
+    let url = endpoint(["api", "v1", "mediaserver", "stream-info", "music"],
+      queryItems: [URLQueryItem(name: "playback_control", value: "1")])
     var payload: [String: String] = ["title": title]
     if let artist, !artist.isEmpty { payload["artist"] = artist }
     if let album, !album.isEmpty { payload["album"] = album }
@@ -976,7 +995,9 @@ final class MediaPlaybackClient {
         MediaPlaybackEnvelope<MediaPlaybackManifest>.self, from: data),
       envelope.success, let rawManifest = envelope.data
     else { throw MediaPlaybackError.unavailable }
-    let manifest = rawManifest.rebased(for: address)
+    var manifest = rawManifest.rebased(for: address)
+    manifest.playbackLease = rawManifest.playbackLease
+    manifest.playbackLease?.issued = opened
     guard
       isTrustedMediaURL(manifest.contentUrl, itemId: manifest.itemId, server: manifest.server)
     else { throw MediaPlaybackError.unavailable }
@@ -1797,8 +1818,27 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
   }
 
+  private var playbackControl: LocalPlaybackControl?
+
+  /// 初次播放与切集使用相同的撤销路径，同时关闭画中画、解码器和路由重试。
+  private func bindPlaybackControl() -> Bool {
+    playbackControl?.close()
+    playbackControl = nil
+    guard let lease = manifest.playbackLease else { return true }
+    guard let client, let id = manifest.playSessionId, !id.isEmpty else {
+      closeFromShell()
+      return false
+    }
+    let control = client.control(id, position: { [weak self] in
+      self?.engine?.currentTimeMs ?? 0
+    }, terminate: { [weak self] _ in self?.closeFromShell() })
+    playbackControl = control
+    return control.start(lease)
+  }
+
   /// 音频会话初次激活返回后，在主线程创建播放内核与控件。
   private func startPlayback() {
+    guard !closed, bindPlaybackControl() else { return }
     if !isAudioPlayback, let memory = client?.makeTrackMemory() {
       trackMemory = memory
       if let selection = pendingTrackSelection {
@@ -2903,6 +2943,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         if let refreshed {
           self.reportPlaybackEvent(.stop)
           self.manifest = refreshed
+          guard self.bindPlaybackControl() else { proxy.close(); return }
           self.activeRoute = session.route
           self.remainingFallbackRoutes = refreshed.fallbackRoutes
           self.syncState = PlaybackSyncState(playSessionId: session.sessionID)
@@ -4641,7 +4682,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
   }
 
+  /// 切回前台时先检查休眠期间的截止时间。
   @objc private func handleAppWillEnterForeground() {
+    guard playbackControl?.validate() != false else { return }
     guard !closed, let client else { return }
     PlaybackProgressReporter.shared.flushPendingStops(using: client)
   }
@@ -5277,6 +5320,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       interruption.begin(wasPlaying: expectsPlayback || pendingAudioResume != nil)
       pendingAudioResume = nil
       engine?.pause()
+      playbackControl?.pause()
       showControls()
     case .ended:
       let wasInterrupted = interruption.isInterrupted
@@ -5300,7 +5344,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       guard let self, !self.closed, self.pendingAudioResume == request else { return }
       self.pendingAudioResume = nil
       if activated {
-        self.engine?.play()
+        self.resumeCurrentSource()
         if !self.isAudioPlayback && self.engine != nil { self.updateIdleTimerDisabled(true) }
       } else {
         self.showError(L10n.text("无法恢复系统音频会话，请手动继续播放。"))
@@ -5319,6 +5363,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       self.pendingAudioResume = nil
       self.userPausedPlayback = true
       self.engine?.pause()
+      self.playbackControl?.pause()
       self.showControls()
     }
   }
@@ -5703,6 +5748,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     if engine.isReady ? engine.isPlaying : engine.wantsPlayback {
       userPausedPlayback = true
       engine.pause()
+      playbackControl?.pause()
       reportPlaybackEvent(.pause, isPausedOverride: true)
     } else {
       userPausedPlayback = false
@@ -5716,6 +5762,18 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 结束的媒体从头重播，失败的媒体从记录位置重新载入。
   private func resumeCurrentSource() {
+    if let playbackControl {
+      playbackControl.resume { [weak self] in
+        guard let self, !self.closed, !self.userPausedPlayback else { return }
+        self.resumeApprovedSource()
+      }
+    } else {
+      resumeApprovedSource()
+    }
+  }
+
+  /// 仅在持有有效授权时交给播放引擎恢复。
+  private func resumeApprovedSource() {
     if currentEngineFailed || engine?.isEnded == true, let source = currentLoadedSource {
       let position = currentEngineFailed ? lastObservedPositionMs : 0
       do {
@@ -6024,6 +6082,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         self.engine?.pause()
         self.cleanupTemporarySubtitles()
         self.manifest = nextManifest
+        guard self.bindPlaybackControl() else { return }
         self.updateRouteBadge()
         self.itemId = nextManifest.itemId
         self.displayTitle =
@@ -6598,6 +6657,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 立即解除 UI/定时/画中画绑定，并将底层播放内核释放、音频会话释放与临时文件清理全部移交后台串行队列，彻底根除点返回主线程死锁。
   private func closePlayback() {
+    playbackControl?.close()
+    playbackControl = nil
     updateIdleTimerDisabled(false)
     manualOrientation = nil
     lockedOrientation = nil
@@ -6746,6 +6807,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     pendingAudioResume = nil
     userPausedPlayback = true
     engine?.pause()
+    playbackControl?.pause()
     reportPlaybackEvent(.pause, isPausedOverride: true)
     showControls()
     return .success

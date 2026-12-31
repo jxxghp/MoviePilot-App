@@ -1142,6 +1142,8 @@ final class TVMediaAPI {
       try Task.checkCancellation()
     }
     async let cookie: Void? = try? refreshPlaybackCookie()
+    let opened = ContinuousClock.now
+    query.append(URLQueryItem(name: "playback_control", value: "1"))
     let url = try buildURL(["mediaserver", "stream-info"], query: query)
     var req = URLRequest(url: url)
     req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
@@ -1154,11 +1156,26 @@ final class TVMediaAPI {
     try Task.checkCancellation()
     let decoder = JSONDecoder()
     if let env = try? decoder.decode(ResponseEnvelope<TVStreamInfoDTO>.self, from: data),
-      let inner = env.data
+      var inner = env.data
     {
+      inner.playbackLease?.issued = opened
       return inner
     }
-    return try decoder.decode(TVStreamInfoDTO.self, from: data)
+    var info = try decoder.decode(TVStreamInfoDTO.self, from: data)
+    info.playbackLease?.issued = opened
+    return info
+  }
+
+  /// 电视视频和音乐共享认证后的会话控制。
+  func control(_ info: TVStreamInfoDTO, position: @escaping () -> Int, terminate: @escaping (String?) -> Void)
+    throws -> LocalPlaybackControl?
+  {
+    guard info.playbackLease != nil else { return nil }
+    guard let id = info.playSessionID, !id.isEmpty else { throw URLError(.badServerResponse) }
+    let url = try buildURL(["mediaserver", "playback", id])
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 13)
+    request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    return LocalPlaybackControl(request: request, session: session, position: position, terminate: terminate)
   }
 
   /// 同源代理与字幕依赖资源 Cookie，已保存账号冷启动时也要主动换取。

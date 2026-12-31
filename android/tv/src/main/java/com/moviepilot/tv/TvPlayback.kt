@@ -51,7 +51,7 @@ internal fun MediaPlaybackRequest.withTvManifest(
         originUrl = manifest.originUrl.ifBlank { instance }, allowSelfSignedTls = allowSelfSigned,
         itemId = manifest.itemId.ifBlank { itemId }, server = manifest.server.ifBlank { server },
         serverType = manifest.serverType, mediaSourceId = manifest.mediaSourceId ?: mediaSourceId,
-        playSessionId = manifest.playSessionId, progressSyncMode = manifest.progressSyncMode,
+        playSessionId = manifest.playSessionId, playbackLease = manifest.playbackLease, progressSyncMode = manifest.progressSyncMode,
         resumePositionMs = initialPositionMsOverride ?: manifest.resumePositionMs,
         subtitles = manifest.subtitles.mapIndexed { index, sub ->
             SubtitleTrackItem(sub.subtitleId.ifBlank { index.toString() },
@@ -70,7 +70,7 @@ internal fun MediaPlaybackRequest.withTvManifest(
 /** 音频浮层只负责控制，TV 在浮层生命周期内持有播放器，退出即释放。 */
 @Composable
 internal fun rememberTvAudioPlayer(
-    request: MediaPlaybackRequest, repository: MoviePilotRepository, onEnded: () -> Unit,
+    request: MediaPlaybackRequest, repository: MoviePilotRepository, onStopped: () -> Unit, onEnded: () -> Unit,
 ): Player? {
     val context = LocalContext.current
     val latestEnded by rememberUpdatedState(onEnded)
@@ -96,6 +96,10 @@ internal fun rememberTvAudioPlayer(
         val active = MpvPlaybackEngine(
             context, request, PlaybackPreferencesStore(context), request.resumePositionMs,
             AtomicReference(request.url to request.streamHeaders),
+            onLeaseEnded = { reason ->
+                Toast.makeText(context, reason ?: "播放授权已结束", Toast.LENGTH_LONG).show()
+                onStopped()
+            },
             onStateSnapshot = { running, pos, dur ->
                 if (engine != null && (started || running && pos > 0)) {
                     val now = android.os.SystemClock.elapsedRealtime()

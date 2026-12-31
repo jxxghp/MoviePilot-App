@@ -556,7 +556,7 @@ private fun TvMainShell(
 
         val playerReq = activePlayerRequest
         if (playerReq != null) {
-            val audio = if (playerReq.isAudio) rememberTvAudioPlayer(playerReq, repository) {
+            val audio = if (playerReq.isAudio) rememberTvAudioPlayer(playerReq, repository, onStopped = { activePlayerRequest = null }) {
                 val index = playerReq.queueIndex + 1
                 playerReq.queue.getOrNull(index)?.let { playTarget(it.copy(queue = playerReq.queue, queueIndex = index)) }
             } else null

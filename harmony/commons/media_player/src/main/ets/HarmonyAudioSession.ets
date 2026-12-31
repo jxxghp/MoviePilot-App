@@ -1,3 +1,4 @@
+import { LocalPlaybackControl } from './LocalPlaybackControl';
 import { media } from '@kit.MediaKit';
 import { avSession } from '@kit.AVSessionKit';
 import { HarmonyEnhancedPlayerController } from './engine/HarmonyEnhancedPlayerController';
@@ -226,6 +227,7 @@ export class HarmonyAudioSession {
   private audioSyncTracker: HarmonyPlaybackSyncTracker = new HarmonyPlaybackSyncTracker();
   private audioStartedSent: boolean = false;
   private loadGeneration: number = 0;
+  private readonly control: LocalPlaybackControl = new LocalPlaybackControl();
   private listeners: AudioStateListener[] = [];
 
   /** 获取全局音频会话单例。 */
@@ -415,6 +417,7 @@ export class HarmonyAudioSession {
       return;
     }
     this.releaseArtworkPixelMap();
+    if (!this.control.start(req.playbackLease, () => this.posMs, () => this.stopAndRelease())) { return; }
     this.audioSyncTracker.reset(req.playSessionId ?? '');
     this.audioStartedSent = false;
     this.progressTickCount = 0;
@@ -445,7 +448,7 @@ export class HarmonyAudioSession {
       server: req.server,
       serverType: req.serverType,
       mediaSourceId: req.mediaSourceId,
-      playSessionId: req.playSessionId,
+      playSessionId: req.playSessionId,      playbackLease: req.playbackLease,
       progressSyncMode: req.progressSyncMode,
       resumePositionMs: req.resumePositionMs,
       isSessionBound: req.isSessionBound,
@@ -599,7 +602,7 @@ export class HarmonyAudioSession {
                 server: enrichedReq.server,
                 serverType: enrichedReq.serverType,
                 mediaSourceId: enrichedReq.mediaSourceId,
-                playSessionId: enrichedReq.playSessionId,
+                playSessionId: enrichedReq.playSessionId,                playbackLease: enrichedReq.playbackLease,
                 progressSyncMode: enrichedReq.progressSyncMode,
                 resumePositionMs: enrichedReq.resumePositionMs,
                 isSessionBound: enrichedReq.isSessionBound,
@@ -635,6 +638,7 @@ export class HarmonyAudioSession {
               // ignore
             }
           }
+          if (!this.control.valid()) { return; }
           av.play();
           this.buffering = false;
           this.playing = true;
@@ -1340,6 +1344,8 @@ export class HarmonyAudioSession {
 
   /** 统一处理界面与系统的播放暂停意图。 */
   setPlaying(nextPlaying: boolean): void {
+    if (nextPlaying && this.control.resume(() => this.setPlaying(true))) { return; }
+    if (!nextPlaying) { this.control.pause(); }
     this.playing = nextPlaying;
     if (this.player) {
       try {
@@ -1437,6 +1443,7 @@ export class HarmonyAudioSession {
 
   /** 彻底停止并释放后台音频、`AVSession` 与后台长时任务。 */
   stopAndRelease(): void {
+    this.control.close();
     this.loadGeneration++;
     this.dispatchAudioSync('stop', true);
     const stopped = this.activeReq;

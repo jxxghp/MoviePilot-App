@@ -1,4 +1,4 @@
-import { MpMediaServerEpisode, MpMediaServerSource, MpMediaServerDetail, MoviePilotRepository, multipartDetailItemId, playableMediaParts, MpExternalSubtitle, MpPlaybackChapter, MpVideoStreamInfo, PlaybackRouteCandidate, RustCoreBridge } from '@moviepilot/core_rust_bridge';
+import { PlaybackLease, MpMediaServerEpisode, MpMediaServerSource, MpMediaServerDetail, MoviePilotRepository, multipartDetailItemId, playableMediaParts, MpExternalSubtitle, MpPlaybackChapter, MpVideoStreamInfo, PlaybackRouteCandidate, RustCoreBridge } from '@moviepilot/core_rust_bridge';
 
 /** 字幕轨道选项，包含内封、服务端外挂和用户授权的本地文本字幕。 */
 export interface HarmonySubtitleOption {
@@ -98,6 +98,7 @@ export interface HarmonyPlaybackRequest {
   manualAudio?: boolean;
   manualSubtitle?: boolean;
   playSessionId?: string;
+  playbackLease?: PlaybackLease;
   progressSyncMode?: string;
   resumePositionMs?: number;
   subtitles?: HarmonySubtitleOption[];
@@ -324,7 +325,7 @@ export function buildPlaybackRequestFromStreamInfo(
     server: stream.server,
     serverType: stream.serverType,
     mediaSourceId: stream.mediaSourceId,
-    playSessionId: stream.playSessionId,
+    playSessionId: stream.playSessionId,    playbackLease: stream.playbackLease,
     progressSyncMode: stream.progressSyncMode,
     resumePositionMs: resumeMs,
     subtitles: mapExternalSubtitlesToOptions(stream.subtitles),

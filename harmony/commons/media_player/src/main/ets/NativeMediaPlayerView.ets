@@ -1,3 +1,4 @@
+import { LocalPlaybackControl } from './LocalPlaybackControl';
 import { HarmonyDiscMenuView } from './DiscMenuView';
 import { RemotePlaybackSource } from './RemotePlaybackSource';
 import { common, Want } from '@kit.AbilityKit';
@@ -299,6 +300,7 @@ export struct NativeMediaPlayerView {
   private pausedMain: MainTitlePause | null = null;
   private openedVideoFd: OpenedLocalMediaFd | null = null;
   private videoLoadGeneration: number = 0;
+  private readonly control: LocalPlaybackControl = new LocalPlaybackControl();
   @State private quality: EmbyQuality = EMBY_LEVELS[0];
   @State private qualityNotice: string = '';
   @State private qualityBusy: boolean = false;
@@ -715,6 +717,7 @@ export struct NativeMediaPlayerView {
         // 画中画小窗运行中：保持底层 IJK 不断流续播，待小窗关闭时再释放
         return;
       }
+      this.control.close();
       this.dispatchVideoSync('stop', true);
       this.videoLoadGeneration++;
       this.episodeEpoch++;
@@ -1162,7 +1165,7 @@ export struct NativeMediaPlayerView {
       server: req.server,
       serverType: req.serverType,
       mediaSourceId: req.mediaSourceId,
-      playSessionId: req.playSessionId,
+      playSessionId: req.playSessionId,      playbackLease: req.playbackLease,
       progressSyncMode: req.progressSyncMode,
       resumePositionMs: req.resumePositionMs,
       subtitles: req.subtitles,
@@ -1327,6 +1330,18 @@ export struct NativeMediaPlayerView {
     // 软解重试复用已经打开的文件和正片，避免再次读取光盘目录或提前删除临时文件。
     const keepSource = softwareDecodeRetry && this.preparedUrl.length > 0 && this.activeVideoReq === req;
     this.releaseVideoPlayerResources(keepSource);
+    if (!keepSession && !this.control.start(req.playbackLease, () => this.positionMs, (reason: string) => {
+      this.videoLoadGeneration++;
+      this.episodeEpoch++;
+      this.invalidateQuality();
+      this.stopEncoding();
+      this.dispatchVideoSync('stop', true);
+      this.isPlaying = false;
+      this.pipController.destroy().catch(() => {});
+      this.releaseVideoPlayerResources();
+      this.onClose();
+      this.getUIContext().getPromptAction().showToast({ message: reason || '播放授权已结束' });
+    })) { return; }
     this.preservePlaybackSession = false;
     if (!isHotSwitch && !preparedDisc) {
       this.pausedMain = null;
@@ -1456,7 +1471,7 @@ export struct NativeMediaPlayerView {
       if (gen !== this.videoLoadGeneration || this.videoLoadFailed) { return; }
       this.videoReadyForControls = true;
       this.isBuffering = false;
-      if (this.isPlaying) {
+      if (this.isPlaying && this.control.valid()) {
         this.enhancedPlayer.play();
         this.dispatchVideoSync(this.videoStartedSent ? 'resume' : 'start', false);
       }
@@ -1619,6 +1634,7 @@ export struct NativeMediaPlayerView {
           if (active) { this.clearPlaybackInfo(); }
           this.danmakuConfigVersion += 1;
           if (stoppedWithoutRestore && this.viewDisappeared) {
+            this.control.close();
             this.dispatchVideoSync('stop', true);
             this.videoLoadGeneration++;
             this.episodeEpoch++;
@@ -2087,7 +2103,7 @@ export struct NativeMediaPlayerView {
       server: stream.server,
       serverType: stream.serverType,
       mediaSourceId: stream.mediaSourceId,
-      playSessionId: stream.playSessionId,
+      playSessionId: stream.playSessionId,      playbackLease: stream.playbackLease,
       progressSyncMode: stream.progressSyncMode,
       resumePositionMs: stream.serverType === 'local' || stream.resumePositionMs > 0 ? stream.resumePositionMs : ep.resumePositionMs,
       sourceContainer: version?.container,
@@ -2119,6 +2135,8 @@ export struct NativeMediaPlayerView {
 
   /** 同步播放器、画中画和播放进度的暂停状态。 */
   private setVideoPlaying(nextPlaying: boolean): void {
+    if (nextPlaying && this.control.resume(() => this.setVideoPlaying(true))) { return; }
+    if (!nextPlaying) { this.control.pause(); }
     this.isPlaying = nextPlaying;
     this.syncDanmakuClock(this.positionMs, nextPlaying);
     this.pipController.updatePlayState(nextPlaying);

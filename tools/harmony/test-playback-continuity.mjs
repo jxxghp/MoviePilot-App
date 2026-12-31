@@ -1,3 +1,4 @@
+import { createPlaybackControl } from './playback-control-fixture.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -283,4 +284,34 @@ test('换集时自有库已清零的进度优先于旧队列，其他服务器�
   await host.playVideoEpisodeAtIndex(0)
   await host.playVideoEpisodeAtIndex(1)
   assert.deepEqual(starts, [0, 64000])
+})
+
+/** 使用生产 ArkTS 控制器并替换宿主时钟和会话网络，不依赖设备登录。 */
+function leaseFixture(exchange, duration = 15000) {
+  const replies = []
+  const clock = { now: 0 }
+  const bridge = { playbackNow: () => clock.now, MoviePilotRepository: { shared: () => ({ playbackExchange: exchange }) } }
+  const control = createPlaybackControl(ts, bridge)
+  const grant = { deadline: duration, session: 'video', reason: '截止', owner: 1, state: 'ready' }
+  assert.equal(control.start(grant, () => 100, message => replies.push(message)), true)
+  return { control, replies, clock }
+}
+
+test('电视和手机的播放器在已缓冲时仍按截止停播，迟到回执不能复活', async () => {
+  let finish
+  const { control, replies, clock } = leaseFixture((_, action) => action === '' ?
+    new Promise(resolve => { finish = resolve }) : Promise.resolve(null))
+  clock.now = 15000
+  assert.equal(control.valid(), false)
+  finish({ state: 'stopped', reason: '旧指令' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(replies, ['截止'])
+})
+
+test('远程停播不等续期，暂停期间同样清除播放器', async () => {
+  const { control, replies } = leaseFixture(async (_, action) =>
+    action === 'pause' ? { state: 'paused' } : { state: 'stopped', reason: '撤销' })
+  control.pause()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(replies, ['撤销'])
 })

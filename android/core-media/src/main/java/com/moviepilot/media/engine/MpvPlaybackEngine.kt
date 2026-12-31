@@ -99,6 +99,7 @@ class MpvPlaybackEngine(
     private val onSeekComplete: () -> Unit = {},
     private val audioSessionId: Int = 0,
     manageAudioFocus: Boolean = true,
+    private val onLeaseEnded: (String?) -> Unit = {},
 ) {
     /** 等待当前媒体就绪后挂载的本地字幕。 */
     private data class PendingLocalSub(
@@ -388,6 +389,15 @@ class MpvPlaybackEngine(
         }
     }
 
+    private val control = request.playbackLease?.let { lease ->
+        LocalPlaybackControl(lease, { positionMs }, { reason ->
+            if (!released.get()) {
+                release()
+                onLeaseEnded(reason)
+            }
+        })
+    }
+
     init {
         val mediaMeta = MediaMetadata.Builder()
             .setTitle(request.title)
@@ -436,10 +446,10 @@ class MpvPlaybackEngine(
             }.getOrDefault(false)
         }
 
-        if (initOk) {
+        if (initOk && control?.start() != false) {
             refreshOutput()
             loadCurrentTarget(request.url)
-        } else {
+        } else if (!initOk) {
             if (::mpv.isInitialized) runCatching { mpv.destroy() }
             enginePlaybackState = Player.STATE_IDLE
             mainHandler.post { if (!released.get()) onError(-2) }
@@ -876,6 +886,17 @@ class MpvPlaybackEngine(
     /** 临时中断保留焦点请求，用户操作和系统事件共用同一条暂停路径。 */
     private fun applyPause(paused: Boolean) {
         if (released.get()) return
+        if (!paused && control != null) {
+            control.resume { applyApprovedPause(false) }
+            return
+        }
+        if (paused) control?.pause()
+        applyApprovedPause(paused)
+    }
+
+    /** 仅在通过会话恢复检查后操作底层暂停属性。 */
+    private fun applyApprovedPause(paused: Boolean) {
+        if (released.get()) return
         currentPaused = paused
         currentPlaying = !paused
         runWithActiveMpv { mpv.setPropertyBoolean("pause", paused) }
@@ -1288,6 +1309,9 @@ class MpvPlaybackEngine(
     /** 只异步销毁本实例的原生句柄和文件描述符。 */
     fun release() {
         if (!released.compareAndSet(false, true)) return
+        currentPlaying = false
+        currentPaused = true
+        control?.close()
         output.monitor(false, mainHandler)
         output.requestFrameRate(null, 0f)
         focus?.abandon()

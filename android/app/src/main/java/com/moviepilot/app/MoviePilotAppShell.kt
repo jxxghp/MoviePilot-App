@@ -851,7 +851,7 @@ fun MoviePilotRootShell(
                     server = manifest.server,
                     serverType = manifest.serverType,
                     mediaSourceId = manifest.mediaSourceId.orEmpty(),
-                    playSessionId = manifest.playSessionId,
+                    playSessionId = manifest.playSessionId, playbackLease = manifest.playbackLease,
                     progressSyncMode = manifest.progressSyncMode,
                 )
             }
@@ -880,7 +880,7 @@ fun MoviePilotRootShell(
                     server = manifest.server.ifBlank { spec.server },
                     serverType = manifest.serverType.ifBlank { rawReq.serverType },
                     mediaSourceId = manifest.mediaSourceId ?: spec.mediaSourceId.orEmpty(),
-                    playSessionId = manifest.playSessionId,
+                    playSessionId = manifest.playSessionId, playbackLease = manifest.playbackLease,
                     progressSyncMode = manifest.progressSyncMode,
                     resumePositionMs = manifest.resumeFromManifest(rawReq.resumePositionMs, spec.server, rawReq.initialPositionMsOverride),
                     subtitles = manifest.subtitles.map {
@@ -1080,6 +1080,13 @@ fun MoviePilotRootShell(
                     val route = java.util.concurrent.atomic.AtomicReference(req.url to req.streamHeaders)
                     val engine = MpvPlaybackEngine(
                         context, req, PlaybackPreferencesStore(context), bestMs, route,
+                        onLeaseEnded = { reason ->
+                            if (bgAudioRequest?.playSessionId == req.playSessionId) {
+                                releaseBackgroundAudio()
+                                if (activePlayerRequest?.isAudio == true) activePlayerRequest = null
+                                scope.launch { snackbarHostState.showSnackbar(reason ?: "播放授权已结束") }
+                            }
+                        },
                         onStateSnapshot = { _, _, _ -> },
                         onVideoSizeChanged = { _, _ -> },
                         onTracksUpdated = { _, _ -> },
@@ -1474,7 +1481,7 @@ fun MoviePilotRootShell(
                                         server = manifest.server.ifBlank { server.orEmpty() },
                                         serverType = manifest.serverType,
                                         mediaSourceId = manifest.mediaSourceId.orEmpty(),
-                                        playSessionId = manifest.playSessionId,
+                                        playSessionId = manifest.playSessionId, playbackLease = manifest.playbackLease,
                                         progressSyncMode = manifest.progressSyncMode,
                                         resumePositionMs = manifest.resumePositionMs,
                                         subtitles = manifest.subtitles.map {
