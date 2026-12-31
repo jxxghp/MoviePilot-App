@@ -24,15 +24,18 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,9 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,6 +91,8 @@ fun TvSubscribeScreen(
     var sortMode by remember { mutableStateOf(SubscribeSortMode.DATE_DESC) }
     var searchKeyword by remember { mutableStateOf("") }
     var committedKeyword by remember { mutableStateOf("") }
+    var showSearchDialog by remember { mutableStateOf(false) }
+    var searchDraft by remember { mutableStateOf("") }
     var items by remember(cache) { mutableStateOf<List<SubscribeItemDto>>(emptyList()) }
     var totalCount by remember { mutableIntStateOf(0) }
     var currentPage by remember { mutableIntStateOf(1) }
@@ -256,12 +259,13 @@ fun TvSubscribeScreen(
     val filtered = items
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // 第一行：分类分段胶囊 + 搜索框 + 计数与刷新（确保 1080p 960dp 宽屏下任何按钮均不溢出裁剪）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 48.dp, vertical = 6.dp),
+                .padding(horizontal = 48.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             TvSegmentedBar(
                 items = listOf("全部", "电视剧", "电影", "音乐"),
@@ -273,32 +277,59 @@ fun TvSubscribeScreen(
                 },
             )
 
+            TvGlassPillButton(
+                text = if (searchKeyword.isBlank()) "搜索订阅" else "搜索：$searchKeyword",
+                icon = Icons.Rounded.Search,
+                selected = searchKeyword.isNotBlank(),
+                onClick = {
+                    searchDraft = searchKeyword
+                    showSearchDialog = true
+                },
+            )
+            if (searchKeyword.isNotBlank()) {
+                TvGlassPillButton(
+                    text = "清除筛选",
+                    onClick = { searchKeyword = "" },
+                )
+            }
+
+            Spacer(Modifier.weight(1f))
+
             Row(
-                modifier = Modifier
-                    .width(190.dp)
-                    .clip(CircleShape)
-                    .background(TvPalette.GlassCapsule)
-                    .border(0.8.dp, TvPalette.Hairline, CircleShape)
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = TvPalette.TextMuted, modifier = Modifier.size(14.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    if (searchKeyword.isEmpty()) {
-                        Text("搜索订阅…", color = TvPalette.TextMuted, fontSize = 12.5.sp, maxLines = 1)
-                    }
-                    BasicTextField(
-                        value = searchKeyword,
-                        onValueChange = { searchKeyword = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = TvPalette.TextPrimary, fontSize = 12.5.sp),
-                        cursorBrush = SolidColor(TvPalette.PrimaryFill),
-                        modifier = Modifier.fillMaxWidth(),
+                Text("${if (totalCount > 0) totalCount else items.size}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("项", color = TvPalette.TextMuted, fontSize = 12.5.sp)
+                var refreshFocused by remember { mutableStateOf(false) }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(if (refreshFocused) Color.White else TvPalette.GlassCapsule)
+                        .border(0.8.dp, if (refreshFocused) Color.White else TvPalette.Hairline, CircleShape)
+                        .onFocusChanged { refreshFocused = it.isFocused }
+                        .clickable { scope.launch { loadPage(reset = true) } },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        contentDescription = "刷新",
+                        tint = if (refreshFocused) TvPalette.PrimaryInk else TvPalette.TextPrimary,
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
+        }
 
+        // 第二行：排序 / 自定义排序模式 / 多选 / 发现订阅操作栏
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 48.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             TvGlassPillButton(
                 text = "排序 · ${effectiveSort.label}",
                 onClick = {
@@ -342,33 +373,6 @@ fun TvSubscribeScreen(
             )
 
             TvGlassPillButton(text = "＋ 发现订阅", onClick = onDiscover)
-            Spacer(Modifier.weight(1f))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("${if (totalCount > 0) totalCount else items.size}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text("项", color = TvPalette.TextMuted, fontSize = 12.5.sp)
-                var refreshFocused by remember { mutableStateOf(false) }
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(if (refreshFocused) Color.White else TvPalette.GlassCapsule)
-                        .border(0.8.dp, if (refreshFocused) Color.White else TvPalette.Hairline, CircleShape)
-                        .onFocusChanged { refreshFocused = it.isFocused }
-                        .clickable { scope.launch { loadPage(reset = true) } },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.Refresh,
-                        contentDescription = "刷新",
-                        tint = if (refreshFocused) TvPalette.PrimaryInk else TvPalette.TextPrimary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
         }
 
         if (isBatchMode) {
@@ -408,16 +412,14 @@ fun TvSubscribeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 48.dp, vertical = 6.dp),
+                    .padding(horizontal = 48.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
                     if (isSavingOrder) "正在保存自定义排序…" else "排序模式：使用卡片下方「前移 / 后移」调整顺序并自动保存",
                     color = TvPalette.TextSecondary,
                     fontSize = 13.sp,
                 )
-                TvGlassPillButton(text = "完成排序", onClick = { isSortMode = false })
             }
         }
 
@@ -485,11 +487,17 @@ fun TvSubscribeScreen(
                                         text = "前移",
                                         enabled = index > 0 && !isSavingOrder,
                                         onClick = { moveItem(index, -1) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        centerContent = true,
+                                        modifier = Modifier.weight(1f),
                                     )
                                     TvGlassPillButton(
                                         text = "后移",
                                         enabled = index + 1 < filtered.size && !isSavingOrder,
                                         onClick = { moveItem(index, 1) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        centerContent = true,
+                                        modifier = Modifier.weight(1f),
                                     )
                                 }
                             }
@@ -515,6 +523,67 @@ fun TvSubscribeScreen(
                                     onClick = { scope.launch { loadPage(reset = false) } },
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSearchDialog) {
+        Dialog(
+            onDismissRequest = { showSearchDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xB804060C)),
+                contentAlignment = Alignment.Center,
+            ) {
+                TvGlassPanel(
+                    modifier = Modifier.width(460.dp),
+                    contentPadding = PaddingValues(26.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("筛选订阅", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(
+                            value = searchDraft,
+                            onValueChange = { searchDraft = it },
+                            label = { Text("输入片名关键字") },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = TvPalette.TextPrimary,
+                                focusedBorderColor = TvPalette.PrimaryFill,
+                                unfocusedBorderColor = TvPalette.Hairline,
+                                focusedLabelColor = TvPalette.TextPrimary,
+                                unfocusedLabelColor = TvPalette.TextSecondary,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            TvGlassPillButton(
+                                text = "清空",
+                                onClick = {
+                                    searchDraft = ""
+                                    searchKeyword = ""
+                                    showSearchDialog = false
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            TvGlassPillButton(
+                                text = "确定",
+                                primary = true,
+                                onClick = {
+                                    searchKeyword = searchDraft.trim()
+                                    showSearchDialog = false
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }

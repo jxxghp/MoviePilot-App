@@ -45,9 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -56,13 +54,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.request.ImageRequest
+import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -103,35 +108,70 @@ enum class TvNavTab(val label: String) {
     Search("搜索"),
 }
 
-/**
- * 100% 全出血实时动态海报氛围背景：
- * - sharpHero = true（首页 / 详情页）：零模糊高清剧照铺满右上主视觉区，左缘与底缘丝滑羽化融进暗夜画布（对标 Apple TV）。
- * - sharpHero = false（媒体库 / 订阅 / 日历 / 音乐 / 搜索）：极柔和远景光晕氛围，突出无边框海报墙本身。
- */
+/** 兼容直接传入静态背景地址的调用方（如扫码配对页）。 */
 @Composable
 fun TvCinematicBackdrop(
     imageUrl: String?,
     modifier: Modifier = Modifier,
     sharpHero: Boolean = false,
 ) {
+    val state = remember { TvBackdropState(imageUrl) }
+    state.url = imageUrl
+    TvCinematicBackdrop(state = state, modifier = modifier, sharpHero = sharpHero)
+}
+
+/** 独立持有动态背景 URL，避免焦点切换时触发顶层 Shell 整树重组。 */
+class TvBackdropState(initialUrl: String? = null) {
+    var url by mutableStateOf(initialUrl)
+}
+
+/**
+ * 100% 全出血实时动态海报氛围背景：
+ * - sharpHero = true（首页 / 详情页）：零模糊高清剧照铺满右上主视觉区，左缘与底缘丝滑羽化融进暗夜画布（对标 Apple TV）。
+ * - sharpHero = false（媒体库 / 订阅 / 日历 / 音乐 / 搜索）：64×36 硬件双线性上采样氛围光晕，零全屏 RenderEffect 模糊开销。
+ */
+@Composable
+fun TvCinematicBackdrop(
+    state: TvBackdropState,
+    modifier: Modifier = Modifier,
+    sharpHero: Boolean = false,
+) {
+    val imageUrl = state.url
+    val context = LocalContext.current
+    // 快速按方向键切换海报时防抖背景切换，避免 Mali-G52 同时解码和交叉淡化多张全屏大图。
+    var settledUrl by remember { mutableStateOf(imageUrl.orEmpty()) }
+    LaunchedEffect(imageUrl) {
+        val next = imageUrl.orEmpty()
+        if (next == settledUrl) return@LaunchedEffect
+        if (settledUrl.isNotBlank() && next.isNotBlank()) delay(140L)
+        settledUrl = next
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(TvPalette.Canvas),
     ) {
         Crossfade(
-            targetState = imageUrl.orEmpty(),
-            animationSpec = tween(durationMillis = 520),
+            targetState = settledUrl,
+            animationSpec = tween(durationMillis = 320),
             label = "tv_backdrop",
         ) { url ->
             if (url.isNotBlank()) {
+                val request = remember(context, url, sharpHero) {
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        // 浏览页按 64x36 降采样并交由 GPU 双线性滤波放大，零全屏模糊 Pass 且氛围光晕平滑。
+                        .size(if (sharpHero) 1280 else 64, if (sharpHero) 720 else 36)
+                        .crossfade(false)
+                        .build()
+                }
                 val imgMod = if (sharpHero) {
                     Modifier.fillMaxSize().alpha(0.92f)
                 } else {
-                    Modifier.fillMaxSize().alpha(0.32f).blur(44.dp)
+                    Modifier.fillMaxSize().alpha(0.36f)
                 }
                 AsyncImage(
-                    model = url,
+                    model = request,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = imgMod,
@@ -218,6 +258,7 @@ fun TvTopNavigationBar(
     onOpenSearch: () -> Unit,
     onOpenProfile: () -> Unit,
     modifier: Modifier = Modifier,
+    selectedTabFocusRequester: FocusRequester? = null,
 ) {
     val primaryTabs = remember(hasMediaServer) { tvPrimaryTabs(hasMediaServer) }
     Row(
@@ -262,9 +303,9 @@ fun TvTopNavigationBar(
             primaryTabs.forEach { tab ->
                 val isSelected = tab == selectedTab
                 var isFocused by remember { mutableStateOf(false) }
-                val scale by animateFloatAsState(
+                val scaleState = animateFloatAsState(
                     targetValue = if (isFocused) 1.05f else 1f,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
                     label = "nav_scale",
                 )
                 val bg by animateColorAsState(
@@ -273,6 +314,7 @@ fun TvTopNavigationBar(
                         isSelected -> Color(0x34FFFFFF)
                         else -> Color.Transparent
                     },
+                    animationSpec = tween(140),
                     label = "nav_bg",
                 )
                 val fg = when {
@@ -280,9 +322,15 @@ fun TvTopNavigationBar(
                     isSelected -> Color.White
                     else -> TvPalette.TextSecondary
                 }
+                val fallbackRequester = remember { FocusRequester() }
                 Box(
                     modifier = Modifier
-                        .scale(scale)
+                        .focusRequester(if (isSelected && selectedTabFocusRequester != null) selectedTabFocusRequester else fallbackRequester)
+                        .graphicsLayer {
+                            val s = scaleState.value
+                            scaleX = s
+                            scaleY = s
+                        }
                         .clip(CircleShape)
                         .background(bg)
                         .onFocusChanged { isFocused = it.isFocused }
@@ -312,11 +360,19 @@ fun TvTopNavigationBar(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val searchFallbackRequester = remember { FocusRequester() }
             TvCapsuleIconButton(
                 icon = Icons.Rounded.Search,
                 contentDescription = "搜索",
                 selected = selectedTab == TvNavTab.Search,
                 onClick = onOpenSearch,
+                modifier = Modifier.focusRequester(
+                    if (selectedTab == TvNavTab.Search && selectedTabFocusRequester != null) {
+                        selectedTabFocusRequester
+                    } else {
+                        searchFallbackRequester
+                    },
+                ),
             )
             TvCapsuleIconButton(
                 icon = Icons.Rounded.Settings,
@@ -363,6 +419,7 @@ private fun TvCapsuleIconButton(
     contentDescription: String,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
     val bg = when {
@@ -376,7 +433,7 @@ private fun TvCapsuleIconButton(
         else -> TvPalette.TextSecondary
     }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(32.dp)
             .clip(CircleShape)
             .background(bg)
@@ -456,11 +513,13 @@ fun TvGlassPillButton(
     destructive: Boolean = false,
     selected: Boolean = false,
     enabled: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+    centerContent: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (focused) 1.05f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
         label = "pill_scale",
     )
     val bgColor = when {
@@ -488,16 +547,20 @@ fun TvGlassPillButton(
     Row(
         modifier = modifier
             .zIndex(if (focused) 2f else 0f)
-            .scale(scale)
-            .shadow(if (focused) 18.dp else 0.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .shadow(if (focused) 14.dp else 0.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
             .clip(CircleShape)
             .background(bgColor)
-            .then(if (borderColor != Color.Transparent) Modifier.border(0.9.dp, borderColor, CircleShape) else Modifier)
+            .border(0.9.dp, borderColor, CircleShape)
             .onFocusChanged { focused = it.isFocused }
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(contentPadding),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = if (centerContent) Arrangement.Center else Arrangement.spacedBy(8.dp),
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, tint = fgColor, modifier = Modifier.size(17.dp))
@@ -549,13 +612,20 @@ fun TvPosterCard(
     width: Dp = 166.dp,
     aspectRatio: Float = 2f / 3f,
 ) {
+    val context = LocalContext.current
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.07f else 1f,
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow),
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.065f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
         label = "poster_scale",
     )
     val shape = RoundedCornerShape(14.dp)
+    val imageModel = remember(context, imageUrl, aspectRatio) {
+        imageUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            val targetH = if (aspectRatio > 0.9f) 360 else 540
+            ImageRequest.Builder(context).data(url).size(360, targetH).build()
+        }
+    }
     Column(
         modifier = modifier
             .width(width)
@@ -572,23 +642,24 @@ fun TvPosterCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(aspectRatio)
-                .scale(scale)
+                .graphicsLayer {
+                    val s = scaleState.value
+                    scaleX = s
+                    scaleY = s
+                }
                 .shadow(
-                    elevation = if (focused) 28.dp else 10.dp,
+                    elevation = if (focused) 20.dp else 0.dp,
                     shape = shape,
                     ambientColor = Color.Black,
                     spotColor = Color.Black,
                 )
                 .clip(shape)
                 .background(TvPalette.DeepSurface)
-                .then(
-                    if (focused) Modifier.border(2.dp, TvPalette.SpecularRimFocused, shape)
-                    else Modifier,
-                ),
+                .border(2.dp, if (focused) TvPalette.SpecularRimFocused else Color.Transparent, shape),
         ) {
-            if (!imageUrl.isNullOrBlank()) {
+            if (imageModel != null) {
                 AsyncImage(
-                    model = imageUrl,
+                    model = imageModel,
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -694,13 +765,19 @@ fun TvLandscapeCard(
     onFocused: (() -> Unit)? = null,
     width: Dp = 264.dp,
 ) {
+    val context = LocalContext.current
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (focused) 1.055f else 1f,
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
         label = "landscape_scale",
     )
     val shape = RoundedCornerShape(14.dp)
+    val imageModel = remember(context, imageUrl) {
+        imageUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context).data(url).size(560, 315).build()
+        }
+    }
     Column(
         modifier = modifier
             .width(width)
@@ -717,23 +794,24 @@ fun TvLandscapeCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .scale(scale)
+                .graphicsLayer {
+                    val s = scaleState.value
+                    scaleX = s
+                    scaleY = s
+                }
                 .shadow(
-                    elevation = if (focused) 24.dp else 10.dp,
+                    elevation = if (focused) 18.dp else 0.dp,
                     shape = shape,
                     ambientColor = Color.Black,
                     spotColor = Color.Black,
                 )
                 .clip(shape)
                 .background(TvPalette.DeepSurface)
-                .then(
-                    if (focused) Modifier.border(2.dp, TvPalette.SpecularRimFocused, shape)
-                    else Modifier,
-                ),
+                .border(2.dp, if (focused) TvPalette.SpecularRimFocused else Color.Transparent, shape),
         ) {
-            if (!imageUrl.isNullOrBlank()) {
+            if (imageModel != null) {
                 AsyncImage(
-                    model = imageUrl,
+                    model = imageModel,
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -814,83 +892,91 @@ fun TvActionSheetDialog(
     actions: List<TvSheetAction>,
 ) {
     val initialFocus = remember { FocusRequester() }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    var firstItemFocused by remember(actions.size) { mutableStateOf(false) }
+    BackHandler(onBack = onDismiss)
+    // 使用同窗口全屏浮层替代独立 Dialog 窗口，彻底消除 Android TV 跨窗口焦点移交丢焦问题。
+    LaunchedEffect(actions.size) {
+        androidx.compose.runtime.withFrameNanos { }
+        runCatching { initialFocus.requestFocus() }
+        delay(80)
+        if (!firstItemFocused) {
+            runCatching { initialFocus.requestFocus() }
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(50f)
+            .background(Color(0xB805060A))
+            .focusGroup(),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
+        Surface(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xA605060A)),
-            contentAlignment = Alignment.Center,
+                .width(if (!posterUrl.isNullOrBlank()) 580.dp else 480.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = Color(0xF01C1D24),
+            border = BorderStroke(0.9.dp, TvPalette.Hairline),
+            shadowElevation = 36.dp,
         ) {
-            Surface(
-                modifier = Modifier
-                    .width(if (!posterUrl.isNullOrBlank()) 580.dp else 430.dp)
-                    .clickable(enabled = false, onClick = {}),
-                shape = RoundedCornerShape(28.dp),
-                color = Color(0xE81C1D24),
-                border = BorderStroke(0.9.dp, TvPalette.Hairline),
-                shadowElevation = 36.dp,
+            Row(
+                modifier = Modifier.padding(28.dp),
+                horizontalArrangement = Arrangement.spacedBy(26.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.padding(28.dp),
-                    horizontalArrangement = Arrangement.spacedBy(26.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                if (!posterUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = posterUrl,
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(152.dp)
+                            .aspectRatio(2f / 3f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(TvPalette.DeepSurface),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (!posterUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = posterUrl,
-                            contentDescription = title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .width(152.dp)
-                                .aspectRatio(2f / 3f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(TvPalette.DeepSurface),
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (subtitle.isNotBlank()) {
                         Text(
-                            text = title,
-                            color = Color.White,
-                            fontSize = 23.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (subtitle.isNotBlank()) {
-                            Text(
-                                text = subtitle,
-                                color = TvPalette.TextSecondary,
-                                fontSize = 13.5.sp,
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        LaunchedEffect(Unit) { initialFocus.requestFocus() }
-                        actions.forEachIndexed { index, action ->
-                            TvSheetRowButton(
-                                modifier = if (index == 0) Modifier.focusRequester(initialFocus) else Modifier,
-                                label = action.label,
-                                icon = action.icon,
-                                destructive = action.destructive,
-                                onClick = {
-                                    onDismiss()
-                                    action.onClick()
-                                },
-                            )
-                        }
-                        TvSheetRowButton(
-                            modifier = if (actions.isEmpty()) Modifier.focusRequester(initialFocus) else Modifier,
-                            label = "关闭",
-                            icon = Icons.Rounded.Close,
-                            destructive = false,
-                            onClick = onDismiss,
+                            text = subtitle,
+                            color = TvPalette.TextSecondary,
+                            fontSize = 13.5.sp,
                         )
                     }
+                    Spacer(Modifier.height(6.dp))
+                    actions.forEachIndexed { index, action ->
+                        TvSheetRowButton(
+                            modifier = if (index == 0) Modifier.focusRequester(initialFocus) else Modifier,
+                            label = action.label,
+                            icon = action.icon,
+                            destructive = action.destructive,
+                            onFocusStateChanged = if (index == 0) { focused -> firstItemFocused = focused } else null,
+                            onClick = {
+                                onDismiss()
+                                action.onClick()
+                            },
+                        )
+                    }
+                    TvSheetRowButton(
+                        modifier = if (actions.isEmpty()) Modifier.focusRequester(initialFocus) else Modifier,
+                        label = "关闭",
+                        icon = Icons.Rounded.Close,
+                        destructive = false,
+                        onFocusStateChanged = if (actions.isEmpty()) { focused -> firstItemFocused = focused } else null,
+                        onClick = onDismiss,
+                    )
                 }
             }
         }
@@ -904,6 +990,7 @@ private fun TvSheetRowButton(
     label: String,
     icon: ImageVector?,
     destructive: Boolean,
+    onFocusStateChanged: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -923,8 +1010,11 @@ private fun TvSheetRowButton(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
-            .border(0.8.dp, if (focused) Color.White else TvPalette.Hairline, RoundedCornerShape(14.dp))
-            .onFocusChanged { focused = it.isFocused }
+            .border(if (focused) 1.5.dp else 0.8.dp, if (focused) Color.White else TvPalette.Hairline, RoundedCornerShape(14.dp))
+            .onFocusChanged {
+                focused = it.isFocused
+                onFocusStateChanged?.invoke(it.isFocused)
+            }
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

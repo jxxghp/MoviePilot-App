@@ -17,7 +17,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -68,6 +71,11 @@ import kotlinx.coroutines.launch
 /** 发现页仅使用当前成员获准访问的完整媒体库定位，不根据片名猜测服务器。 */
 internal fun MediaLibraryStatusDto.tvLibraryTarget(): MediaLibraryStatusDto? =
     takeIf { inLibrary && itemId.isNotBlank() && server.isNotBlank() }
+
+/** 优先打开季号最小的正片季（跳过第 0 季特别篇），兼容后端按季号倒序返回的情况。 */
+internal fun preferredTvSeason(seasons: List<MediaServerBrowseItemDto>): MediaServerBrowseItemDto? =
+    seasons.filter { (it.seasonNumber ?: 0) >= 1 }.minByOrNull { it.seasonNumber ?: Int.MAX_VALUE }
+        ?: seasons.firstOrNull()
 
 /**
  * Android TV 媒体详情（严格对标 Apple TV 14-detail & 15-detail-season 三层结构）：
@@ -208,6 +216,7 @@ fun TvMediaDetailScreen(
     val activeSeason = selectedSeason
     if (activeSeason != null && detail != null) {
         val parentSeries = detail!!
+        val seasonInitialFocus = remember(activeSeason.itemId) { FocusRequester() }
         LaunchedEffect(repository, sessionOwner, parentSeries.itemId, activeSeason.itemId) {
             val cachedEps = seasonEpisodesCache[activeSeason.itemId]
             if (cachedEps != null) {
@@ -232,6 +241,12 @@ fun TvMediaDetailScreen(
             }
             loadingEpisodes = false
         }
+        LaunchedEffect(activeSeason.itemId, loadingEpisodes, seasonEpisodes.isNotEmpty()) {
+            if (!loadingEpisodes) {
+                androidx.compose.runtime.withFrameNanos { }
+                runCatching { seasonInitialFocus.requestFocus() }
+            }
+        }
 
         Column(
             modifier = Modifier
@@ -244,10 +259,13 @@ fun TvMediaDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                val firstEp = seasonEpisodes.firstOrNull()
+                val backFallbackFocus = remember { FocusRequester() }
                 TvGlassPillButton(
                     text = "返回剧集",
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
                     onClick = { selectedSeason = null },
+                    modifier = Modifier.focusRequester(if (firstEp == null) seasonInitialFocus else backFallbackFocus),
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -264,12 +282,12 @@ fun TvMediaDetailScreen(
                         fontSize = 13.sp,
                     )
                 }
-                val firstEp = seasonEpisodes.firstOrNull()
                 if (firstEp != null) {
                     TvGlassPillButton(
                         text = "从第 ${firstEp.episodeNumber ?: 1} 集播放",
                         icon = Icons.Rounded.PlayArrow,
                         primary = true,
+                        modifier = Modifier.focusRequester(seasonInitialFocus),
                         onClick = {
                             onPlayServerItem(
                                 firstEp.itemId,
@@ -291,6 +309,7 @@ fun TvMediaDetailScreen(
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
+                    contentPadding = PaddingValues(bottom = 28.dp),
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                     modifier = Modifier.fillMaxSize(),
@@ -307,7 +326,7 @@ fun TvMediaDetailScreen(
                             imageUrl = thumb,
                             badge = if (ep.played) "已看" else "",
                             progressFraction = if (ep.playedPercentage > 0.0) (ep.playedPercentage / 100.0).toFloat() else null,
-                            width = 340.dp,
+                            modifier = Modifier.fillMaxWidth(),
                             onFocused = { onBackdropChanged(thumb) },
                             onClick = {
                                 onPlayServerItem(
@@ -342,9 +361,23 @@ fun TvMediaDetailScreen(
     val rawServerLabel = detail?.server?.takeIf { it.isNotBlank() } ?: server
     val serverLabel = if (rawServerLabel == "MoviePilot Local") "本地" else rawServerLabel
     var isPlayed by remember(detail?.itemId, detail?.played) { mutableStateOf(detail?.played == true) }
+    val detailListState = rememberLazyListState()
+    val detailInitialFocus = remember(itemId, server, fallbackMedia) { FocusRequester() }
+    val hasPrimaryFocusTarget = (detail != null && (!loadingChildren || seasons.isNotEmpty() || boxsetItems.isNotEmpty())) || (detail == null && mediaDetail != null)
+
+    LaunchedEffect(itemId, server, fallbackMedia, selectedSeason, loading, hasPrimaryFocusTarget) {
+        if (!loading && selectedSeason == null) {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { detailInitialFocus.requestFocus() }
+            // 聚焦主操作按钮后回顶，避免 BringIntoView 把顶栏「返回」与评分元数据滚出屏幕上方。
+            androidx.compose.runtime.withFrameNanos { }
+            detailListState.scrollToItem(0)
+        }
+    }
 
     // 第一层：对标 Apple TV 14-detail（全幅无模糊背景 + 顶部左返回右服务器徽章 + 极简文字 Hero + 分季/演职员/你可能喜欢）
     LazyColumn(
+        state = detailListState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 20.dp, bottom = 52.dp),
         verticalArrangement = Arrangement.spacedBy(26.dp),
@@ -361,10 +394,12 @@ fun TvMediaDetailScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    val backFallbackFocus = remember { FocusRequester() }
                     TvGlassPillButton(
                         text = "返回",
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
                         onClick = onBack,
+                        modifier = Modifier.focusRequester(if (!hasPrimaryFocusTarget) detailInitialFocus else backFallbackFocus),
                     )
                     if (!statusBanner.isNullOrBlank()) {
                         TvMetaPill(statusBanner!!, highlight = true)
@@ -421,6 +456,7 @@ fun TvMediaDetailScreen(
                     text = title,
                     color = Color.White,
                     fontSize = 42.sp,
+                    lineHeight = 50.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -450,8 +486,9 @@ fun TvMediaDetailScreen(
                                     text = "浏览分季（${seasons.size} 季）",
                                     icon = Icons.Rounded.PlayArrow,
                                     primary = true,
+                                    modifier = Modifier.focusRequester(detailInitialFocus),
                                     onClick = {
-                                        selectedSeason = seasons.firstOrNull { (it.seasonNumber ?: 0) >= 1 } ?: seasons.first()
+                                        selectedSeason = preferredTvSeason(seasons)
                                     },
                                 )
                             }
@@ -461,6 +498,7 @@ fun TvMediaDetailScreen(
                                     text = "播放首部影片",
                                     icon = Icons.Rounded.PlayArrow,
                                     primary = true,
+                                    modifier = Modifier.focusRequester(detailInitialFocus),
                                     onClick = {
                                         onPlayServerItem(first.itemId, first.server.ifBlank { srvDetail.server }, first.title, first.poster, emptyList(), 0)
                                     },
@@ -474,6 +512,7 @@ fun TvMediaDetailScreen(
                                     text = if (srvDetail.playedPercentage > 0.0 && !isPlayed) "继续播放" else "立即播放",
                                     icon = Icons.Rounded.PlayArrow,
                                     primary = true,
+                                    modifier = Modifier.focusRequester(detailInitialFocus),
                                     onClick = {
                                         onPlayServerItem(srvDetail.itemId, srvDetail.server, srvDetail.title, srvDetail.backdrop ?: srvDetail.poster, emptyList(), 0)
                                     },
@@ -523,14 +562,17 @@ fun TvMediaDetailScreen(
                                 text = "打开媒体库",
                                 icon = Icons.Rounded.PlayArrow,
                                 primary = true,
+                                modifier = Modifier.focusRequester(detailInitialFocus),
                                 onClick = { onOpenServerItem(match.itemId, match.server, card.title, card.posterPath) },
                             )
                         }
+                        val subscribeFallbackFocus = remember { FocusRequester() }
                         TvGlassPillButton(
                             text = if (isSubscribed) "取消订阅" else "添加订阅",
                             icon = if (isSubscribed) Icons.Rounded.CheckCircle else Icons.Rounded.BookmarkAdd,
                             primary = libraryMatch == null && !isSubscribed,
                             destructive = isSubscribed,
+                            modifier = Modifier.focusRequester(if (libraryMatch == null) detailInitialFocus else subscribeFallbackFocus),
                             onClick = {
                                 scope.launch {
                                     if (isSubscribed) {

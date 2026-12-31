@@ -57,7 +57,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.moviepilot.rustbridge.LoginOutcome
 import com.moviepilot.rustbridge.MoviePilotRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Android TV 客厅配对连接页（严格对标 Apple TV 01-connect）：
@@ -124,8 +126,11 @@ fun TvConnectScreen(
     val discoveredServers by lanDiscovery.servers.collectAsState()
     val savedServers by repository.savedServers.collectAsState()
 
+    LaunchedEffect(pairingServer) {
+        pairingInfo = withContext(Dispatchers.IO) { runCatching { pairingServer.start() }.getOrNull() }
+    }
+
     DisposableEffect(Unit) {
-        pairingInfo = runCatching { pairingServer.start() }.getOrNull()
         lanDiscovery.start()
         onDispose {
             pairingServer.close()
@@ -219,8 +224,10 @@ fun TvConnectScreen(
                         icon = Icons.Rounded.Refresh,
                         primary = true,
                         onClick = {
-                            pairingInfo = runCatching { pairingServer.start() }.getOrNull()
-                            statusText = "二维码已刷新，请使用手机扫码"
+                            scope.launch {
+                                pairingInfo = withContext(Dispatchers.IO) { runCatching { pairingServer.start() }.getOrNull() }
+                                statusText = "二维码已刷新，请使用手机扫码"
+                            }
                         },
                     )
                 }
@@ -255,6 +262,7 @@ fun TvConnectScreen(
                         text = "连接你的家庭影院",
                         color = Color.White,
                         fontSize = 36.sp,
+                        lineHeight = 44.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
