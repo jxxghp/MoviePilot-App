@@ -13,10 +13,12 @@ final class MediaPictureInPictureController: NSObject,
   private var softwareSource: SoftwarePiPSource?
   private var controller: AVPictureInPictureController?
   private var availability: NSKeyValueObservation?
+  private var starting = false
   private var restored = false
   private var closed = false
   private let onStart: () -> Void
-  private let onRestore: () -> Void
+  private let onRestore: (@escaping (Bool) -> Void) -> Void
+  private let onSetPlaying: (Bool) -> Void
   private let onStop: (_ restored: Bool) -> Void
   private let onAvailability: (Bool) -> Void
   private let onFailure: () -> Void
@@ -24,13 +26,15 @@ final class MediaPictureInPictureController: NSObject,
   /// 保存全屏播放器恢复界面与同步按钮状态的回调。
   init(
     onStart: @escaping () -> Void,
-    onRestore: @escaping () -> Void,
+    onRestore: @escaping (@escaping (Bool) -> Void) -> Void,
+    onSetPlaying: @escaping (Bool) -> Void,
     onStop: @escaping (Bool) -> Void,
     onAvailability: @escaping (Bool) -> Void,
     onFailure: @escaping () -> Void
   ) {
     self.onStart = onStart
     self.onRestore = onRestore
+    self.onSetPlaying = onSetPlaying
     self.onStop = onStop
     self.onAvailability = onAvailability
     self.onFailure = onFailure
@@ -44,16 +48,17 @@ final class MediaPictureInPictureController: NSObject,
       self.engine?.setPictureInPictureActive(false)
       controller?.delegate = nil
       controller?.stopPictureInPicture()
-      onRestore()
+      onRestore { _ in }
     }
     self.engine = engine
     installController(nil)
     refresh()
   }
 
-  /// 系统窗口活跃或暂挂时保持原播放会话。
+  /// 系统窗口接管画面期间也保留当前输出，防止定时刷新中途替换控制器。
   var keepsPlaybackAlive: Bool {
-    controller?.isPictureInPictureActive == true || controller?.isPictureInPictureSuspended == true
+    starting || controller?.isPictureInPictureActive == true
+      || controller?.isPictureInPictureSuspended == true
   }
 
   /// 画面就绪后接入当前输出。软解播放范围使用引擎的源时间轴。
@@ -82,12 +87,13 @@ final class MediaPictureInPictureController: NSObject,
 
   /// 系统确认支持当前画面后发起小窗。
   func start() {
+    guard !closed, !keepsPlaybackAlive else { return }
     refresh()
     guard let controller, controller.isPictureInPicturePossible else {
       onFailure()
       return
     }
-    guard !controller.isPictureInPictureActive else { return }
+    starting = true
     restored = false
     controller.startPictureInPicture()
   }
@@ -106,6 +112,8 @@ final class MediaPictureInPictureController: NSObject,
   private func installController(
     _ newController: AVPictureInPictureController?, software: SoftwarePiPSource? = nil
   ) {
+    starting = false
+    restored = false
     controller?.delegate = nil
     availability = nil
     controller = newController
@@ -131,6 +139,7 @@ final class MediaPictureInPictureController: NSObject,
     _ pictureInPictureController: AVPictureInPictureController
   ) {
     guard !closed, controller === pictureInPictureController else { return }
+    starting = true
     engine?.setPictureInPictureActive(true)
   }
 
@@ -139,11 +148,12 @@ final class MediaPictureInPictureController: NSObject,
     _ pictureInPictureController: AVPictureInPictureController
   ) {
     guard !closed, controller === pictureInPictureController else { return }
+    starting = false
     restored = false
     onStart()
   }
 
-  /// 将同一播放会话恢复到全屏控制器。
+  /// 等原视频层在全屏窗口完成布局后再让系统执行还原动画。
   func pictureInPictureController(
     _ pictureInPictureController: AVPictureInPictureController,
     restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler:
@@ -153,9 +163,16 @@ final class MediaPictureInPictureController: NSObject,
       completionHandler(false)
       return
     }
-    restored = true
-    onRestore()
-    completionHandler(true)
+    onRestore { [weak self, weak pictureInPictureController] visible in
+      guard let self, !self.closed, let pictureInPictureController,
+        self.controller === pictureInPictureController
+      else {
+        completionHandler(false)
+        return
+      }
+      self.restored = visible
+      completionHandler(visible)
+    }
   }
 
   /// 小窗结束后恢复内联渲染与字幕。
@@ -163,6 +180,7 @@ final class MediaPictureInPictureController: NSObject,
     _ pictureInPictureController: AVPictureInPictureController
   ) {
     guard !closed, controller === pictureInPictureController else { return }
+    starting = false
     engine?.setPictureInPictureActive(false)
     onStop(restored)
     restored = false
@@ -174,16 +192,19 @@ final class MediaPictureInPictureController: NSObject,
     failedToStartPictureInPictureWithError error: any Error
   ) {
     guard !closed, controller === pictureInPictureController else { return }
+    starting = false
     engine?.setPictureInPictureActive(false)
     onFailure()
   }
 
-  /// 将软解小窗的播放状态交给同一会话。
+  /// 只接收正在显示的小窗发出的播控，忽略全屏旋转和图层交接时的临时状态。
   func pictureInPictureController(
     _ pictureInPictureController: AVPictureInPictureController, setPlaying playing: Bool
   ) {
-    guard !closed, controller === pictureInPictureController else { return }
-    if playing { engine?.play() } else { engine?.pause() }
+    guard !closed, !starting, !restored, controller === pictureInPictureController,
+      pictureInPictureController.isPictureInPictureActive
+    else { return }
+    onSetPlaying(playing)
     pictureInPictureController.invalidatePlaybackState()
   }
 

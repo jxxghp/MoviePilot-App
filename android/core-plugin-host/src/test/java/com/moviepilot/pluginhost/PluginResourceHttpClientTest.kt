@@ -9,6 +9,19 @@ import java.util.concurrent.TimeUnit
 
 /** 通过真实 HTTP 请求覆盖助手脚本冷加载、Cookie 轮换和会话隔离。 */
 class PluginResourceHttpClientTest {
+    /** API、音频与资源共用原生认证头，不从真实 JWT Cookie 推导 OAuth 凭据。 */
+    @Test fun nativeHeadersKeepManagedOAuthSeparateFromServerCookies() {
+        val payload = VuePluginSessionPayload("https://instance.example", "synthetic-bearer",
+            originCookies = listOf("resource_token=synthetic-resource; Path=/",
+                "CF_Authorization=synthetic-server-jwt; Path=/; HttpOnly"),
+            cloudflareAccessToken = "oauth:synthetic-access-token")
+        val headers = payload.nativeAuthHeaders()
+        assertEquals("Bearer synthetic-bearer", headers["Authorization"])
+        assertEquals("oauth:synthetic-access-token", headers["cf-access-token"])
+        assertEquals("resource_token=synthetic-resource; CF_Authorization=synthetic-server-jwt", headers["Cookie"])
+        assertNull(payload.copy(cloudflareAccessToken = null).nativeAuthHeaders()["cf-access-token"])
+    }
+
     /** 首次入口和之后的分块都应读取原生 Cookie 的最新值，并兼容自定义 Cookie 名。 */
     @Test fun coldEntryAndChunksReadCurrentResourceCookie() {
         MockWebServer().use { server ->
@@ -26,6 +39,7 @@ class PluginResourceHttpClientTest {
             val chunk = server.takeRequest()
             assertEquals("CustomProject=rotated", chunk.getHeader("Cookie"))
             assertEquals("Bearer synthetic-token", chunk.getHeader("Authorization"))
+            assertEquals("oauth:synthetic-access-token", chunk.getHeader("cf-access-token"))
         }
     }
 
@@ -89,5 +103,6 @@ class PluginResourceHttpClientTest {
         serverUrl = server.url("/").toString(),
         authToken = "synthetic-token",
         originCookies = cookies,
+        cloudflareAccessToken = "oauth:synthetic-access-token",
     )
 }

@@ -380,6 +380,7 @@ pub mod bridge {
         .unwrap_or_else(|_| r#"{"valid":false,"stateMatched":false}"#.into())
     }
 
+    /// 兼容旧桥接调用并保留 Cookie，不将 OAuth 令牌写成 Access JWT Cookie。
     pub fn merge_cf_access_cookie(existing_cookie_header: &str, cf_token: &str) -> String {
         model_merge_cf_access_cookie(existing_cookie_header, cf_token)
     }
@@ -1024,6 +1025,7 @@ mod napi_exports {
         bridge::parse_oauth_callback_url_json(&callback_url, &expected_state)
     }
 
+    /// 保留已有 Cookie；OAuth 网关令牌由原生传输通过专用请求头发送。
     #[napi]
     pub fn merge_cf_access_cookie(existing_cookie_header: String, cf_token: String) -> String {
         bridge::merge_cf_access_cookie(&existing_cookie_header, &cf_token)

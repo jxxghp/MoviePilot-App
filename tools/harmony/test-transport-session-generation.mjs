@@ -56,7 +56,7 @@ function harness() {
   const rust = {
     serverAddressContains: (base, url) => Boolean(base) && (url === base || url.startsWith(`${base}/`)),
     buildV3EndpointUrl: (base, segments) => `${base}/api/v1/${segments.join('/')}`,
-    mergeCfAccessCookie: (cookie, token) => `${cookie ? `${cookie}; ` : ''}CF_Authorization=${token}`,
+    mergeCfAccessCookie: cookie => cookie,
     classifyAuthStatus: (status, body) => {
       const lower = body.toLowerCase()
       return status === 401 || status === 403 && (lower.includes('could not validate credentials') ||
@@ -169,6 +169,51 @@ function response(status = 200, result = '{}', cookie = '') {
 
 /** 推进已释放的异步回调链，不使用实际等待。 */
 async function flush() { for (let i = 0; i < 5; i++) await Promise.resolve() }
+
+test('Managed OAuth 登录和资源请求仅使用专用头，保留 Cookie 且不向外源发送网关令牌', async () => {
+  const h = harness()
+  const cfToken = 'oauth:synthetic-access-token'
+  h.transport.cfAccessTokenProvider = () => cfToken
+  let pending = h.transport.execute(`${instance}/api/v1/login/access-token`, 'POST', '', 'synthetic-body')
+  assert.equal(h.clients[0].options.header['cf-access-token'], cfToken)
+  assert.equal(h.clients[0].options.header.Cookie, undefined)
+  assert.equal(h.clients[0].options.header.Authorization, undefined)
+  h.clients[0].completion.resolve(response(200, '{}', 'resource_token=synthetic-resource; Path=/'))
+  await pending
+  pending = h.transport.execute(`${instance}/api/v1/user/current`, 'GET', oldToken)
+  assert.equal(h.clients[1].options.header.Authorization, `Bearer ${oldToken}`)
+  assert.equal(h.clients[1].options.header['cf-access-token'], cfToken)
+  assert.equal(h.clients[1].options.header.Cookie, 'resource_token=synthetic-resource')
+  assert.equal(h.transport.getCookieHeaderForUrl(`${instance}/api/v1/user/current`), 'resource_token=synthetic-resource')
+  h.clients[1].completion.resolve(response())
+  await pending
+  pending = h.transport.execute('https://external.example/image', 'GET', oldToken)
+  assert.equal(h.clients[2].options.header['cf-access-token'], undefined)
+  assert.equal(h.clients[2].options.header.Cookie, undefined)
+  assert.equal(h.transport.getCookieHeaderForUrl('https://external.example/image'), '')
+  h.clients[2].completion.resolve(response())
+  await pending
+})
+
+test('Rust 桥缺失或异常时仍保留原 Cookie，不合成 OAuth Cookie', () => {
+  const bridgeSource = fs.readFileSync(path.join(root,
+    'harmony/commons/core_rust_bridge/src/main/ets/bridge/RustCoreBridge.ets'), 'utf8')
+  const bridgeCompiled = ts.transpileModule(bridgeSource, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
+  })
+  assert.equal(bridgeCompiled.diagnostics?.length ?? 0, 0)
+  const bridgeExports = {}
+  vm.runInNewContext(bridgeCompiled.outputText, {
+    exports: bridgeExports, require: () => ({ default: null }),
+  })
+  const bridge = bridgeExports.RustCoreBridge
+  for (const native of [null, {}, { mergeCfAccessCookie: () => { throw new Error('unavailable') } }]) {
+    bridge.bindNativeModule(native)
+    for (const cookie of ['', 'resource_token=synthetic; CF_Authorization=server-issued-jwt']) {
+      assert.equal(bridge.mergeCfAccessCookie(cookie, 'oauth:synthetic-access-token'), cookie)
+    }
+  }
+})
 
 for (const [name, invalidate] of [
   ['换实例', transport => transport.setBaseUrl(other)],

@@ -368,10 +368,10 @@ fun PlaybackInfoPreferencesScreen(onBack: () -> Unit) {
                                 OptionRow(
                                     title = "位置",
                                     options = listOf(
-                                        "bottom_end" to "右下",
-                                        "bottom_start" to "左下",
                                         "top_end" to "右上",
                                         "top_start" to "左上",
+                                        "bottom_end" to "右下",
+                                        "bottom_start" to "左下",
                                     ),
                                     selected = store.infoSplashPosition,
                                     colors = colors,
@@ -455,7 +455,7 @@ fun PlaybackInfoPreferencesScreen(onBack: () -> Unit) {
                                     store.updateInfoBackgroundOpacity(75)
                                     store.updateInfoAutoHideSeconds(0)
                                     store.updateInfoSplashEnabled(true)
-                                    store.updateInfoSplashPosition("bottom_end")
+                                    store.updateInfoSplashPosition("top_end")
                                     store.updateInfoSplashColor("theme")
                                     store.updateInfoSplashSeconds(4)
                                     PlaybackPreferencesStore.INFO_SECTION_ORDER.forEach {

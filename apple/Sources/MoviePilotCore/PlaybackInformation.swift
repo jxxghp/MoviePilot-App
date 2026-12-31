@@ -8,7 +8,7 @@ public struct PlaybackInfoOptions: Equatable, Sendable {
     "size": ["standard", "compact", "wide"], "density": ["standard", "small", "large"],
     "badge": ["image", "text", "off"], "opacity": ["75", "0", "25", "50", "100"],
     "autoHide": ["0", "5", "10"], "highlightMs": ["1000", "500", "2000"],
-    "position": ["bottom_end", "bottom_start", "top_end", "top_start"],
+    "position": ["top_end", "top_start", "bottom_end", "bottom_start"],
     "color": ["theme", "white", "cyan", "gold"], "seconds": ["4", "3", "6"],
   ]
   private var values: [String: String] = [:]

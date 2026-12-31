@@ -453,6 +453,7 @@ class AndroidPluginHostBridgeV2(
         }
     }
 
+    /** 仅代理校验后的同源 API，业务与网关认证均取自原生会话并覆盖插件自定义认证头。 */
     private fun executeApiRequest(requestId: String, payload: JsonObject) {
         val rawPath = payload["path"]?.strOrNull()
         if (rawPath.isNullOrBlank()) {
@@ -481,20 +482,13 @@ class AndroidPluginHostBridgeV2(
         var explicitContentType: String? = null
         customHeaders?.forEach { (k, v) ->
             val lower = k.lowercase()
-            if (lower != "authorization" && lower != "cookie" && lower != "host") {
+            if (lower != "authorization" && lower != "cookie" && lower != "cf-access-token" && lower != "host") {
                 val value = v.strOrNull().orEmpty()
                 if (lower == "content-type") explicitContentType = value
                 reqBuilder.header(k, value)
             }
         }
-        reqBuilder.header("Authorization", "Bearer ${session.authToken}")
-        reqBuilder.header("X-MoviePilot-Locale", "zh-CN")
-        val cookieHeader = session.originCookies
-            .mapNotNull { it.substringBefore(';').trim().takeIf(String::isNotEmpty) }
-            .joinToString("; ")
-        if (cookieHeader.isNotEmpty()) {
-            reqBuilder.header("Cookie", cookieHeader)
-        }
+        session.nativeAuthHeaders().forEach { (name, value) -> reqBuilder.header(name, value) }
 
         val body: RequestBody? = buildRequestBody(method, payload, explicitContentType)
         reqBuilder.method(method, body)

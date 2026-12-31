@@ -35,6 +35,7 @@ final class AetherPlaybackEngine {
   private var activeLoadContext: ActiveLoadContext?
   private var didAttemptSoftwareFallback = false
   private var isRetryingSoftwareDecode = false
+  private var restoringVideo = false
   private(set) var isUsingSoftwareDecode = false
   private(set) var isReady = false
   private(set) var wantsPlayback = false
@@ -43,8 +44,13 @@ final class AetherPlaybackEngine {
   var onTracksChanged: (() -> Void)?
 
   /// 初始化引擎。系统锁屏控件和播放进度由 App 驱动。
-  init() throws {
-    player = try AetherEngine()
+  convenience init() throws {
+    self.init(player: try AetherEngine())
+  }
+
+  /// 绑定独立会话，允许用真实的引擎事件验证中断与画面恢复。
+  init(player: AetherEngine) {
+    self.player = player
     #if !AETHER_ENGINE_LEGACY
       player.rendererAudioSessionActivationEnabled = false
     #endif
@@ -75,6 +81,17 @@ final class AetherPlaybackEngine {
   }
   var maxRate: Float { player.maxSupportedRate }
   var hasRenderedFrame: Bool { player.hasFirstFrameReadyForDisplay }
+
+  /// 后台回收会保留播放位置和轨道，但已没有可播放的视频管线。6.x 此时后端为空。
+  var needsVideoRestore: Bool {
+    guard isReady, !hasFailed, !isEnded, surface != nil, activeLoadContext?.isAudio == false
+    else { return false }
+    #if AETHER_ENGINE_LEGACY
+      return player.state == .paused && player.playbackBackend == .none
+    #else
+      return player.needsForegroundVideoRestore
+    #endif
+  }
 
   /// 目录原盘的其他标题在实际载入时才取得章节。
   var discChapters: [PlaybackChapter] {
@@ -295,6 +312,11 @@ final class AetherPlaybackEngine {
     {
       externalSubtitleIDs[initialSubtitle] = track.id
     }
+    finishLoading()
+  }
+
+  /// 首次载入和后台重建共用最新的字幕、延迟、倍速和播放意图。
+  private func finishLoading() {
     isReady = true
     adjustDelay(audio: true, delta: 0)
     adjustDelay(audio: false, delta: 0)
@@ -333,7 +355,42 @@ final class AetherPlaybackEngine {
   /// 从主控、锁屏或加载过程记录播放意图。
   func play() {
     wantsPlayback = true
-    if isReady { player.play() }
+    if needsVideoRestore {
+      restoreVideoIfNeeded()
+    } else if isReady {
+      player.play()
+    }
+  }
+
+  /// 旋转后只接续意外暂停的同一视频，不对正常播放、缓冲或用户暂停的会话发出命令。
+  func resumeVideoAfterTransition() {
+    guard wantsPlayback, isReady, !hasFailed, !isEnded, surface != nil, !needsVideoRestore,
+      player.state == .paused
+        || (player.state == .playing && nativePlayerLayer?.player?.timeControlStatus == .paused)
+    else { return }
+    player.play()
+  }
+
+  /// 复用内核保留的播放点、标题及音字幕选择，重建期间收到的暂停或关闭优先。
+  func restoreVideoIfNeeded() {
+    guard needsVideoRestore else { return }
+    isReady = false
+    restoringVideo = true
+    seekTask?.cancel()
+    seekTask = nil
+    onStateChanged?(.opening)
+    loadTask = Task { [weak self] in
+      guard let self, !Task.isCancelled else { return }
+      defer { self.restoringVideo = false }
+      do {
+        try await self.player.reloadAtCurrentPosition()
+        try Task.checkCancellation()
+        self.finishLoading()
+      } catch {
+        guard !Task.isCancelled else { return }
+        self.publishFailure()
+      }
+    }
   }
 
   /// 加载完成时也要尊重用户在加载期间按下的暂停。
@@ -508,7 +565,7 @@ final class AetherPlaybackEngine {
       wantsPlayback = false
       onStateChanged?(.ended)
     case .error:
-      guard !isRetryingSoftwareDecode else { return }
+      guard !isRetryingSoftwareDecode, !restoringVideo else { return }
       if !hasRenderedFrame,
         retryWithSoftwareDecode(fromPositionMs: currentTimeMs > 0 ? currentTimeMs : nil)
       {

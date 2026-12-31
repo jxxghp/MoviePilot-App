@@ -3,6 +3,7 @@ import MoviePilotAPI
 import MoviePilotCore
 import MoviePilotSession
 import Network
+import UIKit
 import XCTest
 
 @testable import MoviePilotTV
@@ -12,7 +13,8 @@ import XCTest
 final class MoviePilotTVTests: XCTestCase {
   /// 受控本地清单在电视端按原始下划线字段解码，过期后不能恢复。
   func testLocalLeaseStopsTVPlayback() async throws {
-    let body = #"{"play_session_id":"sample","playback_lease":{"state":"ready","remaining_ms":250}}"#
+    let body =
+      #"{"play_session_id":"sample","playback_lease":{"state":"ready","remaining_ms":250}}"#
     let info = try JSONDecoder().decode(TVStreamInfoDTO.self, from: Data(body.utf8))
     let api = TVMediaAPI(address: try ServerAddress("http://127.0.0.1:1"), accessToken: "test")
     var stopped = false
@@ -186,6 +188,42 @@ final class MoviePilotTVTests: XCTestCase {
     let other = PlaybackTrackMemory(scope: b, request: request, session: .shared)
     XCTAssertEqual(first.preference, pref)
     XCTAssertEqual(other.preference, PlaybackTrackPreference())
+  }
+
+  /// 模拟 tvOS 在后台清空解码器，确认原会话的播放与暂停状态在重建后分别保留。
+  func testVideoForegroundRestorationWhenEnabled() async throws {
+    guard let base = ProcessInfo.processInfo.environment["MP_TV_SAMPLE_URL"],
+      let root = URL(string: base), root.host == "127.0.0.1"
+    else { throw XCTSkip("未配置本机合成片源") }
+    for playing in [true, false] {
+      let engine = try AetherEngine()
+      var options = LoadOptions(audioOnly: false)
+      options.autoplay = true
+      try await engine.load(
+        url: root.appendingPathComponent("avc.mp4"), startPosition: 5, options: options)
+      if playing { engine.play() } else { engine.pause() }
+      let controller = TVVideoPlayerController(engine: engine)
+      defer { controller.stop() }
+      controller.rememberVideoForBackground()
+      let center = NotificationCenter.default
+      center.post(name: UIApplication.didEnterBackgroundNotification, object: UIApplication.shared)
+      let releasedBy = ContinuousClock.now + .seconds(5)
+      while !engine.needsForegroundVideoRestore, ContinuousClock.now < releasedBy {
+        try await Task.sleep(for: .milliseconds(50))
+      }
+      XCTAssertTrue(engine.needsForegroundVideoRestore)
+      center.post(name: UIApplication.didBecomeActiveNotification, object: UIApplication.shared)
+      await Task.yield()
+      controller.restoreVideoOnActivation()
+      let restoredBy = ContinuousClock.now + .seconds(15)
+      while controller.isBuffering, ContinuousClock.now < restoredBy {
+        try await Task.sleep(for: .milliseconds(50))
+      }
+      XCTAssertNil(controller.errorMessage)
+      XCTAssertFalse(engine.needsForegroundVideoRestore)
+      XCTAssertEqual(engine.state, playing ? .playing : .paused)
+      XCTAssertGreaterThan(engine.currentTime, 3)
+    }
   }
 
   /// 可选的本地无账号解码回归。用合成视频验证自动与强制软解均能输出首帧。

@@ -50,6 +50,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
   private var pendingExternalPlayback: PendingExternalPlayback?
   private var externalLaunchTask: Task<Void, Never>?
 
+  /// 所有原生播放入口共用同一组全屏和最小化状态。
   private init() {}
 
   /// 判断文件扩展名是否支持使用原生播放器直接播放。
@@ -79,7 +80,8 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty
     else { return nil }
     if trimmed.hasPrefix("/api/"), !trimmed.contains("..") {
-      guard let resolved = URL(string: trimmed, relativeTo: session.instance.address.url)?.absoluteURL,
+      guard
+        let resolved = URL(string: trimmed, relativeTo: session.instance.address.url)?.absoluteURL,
         WebOrigin(url: resolved) == WebOrigin(url: session.instance.address.url)
       else { return nil }
       return resolved
@@ -346,9 +348,10 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     subtitles: [URL], preferredSubtitle: URL?, securityScopeLease: SecurityScopedResourceLease,
     subtitleLeases: [SecurityScopedResourceLease]
   ) -> String? {
-    let version = (try? disc.location.resourceValues(forKeys: [
-      .fileSizeKey, .contentModificationDateKey,
-    ]))
+    let version =
+      (try? disc.location.resourceValues(forKeys: [
+        .fileSizeKey, .contentModificationDateKey,
+      ]))
     let modified = version?.contentModificationDate?.timeIntervalSince1970 ?? 0
     let name = disc.location.lastPathComponent
     let itemID = "disc:\(name):\(version?.fileSize ?? 0):\(modified):\(playlist.id)"
@@ -366,7 +369,8 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
       MediaPlaybackTrackSelection(subtitleExternalID: $0.subtitleId)
     }
     return present(
-      manifest: manifest, client: nil, instanceID: MediaPlaybackViewController.externalPlaybackNamespace,
+      manifest: manifest, client: nil,
+      instanceID: MediaPlaybackViewController.externalPlaybackNamespace,
       itemID: itemID, title: name, artworkURL: nil, queue: [], queueIndex: 0,
       initialTrackSelection: trackSelection,
       securityScopeLease: securityScopeLease, subtitleLeases: subtitleLeases)
@@ -396,7 +400,8 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
       itemId: itemID, server: nil, title: fileName, contentUrl: url, mediaType: kind.rawValue,
       artist: nil, album: nil, subtitles: [], lyricsUrl: nil)
     return present(
-      manifest: manifest, client: nil, instanceID: MediaPlaybackViewController.externalPlaybackNamespace,
+      manifest: manifest, client: nil,
+      instanceID: MediaPlaybackViewController.externalPlaybackNamespace,
       itemID: itemID, title: fileName, artworkURL: nil, queue: [], queueIndex: 0,
       onFinish: onClose)
   }
@@ -678,11 +683,38 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
 
   /// 关闭单个播放器实例并清理其呈现状态。
   private func dismissController(_ controller: MediaPlaybackViewController, animated: Bool) {
-    let wasPresented = controller.presentingViewController != nil && !controller.isBeingDismissed
-    if !animated, wasPresented {
-      controller.dismiss(animated: false)
+    controller.closeFromShell(animated: animated)
+  }
+
+  /// 画中画的缩放由系统负责，原控制器只需准备好目标画面，避免再叠加整页滑入。
+  private func restoreVideo(
+    _ player: MediaPlaybackViewController, completion: @escaping (Bool) -> Void
+  ) {
+    guard minimizedPlayer === player || activePlayer === player else {
+      completion(false)
+      return
     }
-    controller.closeFromShell()
+    let finish = { [weak self, weak player] in
+      guard let self, let player, player.viewIfLoaded?.window != nil,
+        self.minimizedPlayer === player || self.activePlayer === player
+      else {
+        completion(false)
+        return
+      }
+      self.minimizedPlayer = nil
+      self.activePlayer = player
+      player.view.layoutIfNeeded()
+      completion(true)
+    }
+    if player.presentingViewController != nil && !player.isBeingDismissed {
+      finish()
+    } else if let presenter = Self.topViewController(), presenter !== player,
+      !player.isBeingDismissed
+    {
+      presenter.present(player, animated: false, completion: finish)
+    } else {
+      completion(false)
+    }
   }
 
   /// 查找前台活跃窗口顶层控制器并全屏呈现原生播放器。
@@ -729,18 +761,17 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
         if vc.isAudioMiniMode {
           self.miniMusicState = vc.currentMiniMusicState()
         }
-        if vc.presentingViewController != nil {
-          vc.dismiss(animated: true)
+        if vc.presentingViewController != nil, !vc.isBeingDismissed {
+          // 系统小窗已完成缩小动画；音乐迷你条仍使用原生模态收起动画。
+          vc.dismiss(animated: vc.isAudioMiniMode)
         }
       },
-      onExpand: { [weak self] vc in
-        guard let self else { return }
-        self.miniMusicState = nil
-        self.minimizedPlayer = nil
-        self.activePlayer = vc
-        if vc.presentingViewController == nil, let top = Self.topViewController(), top !== vc {
-          top.present(vc, animated: true)
+      onExpand: { [weak self] vc, completion in
+        guard let self else {
+          completion(false)
+          return
         }
+        self.restoreVideo(vc, completion: completion)
       },
       onClosePlayback: { [weak self] vc in
         onFinish?()
@@ -748,9 +779,6 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
         if self?.minimizedPlayer === vc {
           self?.minimizedPlayer = nil
           self?.miniMusicState = nil
-        }
-        if vc.presentingViewController != nil, !vc.isBeingDismissed {
-          vc.dismiss(animated: true)
         }
       }
     )
@@ -773,6 +801,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     return nil
   }
 
+  /// 从主窗口找到可以呈现播放器的顶层界面，跳过正在退出的模态页。
   private static func topViewController() -> UIViewController? {
     let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
     let keyWindow =

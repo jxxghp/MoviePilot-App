@@ -6,8 +6,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** 覆盖网关识别、OAuth 回调与原生/Rust Cookie 兼容契约。 */
 class CloudflareOAuthBridgeTest {
 
+    /** Cloudflare 挑战与后端普通密码错误必须区分。 */
     @Test
     fun detectsCloudflareChallengesAndIgnoresNormal401() {
         val redirect = RustCoreBridge.detectCloudflareChallenge(
@@ -39,8 +41,9 @@ class CloudflareOAuthBridgeTest {
         assertFalse(normal.isChallenge)
     }
 
+    /** 校验现有 PKCE 与回调状态契约。 */
     @Test
-    fun pkceS256AndCallbackAndCookieMergeWorkCorrectly() {
+    fun pkceS256AndCallbackWorkCorrectly() {
         val expectedChallenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         assertEquals(
             expectedChallenge,
@@ -66,14 +69,21 @@ class CloudflareOAuthBridgeTest {
         assertFalse(badCb.valid)
         assertFalse(badCb.stateMatched)
         assertNull(badCb.code)
-
-        val merged = RustCoreBridge.mergeCloudflareAccessCookie(
-            "MoviePilot=res-token; CF_Authorization=stale; lang=zh",
-            "fresh-cf-jwt",
-        )
-        assertEquals("MoviePilot=res-token; lang=zh; CF_Authorization=fresh-cf-jwt", merged)
     }
 
+    /** 不透明 OAuth 令牌不能生成 Cookie，也不能覆盖服务端签发的真实 Access JWT。 */
+    @Test
+    fun managedOAuthTokenPreservesExistingCookies() {
+        for (cookie in listOf("", "resource_token=res-token; lang=zh",
+            "CF_Authorization=server-issued-jwt; resource_token=res-token",
+            "resource_token=api; resource_token=root", "  resource_token=res-token  ")) {
+            for (token in listOf("oauth:synthetic-access-token", "synthetic-token", "")) {
+                assertEquals(cookie, RustCoreBridge.mergeCloudflareAccessCookie(cookie, token))
+            }
+        }
+    }
+
+    /** OAuth 授权请求须保留目标实例的规范化 resource 参数。 */
     @Test
     fun parsesProtectedResourceAndAppendsRfc8707ResourceParameter() {
         val prm = RustCoreBridge.parseProtectedResourceMetadataDetail(

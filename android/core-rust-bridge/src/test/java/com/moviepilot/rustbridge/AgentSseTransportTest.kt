@@ -415,14 +415,15 @@ class AgentSseTransportTest {
             assertEquals("Bearer $TOKEN", privateRequest.getHeader("Authorization"))
             assertEquals("synthetic-cf-token", privateRequest.getHeader("cf-access-token"))
             assertTrue(privateRequest.getHeader("Cookie").orEmpty().contains("resource_token=synthetic-private"))
-            assertTrue(privateRequest.getHeader("Cookie").orEmpty().contains("CF_Authorization=synthetic-cf-token"))
+            assertFalse(privateRequest.getHeader("Cookie").orEmpty().contains("CF_Authorization="))
             assertFalse(privateRequest.getHeader("Cookie").orEmpty().contains("synthetic-external"))
             assertArrayEquals(expected, withTimeout(3_000) {
                 fixture.transport.downloadBytesBounded(fixture.url("/private-after-refresh"), TOKEN, expected.size.toLong())
             })
             val refreshedRequest = fixture.takeRequest()
             assertTrue(refreshedRequest.getHeader("Cookie").orEmpty().contains("resource_token=synthetic-refreshed"))
-            assertTrue(refreshedRequest.getHeader("Cookie").orEmpty().contains("CF_Authorization=synthetic-cf-token"))
+            assertEquals("synthetic-cf-token", refreshedRequest.getHeader("cf-access-token"))
+            assertFalse(refreshedRequest.getHeader("Cookie").orEmpty().contains("CF_Authorization="))
         }
     }
 

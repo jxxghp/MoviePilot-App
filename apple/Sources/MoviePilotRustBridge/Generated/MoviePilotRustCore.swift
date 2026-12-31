@@ -2147,7 +2147,7 @@ public func isSameHttpOrigin(urlA: String, urlB: String) -> Bool  {
 })
 }
 /**
- * 安全合并 `CF_Authorization=<token>` 与现有 Cookie 头（保留 `resource_token` 等其他同源 Cookie）。
+ * 兼容旧接口并原样保留 Cookie；Managed OAuth 令牌只能通过 `cf-access-token` 发送。
  */
 public func mergeCfAccessCookie(existingCookieHeader: String, cfToken: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -2518,7 +2518,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_moviepilot_core_checksum_func_is_same_http_origin() != 24565) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_moviepilot_core_checksum_func_merge_cf_access_cookie() != 14594) {
+    if (uniffi_moviepilot_core_checksum_func_merge_cf_access_cookie() != 41726) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_moviepilot_core_checksum_func_normalize_danmaku_query_title() != 7723) {

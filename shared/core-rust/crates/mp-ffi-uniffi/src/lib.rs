@@ -685,7 +685,7 @@ pub fn parse_oauth_callback_url_json(callback_url: String, expected_state: Strin
     serde_json::to_string(&res).unwrap_or_else(|_| r#"{"valid":false,"stateMatched":false}"#.into())
 }
 
-/// 安全合并 `CF_Authorization=<token>` 与现有 Cookie 头（保留 `resource_token` 等其他同源 Cookie）。
+/// 兼容旧接口并原样保留 Cookie；Managed OAuth 令牌只能通过 `cf-access-token` 发送。
 #[uniffi::export]
 pub fn merge_cf_access_cookie(existing_cookie_header: String, cf_token: String) -> String {
     model_merge_cf_access_cookie(&existing_cookie_header, &cf_token)

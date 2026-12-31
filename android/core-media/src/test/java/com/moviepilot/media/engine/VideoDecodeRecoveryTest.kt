@@ -6,6 +6,26 @@ import org.junit.Test
 
 /** 验证 Android 手机和电视共用的解码恢复状态。 */
 class VideoDecodeRecoveryTest {
+    /** 后台回收旧画布时保留当前断点，新画布没有出图必须仍能检测超时。 */
+    @Test fun replacementSurfaceNeedsItsOwnFrame() {
+        val state = VideoDecodeRecovery(true)
+        assertFalse(state.timedOut(42_000, true))
+        state.awaitSurfaceOutput()
+        assertTrue(state.rendered)
+        assertFalse(state.surfaceReady)
+        assertFalse(state.timedOut(60_000, false))
+        assertFalse(state.timedOut(61_000, false))
+        assertTrue(state.timedOut(62_000, false))
+        assertTrue(state.claimRetry())
+        state.awaitSurfaceOutput()
+        assertFalse(state.claimRetry())
+        assertFalse(state.timedOut(62_100, true))
+        assertTrue(state.surfaceReady)
+        state.changeRoute()
+        assertFalse(state.rendered)
+        assertFalse(state.surfaceReady)
+    }
+
     /** 断点和跳转不产生假超时，无视频输出时每条路由只允许一次软解。 */
     @Test fun retryOncePerRoute() {
         val state = VideoDecodeRecovery(true)

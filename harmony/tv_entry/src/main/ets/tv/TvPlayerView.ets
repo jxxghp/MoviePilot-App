@@ -65,6 +65,8 @@ export struct TvPlayerView {
 
   private xController: XComponentController = new XComponentController();
   private avPlayer: media.AVPlayer | null = null;
+  private playerGeneration: number = 0;
+  private creatingPlayer: boolean = false;
   private surfaceId: string = '';
   @State private isPlaying: boolean = false;
   @State private currentMs: number = 0;
@@ -73,6 +75,7 @@ export struct TvPlayerView {
   @State private statusMessage: string = '正在缓冲…';
   @State private lyrics: LrcLine[] = [];
 
+  /** 音乐不依赖视频窗口，视频等首个有效画布再启动。 */
   aboutToAppear(): void {
     this.lyrics = parseLrcLines(this.spec.lyricsLrc);
     if (this.spec.isAudio) {
@@ -80,11 +83,15 @@ export struct TvPlayerView {
     }
   }
 
+  /** 页面退出时让尚未完成的播放器创建请求一并失效。 */
   aboutToDisappear(): void {
     this.releasePlayer();
   }
 
+  /** 清理旧会话，阻止旧回调覆盖新播放器的进度。 */
   private releasePlayer(): void {
+    this.playerGeneration++;
+    this.creatingPlayer = false;
     const p = this.avPlayer;
     this.avPlayer = null;
     if (p) {
@@ -92,22 +99,48 @@ export struct TvPlayerView {
     }
   }
 
+  /** 画布重建只切换输出窗口，不重复定位到初始断点或启动已暂停的媒体。 */
+  private bindVideoSurface(id: string): void {
+    if (id.length === 0) { return; }
+    this.surfaceId = id;
+    const player = this.avPlayer;
+    if (!player) {
+      if (!this.creatingPlayer) { this.startAvPlayer().catch(() => {}); }
+      return;
+    }
+    if (player.state === 'playing' || player.state === 'paused' ||
+      player.state === 'prepared' || player.state === 'completed') {
+      player.surfaceId = id;
+    }
+  }
+
+  /** 等待系统创建播放器时允许切换画布；准备完成后只绑定最后到达的窗口。 */
   private async startAvPlayer(): Promise<void> {
     this.releasePlayer();
     if (!this.spec.url) {
       this.statusMessage = '播放地址无效';
       return;
     }
+    const generation = this.playerGeneration;
+    this.creatingPlayer = true;
     try {
       const player = await media.createAVPlayer();
+      if (generation !== this.playerGeneration) {
+        player.release().catch(() => {});
+        return;
+      }
       this.avPlayer = player;
       player.on('stateChange', (state: string) => {
+        if (this.avPlayer !== player) { return; }
         if (state === 'initialized') {
           if (!this.spec.isAudio && this.surfaceId.length > 0) {
             player.surfaceId = this.surfaceId;
           }
           player.prepare().catch(() => {});
         } else if (state === 'prepared') {
+          if (!this.spec.isAudio && player.surfaceId !== this.surfaceId) {
+            player.surfaceId = this.surfaceId;
+          }
           this.durationMs = player.duration > 0 ? player.duration : 0;
           this.statusMessage = '';
           if (this.spec.resumePositionMs > 3000) {
@@ -124,17 +157,22 @@ export struct TvPlayerView {
         }
       });
       player.on('timeUpdate', (time: number) => {
+        if (this.avPlayer !== player) { return; }
         this.currentMs = time;
       });
       player.on('error', () => {
+        if (this.avPlayer !== player) { return; }
         this.statusMessage = '媒体流加载失败，请检查网络连接';
       });
       player.url = this.spec.url;
     } catch {
-      this.statusMessage = '初始化播放器失败';
+      if (generation === this.playerGeneration) { this.statusMessage = '初始化播放器失败'; }
+    } finally {
+      if (generation === this.playerGeneration) { this.creatingPlayer = false; }
     }
   }
 
+  /** 仅遥控器主动操作改变播放状态。 */
   private togglePlayPause(): void {
     const p = this.avPlayer;
     if (!p) { return; }
@@ -145,6 +183,7 @@ export struct TvPlayerView {
     }
   }
 
+  /** 将快进快退限制在媒体有效时长内。 */
   private seekBy(deltaMs: number): void {
     const p = this.avPlayer;
     if (!p || this.durationMs <= 0) { return; }
@@ -153,6 +192,7 @@ export struct TvPlayerView {
     this.currentMs = next;
   }
 
+  /** 按当前播放位置查找已开始的最后一行歌词。 */
   private activeLyricIndex(): number {
     let idx = 0;
     for (let i = 0; i < this.lyrics.length; i++) {
@@ -285,8 +325,7 @@ export struct TvPlayerView {
             .width('100%')
             .height('100%')
             .onLoad(() => {
-              this.surfaceId = this.xController.getXComponentSurfaceId();
-              this.startAvPlayer().catch(() => {});
+              this.bindVideoSurface(this.xController.getXComponentSurfaceId());
             })
 
           if (this.controlsVisible || this.statusMessage.length > 0) {

@@ -46,11 +46,14 @@ struct PlaybackInfoView: View {
     GeometryReader { proxy in
       if splash {
         if options.splashEnabled && !badgeGroups.isEmpty {
+          let isTop = placement == .topTrailing || placement == .topLeading
           splashStrip
             .accessibilityIdentifier("playback-splash")
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement)
             .padding(.horizontal, preview ? 10 : 20)
-            .padding(.vertical, preview ? 10 : min(44, proxy.size.height * 0.10))
+            // 位于顶栏（safeArea + 10pt，高 44pt）下方并留出 10pt 间距，避免遮挡右上角按钮。
+            .padding(.top, preview ? 10 : (isTop ? 64 : 16))
+            .padding(.bottom, preview ? 10 : (isTop ? 16 : min(44, proxy.size.height * 0.10)))
         }
       } else {
         ZStack {
@@ -371,7 +374,7 @@ struct PlaybackInfoPreferencesPage: View {
             VStack {
               flag("启用开播徽章", "splash").disabled(options["badge"] == "off")
               if options.splashEnabled {
-                choice("位置", "position", ["右下", "左下", "右上", "左上"])
+                choice("位置", "position", ["右上", "左上", "右下", "左下"])
                 choice("颜色", "color", ["跟随主题", "白", "青", "金"])
                 choice("停留时长", "seconds", ["4 秒", "3 秒", "6 秒"])
               }

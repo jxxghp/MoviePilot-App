@@ -521,7 +521,7 @@ class MpvPlaybackEngine(
 
     /** 只确认已恢复播放且视频输出链路完成配置，输入流的宽高不能作为出画依据。 */
     private fun checkVideoOutputOrFallback() {
-        if (request.isAudio || !hasLoadedFile || loadingNewTarget || recovery.rendered) return
+        if (request.isAudio || !hasLoadedFile || loadingNewTarget || recovery.surfaceReady) return
         if (!currentPlaying || currentPaused || attachedSurface?.isValid != true) {
             recovery.resetClock()
             return
@@ -594,9 +594,11 @@ class MpvPlaybackEngine(
         positionGeneration++
         seekFrames.cancel()
         playbackRestarted = false
-        recovery.resetClock()
+        recovery.awaitSurfaceOutput()
         enginePlaybackState = Player.STATE_BUFFERING
-        currentPlaying = autoPlay && focus?.acquire() != false
+        // 同一线路恢复时沿用用户最后一次播放选择，首次加载才采用入口的自动播放设置。
+        val shouldPlay = if (recovery.rendered) !currentPaused else autoPlay
+        currentPlaying = shouldPlay && focus?.acquire() != false
         currentPaused = !currentPlaying
         runWithActiveMpv {
             mpv.setPropertyString("options/start", (loadStartPositionMs / 1000.0).toString())
@@ -811,6 +813,7 @@ class MpvPlaybackEngine(
             if (attachedSurface !== surface) {
                 mpv.attachSurface(surface)
                 attachedSurface = surface
+                recovery.awaitSurfaceOutput()
                 updateFrameRate()
                 mpv.setPropertyString("vo", "gpu")
                 mpv.setPropertyString("vid", "auto")

@@ -25,6 +25,66 @@ import org.junit.Test
 
 /** 通过真实 HTTP 头部、正文尾部和图片入口验证 Cookie 资格随原认证代次退役。 */
 class NativeCookieLifecycleTest {
+    /** 复现授权后首次探测和密码登录：网关只接受独立 OAuth 头，候选登录不继承旧账号 Cookie。 */
+    @Test fun managedOAuthSetupAndLoginUseHeaderWithoutForgingAccessCookie() = runBlocking {
+        NativeCookieLifecycleFixture().use { fixture ->
+            fixture.seed("synthetic-old-account")
+            val cfToken = "oauth:synthetic-access-token"
+            fixture.transport.cfAccessTokenProvider = { cfToken }
+            fixture.server.dispatcher = object : Dispatcher() {
+                /** 用真实 HTTP 检查网关收到的凭据，拒绝把不透明令牌当作 JWT Cookie 的旧行为。 */
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.getHeader("cf-access-token") != cfToken ||
+                        request.getHeader("Cookie").orEmpty().contains("CF_Authorization=")) {
+                        return MockResponse().setResponseCode(401).setBody("Cloudflare Access")
+                    }
+                    return MockResponse().setBody("{}").setHeader("Set-Cookie", "resource_token=synthetic-login; Path=/; HttpOnly")
+                }
+            }
+            val candidate = fixture.transport.beginLoginCookieRequest(fixture.base)
+            assertEquals(200, withTimeout(5_000) {
+                fixture.transport.execute(fixture.url("api/v1/system/setup-status"), cookieRequest = candidate)
+            }.status)
+            val setup = fixture.takeRequest()
+            assertEquals(cfToken, setup.getHeader("cf-access-token"))
+            assertEquals(null, setup.getHeader("Authorization"))
+            assertEquals(null, setup.getHeader("Cookie"))
+            assertEquals(200, withTimeout(5_000) {
+                fixture.transport.execute(fixture.url("api/v1/login/access-token"), method = "POST",
+                    body = "username=synthetic&password=synthetic", contentType = "application/x-www-form-urlencoded",
+                    cookieRequest = candidate)
+            }.status)
+            val login = fixture.takeRequest()
+            assertEquals(cfToken, login.getHeader("cf-access-token"))
+            assertEquals(null, login.getHeader("Authorization"))
+            assertEquals("resource_token=synthetic-login", login.getHeader("Cookie"))
+            assertEquals(listOf("resource_token=synthetic-login"),
+                fixture.transport.exportSetCookieEntries(fixture.base, candidate).map { it.substringBefore(';') })
+        }
+    }
+
+    /** 真正由服务器签发的 Access JWT Cookie 保持原样，OAuth 令牌不覆盖其值或导出属性。 */
+    @Test fun serverIssuedAccessCookieCoexistsWithManagedOAuthHeader() = runBlocking {
+        NativeCookieLifecycleFixture().use { fixture ->
+            val cfToken = "oauth:synthetic-access-token"
+            fixture.transport.cfAccessTokenProvider = { cfToken }
+            fixture.server.enqueue(MockResponse().setBody("seed")
+                .addHeader("Set-Cookie", "CF_Authorization=synthetic-server-jwt; Path=/; HttpOnly"))
+            fixture.transport.execute(fixture.url("seed"), token = LIFECYCLE_TOKEN)
+            fixture.takeRequest()
+            fixture.server.enqueue(MockResponse().setBody("ok"))
+            assertEquals(200, fixture.transport.execute(fixture.url("probe"), token = LIFECYCLE_TOKEN).status)
+            val request = fixture.takeRequest()
+            assertEquals("Bearer $LIFECYCLE_TOKEN", request.getHeader("Authorization"))
+            assertEquals(cfToken, request.getHeader("cf-access-token"))
+            assertEquals("CF_Authorization=synthetic-server-jwt", request.getHeader("Cookie"))
+            assertEquals("CF_Authorization=synthetic-server-jwt", fixture.transport.exportCookieHeader(fixture.base))
+            val cookie = fixture.transport.exportSetCookieEntries(fixture.base).single()
+            assertTrue(cookie.startsWith("CF_Authorization=synthetic-server-jwt;"))
+            assertTrue(cookie.contains("httponly", ignoreCase = true))
+        }
+    }
+
     /** 图片入口缺失当前实例时，不得凭 URL 或残留 Token 认领活动会话，也不接收响应 Cookie。 */
     @Test fun imageWithoutInstanceCannotSendCredentialsOrRenewCurrentCookie() = runBlocking {
         NativeCookieLifecycleFixture().use { fixture ->
@@ -86,7 +146,7 @@ class NativeCookieLifecycleTest {
                 .addHeader("Set-Cookie", "resource_token=synthetic-api; Path=/a/api/; HttpOnly"))
             fixture.transport.execute(fixture.url("api/seed"), token = LIFECYCLE_TOKEN)
             fixture.takeRequest()
-            val expected = "resource_token=synthetic-api; resource_token=synthetic-root; CF_Authorization=synthetic-original-cf"
+            val expected = "resource_token=synthetic-api; resource_token=synthetic-root"
             val url = fixture.url("api/probe")
             assertEquals(expected, fixture.transport.exportCookieHeader(url))
             fixture.server.enqueue(MockResponse().setBody("probe"))
@@ -135,7 +195,7 @@ class NativeCookieLifecycleTest {
             val snapshot = fixture.transport.captureCookieRequest(fixture.base, LIFECYCLE_TOKEN)
             val entries = fixture.transport.exportSetCookieEntries(fixture.base, snapshot)
             val byName = entries.associateBy { it.substringBefore('=') }
-            assertEquals(pathByName.keys + "CF_Authorization", byName.keys)
+            assertEquals(pathByName.keys, byName.keys)
             for ((name, path) in pathByName) {
                 val entry = byName.getValue(name)
                 val exported = requireNotNull(Cookie.parse(fixture.base.toHttpUrl(), entry))
@@ -155,7 +215,7 @@ class NativeCookieLifecycleTest {
             }.status)
             val actual = fixture.takeRequest()
             assertEquals("Bearer $LIFECYCLE_TOKEN", actual.getHeader("Authorization"))
-            val expectedPairs = pathByName.keys.map { "$it=synthetic-$it" } + "CF_Authorization=synthetic-original-cf"
+            val expectedPairs = pathByName.keys.map { "$it=synthetic-$it" }
             assertEquals(expectedPairs.sorted(), actual.headers.values("Cookie").flatMap { it.split(';') }.map(String::trim).sorted())
 
             fixture.transport.replaceCookieSession(null, null)
@@ -386,20 +446,20 @@ private class NativeCookieLifecycleFixture(private val instancePath: String = "/
         val target = url("probe")
         val current = transport.captureCookieRequest(target, LIFECYCLE_TOKEN)
         assertTrue(current.permits(target))
-        assertCookiePairs(transport.exportCookieHeader(target, current).split(';').map(String::trim), value, cloudflare)
+        assertCookiePairs(transport.exportCookieHeader(target, current).split(';').map(String::trim), value)
         val entries = transport.exportSetCookieEntries(base, current)
-        assertCookiePairs(entries.map { it.substringBefore(';') }, value, cloudflare)
+        assertCookiePairs(entries.map { it.substringBefore(';') }, value)
         val resource = entries.single { it.startsWith("resource_token=") }
         assertTrue(resource.contains("path=/", ignoreCase = true))
         assertTrue(resource.contains("httponly", ignoreCase = true))
     }
 
-    /** 从服务器记录核对 Bearer、资源 Cookie 与 CF Cookie 的共存和唯一性。 */
+    /** 从服务器记录核对 Bearer、资源 Cookie 与独立 CF 令牌头的共存和唯一性。 */
     fun assertPrivateHeaders(request: RecordedRequest, resource: String?, expectedCloudflare: String = cloudflare) {
         assertEquals("Bearer $LIFECYCLE_TOKEN", request.getHeader("Authorization"))
         assertEquals(expectedCloudflare, request.getHeader("cf-access-token"))
         val pairs = request.headers.values("Cookie").flatMap { it.split(';') }.map(String::trim)
-        assertCookiePairs(pairs, resource, expectedCloudflare)
+        assertCookiePairs(pairs, resource)
     }
 
     /** 已撤销和公开请求均不得发送任何实例凭据，即使请求原本显式提供这些头。 */
@@ -410,8 +470,8 @@ private class NativeCookieLifecycleFixture(private val instancePath: String = "/
     }
 
     /** 统一比较 Cookie 实际键值及数量，防止重复合并或隐含旧值被包含匹配掩盖。 */
-    private fun assertCookiePairs(pairs: List<String>, resource: String?, expectedCloudflare: String) {
-        val expected = listOfNotNull(resource?.let { "resource_token=$it" }, "CF_Authorization=$expectedCloudflare").sorted()
+    private fun assertCookiePairs(pairs: List<String>, resource: String?) {
+        val expected = listOfNotNull(resource?.let { "resource_token=$it" }).sorted()
         assertEquals(expected, pairs.filter(String::isNotBlank).sorted())
     }
 

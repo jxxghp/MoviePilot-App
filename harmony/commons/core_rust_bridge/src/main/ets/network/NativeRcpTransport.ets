@@ -324,17 +324,15 @@ export class NativeRcpTransport {
     return parts.join('; ');
   }
 
-  /** 仅当候选 URL 严格同源于当前实例时返回已存储的 Cookie 请求头（含 `resource_token` 与 `CF_Authorization`），严禁跨源泄露。 */
+  /** 仅为严格同源 URL 导出已存储的 Cookie，不将 OAuth 令牌写成 Access JWT Cookie。 */
   getCookieHeaderForUrl(url: string): string {
     if (!this.isSameOriginUrl(url)) {
       return '';
     }
-    const base = this.getCookieHeader();
-    const cfToken = this.cfAccessTokenProvider ? this.cfAccessTokenProvider(url).trim() : '';
-    return cfToken.length > 0 ? RustCoreBridge.mergeCfAccessCookie(base, cfToken) : base;
+    return this.getCookieHeader();
   }
 
-  /** 为同源请求安全附加 `Cookie: CF_Authorization=...`（保留现有同源 Cookie）与 `cf-access-token`，绝不覆盖 `Authorization`。 */
+  /** 仅为同源请求附加 `cf-access-token`，保留现有 Cookie 和 MoviePilot `Authorization`。 */
   private applyCloudflareHeaders(header: Record<string, string>, url: string): void {
     if (!this.isSameOriginUrl(url) || !this.cfAccessTokenProvider) {
       return;
@@ -342,11 +340,6 @@ export class NativeRcpTransport {
     const cfToken = this.cfAccessTokenProvider(url).trim();
     if (cfToken.length === 0) {
       return;
-    }
-    const existingCookie = header['Cookie'] ?? '';
-    const merged = RustCoreBridge.mergeCfAccessCookie(existingCookie, cfToken);
-    if (merged.length > 0) {
-      header['Cookie'] = merged;
     }
     header['cf-access-token'] = cfToken;
   }

@@ -2486,6 +2486,7 @@ fun MoviePilotRootShell(
                             avatar = authSession.identity.avatar.orEmpty(),
                             isSuperuser = authSession.identity.isSuperuser,
                             originCookies = repository.exportOriginCookieEntries(),
+                            cloudflareAccessToken = repository.buildPlaybackHeaders(authSession.serverUrl)["cf-access-token"],
                         )
                         val petHiddenByFullScreenRoute =
                             showAgentPetPicker ||
