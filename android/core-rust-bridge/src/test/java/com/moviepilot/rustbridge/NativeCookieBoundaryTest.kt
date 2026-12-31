@@ -16,7 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 通过真实回环 HTTP 验证各生产入口同时发送资源 Cookie 与 CF Cookie，并消费同源响应续签。 */
+/** 通过真实回环 HTTP 验证资源 Cookie 与 CF 令牌头共存，并消费同源响应续签。 */
 class NativeCookieBoundaryTest {
     /** 本实例使用捕获时的语言，外部请求即使显式传入也会剥除实例语言头。 */
     @Test fun requestLanguageFollowsItsOriginalInstance() = runBlocking {
@@ -48,18 +48,18 @@ class NativeCookieBoundaryTest {
         }
     }
 
-    /** 普通 REST 在已有资源 Cookie 时仍须保留 CF Cookie，下一次请求使用服务端续签值。 */
-    @Test fun synchronousRestPreservesResourceAndCloudflareCookiesAcrossRenewal() = runBlocking {
+    /** 普通 REST 保留资源 Cookie 与独立 CF 令牌头，下一次请求使用服务端续签值。 */
+    @Test fun synchronousRestPreservesResourceAndCloudflareHeaderAcrossRenewal() = runBlocking {
         assertRestCookieRenewal(cancellable = false)
     }
 
     /** 可取消 REST 与普通入口遵守相同 Cookie 合并及续签约定。 */
-    @Test fun cancellableRestPreservesResourceAndCloudflareCookiesAcrossRenewal() = runBlocking {
+    @Test fun cancellableRestPreservesResourceAndCloudflareHeaderAcrossRenewal() = runBlocking {
         assertRestCookieRenewal(cancellable = true)
     }
 
-    /** Multipart 文件和表单字段不变，上传回执续签的资源 Cookie 仍与 CF Cookie 共存。 */
-    @Test fun multipartPreservesResourceAndCloudflareCookiesAcrossRenewal() = runBlocking {
+    /** Multipart 文件和表单字段不变，续签的资源 Cookie 仍与独立 CF 令牌头共存。 */
+    @Test fun multipartPreservesResourceAndCloudflareHeaderAcrossRenewal() = runBlocking {
         NativeCookieFixture().use { fixture ->
             fixture.seedResourceCookie()
             val bytes = "附件🙂".toByteArray(Charsets.UTF_8)
@@ -88,7 +88,7 @@ class NativeCookieBoundaryTest {
     }
 
     /** Agent SSE 的响应控制头和真实 Rust 事件解析不改变 Cookie 合并与续签资格。 */
-    @Test fun agentSsePreservesResourceAndCloudflareCookiesAcrossRenewal() = runBlocking {
+    @Test fun agentSsePreservesResourceAndCloudflareHeaderAcrossRenewal() = runBlocking {
         NativeCookieFixture().use { fixture ->
             fixture.seedResourceCookie()
             for (index in 0..1) {
@@ -112,8 +112,8 @@ class NativeCookieBoundaryTest {
         }
     }
 
-    /** 原有系统 SSE 使用 GET 及调用方头，同时保留资源 Cookie 与 CF Cookie 并响应续签。 */
-    @Test fun legacySsePreservesResourceAndCloudflareCookiesAcrossRenewal() = runBlocking {
+    /** 原有系统 SSE 使用 GET 及调用方头，同时保留资源 Cookie 与 CF 令牌头并响应续签。 */
+    @Test fun legacySsePreservesResourceAndCloudflareHeaderAcrossRenewal() = runBlocking {
         NativeCookieFixture().use { fixture ->
             fixture.seedResourceCookie()
             for (index in 0..1) {
@@ -138,7 +138,7 @@ class NativeCookieBoundaryTest {
     }
 
     /** 落盘媒体下载也须发送完整 Cookie；输出只写入外置任务目录并在测试后删除。 */
-    @Test fun fileDownloadPreservesResourceAndCloudflareCookiesAcrossRenewal() = runBlocking {
+    @Test fun fileDownloadPreservesResourceAndCloudflareHeaderAcrossRenewal() = runBlocking {
         NativeCookieFixture().use { fixture ->
             fixture.seedResourceCookie()
             val taskRoot = Files.createDirectories(if (Files.isDirectory(Path.of("/Volumes/DISK"))) {
@@ -229,7 +229,7 @@ private class NativeCookieFixture : AutoCloseable {
         val cookiePairs = request.headers.values("Cookie").flatMap { it.split(';') }.map(String::trim)
         assertEquals("资源 Cookie 必须保留且不重复", listOf("resource_token=$resource"),
             cookiePairs.filter { it.substringBefore('=') == "resource_token" })
-        assertEquals("CF Cookie 必须与资源 Cookie 共存且不重复", listOf("CF_Authorization=$SYNTHETIC_CF"),
+        assertEquals("OAuth 令牌不能伪造 Access JWT Cookie", emptyList<String>(),
             cookiePairs.filter { it.substringBefore('=') == "CF_Authorization" })
     }
 

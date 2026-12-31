@@ -1277,7 +1277,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_moviepilot_core_checksum_func_is_same_http_origin() != 24565.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_moviepilot_core_checksum_func_merge_cf_access_cookie() != 14594.toShort()) {
+    if (lib.uniffi_moviepilot_core_checksum_func_merge_cf_access_cookie() != 41726.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_moviepilot_core_checksum_func_normalize_danmaku_query_title() != 7723.toShort()) {
@@ -3052,7 +3052,7 @@ public object FfiConverterSequenceTypeSseEventFfi: FfiConverterRustBuffer<List<S
     
 
         /**
-         * 安全合并 `CF_Authorization=<token>` 与现有 Cookie 头（保留 `resource_token` 等其他同源 Cookie）。
+         * 兼容旧接口并原样保留 Cookie；Managed OAuth 令牌只能通过 `cf-access-token` 发送。
          */ fun `mergeCfAccessCookie`(`existingCookieHeader`: kotlin.String, `cfToken`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->

@@ -745,7 +745,19 @@ data class VuePluginSessionPayload(
     val avatar: String = "",
     val isSuperuser: Boolean = true,
     val originCookies: List<String> = emptyList(),
-)
+    val cloudflareAccessToken: String? = null,
+) {
+    /** 原生同源请求统一携带业务与网关凭据；OAuth 令牌独立于服务端 Cookie。 */
+    fun nativeAuthHeaders(): Map<String, String> = buildMap {
+        put("Authorization", "Bearer $authToken")
+        put("X-MoviePilot-Locale", "zh-CN")
+        val cookie = originCookies.mapNotNull {
+            it.substringBefore(';').trim().takeIf(String::isNotEmpty)
+        }.joinToString("; ")
+        if (cookie.isNotEmpty()) put("Cookie", cookie)
+        cloudflareAccessToken?.takeIf(String::isNotBlank)?.let { put("cf-access-token", it) }
+    }
+}
 
 /**
  * 动态插件表单原生渲染宿主（1:1 对齐 iOS `NativePluginFormView.swift` + 100% JsonNull 免疫）：

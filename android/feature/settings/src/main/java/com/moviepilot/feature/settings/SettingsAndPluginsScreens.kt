@@ -2388,6 +2388,7 @@ private fun PluginDetailContent(
             avatar = auth?.identity?.avatar.orEmpty(),
             isSuperuser = auth?.identity?.isSuperuser ?: true,
             originCookies = repository.exportOriginCookieEntries(),
+            cloudflareAccessToken = auth?.let { repository.buildPlaybackHeaders(it.serverUrl)["cf-access-token"] },
         )
     }
 

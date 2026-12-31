@@ -37,12 +37,7 @@ internal class PluginResourceHttpClient(
     private fun fetch(session: VuePluginSessionPayload, validatedApiPath: String): Response {
         val request = Request.Builder()
             .url("${session.serverUrl.trimEnd('/')}$validatedApiPath")
-            .header("Authorization", "Bearer ${session.authToken}")
-            .header("X-MoviePilot-Locale", "zh-CN")
-        val cookies = session.originCookies.mapNotNull {
-            it.substringBefore(';').trim().takeIf(String::isNotEmpty)
-        }.joinToString("; ")
-        if (cookies.isNotEmpty()) request.header("Cookie", cookies)
+        session.nativeAuthHeaders().forEach { (name, value) -> request.header(name, value) }
         return client.newCall(request.build()).execute()
     }
 }

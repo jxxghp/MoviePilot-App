@@ -183,7 +183,7 @@ class NativeHttpTransport(
     internal fun promoteLoginCookies(original: NativeCookieRequest, serverUrl: String, token: String) =
         cookieSessions.promoteLogin(original, serverUrl, token)
 
-    /** 每一网络跳都使用同一请求快照，统一合并资源与 CF Cookie，并剥离外源或已撤销凭据。 */
+    /** 每一网络跳使用原快照发送资源 Cookie 与 CF 令牌头，并剥离外源或已撤销凭据。 */
     private fun interceptCookieBoundary(chain: Interceptor.Chain): Response {
         val original = chain.request()
         val requestScope = original.tag(NativeCookieRequest::class.java) ?: NativeCookieRequest.NONE
@@ -202,9 +202,8 @@ class NativeHttpTransport(
                 .filter { it.name !in explicitNames }.map { "${it.name}=${it.value}" }
             val baseCookie = (resourcePairs + explicitPairs).joinToString("; ")
             val cfToken = requestScope.cloudflareToken
-            val merged = if (cfToken != null) RustCoreBridge.mergeCloudflareAccessCookie(baseCookie, cfToken) else baseCookie
             builder.removeHeader("Cookie")
-            if (merged.isNotBlank()) builder.header("Cookie", merged)
+            if (baseCookie.isNotBlank()) builder.header("Cookie", baseCookie)
             if (cfToken != null) builder.header("cf-access-token", cfToken)
         } else {
             builder.removeHeader("Authorization").removeHeader("Cookie").removeHeader("cf-access-token")
@@ -237,26 +236,18 @@ class NativeHttpTransport(
         externalHostCircuitBreaker.clear()
     }
 
-    /** 导出本次快照仍可使用的同实例 Cookie，不能拼接旧 Bearer 与新登录 Cookie。 */
+    /** 仅导出原快照的同实例 Cookie；OAuth 令牌由调用方通过 `cf-access-token` 发送。 */
     fun exportCookieHeader(rawUrl: String, cookieRequest: NativeCookieRequest = captureCookieRequest(rawUrl, null)): String {
         val parsed = rawUrl.toHttpUrlOrNull() ?: return ""
         if (!cookieRequest.permits(rawUrl)) return ""
-        val base = cookieRequest.cookies(parsed).joinToString("; ") { "${it.name}=${it.value}" }
-        val cfToken = cookieRequest.cloudflareToken
-        return if (cfToken != null) RustCoreBridge.mergeCloudflareAccessCookie(base, cfToken) else base
+        return cookieRequest.cookies(parsed).joinToString("; ") { "${it.name}=${it.value}" }
     }
 
-    /** 导出原始安全、域、路径及有效期属性，供隔离 WebView 逐条写入同实例 Cookie。 */
+    /** 导出服务端 Cookie 的安全、域、路径及有效期属性，不把 OAuth 令牌注入 WebView Cookie。 */
     fun exportSetCookieEntries(rawUrl: String, cookieRequest: NativeCookieRequest = captureCookieRequest(rawUrl, null)): List<String> {
         val parsed = rawUrl.toHttpUrlOrNull() ?: return emptyList()
         if (!cookieRequest.permits(rawUrl)) return emptyList()
-        val entries = cookieRequest.exportCookies(parsed).map(Cookie::toString).toMutableList()
-        val cfToken = cookieRequest.cloudflareToken
-        if (cfToken != null) {
-            entries.removeAll { it.substringBefore('=').equals("CF_Authorization", ignoreCase = true) }
-            entries.add("CF_Authorization=$cfToken; Path=/")
-        }
-        return entries
+        return cookieRequest.exportCookies(parsed).map(Cookie::toString)
     }
 
     /** 流式下载大体积媒体文件至受管缓存文件，避免 OOM，供存储文件原生直放。 */

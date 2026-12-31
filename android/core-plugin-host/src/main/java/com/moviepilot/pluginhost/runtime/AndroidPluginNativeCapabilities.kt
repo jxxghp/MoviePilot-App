@@ -3414,22 +3414,8 @@ class AndroidPluginNativeCapabilities(
 
     // MARK: - Helpers
 
-    private fun buildAuthHeaders(session: VuePluginSessionPayload): Map<String, String> {
-        val map = mutableMapOf(
-            "Authorization" to "Bearer ${session.authToken}",
-            "X-MoviePilot-Locale" to "zh-CN",
-        )
-        val cookiePairs = session.originCookies
-            .mapNotNull { it.substringBefore(';').trim().takeIf(String::isNotEmpty) }
-        val cookieHeader = cookiePairs.joinToString("; ")
-        if (cookieHeader.isNotEmpty()) map["Cookie"] = cookieHeader
-        cookiePairs.firstOrNull { it.startsWith("CF_Authorization=", ignoreCase = true) }
-            ?.substringAfter('=')
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?.let { map["cf-access-token"] = it }
-        return map
-    }
+    /** 直接使用会话的独立网关令牌，不从 Access JWT Cookie 推导 OAuth 请求头。 */
+    private fun buildAuthHeaders(session: VuePluginSessionPayload): Map<String, String> = session.nativeAuthHeaders()
 
     /** 检查通知总开关与插件通知渠道，渠道被用户关闭时不返回虚假的安排成功。 */
     private fun pluginNotificationsEnabled(): Boolean {

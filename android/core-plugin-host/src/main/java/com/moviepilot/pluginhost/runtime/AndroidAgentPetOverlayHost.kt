@@ -482,7 +482,7 @@ private fun createDedicatedPetSlot(
     return slot
 }
 
-/** 仅为仍归属当前账号和实例的助手导出最新 Cookie，防止旧容器借用新会话。 */
+/** 为仍归属当前账号和实例的助手导出最新 Cookie 与网关令牌，防止旧容器借用新会话。 */
 private fun currentPetResourceSession(
     repository: MoviePilotRepository,
     bound: VuePluginSessionPayload,
@@ -492,8 +492,9 @@ private fun currentPetResourceSession(
         auth.identity.id != bound.userId || auth.identity.name != bound.userName
     ) return null
     val cookies = repository.exportOriginCookieEntries()
+    val cfToken = repository.buildPlaybackHeaders(auth.serverUrl)["cf-access-token"]
     if (repository.session.value !== auth) return null
-    return bound.copy(originCookies = cookies)
+    return bound.copy(originCookies = cookies, cloudflareAccessToken = cfToken)
 }
 
 /**

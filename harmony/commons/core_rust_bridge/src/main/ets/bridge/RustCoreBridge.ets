@@ -1853,7 +1853,7 @@ export class RustCoreBridge {
     };
   }
 
-  /** 将 `CF_Authorization=<token>` 安全合并入现有同源 Cookie 头（绝不覆盖 `resource_token`）。 */
+  /** 兼容旧桥接并保留 Cookie；Managed OAuth 令牌只通过 `cf-access-token` 发送。 */
   static mergeCfAccessCookie(existingCookieHeader: string, cfToken: string): string {
     try {
       if (RustCoreBridge.nativeLib && RustCoreBridge.nativeLib.mergeCfAccessCookie) {
@@ -1862,20 +1862,7 @@ export class RustCoreBridge {
     } catch {
       // fallback
     }
-    const clean = cfToken.trim();
-    const parts: string[] = [];
-    const segs = existingCookieHeader.split(';');
-    for (let i = 0; i < segs.length; i++) {
-      const seg = segs[i].trim();
-      if (!seg) { continue; }
-      const name = seg.split('=')[0].trim().toLowerCase();
-      if (name === 'cf_authorization') { continue; }
-      parts.push(seg);
-    }
-    if (clean.length > 0) {
-      parts.push(`CF_Authorization=${clean}`);
-    }
-    return parts.join('; ');
+    return existingCookieHeader;
   }
 
   /**

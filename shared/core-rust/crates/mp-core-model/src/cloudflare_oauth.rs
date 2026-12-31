@@ -4,7 +4,7 @@
 //! - 统一识别 Cloudflare Access 拦截响应（401 `WWW-Authenticate` / 302 跳转 `*.cloudflareaccess.com/cdn-cgi/access/login` / 登录页 HTML）；
 //! - 解析 RFC 9728 Protected Resource Metadata 与 RFC 8414 Authorization Server Metadata；
 //! - 生成 RFC 7636 PKCE `S256` 校验对与防 CSRF `state`，构造标准 OAuth 2.0 授权地址并校验 `moviepilot://oauth/callback`；
-//! - 安全合并 `CF_Authorization` 与现有同源资源 Cookie（如 `resource_token`），绝不覆盖 MoviePilot 自身的 `Authorization: Bearer`。
+//! - Managed OAuth 令牌仅通过同源 `cf-access-token` 发送，保留现有资源 Cookie 与 MoviePilot 的 `Authorization: Bearer`。
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -412,23 +412,9 @@ pub fn parse_oauth_callback_url(callback_url: &str, expected_state: &str) -> OAu
     }
 }
 
-/// 将 `CF_Authorization=<token>` 安全合并到现有 `Cookie` 请求头中，保留 `resource_token` 等其它同源 Cookie。
-pub fn merge_cf_access_cookie(existing_cookie_header: &str, cf_token: &str) -> String {
-    let clean_token = cf_token.trim();
-    let mut parts: Vec<String> = existing_cookie_header
-        .split(';')
-        .map(str::trim)
-        .filter(|segment| !segment.is_empty())
-        .filter(|segment| {
-            let name = segment.split('=').next().unwrap_or("").trim();
-            !name.eq_ignore_ascii_case("CF_Authorization")
-        })
-        .map(ToString::to_string)
-        .collect();
-    if !clean_token.is_empty() {
-        parts.push(format!("CF_Authorization={clean_token}"));
-    }
-    parts.join("; ")
+/// 兼容既有 FFI 并原样保留 Cookie；Managed OAuth 令牌只能通过 `cf-access-token` 发送，不能伪造 Access JWT Cookie。
+pub fn merge_cf_access_cookie(existing_cookie_header: &str, _cf_token: &str) -> String {
+    existing_cookie_header.to_owned()
 }
 
 fn is_valid_http_url(raw: &str) -> bool {
@@ -676,19 +662,19 @@ mod tests {
         assert!(cb_bad.code.is_none());
     }
 
+    /// Managed OAuth 令牌只属于请求头；兼容接口不能伪造或改写服务端 Cookie。
     #[test]
-    fn merges_cf_authorization_cookie_preserving_resource_token() {
-        assert_eq!(
-            merge_cf_access_cookie("resource_token=abc; theme=dark", "cf-jwt-1"),
-            "resource_token=abc; theme=dark; CF_Authorization=cf-jwt-1"
-        );
-        assert_eq!(
-            merge_cf_access_cookie("CF_Authorization=old; resource_token=abc", "new-jwt"),
-            "resource_token=abc; CF_Authorization=new-jwt"
-        );
-        assert_eq!(
-            merge_cf_access_cookie("CF_Authorization=old; resource_token=abc", ""),
-            "resource_token=abc"
-        );
+    fn managed_oauth_token_preserves_cookies_without_becoming_access_cookie() {
+        for cookie in [
+            "",
+            "resource_token=abc; theme=dark",
+            "CF_Authorization=server-issued-jwt; resource_token=abc",
+            "resource_token=api; resource_token=root",
+            "  resource_token=abc; theme=dark  ",
+        ] {
+            for token in ["oauth:synthetic-access-token", "synthetic-token", ""] {
+                assert_eq!(merge_cf_access_cookie(cookie, token), cookie);
+            }
+        }
     }
 }

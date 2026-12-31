@@ -37,7 +37,7 @@ data class CloudflareAccessSessionDto(
  * Android 端 Cloudflare Access Managed OAuth（RFC 9728 / RFC 8414 / RFC 7591 / RFC 7636 PKCE）管理器：
  * - 通过系统浏览器发起 OAuth 授权，经 `moviepilot://oauth/callback` 回流 `MainActivity`；
  * - 凭据按规范化源键加密保存在 `NativeSecretStore`（Android Keystore AES-256-GCM）；
- * - 同源请求自动合并 `Cookie: CF_Authorization=...` 与 `cf-access-token`，绝不覆盖 MoviePilot `Authorization: Bearer`。
+ * - 同源请求仅通过 `cf-access-token` 发送网关令牌，保留资源 Cookie 与 MoviePilot `Authorization: Bearer`。
  */
 class CloudflareAccessOAuthManager(
     private val secretStore: NativeSecretStore,

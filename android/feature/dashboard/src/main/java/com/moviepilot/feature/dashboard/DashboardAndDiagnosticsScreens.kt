@@ -481,6 +481,7 @@ fun DashboardScreen(
                 avatar = it.identity.avatar.orEmpty(),
                 isSuperuser = it.identity.isSuperuser,
                 originCookies = repository.exportOriginCookieEntries(),
+                cloudflareAccessToken = repository.buildPlaybackHeaders(it.serverUrl)["cf-access-token"],
             )
         }
     }
