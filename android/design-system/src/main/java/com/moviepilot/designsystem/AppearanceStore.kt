@@ -728,6 +728,12 @@ val LocalMoviePilotColors = compositionLocalOf {
 class PlaybackPreferencesStore(context: Context?) {
     private val prefs = context?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    /** 播放内核：`exo`（ExoPlayer 硬件零拷贝直出，默认推荐） / `mpv`（MPV 全能渲染，完整 libass 特效）。 */
+    var playerEngine by mutableStateOf(
+        prefs?.getString(KEY_PLAYER_ENGINE, "exo")?.takeIf { it == "exo" || it == "mpv" } ?: "exo",
+    )
+        private set
+
     /** 解码模式：`hw_auto`（硬解优先） / `sw_force`（强制软解）；兼容迁移旧版 `hw_decode` 布尔开关。 */
     var decodeMode by mutableStateOf(
         prefs?.getString(KEY_DECODE_MODE, null)
@@ -826,6 +832,13 @@ class PlaybackPreferencesStore(context: Context?) {
         prefs?.getBoolean(KEY_BLURAY_DISC_ENABLED, true) ?: true,
     )
         private set
+
+    /** 更新播放内核偏好（`exo` / `mpv`）。 */
+    fun updatePlayerEngine(engine: String) {
+        val normalized = if (engine == "mpv") "mpv" else "exo"
+        playerEngine = normalized
+        prefs?.edit()?.putString(KEY_PLAYER_ENGINE, normalized)?.apply()
+    }
 
     /** 更新解码模式偏好（`hw_auto` / `sw_force`）并同步兼容旧版 `hwDecode` 布尔键。 */
     fun updateDecodeMode(mode: String) {
@@ -1142,6 +1155,7 @@ class PlaybackPreferencesStore(context: Context?) {
 
     companion object {
         const val PREFS_NAME = "mp_playback_prefs_v1"
+        const val KEY_PLAYER_ENGINE = "player_engine"
         const val KEY_DECODE_MODE = "decode_mode"
         const val KEY_BUFFER_PROFILE = "buffer_profile"
         const val KEY_MATCH_FRAME_RATE = "match_frame_rate"
