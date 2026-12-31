@@ -85,6 +85,10 @@ internal class Ac3Joins(joins: LongArray, private val size: Long) {
         Join(joins[it], joins[it + 1], joins[it + 2].toInt())
     }.filter { it.offset in M2TS_PACKET.toLong() until size && it.offset % M2TS_PACKET == 0L }.sortedBy { it.offset }
 
+    /** 当前播放列表无需 AC-3 跨段拼接修补时可安全走直读快路径。 */
+    val isEmpty: Boolean
+        get() = entries.isEmpty()
+
     /** 与实际读操作共用光盘锁，只在已确认的两个 PID 字节内改动，支持单字节读取。 */
     fun read(handle: Long, position: Long, buffer: ByteArray, length: Int): Int {
         val first = entries.indexOfFirst { it.offset + WINDOW > position && it.offset < position + length }

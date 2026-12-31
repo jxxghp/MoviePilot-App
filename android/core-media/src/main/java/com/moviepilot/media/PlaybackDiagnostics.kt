@@ -46,6 +46,33 @@ internal object PlaybackDiagnostics {
     }
 }
 
+/** 判断单个章节是否属于片头或片尾标记（用于剧集进度条精简展示）。 */
+internal fun isIntroOrOutroChapter(chapter: PlaybackChapterDto): Boolean =
+    chapter.title.trim().lowercase() in setOf(
+        "opening", "opening credits", "op", "intro", "片头", "片头曲",
+        "ending", "end credits", "closing credits", "ed", "outro", "片尾", "片尾曲", "片尾字幕",
+    )
+
+/**
+ * 进度条上显示的章节标记过滤规则：
+ * - 电影不显示任何章节圆点（完整章节仍保留在章节菜单中供手动跳转）；
+ * - 剧集/动漫仅保留片头与片尾标记，过滤 Emby 定时切片与密集分镜点。
+ */
+internal fun seekBarChapters(
+    request: MediaPlaybackRequest,
+    durationMs: Long,
+    offsetMs: Long,
+): List<PlaybackChapterDto> {
+    if (durationMs <= offsetMs) return emptyList()
+    val isEpisode = request.seasonNumber != null ||
+        request.episodeNumber != null ||
+        !request.seriesName.isNullOrBlank()
+    if (!isEpisode) return emptyList()
+    return request.navigationChapters.filter { chapter ->
+        chapter.startMs in 0 until (durationMs - offsetMs) && isIntroOrOutroChapter(chapter)
+    }
+}
+
 /** 经边界确认、可以由用户手动跳过的一段影片。 */
 internal data class PlaybackSkip(val label: String, val endMs: Long)
 
@@ -58,7 +85,7 @@ internal fun skipAt(chapters: List<PlaybackChapterDto>, positionMs: Long, durati
     if (end <= positionMs + 1000 || end >= durationMs || end - chapter.startMs !in 5_000L..600_000L) return null
     val label = when (chapter.title.trim().lowercase()) {
         "opening", "opening credits", "op", "intro", "片头", "片头曲" -> "跳过片头"
-        "ending", "end credits", "closing credits", "ed", "片尾", "片尾曲", "片尾字幕" -> "跳过片尾"
+        "ending", "end credits", "closing credits", "ed", "outro", "片尾", "片尾曲", "片尾字幕" -> "跳过片尾"
         "recap", "previously", "前情提要", "上集回顾" -> "跳过回顾"
         else -> return null
     }

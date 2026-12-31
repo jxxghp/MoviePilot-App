@@ -33,6 +33,9 @@ object UdfNative {
     /** 文件在镜像内的首个起始字节偏移；无法确定时返回 -1。 */
     fun fileOffset(handle: Long, fileToken: Long): Long = nativeFileOffset(handle, fileToken)
 
+    /** 文件在镜像内的连续物理区段表 `[offset0, length0, ...]`；无法连续映射时返回 null。 */
+    fun fileExtents(handle: Long, fileToken: Long): LongArray? = nativeFileExtents(handle, fileToken)
+
     fun closeFile(handle: Long, fileToken: Long) = nativeCloseFile(handle, fileToken)
 
     private external fun nativeAvailable(): Int
@@ -47,5 +50,6 @@ object UdfNative {
     private external fun nativeTellFile(handle: Long, fileToken: Long): Long
     private external fun nativeFileSize(handle: Long, fileToken: Long): Long
     private external fun nativeFileOffset(handle: Long, fileToken: Long): Long
+    private external fun nativeFileExtents(handle: Long, fileToken: Long): LongArray?
     private external fun nativeCloseFile(handle: Long, fileToken: Long)
 }

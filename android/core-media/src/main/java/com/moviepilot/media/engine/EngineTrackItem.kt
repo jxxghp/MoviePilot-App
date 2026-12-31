@@ -10,6 +10,8 @@ data class EngineTrackItem(
     val codec: String = "",
     val commentary: Boolean = false,
     val forced: Boolean = false,
+    /** 容器或编码层声明的默认轨道标记。 */
+    val isDefault: Boolean = false,
 )
 
 /** 同一会话换线路或回退解码器时，手选的轨道用途优先于起播参数。 */

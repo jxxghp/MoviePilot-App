@@ -30,6 +30,9 @@
 typedef struct VfsFile {
     void *engine;
     jlong token;
+    /* 复用单个 JNI 字节数组，避免每次 6KB 蓝光对齐单元读取重复分配回收。 */
+    jbyteArray jbuf;
+    jsize jbuf_cap;
 } VfsFile;
 
 typedef struct VfsDir {
@@ -431,6 +434,11 @@ static void vfs_file_close(BD_FILE_H *file) {
         Engine *engine = (Engine *) internal->engine;
         JNIEnv *env = engine_env(engine);
         if (env) {
+            if (internal->jbuf) {
+                (*env)->DeleteGlobalRef(env, internal->jbuf);
+                internal->jbuf = NULL;
+                internal->jbuf_cap = 0;
+            }
             (*env)->CallVoidMethod(env, engine->vfs, engine->midCloseFile, internal->token);
             if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
         }
@@ -447,19 +455,28 @@ static int64_t vfs_file_read(BD_FILE_H *file, uint8_t *buf, int64_t size) {
     if (!env) return -1;
 
     jsize request = (jsize) size;
-    jbyteArray array = (*env)->NewByteArray(env, request);
-    if (!array) return -1;
+    if (!internal->jbuf || internal->jbuf_cap < request) {
+        if (internal->jbuf) {
+            (*env)->DeleteGlobalRef(env, internal->jbuf);
+            internal->jbuf = NULL;
+            internal->jbuf_cap = 0;
+        }
+        jbyteArray local = (*env)->NewByteArray(env, request);
+        if (!local) return -1;
+        internal->jbuf = (jbyteArray) (*env)->NewGlobalRef(env, local);
+        (*env)->DeleteLocalRef(env, local);
+        if (!internal->jbuf) return -1;
+        internal->jbuf_cap = request;
+    }
     jint read = (*env)->CallIntMethod(env, engine->vfs, engine->midReadFile,
-                                      internal->token, array, request);
+                                      internal->token, internal->jbuf, request);
     if ((*env)->ExceptionCheck(env)) {
         (*env)->ExceptionClear(env);
-        (*env)->DeleteLocalRef(env, array);
         return -1;
     }
     if (read > 0) {
-        (*env)->GetByteArrayRegion(env, array, 0, read, (jbyte *) buf);
+        (*env)->GetByteArrayRegion(env, internal->jbuf, 0, read, (jbyte *) buf);
     }
-    (*env)->DeleteLocalRef(env, array);
     return read < 0 ? -1 : read;
 }
 

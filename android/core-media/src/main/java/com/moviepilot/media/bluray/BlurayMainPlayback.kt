@@ -19,6 +19,65 @@ import okio.Source
 import okio.Timeout
 import okio.buffer
 
+/** 将单个未裁切 M2TS 剪辑在 ISO 镜像内的物理区段直接映射为连续字节流，绕过 6KB JNI 往返。 */
+internal class DirectIsoExtentReader(
+    private val reader: IsoImageReader,
+    extents: List<Pair<Long, Long>>,
+) {
+    private data class Segment(val logicalStart: Long, val isoStart: Long, val length: Long)
+
+    private val segments: List<Segment>
+    val totalLength: Long
+
+    init {
+        var cursor = 0L
+        segments = extents.map { (isoOffset, len) ->
+            Segment(cursor, isoOffset, len).also { cursor += len }
+        }
+        totalLength = cursor
+    }
+
+    /** 按逻辑偏移读取一段数据，支持跨物理区段边界拷贝。 */
+    fun read(position: Long, buffer: ByteArray, length: Int): Int {
+        if (position < 0L || position >= totalLength || length <= 0) return -1
+        val wanted = minOf(length.toLong(), totalLength - position).toInt()
+        var copied = 0
+        while (copied < wanted) {
+            val pos = position + copied
+            val seg = findSegment(pos) ?: return -1
+            val rel = pos - seg.logicalStart
+            val take = minOf((wanted - copied).toLong(), seg.length - rel).toInt()
+            val chunk = if (copied == 0) {
+                reader.readAt(seg.isoStart + rel, buffer, take)
+            } else {
+                val tmp = ByteArray(take)
+                val got = reader.readAt(seg.isoStart + rel, tmp, take)
+                if (got > 0) tmp.copyInto(buffer, copied, 0, got)
+                got
+            }
+            if (chunk <= 0) return if (copied > 0) copied else -1
+            copied += chunk
+        }
+        return copied
+    }
+
+    /** 二分定位包含逻辑偏移 `pos` 的物理区段。 */
+    private fun findSegment(pos: Long): Segment? {
+        var lo = 0
+        var hi = segments.lastIndex
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val seg = segments[mid]
+            when {
+                pos < seg.logicalStart -> hi = mid - 1
+                pos >= seg.logicalStart + seg.length -> lo = mid + 1
+                else -> return seg
+            }
+        }
+        return null
+    }
+}
+
 /** 一次正片播放所持有的 VFS、光盘解析器与本机播放地址。 */
 class BlurayMainPlayback private constructor(
     private val vfs: BlurayVfs,
@@ -28,6 +87,11 @@ class BlurayMainPlayback private constructor(
     val durationMs: Long,
     val chapters: List<PlaybackChapterDto>,
     private val size: Long,
+    private val directExtentReader: DirectIsoExtentReader? = null,
+    /** 来自选中 MPLS STN 表的内嵌音轨展示标签（含语言、编码与声道）。 */
+    val audioTrackLabels: List<String> = emptyList(),
+    /** 来自选中 MPLS STN 表的内嵌 PGS 字幕展示标签（含语言与格式）。 */
+    val subtitleTrackLabels: List<String> = emptyList(),
 ) : Closeable {
     /** 仅远程 ISO 持有原有鉴权来源，用户进入菜单时再创建独立读取器。 */
     internal var menuSource: RemoteDiscSource? = null
@@ -90,21 +154,27 @@ class BlurayMainPlayback private constructor(
             .build()
     }
 
-    /** 分块读取连续的列表字节，多个播放器请求共享同一光盘读取位置。 */
+    /** 分块读取连续的列表字节，单片段 ISO 优先直读物理区段，多片段无缝分支回落至 libbluray。 */
     private fun body(start: Long, length: Long): ResponseBody = object : ResponseBody() {
         private val content = object : Source {
             private var position = start
             private val endExclusive = start + length
-            private val buffer = ByteArray(256 * 1024)
+            private val buffer = ByteArray(512 * 1024)
 
             /** 在已声明区间内读取，盘内片段失败时停止响应。 */
             override fun read(sink: Buffer, byteCount: Long): Long {
                 if (byteCount == 0L) return 0L
                 if (position >= endExclusive) return -1L
                 val requested = minOf(byteCount, endExclusive - position, buffer.size.toLong()).toInt()
-                val count = synchronized(discLock) {
+                val direct = directExtentReader
+                val count = if (direct != null) {
                     if (closed.get()) throw IOException("disc stream closed")
-                    audioJoins.read(handle, position, buffer, requested)
+                    direct.read(position, buffer, requested)
+                } else {
+                    synchronized(discLock) {
+                        if (closed.get()) throw IOException("disc stream closed")
+                        audioJoins.read(handle, position, buffer, requested)
+                    }
                 }
                 if (count !in 1..requested) throw IOException("could not read Blu-ray playlist")
                 sink.write(buffer, 0, count)
@@ -135,8 +205,25 @@ class BlurayMainPlayback private constructor(
                 if (handle == 0L || !BlurayNative.open(handle)) return null
                 val selected = BlurayNative.selectMainPlaylist(handle, playlist) ?: return null
                 val title = parseSelectedTitle(selected, playlist) ?: return null
+                val mplsName = "%05d.mpls".format(title.playlist)
+                val parsedPlaylist: BlurayPlaylist? = runCatching {
+                    val mplsBytes = readSmallVfsFile(vfs, "BDMV/PLAYLIST/$mplsName")
+                        ?: readSmallVfsFile(vfs, "BDMV/PLAYLIST/${mplsName.uppercase()}")
+                    mplsBytes?.let { BlurayPlaylistParser.parse(mplsName, it) }
+                }.getOrNull()
+                val direct = resolveDirectIsoReader(vfs, handle, title, parsedPlaylist)
+                val rep = parsedPlaylist?.longestPlayitem
                 return BlurayMainPlayback(
-                    vfs, handle, title.playlist, title.mainPlaylist, title.durationMs, title.chapters, title.size,
+                    vfs = vfs,
+                    handle = handle,
+                    playlist = title.playlist,
+                    mainPlaylist = title.mainPlaylist,
+                    durationMs = title.durationMs,
+                    chapters = title.chapters,
+                    size = title.size,
+                    directExtentReader = direct,
+                    audioTrackLabels = rep?.audioTracks?.map { it.displayLabel }.orEmpty(),
+                    subtitleTrackLabels = rep?.subtitleTracks?.map { it.displayLabel }.orEmpty(),
                 ).also { adopted = true }
             } finally {
                 if (!adopted) {
@@ -147,6 +234,48 @@ class BlurayMainPlayback private constructor(
                     }
                 }
             }
+        }
+
+        /** 读取单个小型光盘元数据文件（如 MPLS），统一支持 ISO 与网络 VFS。 */
+        private fun readSmallVfsFile(vfs: BlurayVfs, path: String, maxBytes: Int = 512 * 1024): ByteArray? {
+            if (vfs is IsoBlurayVfs) return vfs.readAll(path)
+            val fh = vfs.openFile(path)
+            if (fh == 0L) return null
+            return try {
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                while (out.size() < maxBytes) {
+                    val n = vfs.readFile(fh, buf, minOf(buf.size, maxBytes - out.size()))
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray().takeIf { it.isNotEmpty() }
+            } finally {
+                vfs.closeFile(fh)
+            }
+        }
+
+        /** 单片段、无多角度且与 M2TS 字节长度完全一致的 ISO 启用物理区段直读，消除高频 JNI 往返。 */
+        private fun resolveDirectIsoReader(
+            vfs: BlurayVfs,
+            handle: Long,
+            title: SelectedDiscTitle,
+            parsed: BlurayPlaylist?,
+        ): DirectIsoExtentReader? {
+            if (vfs !is IsoBlurayVfs || parsed == null) return null
+            if (!Ac3Joins(BlurayNative.audioJoins(handle, title.playlist), title.size).isEmpty) return null
+            val single = parsed.playitems.singleOrNull() ?: return null
+            if (single.angleCount != 1) return null
+            val extents = vfs.fileExtents("BDMV/STREAM/${single.clipName}.m2ts")
+                ?: vfs.fileExtents("BDMV/STREAM/${single.clipName}.M2TS")
+                ?: return null
+            val direct = DirectIsoExtentReader(vfs.isoReader, extents)
+            if (direct.totalLength != title.size) return null
+            android.util.Log.i(
+                "BlurayMainPlayback",
+                "direct ISO extent fast-path enabled: playlist=${title.playlist} clip=${single.clipName} extents=${extents.size} size=${title.size}",
+            )
+            return direct
         }
     }
 }

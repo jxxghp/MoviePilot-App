@@ -8,6 +8,7 @@
  * - 各目标架构按上游头文件使用正确宽度的 size_t 和 ssize_t。
  */
 #include <jni.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +30,12 @@ typedef struct UdfEngine {
     udfread *udf;
     uint32_t blockCount;
     int readCalls;
+    /* 复用 JNI 读缓冲，避免高频 NewByteArray 与 GetByteArrayElements 拷贝开销。 */
+    pthread_mutex_t bufLock;
+    jbyteArray blockArray;
+    jsize blockArrayCap;
+    uint8_t *fileBuf;
+    size_t fileBufCap;
 } UdfEngine;
 
 /* 将 UDF 扇区范围换算为 Kotlin 读取器的 64 位字节偏移。 */
@@ -49,7 +56,21 @@ static int udf_read_blocks(udfread_block_input *input, uint32_t lba, void *buf,
     int result = -1;
     jint got = -1;
     jsize size = (jsize) (blocks * UDF_BLOCK_SIZE);
-    jbyteArray array = (*env)->NewByteArray(env, size);
+    pthread_mutex_lock(&engine->bufLock);
+    if (!engine->blockArray || engine->blockArrayCap < size) {
+        if (engine->blockArray) {
+            (*env)->DeleteGlobalRef(env, engine->blockArray);
+            engine->blockArray = NULL;
+            engine->blockArrayCap = 0;
+        }
+        jbyteArray local = (*env)->NewByteArray(env, size);
+        if (local) {
+            engine->blockArray = (jbyteArray) (*env)->NewGlobalRef(env, local);
+            (*env)->DeleteLocalRef(env, local);
+            if (engine->blockArray) engine->blockArrayCap = size;
+        }
+    }
+    jbyteArray array = engine->blockArray;
     if (array) {
         jlong offset = (jlong) lba * (jlong) UDF_BLOCK_SIZE;
         got = (*env)->CallIntMethod(env, engine->reader, engine->midReadAt, offset, array, size);
@@ -60,8 +81,8 @@ static int udf_read_blocks(udfread_block_input *input, uint32_t lba, void *buf,
             /* libudfread 要求返回成功读取的块数，返回 0 会被当成读失败。 */
             result = (int) blocks;
         }
-        (*env)->DeleteLocalRef(env, array);
     }
+    pthread_mutex_unlock(&engine->bufLock);
     if (attached) (*engine->jvm)->DetachCurrentThread(engine->jvm);
     /* 仅打印开头的卷结构读取，避免菜单解析时日志过多。 */
     if (result <= 0 || engine->readCalls < 24) {
@@ -99,6 +120,7 @@ Java_com_moviepilot_media_bluray_UdfNative_nativeOpen(JNIEnv *env, jobject thiz,
     if (blocks == 0) return 0;
     UdfEngine *engine = (UdfEngine *) calloc(1, sizeof(UdfEngine));
     if (!engine) return 0;
+    pthread_mutex_init(&engine->bufLock, NULL);
     (*env)->GetJavaVM(env, &engine->jvm);
     engine->reader = (*env)->NewGlobalRef(env, reader);
     jclass cls = (*env)->GetObjectClass(env, reader);
@@ -109,6 +131,7 @@ Java_com_moviepilot_media_bluray_UdfNative_nativeOpen(JNIEnv *env, jobject thiz,
     if (!engine->reader || !engine->midReadAt) {
         UDF_LOGE("nativeOpen: reader method lookup failed");
         if (engine->reader) (*env)->DeleteGlobalRef(env, engine->reader);
+        pthread_mutex_destroy(&engine->bufLock);
         free(engine);
         return 0;
     }
@@ -120,6 +143,7 @@ Java_com_moviepilot_media_bluray_UdfNative_nativeOpen(JNIEnv *env, jobject thiz,
     if (!engine->udf) {
         UDF_LOGE("nativeOpen: udfread_init failed");
         (*env)->DeleteGlobalRef(env, engine->reader);
+        pthread_mutex_destroy(&engine->bufLock);
         free(engine);
         return 0;
     }
@@ -128,6 +152,7 @@ Java_com_moviepilot_media_bluray_UdfNative_nativeOpen(JNIEnv *env, jobject thiz,
         UDF_LOGE("nativeOpen: udfread open failed result=%d blocks=%u", opened, blocks);
         udfread_close(engine->udf);
         (*env)->DeleteGlobalRef(env, engine->reader);
+        pthread_mutex_destroy(&engine->bufLock);
         free(engine);
         return 0;
     }
@@ -141,7 +166,10 @@ Java_com_moviepilot_media_bluray_UdfNative_nativeClose(JNIEnv *env, jobject thiz
     UdfEngine *engine = (UdfEngine *) (intptr_t) handle;
     if (!engine) return;
     if (engine->udf) udfread_close(engine->udf);
+    if (engine->blockArray) (*env)->DeleteGlobalRef(env, engine->blockArray);
+    if (engine->fileBuf) free(engine->fileBuf);
     if (engine->reader) (*env)->DeleteGlobalRef(env, engine->reader);
+    pthread_mutex_destroy(&engine->bufLock);
     free(engine);
 }
 
@@ -202,13 +230,22 @@ Java_com_moviepilot_media_bluray_UdfNative_nativeReadFile(JNIEnv *env, jobject t
                                                           jlong handle, jlong fileToken,
                                                           jbyteArray buffer, jint size) {
     (void) thiz;
-    (void) handle;
+    UdfEngine *engine = (UdfEngine *) (intptr_t) handle;
     UDFFILE *file = (UDFFILE *) (intptr_t) fileToken;
-    if (!file || !buffer || size <= 0 || size > (*env)->GetArrayLength(env, buffer)) return -1;
-    jbyte *raw = (*env)->GetByteArrayElements(env, buffer, NULL);
-    if (!raw) return -1;
-    ssize_t read = udfread_file_read(file, raw, (size_t) size);
-    (*env)->ReleaseByteArrayElements(env, buffer, raw, 0);
+    if (!engine || !file || !buffer || size <= 0 || size > (*env)->GetArrayLength(env, buffer)) return -1;
+    uint8_t stackBuf[8192];
+    uint8_t *dst = stackBuf;
+    int heapAllocated = 0;
+    if ((size_t) size > sizeof(stackBuf)) {
+        dst = (uint8_t *) malloc((size_t) size);
+        if (!dst) return -1;
+        heapAllocated = 1;
+    }
+    ssize_t read = udfread_file_read(file, dst, (size_t) size);
+    if (read > 0) {
+        (*env)->SetByteArrayRegion(env, buffer, 0, (jsize) read, (const jbyte *) dst);
+    }
+    if (heapAllocated) free(dst);
     return (jint) read;
 }
 
@@ -258,6 +295,79 @@ Java_com_moviepilot_media_bluray_UdfNative_nativeFileOffset(JNIEnv *env, jobject
     uint32_t lba = udfread_file_lba(file, 0);
     if (!lba) return -1;
     return (jlong) (lba * (int64_t) UDF_BLOCK_SIZE);
+}
+
+/**
+ * 以 O(E log N) 二分探测文件在镜像内的所有连续物理区段，返回 [offset0, length0, ...]；
+ * 含稀疏空洞或区段过多时返回 NULL，交由 libbluray 标准路径读取。
+ */
+JNIEXPORT jlongArray JNICALL
+Java_com_moviepilot_media_bluray_UdfNative_nativeFileExtents(JNIEnv *env, jobject thiz,
+                                                             jlong handle, jlong fileToken) {
+    (void) thiz;
+    (void) handle;
+    UDFFILE *file = (UDFFILE *) (intptr_t) fileToken;
+    if (!file) return NULL;
+    int64_t fileSize = udfread_file_size(file);
+    if (fileSize <= 0) return NULL;
+    uint64_t totalBlocks64 = ((uint64_t) fileSize + UDF_BLOCK_SIZE - 1) / UDF_BLOCK_SIZE;
+    if (totalBlocks64 == 0 || totalBlocks64 > UINT32_MAX) return NULL;
+    uint32_t totalBlocks = (uint32_t) totalBlocks64;
+
+    const int MAX_EXTENTS = 64;
+    jlong pairs[MAX_EXTENTS * 2];
+    int count = 0;
+    uint32_t block = 0;
+    int64_t remaining = fileSize;
+
+    while (block < totalBlocks) {
+        if (count >= MAX_EXTENTS) return NULL;
+        uint32_t baseLba = udfread_file_lba(file, block);
+        if (baseLba == 0) return NULL;
+        uint32_t lo = block;
+        uint32_t hi = totalBlocks - 1;
+        /* 快速校验整段是否连续（同时检查中点与四分位避免非单调空洞误判）。 */
+        uint32_t span = hi - block;
+        int fullContiguous = 0;
+        if (udfread_file_lba(file, hi) == baseLba + span) {
+            fullContiguous = 1;
+            if (span >= 4) {
+                uint32_t q1 = block + span / 4;
+                uint32_t q2 = block + span / 2;
+                uint32_t q3 = block + (span / 4) * 3;
+                if (udfread_file_lba(file, q1) != baseLba + (q1 - block) ||
+                    udfread_file_lba(file, q2) != baseLba + (q2 - block) ||
+                    udfread_file_lba(file, q3) != baseLba + (q3 - block)) {
+                    fullContiguous = 0;
+                }
+            }
+        }
+        if (fullContiguous) {
+            lo = hi;
+        } else {
+            while (lo < hi) {
+                uint32_t mid = lo + (hi - lo + 1) / 2;
+                if (udfread_file_lba(file, mid) == baseLba + (mid - block)) {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+        }
+        uint64_t runBlocks = (uint64_t) (lo - block) + 1;
+        int64_t runBytes = (int64_t) (runBlocks * (uint64_t) UDF_BLOCK_SIZE);
+        if (runBytes > remaining) runBytes = remaining;
+        pairs[count * 2] = (jlong) ((uint64_t) baseLba * (uint64_t) UDF_BLOCK_SIZE);
+        pairs[count * 2 + 1] = (jlong) runBytes;
+        count++;
+        remaining -= runBytes;
+        block = lo + 1;
+    }
+    if (remaining != 0 || count == 0) return NULL;
+    jlongArray out = (*env)->NewLongArray(env, count * 2);
+    if (!out) return NULL;
+    (*env)->SetLongArrayRegion(env, out, 0, count * 2, pairs);
+    return out;
 }
 
 JNIEXPORT void JNICALL
