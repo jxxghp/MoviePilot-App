@@ -6,6 +6,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -148,11 +149,62 @@ class MediaServerLibraryBrowseTest {
         assertEquals((0..160 step 20).toList(), offsets)
         assertEquals((0 until 180).map(Int::toString), pager.state.value.items.map { it.itemId })
         assertTrue(pager.jumpTo(MediaServerBrowseIndexEntry("Z", 90005, "90005")))
-        assertEquals("90000", pager.loadPrevious())
-        pager.loadMore()
-        assertEquals(listOf(90000, 89980, 90020), offsets.takeLast(3))
-        assertEquals(60, pager.state.value.items.size)
+        assertEquals("90005", pager.state.value.items.first().itemId)
+        repeat(2) { pager.loadMore() }
+        assertEquals(listOf(90005, 90025, 90045), offsets.takeLast(3))
+        assertEquals((90005 until 90065).map(Int::toString), pager.state.value.items.map { it.itemId })
+        assertFalse(pager.state.value.paged)
         assertEquals(100_000, pager.state.value.totalCount)
+    }
+
+    /** 位于页尾的字母也从第一列开始，缓存命中不必重取，向下自动补页时不重复卡片。 */
+    @Test fun localIndexUsesExactOffsetsAndReusesLoadedTail() = runBlocking {
+        val offsets = mutableListOf<Int>()
+        val pager = MediaServerBrowsePager(boundLocalLibrary = true) { start ->
+            offsets += start
+            page(start)
+        }
+        pager.reload()
+        assertTrue(pager.jumpTo(MediaServerBrowseIndexEntry("B", 19, "19")))
+        assertEquals(listOf("19"), pager.state.value.items.map { it.itemId })
+        assertEquals(19, pager.state.value.firstStartIndex)
+        pager.loadMore()
+        assertEquals(listOf(0, 20), offsets)
+        assertEquals((19 until 40).map(Int::toString), pager.state.value.items.map { it.itemId })
+        assertFalse(pager.jumpTo(MediaServerBrowseIndexEntry("M", 238, "239")))
+        assertEquals("19", pager.state.value.items.first().itemId)
+        assertTrue(pager.jumpTo(MediaServerBrowseIndexEntry("M", 239, "239")))
+        assertTrue(pager.jumpTo(MediaServerBrowseIndexEntry("X", 249, "249")))
+        assertEquals("249", pager.state.value.items.first().itemId)
+        pager.loadMore()
+        assertEquals(listOf(238, 239, 259), offsets.takeLast(3))
+        assertTrue(pager.jumpTo(MediaServerBrowseIndexEntry("Z", 299, "299")))
+        assertEquals(listOf("299"), pager.state.value.items.map { it.itemId })
+        assertFalse(pager.state.value.hasMore)
+        assertTrue(pager.jumpTo(MediaServerBrowseIndexEntry("#", 0, "0")))
+        assertEquals(0, pager.state.value.firstStartIndex)
+    }
+
+    /** 旧续页卡住时字母跳转必须立即接管，触底监听协程仍能加载新窗口的下一页。 */
+    @Test fun localJumpPreemptsPendingAppendWithoutCancellingObserver() = runBlocking {
+        val loading = CompletableDeferred<Unit>()
+        val offsets = mutableListOf<Int>()
+        val pager = MediaServerBrowsePager(boundLocalLibrary = true) { start ->
+            offsets += start
+            if (start == 20) { loading.complete(Unit); awaitCancellation() }
+            page(start)
+        }
+        pager.reload()
+        val observer = async { pager.loadMore() }
+        loading.await()
+        withTimeout(2000) {
+            assertTrue(pager.jumpTo(MediaServerBrowseIndexEntry("M", 239, "239")))
+            assertNull(observer.await())
+        }
+        assertFalse(pager.state.value.isLoadingMore)
+        pager.loadMore()
+        assertEquals(listOf(0, 20, 239, 259), offsets)
+        assertEquals((239 until 279).map(Int::toString), pager.state.value.items.map { it.itemId })
     }
 
     /** 构造真实零基偏移的合成分页响应，保留最后不足一页的语义。 */

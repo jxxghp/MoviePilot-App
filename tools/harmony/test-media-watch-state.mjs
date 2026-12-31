@@ -321,7 +321,7 @@ test('名称索引从全库定位到繁体标题所在的后页，前后翻页�
   assert.equal(page.items.at(-1).id, 'tv-279')
 })
 
-test('大型本地库按较小页容连续自动追加，名称跳转后仍可向前和向后读取', async () => {
+test('大型本地库按字母跳转后从首项连续向下追加，无需翻页入口', async () => {
   const { repo } = harness()
   const offsets = []
   repo.get = async (segments, query) => {
@@ -340,11 +340,60 @@ test('大型本地库按较小页容连续自动追加，名称跳转后仍可�
   assert.equal(page.items[0].id, 'tv-0')
   assert.equal(page.items.at(-1).id, 'tv-79')
   await page.jumpToLetter('Z', page.jumpRevision)
-  assert.equal(page.items.some(item => item.id === 'tv-91206'), true)
-  await page.loadPreviousPage()
+  assert.equal(page.items[0].id, 'tv-91206')
+  assert.equal(page.showPreviousPage(), false)
+  assert.equal(page.scrolls.at(-1), 1)
   await page.loadNextPage()
-  assert.deepEqual(offsets.slice(-3), [91200, 91180, 91220])
+  await page.loadNextPage()
+  assert.deepEqual(offsets.slice(-3), [91206, 91226, 91246])
+  assert.equal(page.items.at(-1).id, 'tv-91265')
   assert.equal(page.items.length, 60)
+})
+
+test('本地库点按立即请求页尾字母，复用已加载的目标，忽略迟到的旧跳转和旧续页', async () => {
+  const { repo } = harness()
+  const offsets = []
+  let finishOldJump, finishAppend
+  repo.get = async (segments, query) => {
+    if (segments.at(-1) === 'index') {
+      const entries = [['#', 0], ['B', 79], ['M', 239], ['X', 249], ['Z', 299]]
+        .map(([letter, offset]) => ({ letter, offset, item_id: 'tv-' + offset }))
+      return { status: 200, body: JSON.stringify({ data: { entries } }) }
+    }
+    const start = Number(query.start_index)
+    offsets.push(start)
+    if (start === 20) return new Promise(resolve => { finishAppend = () => resolve(libraryResponse(query)) })
+    if (start === 79) return new Promise(resolve => { finishOldJump = () => resolve(libraryResponse(query)) })
+    return libraryResponse(query)
+  }
+  const page = libraryPage(repo, [{ id: 'tv', type: '电视剧', serverName: 'MoviePilot Local' }])
+  page.activeSort = 'SortName'
+  await page.loadActiveLibrary()
+  const append = page.loadNextPage()
+  page.selectLetter(2)
+  page.selectLetter(13)
+  assert.deepEqual(offsets, [0, 20, 79, 239])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(page.items[0].id, 'tv-239')
+  page.selectLetter(24)
+  assert.equal(page.items[0].id, 'tv-249')
+  assert.equal(page.nextStartIndex, 259)
+  finishOldJump()
+  finishAppend()
+  await append
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(page.items[0].id, 'tv-249')
+  assert.equal(page.loadingMore, false)
+  await page.loadNextPage()
+  assert.deepEqual(offsets, [0, 20, 79, 239, 259])
+  page.selectLetter(26)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(Array.from(page.items, item => item.id), ['tv-299'])
+  assert.equal(page.hasMore, false)
+  page.selectLetter(0)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(page.items[0].id, 'tv-0')
+  assert.equal(page.scrolls.at(-1), 1)
 })
 
 test('媒体库、最近入库和继续观看保留 Cookie 图片代理，缓存开关不改变鉴权需求', async () => {

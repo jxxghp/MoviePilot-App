@@ -1,5 +1,10 @@
 package com.moviepilot.rustbridge
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -7,7 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** 海报分页和字母跳转使用同一个分界，控制在合理较小页长以加速首屏并通过触底/未满屏自动续载。 */
+/** 海报从服务端原始偏移开始按小页加载，触底或未满屏时自动续载。 */
 const val MEDIA_SERVER_LIBRARY_PAGE_SIZE = 20
 
 /** 按名称排序的完整列表中，某个字母首次出现的位置。 */
@@ -82,15 +87,33 @@ class MediaServerBrowsePager(
     private val fetchPage: suspend (Int) -> MediaServerBrowsePageDto,
 ) {
     private val mutex = Mutex()
+    @Volatile private var pendingPage: Deferred<MediaServerBrowsePageDto>? = null
     private val mutableState = MutableStateFlow(MediaServerBrowseState())
     val state = mutableState.asStateFlow()
+
+    /** 本地库跳转可以中断首屏和补页的网络等待，保留负责监听滚动或刷新的父协程。 */
+    private suspend fun fetchWindowPage(start: Int): MediaServerBrowsePageDto? {
+        if (!boundLocalLibrary) return fetchPage(start)
+        return coroutineScope {
+            val request = async(start = CoroutineStart.LAZY) { fetchPage(start) }
+            pendingPage = request
+            try {
+                request.await()
+            } catch (cancelled: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                null
+            } finally {
+                pendingPage = null
+            }
+        }
+    }
 
     /** 刷新完整快照；取消或异常退出时仍恢复加载状态。 */
     suspend fun reload(showSpinner: Boolean = true) {
         mutex.withLock {
             mutableState.value = state.value.copy(isLoading = showSpinner, paged = false)
             try {
-                val page = fetchPage(0)
+                val page = fetchWindowPage(0) ?: return@withLock
                 currentCoroutineContext().ensureActive()
                 applyPage(page, startIndex = 0, append = false)
             } finally {
@@ -106,7 +129,7 @@ class MediaServerBrowsePager(
             val current = state.value
             if (current.isLoading || !current.hasMore) return null
             mutableState.value = current.copy(isLoadingMore = true)
-            val page = fetchPage(current.nextStartIndex)
+            val page = fetchWindowPage(current.nextStartIndex) ?: return null
             currentCoroutineContext().ensureActive()
             applyPage(page, startIndex = current.nextStartIndex, append = true)
             return state.value.takeIf { it.paged }?.items?.firstOrNull()?.itemId
@@ -116,15 +139,29 @@ class MediaServerBrowsePager(
         }
     }
 
-    /** 直接读取字母所在页，只有校验到目标条目时才替换已展示的窗口。 */
-    suspend fun jumpTo(entry: MediaServerBrowseIndexEntry): Boolean = mutex.withLock {
-        if (state.value.items.any { it.itemId == entry.itemId }) return@withLock true
-        val start = entry.offset / MEDIA_SERVER_LIBRARY_PAGE_SIZE * MEDIA_SERVER_LIBRARY_PAGE_SIZE
-        val page = fetchPage(start)
-        currentCoroutineContext().ensureActive()
-        if (page.items.none { it.itemId == entry.itemId }) return@withLock false
-        applyPage(page, startIndex = start, append = false)
-        true
+    /** 本地库从字母首项开始显示，已加载时保留后续内容和原始游标；远端库仍按整页定位。 */
+    suspend fun jumpTo(entry: MediaServerBrowseIndexEntry): Boolean {
+        pendingPage?.cancel()
+        return mutex.withLock {
+            val current = state.value
+            if (boundLocalLibrary) {
+                val index = entry.offset - current.firstStartIndex
+                if (current.items.getOrNull(index)?.itemId == entry.itemId) {
+                    mutableState.value = current.copy(items = current.items.drop(index), firstStartIndex = entry.offset)
+                    return@withLock true
+                }
+            } else if (current.items.any { it.itemId == entry.itemId }) {
+                return@withLock true
+            }
+            val start = if (boundLocalLibrary) entry.offset
+                else entry.offset / MEDIA_SERVER_LIBRARY_PAGE_SIZE * MEDIA_SERVER_LIBRARY_PAGE_SIZE
+            val page = fetchPage(start)
+            currentCoroutineContext().ensureActive()
+            val position = page.items.indexOfFirst { it.itemId == entry.itemId }
+            if (position < 0 || (boundLocalLibrary && position != 0)) return@withLock false
+            applyPage(page, startIndex = start, append = false)
+            true
+        }
     }
 
     /** 向跳转窗口前面追加一页，保留后续分页游标。 */
@@ -134,7 +171,7 @@ class MediaServerBrowsePager(
         val start = (current.firstStartIndex - MEDIA_SERVER_LIBRARY_PAGE_SIZE).coerceAtLeast(0)
         mutableState.value = current.copy(isLoadingMore = true)
         try {
-            val page = fetchPage(start)
+            val page = fetchWindowPage(start) ?: return@withLock null
             currentCoroutineContext().ensureActive()
             if (current.paged) {
                 applyPage(page, startIndex = start, append = false)

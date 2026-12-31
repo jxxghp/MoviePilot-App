@@ -150,6 +150,7 @@ struct Index {
   @State private hydratingSession: boolean = true;
   @State private authStage: string = 'connect'; // 'connect' | 'login' | 'main'
   @State private showAgentPetPicker: boolean = false;
+  @State private libraryIndexVisible: boolean = false;
   @State private serverSwitchReturnStage: string = ''; // '' | 'main' | 'login'
   @State private serverUrl: string = '';
   @State private userName: string = 'admin';
@@ -1608,6 +1609,7 @@ struct Index {
         HarmonyMediaServerLibraryPage({
           initialLibraryId: this.activeLibraryId,
           initialServerName: this.activeLibraryServer,
+          onIndexVisibilityChange: (visible: boolean) => { this.libraryIndexVisible = visible; },
           onBack: () => this.popRoute(),
           onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
           onOpenPerson: (person: MpCastMember) => {
@@ -2054,6 +2056,7 @@ struct Index {
             userAvatar: this.userAvatar,
             isSuperuser: this.isSuperuser,
             isVisible: !this.showAgentPetPicker &&
+              !(this.currentRoute() === 'media_library' && this.libraryIndexVisible) &&
               this.currentRoute() !== 'workflows' &&
               this.currentRoute() !== 'plugins',
             panelOpen: this.currentRoute() === 'agent',

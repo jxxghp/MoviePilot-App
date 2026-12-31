@@ -123,7 +123,7 @@ struct NativeMediaServerLibraryPage: View {
   @State private var indexEntries: [MediaServerBrowseIndexEntry] = []
   @State private var indexSnapshot: IndexRequest?
   @State private var jumpTask: Task<Void, Never>?
-  @State private var jumpItemID: String?
+  @State private var scrollTarget: ScrollTarget?
   @State private var selectedLetter: String?
   @State private var indexStatus: String?
   @State private var containerWidth: CGFloat = 0
@@ -145,6 +145,12 @@ struct NativeMediaServerLibraryPage: View {
 
   /// 合理控制单页条数以加快首屏响应，视口未满或滚至底部时自动续载下一页。
   private let pageSize = 20
+
+  /// 本地索引直接对齐网格首行，向前补页和其他服务器仍按卡片定位。
+  private enum ScrollTarget: Hashable {
+    case grid
+    case item(String)
+  }
 
   /// 按浏览条件隔离索引任务，搜索、风格及排序变化自动取消旧请求。
   private struct IndexRequest: Equatable {
@@ -229,12 +235,15 @@ struct NativeMediaServerLibraryPage: View {
       CinematicBackground()
       ScrollViewReader { proxy in
         libraryScroll
-          .task(id: jumpItemID) {
-            guard let itemID = jumpItemID else { return }
+          .task(id: scrollTarget) {
+            guard let target = scrollTarget else { return }
             await Task.yield()
-            guard !Task.isCancelled else { return }
-            proxy.scrollTo(itemID, anchor: .top)
-            jumpItemID = nil
+            guard !Task.isCancelled, scrollTarget == target else { return }
+            switch target {
+            case .grid: proxy.scrollTo(ScrollTarget.grid, anchor: .top)
+            case .item(let itemID): proxy.scrollTo(itemID, anchor: .top)
+            }
+            scrollTarget = nil
           }
       }
     }
@@ -429,6 +438,12 @@ struct NativeMediaServerLibraryPage: View {
         )
         .frame(width: 18)
         .padding(.trailing, 1)
+        .onAppear {
+          NativeAgentPetWindowCoordinator.shared.windowState.isLibraryIndexVisible = true
+        }
+        .onDisappear {
+          NativeAgentPetWindowCoordinator.shared.windowState.isLibraryIndexVisible = false
+        }
       }
     }
   }
@@ -627,7 +642,7 @@ struct NativeMediaServerLibraryPage: View {
   /// 网格主内容区域（骨架 / 失败 / 空态 / 分页网格）。
   @ViewBuilder
   private var contentBody: some View {
-    if firstStartIndex > 0 && !isLoading {
+    if activeServer != LocalPlaybackOutbox.server && firstStartIndex > 0 && !isLoading {
       Button(L10n.text("加载上一页")) { Task { await loadPreviousPage() } }
         .disabled(isLoadingMore)
         .buttonStyle(.bordered)
@@ -719,6 +734,7 @@ struct NativeMediaServerLibraryPage: View {
         }
       }
       .padding(.horizontal, CinematicStyle.margin)
+      .id(ScrollTarget.grid)
 
       if isLoadingMore {
         ProgressView()
@@ -1135,14 +1151,18 @@ struct NativeMediaServerLibraryPage: View {
   /// 音乐库策略不允许时清理结果，刷新时废弃旧分页。
   private func reloadItems() async {
     jumpTask?.cancel()
+    scrollTarget = nil
+    selectedLetter = nil
+    indexStatus = nil
+    let gen = UUID()
+    queryGeneration = gen
     await policyStore.ensureLoaded()
+    guard queryGeneration == gen, !Task.isCancelled else { return }
     guard policyStore.isMusicEnabled || !isMusicLibrary else {
       items = []
       isLoading = false
       return
     }
-    let gen = UUID()
-    queryGeneration = gen
     isLoading = true
     isLoadingMore = false
     loadFailed = false
@@ -1219,7 +1239,7 @@ struct NativeMediaServerLibraryPage: View {
       policyStore.policy.allowsMediaType($0.itemType) && ids.insert($0.itemId).inserted
     }
     firstStartIndex = start
-    jumpItemID = anchor
+    scrollTarget = anchor.map(ScrollTarget.item)
   }
 
   /// 请求指定位置附近的一页海报。
@@ -1268,15 +1288,55 @@ struct NativeMediaServerLibraryPage: View {
     }
   }
 
-  /// 取消旧字母的请求，先查已展示条目，远处条目只读取目标位置的一页。
-  private func jumpToLetter(_ letter: String) {
+  /// 本地库从目标开始显示，避免目标落在页尾而无法滚至首行。其他服务器保留原有整页定位。
+  private func positionIndex(
+    _ entry: MediaServerBrowseIndexEntry, request: IndexRequest, debounce: Bool
+  ) async throws -> Bool {
+    let local = activeServer == LocalPlaybackOutbox.server
+    let index = entry.offset - firstStartIndex
+    if local, !isLoading, items.indices.contains(index), items[index].itemId == entry.itemID {
+      // 保留已加载的后续海报和服务端续页游标，窗口变短时由原有视口检测自动补齐。
+      items.removeFirst(index)
+      firstStartIndex = entry.offset
+    } else if !local, items.contains(where: { $0.itemId == entry.itemID }) {
+      scrollTarget = .item(entry.itemID)
+      return true
+    } else {
+      if debounce { try await Task.sleep(for: .milliseconds(110)) }
+      let start = local ? entry.offset : entry.offset / pageSize * pageSize
+      let page = try await fetchBrowsePage(startIndex: start)
+      try Task.checkCancellation()
+      guard request == indexRequest else { return false }
+      if local {
+        guard let first = page.items.first, first.itemId == entry.itemID,
+          policyStore.policy.allowsMediaType(first.itemType)
+        else { return false }
+      } else if !page.items.contains(where: { $0.itemId == entry.itemID }) {
+        return false
+      }
+      applyBrowsePage(page, startIndex: start, append: false)
+    }
+    // 旧窗口可能仍在补页，不能让迟到的结果拼入新窗口或覆盖其加载状态。
+    queryGeneration = UUID()
+    isLoading = false
+    isLoadingMore = false
+    loadFailed = false
+    loadMoreFailed = false
+    scrollTarget = local ? .grid : .item(entry.itemID)
+    return true
+  }
+
+  /// 点按本地字母立即定位，划动时合并请求。旧索引只刷新并重试一次。
+  private func jumpToLetter(_ letter: String, dragging: Bool) {
     let request = indexRequest
     guard indexSnapshot == request, indexEntries.contains(where: { $0.letter == letter }) else {
       return
     }
     jumpTask?.cancel()
+    scrollTarget = nil
     selectedLetter = letter
     indexStatus = nil
+    let debounce = dragging || activeServer != LocalPlaybackOutbox.server
     jumpTask = Task {
       do {
         for attempt in 0..<2 {
@@ -1284,22 +1344,7 @@ struct NativeMediaServerLibraryPage: View {
           guard request == indexRequest,
             let entry = indexEntries.first(where: { $0.letter == letter })
           else { break }
-          if items.contains(where: { $0.itemId == entry.itemID }) {
-            jumpItemID = entry.itemID
-            return
-          }
-          if attempt == 0 { try await Task.sleep(for: .milliseconds(110)) }
-          let start = entry.offset / pageSize * pageSize
-          let page = try await fetchBrowsePage(startIndex: start)
-          try Task.checkCancellation()
-          guard request == indexRequest else { return }
-          if page.items.contains(where: { $0.itemId == entry.itemID }) {
-            queryGeneration = UUID()
-            isLoading = false
-            isLoadingMore = false
-            loadFailed = false
-            applyBrowsePage(page, startIndex: start, append: false)
-            jumpItemID = entry.itemID
+          if try await positionIndex(entry, request: request, debounce: attempt == 0 && debounce) {
             return
           }
           if attempt == 0 { await loadIndex(request, refresh: true) }
@@ -1307,7 +1352,7 @@ struct NativeMediaServerLibraryPage: View {
       } catch {
         guard !Task.isCancelled else { return }
       }
-      guard request == indexRequest else { return }
+      guard !Task.isCancelled, request == indexRequest else { return }
       indexStatus = L10n.text("无法定位到此字母")
       try? await Task.sleep(for: .seconds(2))
       if !Task.isCancelled { indexStatus = nil }
@@ -1529,7 +1574,7 @@ struct NativeMediaServerLibraryPage: View {
 private struct NativeMediaLibraryAlphabet: View {
   let available: Set<String>
   let selected: String?
-  let onSelect: (String) -> Void
+  let onSelect: (String, Bool) -> Void
   @State private var dragLetter: String?
   @Environment(\.colorScheme) private var colorScheme
   @ObservedObject private var appearance = NativeAppearanceStore.shared
@@ -1542,7 +1587,7 @@ private struct NativeMediaLibraryAlphabet: View {
       VStack(spacing: 0) {
         ForEach(letters, id: \.self) { letter in
           Button {
-            onSelect(letter)
+            onSelect(letter, false)
           } label: {
             Text(letter)
               .font(.system(size: min(10, max(6, rowHeight - 2)), weight: .semibold))
@@ -1576,6 +1621,6 @@ private struct NativeMediaLibraryAlphabet: View {
     let letter = letters[Int(y / rowHeight)]
     guard available.contains(letter), dragLetter != letter else { return }
     dragLetter = letter
-    onSelect(letter)
+    onSelect(letter, true)
   }
 }

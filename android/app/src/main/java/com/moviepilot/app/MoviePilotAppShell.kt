@@ -497,6 +497,7 @@ fun MoviePilotRootShell(
     var cellularConfirmedInSession by rememberSaveable { mutableStateOf(false) }
     var activeMedalShowcase by remember { mutableStateOf<Pair<CommunityProfile, String>?>(null) }
     var showAgentPetPicker by remember { mutableStateOf(false) }
+    var libraryIndexRouteKey by remember { mutableStateOf<String?>(null) }
 
     var isInPipMode by remember(activity) {
         mutableStateOf(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) activity?.isInPictureInPictureMode == true else false)
@@ -2307,6 +2308,10 @@ fun MoviePilotRootShell(
                                                                     is AppRoute.MediaServerLibrary -> MediaServerLibraryScreen(
                                                                         repository = repository,
                                                                         initialLibrary = route.library,
+                                                                        onIndexVisibilityChange = { visible ->
+                                                                            if (visible) libraryIndexRouteKey = stateKey
+                                                                            else if (libraryIndexRouteKey == stateKey) libraryIndexRouteKey = null
+                                                                        },
                                                                         onBack = ::popRoute,
                                                                         onOpenMedia = ::openMediaSmart,
                                                                         onPlayMedia = ::startPlayback,
@@ -2490,6 +2495,7 @@ fun MoviePilotRootShell(
                         )
                         val petHiddenByFullScreenRoute =
                             showAgentPetPicker ||
+                                libraryIndexRouteKey == currentStateKey ||
                                 currentRoute is AppRoute.Messages ||
                                 currentRoute is AppRoute.WorkflowCanvas ||
                                 currentRoute is AppRoute.PluginDetail

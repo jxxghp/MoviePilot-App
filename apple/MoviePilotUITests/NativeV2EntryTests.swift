@@ -9412,13 +9412,69 @@ final class NativeV2EntryTests: XCTestCase {
     XCUIDevice.shared.orientation = .portrait
   }
 
+  /// 本地索引命中整页的最后一项时，应从它开始展示，已加载的其他字母和最后一项也能定位。
+  func testLocalLibraryIndexStartsAtFirstMatch() async throws {
+    let app = try await signInToNativeBusiness(
+      mode: "mediaserver-local-index",
+      extra: ["-nativeV2.showFloatingAssistant", "YES", "-nativeV2.mascot.x", "0.98"])
+    defer { app.terminate() }
+    tap(tabButton("发现", app: app), app: app)
+    let library = app.descendants(matching: .any)[
+      "native-discover-provider-library|16:MoviePilot Local|lib-tv"
+    ].firstMatch
+    tap(library, app: app)
+    let sort = app.buttons["native-mediaserver-filter-sort"].firstMatch
+    let mascot = app.buttons["native-agent-floating-mascot"]
+    XCTAssertTrue(mascot.waitForExistence(timeout: 10))
+    tap(sort, app: app)
+    app.buttons["名称排序"].firstMatch.tap()
+    let cards = app.descendants(matching: .any)
+    let first = cards["native-mediaserver-item-tv-0"].firstMatch
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    let left = first.frame.minX
+    for (letter, offset) in [("M", 239), ("X", 249), ("Z", 279), ("A", 0)] {
+      let button = app.buttons["native-mediaserver-index-\(letter)"].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10))
+      XCTAssertFalse(mascot.exists && mascot.isHittable)
+      button.tap()
+      let target = cards["native-mediaserver-item-tv-\(offset)"].firstMatch
+      XCTAssertTrue(target.waitForExistence(timeout: 10))
+      capture("native-local-library-index-\(letter)")
+      XCTAssertTrue(target.isHittable)
+      XCTAssertEqual(target.frame.minX, left, accuracy: 2)
+      XCTAssertFalse(app.buttons["加载上一页"].exists)
+      XCTAssertFalse(app.buttons["加载下一页"].exists)
+      if offset > 0 {
+        XCTAssertFalse(cards["native-mediaserver-item-tv-\(offset - 1)"].firstMatch.exists)
+      }
+      if letter == "X" {
+        // 从 M 跳到缓存中的 X 后，滑到原窗口末尾应自动追加第 259 项及后续海报。
+        let scroll = app.scrollViews["native-mediaserver-library-scroll"].firstMatch
+        scroll.swipeUp(velocity: .slow)
+        XCTAssertTrue(
+          cards["native-mediaserver-item-tv-259"].firstMatch.waitForExistence(timeout: 8))
+      }
+    }
+    tap(sort, app: app)
+    app.buttons["最近添加"].firstMatch.tap()
+    XCTAssertTrue(mascot.waitForExistence(timeout: 8))
+    // 贴边休眠时形象中心已在屏幕外，点击实际露出的部分验证助手交互恢复。
+    let visible = mascot.frame.intersection(app.frame)
+    XCTAssertFalse(visible.isEmpty)
+    app.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: visible.midX, dy: visible.midY)).tap()
+    XCTAssertTrue(app.buttons["native-agent-sheet-close"].waitForExistence(timeout: 8))
+  }
+
   /// 验证合集首屏以外的简繁混合名称索引和分库偏好在重新启动后恢复。
   func testMediaLibraryFullIndexRestoresPreferences() async throws {
     let app = try await signInToNativeBusiness(mode: "mediaserver-index")
     defer { app.terminate() }
     let discover = tabButton("发现", app: app)
-    let library = app.descendants(matching: .any)["native-discover-provider-library|lib-tv"]
-      .firstMatch
+    let library = app.descendants(matching: .any)[
+      "native-discover-provider-library|8:Jellyfin|lib-tv"
+    ]
+    .firstMatch
     let sort = app.buttons["native-mediaserver-filter-sort"].firstMatch
     let genre = app.buttons["native-mediaserver-filter-genre"].firstMatch
     let letter = app.buttons["native-mediaserver-index-C"].firstMatch

@@ -150,6 +150,7 @@ fun MediaServerLibraryScreen(
     onOpenMedia: (MediaCardItem) -> Unit,
     onPlayMedia: (MediaPlaybackRequest) -> Unit,
     onOpenServerDetail: ((itemId: String, server: String, title: String, poster: String?) -> Unit)? = null,
+    onIndexVisibilityChange: (Boolean) -> Unit = {},
 ) {
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
@@ -203,8 +204,9 @@ fun MediaServerLibraryScreen(
         playedFilter = prefs.played,
         keyword = committedSearch,
     )
+    val localLibrary = query.server == "MoviePilot Local"
     val pager = remember(repository, query) {
-        MediaServerBrowsePager(boundLocalLibrary = query.server == "MoviePilot Local") { startIndex ->
+        MediaServerBrowsePager(boundLocalLibrary = localLibrary) { startIndex ->
             query.fetchPage(repository, startIndex)
         }
     }
@@ -247,7 +249,9 @@ fun MediaServerLibraryScreen(
     var selectedLetter by remember(pager, musicFeatureEnabled) { mutableStateOf<String?>(null) }
     var jumpJob by remember(pager, musicFeatureEnabled) { mutableStateOf<Job?>(null) }
     var jumpTarget by remember(pager, musicFeatureEnabled) { mutableStateOf<String?>(null) }
-    val headerItemCount = (if (clients.size > 1) 4 else 3) + (if (browseState.firstStartIndex > 0) 1 else 0)
+    // 服务器切换位于顶栏，网格只包含搜索、筛选、统计和可选的向前补页入口。
+    val showPrevious = !localLibrary && browseState.firstStartIndex > 0
+    val headerItemCount = if (showPrevious) 4 else 3
 
     val isMusicLib = !repository.allowsMediaType(activeLibraryType) || activeLibraryType.equals("音乐", ignoreCase = true) ||
         activeLibraryType.equals("music", ignoreCase = true) || activeServerType.equals("navidrome", ignoreCase = true)
@@ -257,6 +261,9 @@ fun MediaServerLibraryScreen(
     suspend fun reload(showSpinner: Boolean = true) {
         try {
             if (!musicFeatureEnabled && isMusicLib) return
+            jumpJob?.cancel()
+            jumpTarget = null
+            selectedLetter = null
             pager.reload(showSpinner)
             lastReloadAtMs = System.currentTimeMillis()
         } finally {
@@ -398,8 +405,10 @@ fun MediaServerLibraryScreen(
         onDispose { jumpJob?.cancel() }
     }
 
-    LaunchedEffect(jumpTarget, items, headerItemCount) {
+    LaunchedEffect(pager, jumpTarget, items, browseState.firstStartIndex) {
         val itemId = jumpTarget ?: return@LaunchedEffect
+        // 目标原本就在旧窗口中时，等 Compose 收到裁切后的首项再滚动。
+        if (browseState.firstStartIndex != pager.state.value.firstStartIndex) return@LaunchedEffect
         val index = items.indexOfFirst { it.itemId == itemId }
         if (index >= 0) {
             gridState.scrollToItem(headerItemCount + index)
@@ -407,13 +416,14 @@ fun MediaServerLibraryScreen(
         }
     }
 
-    /** 直接定位当前字母。过期位置重新查询一次，快速划动只保留最后的目标。 */
-    fun jumpToLetter(letter: String) {
+    /** 点按本地库字母立即定位，快速划动合并请求，过期位置只刷新一次。 */
+    fun jumpToLetter(letter: String, dragging: Boolean) {
         jumpJob?.cancel()
+        jumpTarget = null
         selectedLetter = letter
         jumpJob = scope.launch {
             val entry = alphabet.firstOrNull { it.letter == letter } ?: return@launch
-            if (items.none { it.itemId == entry.itemId }) delay(110)
+            if ((dragging || !localLibrary) && items.none { it.itemId == entry.itemId }) delay(110)
             if (pager.jumpTo(entry)) {
                 jumpTarget = entry.itemId
                 return@launch
@@ -455,7 +465,6 @@ fun MediaServerLibraryScreen(
     val refreshLibrary: () -> Unit = {
         if (!isRefreshing && !isLoading && !isLoadingLibraries) {
             isRefreshing = true
-            jumpJob?.cancel()
             scope.launch {
                 coroutineScope {
                     if (query.sortBy == "name") {
@@ -763,7 +772,7 @@ fun MediaServerLibraryScreen(
                 }
 
                 // 5. 内容网格
-                if (browseState.firstStartIndex > 0) {
+                if (showPrevious) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Button(
                             enabled = !isLoading && !isLoadingMore,
@@ -1057,6 +1066,11 @@ fun MediaServerLibraryScreen(
             }
             }
             if (alphabet.isNotEmpty()) {
+                // 仅索引实际显示期间让贴边助手避让，页面退出或切换排序后自动恢复。
+                DisposableEffect(Unit) {
+                    onIndexVisibilityChange(true)
+                    onDispose { onIndexVisibilityChange(false) }
+                }
                 MediaLibraryAlphabet(
                     available = alphabet.map { it.letter }.toSet(),
                     selected = selectedLetter,
@@ -1115,7 +1129,7 @@ fun MediaServerLibraryScreen(
 private fun MediaLibraryAlphabet(
     available: Set<String>,
     selected: String?,
-    onSelect: (String) -> Unit,
+    onSelect: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -1138,7 +1152,7 @@ private fun MediaLibraryAlphabet(
                     val letter = letters.getOrNull(row)
                     if (change.position.y >= 0f && letter != null && letter in available && letter != previous) {
                         previous = letter
-                        currentSelect(letter)
+                        currentSelect(letter, true)
                     }
                 }
             },
@@ -1148,7 +1162,7 @@ private fun MediaLibraryAlphabet(
                 val active = letter == selected
                 Box(
                     modifier = Modifier.fillMaxWidth().height(rowHeight)
-                        .clickable(enabled = enabled) { onSelect(letter) }
+                        .clickable(enabled = enabled) { onSelect(letter, false) }
                         .semantics { contentDescription = letter }
                         .testTag("media-library-index-$letter"),
                     contentAlignment = Alignment.Center,

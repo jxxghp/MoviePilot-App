@@ -455,7 +455,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "schedule-updated", "schedule-failed", "message-pages", "calendar-week-pages",
                     "partial-discovery-failed", "subscribe-failed", "subscribe-large-body",
                     "subscribe-share-pages", "subscribe-popular-pages",
-                    "mediaserver", "mediaserver-index", "mediaserver-parent-delayed", "emby-quality", "multipart",
+                    "mediaserver", "mediaserver-index", "mediaserver-local-index", "mediaserver-parent-delayed", "emby-quality", "multipart",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                     "file-recognition", "file-recognition-empty", "file-recognition-rejected", "history-pages",
@@ -4487,16 +4487,20 @@ export async function get(moduleName) {
         )
 
     @staticmethod
-    def media_library_index_fixture(endpoint, query):
-        """模拟一个名称索引跨 280 条记录的合集，以及独立的小电影库。"""
-        server = "Jellyfin"
+    def media_library_index_fixture(endpoint, query, local=False):
+        """模拟跨 280 条记录的索引，本地剧集库的首字母覆盖页尾、相邻字母和末项。"""
+        server = "MoviePilot Local" if local else "Jellyfin"
+        server_type = "local" if local else "jellyfin"
         library = (query.get("library_id") or ["lib-tv"])[0]
         collections = library == "lib-tv"
         is_science_fiction = query.get("genre") == ["科幻"]
         is_played = query.get("played_filter") == ["played"]
         if endpoint == "api/v1/mediaserver/clients":
-            return [{"name": server, "type": "jellyfin"}]
+            return [{"name": server, "type": server_type}]
         if endpoint == "api/v1/mediaserver/library":
+            if local:
+                return [{"id": "lib-tv", "server": server, "server_type": server_type,
+                         "name": "本地剧集", "type": "电视剧", "item_count": 280}]
             return [
                 {"id": "lib-tv", "server": server, "server_type": "jellyfin",
                  "name": "测试合集", "type": "合集", "item_count": 280},
@@ -4507,7 +4511,13 @@ export async function get(moduleName) {
             return {"genres": ["科幻", "喜剧"], "sort_options": ["date_created", "name"]}
         if endpoint not in {"api/v1/mediaserver/browse", "api/v1/mediaserver/browse/index"}:
             return []
-        if not collections:
+        if local:
+            if query.get("item_type") != ["Series"] or query.get("server") != [server]:
+                return []
+            rows = [(f"tv-{pos}", f"{letter} 系列 {pos:03}", letter)
+                    for letter, start, end in [("A", 0, 239), ("M", 239, 249), ("X", 249, 279), ("Z", 279, 280)]
+                    for pos in range(start, end)]
+        elif not collections:
             rows = [("film-a", "Avatar", "A"), ("film-b", "霸王别姬", "B")]
         elif query.get("item_type") != ["BoxSet"]:
             rows = []
@@ -4534,8 +4544,8 @@ export async function get(moduleName) {
         start = int((query.get("start_index") or ["0"])[0])
         stop = min(start + limit, len(rows))
         items = [
-            {"item_id": item_id, "title": title, "server": server, "server_type": "jellyfin",
-             "item_type": "BoxSet" if collections else "Movie", "year": 2000}
+            {"item_id": item_id, "title": title, "server": server, "server_type": server_type,
+             "item_type": "Series" if local else "BoxSet" if collections else "Movie", "year": 2000}
             for item_id, title, _ in rows[start:stop]
         ]
         return {"items": items, "total_count": len(rows), "start_index": start, "limit": limit,
@@ -4546,8 +4556,8 @@ export async function get(moduleName) {
         """在 mediaserver 验收模式下返回多维 Emby 风格媒体库浏览、三层详情与播前选轨夹具。"""
         if endpoint == "api/v1/mediaserver/favorites":
             return []
-        if mode == "mediaserver-index":
-            return NativeHandler.media_library_index_fixture(endpoint, query)
+        if mode in {"mediaserver-index", "mediaserver-local-index"}:
+            return NativeHandler.media_library_index_fixture(endpoint, query, local=mode == "mediaserver-local-index")
         if endpoint == "api/v1/mediaserver/library" and query.get("server") == ["Emby 主库"]:
             return [{"id": "lib-tv", "item_id": "browser-tv", "name": "电视剧集"},
                     {"id": 71, "item_id": "browser-movies", "name": "精选电影"}]

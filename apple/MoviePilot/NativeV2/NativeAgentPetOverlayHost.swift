@@ -603,6 +603,8 @@ final class NativeAgentPetPassthroughWindow: UIWindow {
 final class NativeAgentPetWindowState: ObservableObject {
   @Published var isModalOccluded: Bool = false
   @Published var isCanvasOccluded: Bool = false
+  /// 贴边助手的触摸热区会截获字母点击，索引退出时恢复原有助手设置。
+  @Published var isLibraryIndexVisible = false
   @Published var isSceneActive: Bool = false
   @Published var hardwareSafeArea: EdgeInsets = .init(top: 59, leading: 0, bottom: 34, trailing: 0)
   @Published var presentation = NativeAgentPetPresentationState()
@@ -1006,8 +1008,12 @@ private struct NativeAgentPetWindowRootView: View {
     windowState.presentation.verticalBarEdge
   }
 
+  private var isOccluded: Bool {
+    windowState.isModalOccluded || windowState.isCanvasOccluded || windowState.isLibraryIndexVisible
+  }
+
   private var effectiveVisible: Bool {
-    isVisible && !panelOpen && !windowState.isModalOccluded && !windowState.isCanvasOccluded
+    isVisible && !panelOpen && !isOccluded
   }
 
   var body: some View {
@@ -1018,7 +1024,7 @@ private struct NativeAgentPetWindowRootView: View {
           pet: pet,
           petStore: petStore,
           isVisible: effectiveVisible,
-          panelOpen: panelOpen || windowState.isModalOccluded || windowState.isCanvasOccluded,
+          panelOpen: panelOpen || isOccluded,
           dockVisible: dockVisible,
           thinking: thinking,
           motionActive: effectiveVisible && windowState.isSceneActive && !reduceMotion,
@@ -1339,7 +1345,8 @@ private struct NativePluginAgentPetRuntimeOverlay: View {
     guard let data = try? JSONSerialization.data(withJSONObject: rows),
       let json = String(data: data, encoding: .utf8)
     else { return }
-    controller.webView.evaluateJavaScript("window.__mpPetSurfaces?.(\(json))", completionHandler: nil)
+    controller.webView.evaluateJavaScript(
+      "window.__mpPetSurfaces?.(\(json))", completionHandler: nil)
   }
 
   @ViewBuilder
@@ -1364,7 +1371,8 @@ private struct NativePluginAgentPetRuntimeOverlay: View {
         syncCardEdges(active: stageActive, size: size)
       }
       .onReceive(
-        NativePetCardEdges.changes.throttle(for: .milliseconds(16), scheduler: RunLoop.main, latest: true)
+        NativePetCardEdges.changes.throttle(
+          for: .milliseconds(16), scheduler: RunLoop.main, latest: true)
       ) { _ in
         if stageActive { syncCardEdges(active: true, size: size) }
       }
