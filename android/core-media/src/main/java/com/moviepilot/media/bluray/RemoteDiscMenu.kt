@@ -123,7 +123,7 @@ private suspend fun MediaPlaybackRequest.refreshMovieSession(
             } ?: return null
             if (owner !== repository.session.value || manifest.itemId != itemId ||
                 (mediaSourceId.isNotBlank() && manifest.mediaSourceId != mediaSourceId)) return null
-            copy(playSessionId = manifest.playSessionId, resumePositionMs = manifest.resumePositionMs,
+            copy(playSessionId = manifest.playSessionId, playbackLease = manifest.playbackLease, resumePositionMs = manifest.resumePositionMs,
                 initialPositionMsOverride = null, preferDiscSubtitle = true)
         } else this
         currentCoroutineContext().ensureActive()

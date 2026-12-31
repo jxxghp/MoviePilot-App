@@ -9771,6 +9771,34 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("storage", "download"))
     }
 
+    /** 仅由清单开启受控模式。认证变更及明确拒绝是终态，网络异常不能推迟截止。 */
+    private fun localLease(obj: JsonObject, auth: SessionState.Authenticated, opened: Long): LocalPlaybackLease? {
+        val grant = obj["playback_lease"].asObj() ?: return null
+        val id = obj.str("play_session_id").orEmpty()
+        val duration = grant.int("remaining_ms")?.takeIf { it in 1..15000 && id.isNotBlank() } ?: 0
+        return LocalPlaybackLease(opened + duration, grant.str("reason")) { action, seq, pos ->
+            val body = action?.let {
+                buildJsonObject {
+                    put("action", it)
+                    put("sequence", seq)
+                    put("position_ms", pos.coerceAtLeast(0))
+                }.toString()
+            }
+            val result = authedRequest(
+                listOf("mediaserver", "playback", id), method = if (body == null) "GET" else "POST",
+                body = body, expectedSession = auth, callTimeoutSeconds = if (body == null) 13L else 4L,
+                cancellable = true,
+            ).getOrNull()
+            if (_session.value !== auth || result?.status in listOf(401, 403, 404)) {
+                PlaybackReceipt("stopped", 0, "播放授权已失效")
+            } else if (result?.status == 200) {
+                extractObject(result.body)?.let {
+                    PlaybackReceipt(it.str("state").orEmpty(), it.int("remaining_ms")?.toLong() ?: 0, it.str("reason"))
+                }
+            } else null
+        }
+    }
+
     /** 拉取媒体服务器真实直放流与外挂字幕清单（`GET /api/v1/mediaserver/stream-info`）；优先直连可达路由，失败自动回退后台中转。 */
     suspend fun fetchVideoStreamInfo(
         itemId: String,
@@ -9787,10 +9815,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             playbackProgressReporter.beforeManifest(this, itemId)
             if (_session.value !== auth) return null
         }
+        val opened = android.os.SystemClock.elapsedRealtime()
         val resp = authedRequest(
             segments = listOf("mediaserver", "stream-info"),
             expectedSession = auth,
-            query = q,
+            query = q + ("playback_control" to "1"),
             extraHeaders = playbackProgressReporter.clientHeaders(),
         ).getOrNull() ?: return null
         if (resp.status !in 200..299 || _session.value !== auth) return null
@@ -9830,6 +9859,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             server = resolvedServer,
             serverType = obj.str("server_type").orEmpty(),
             mediaSourceId = obj.str("media_source_id") ?: mediaSourceId,
+            playbackLease = localLease(obj, auth, opened),
             playSessionId = obj.str("play_session_id")?.takeIf { it.isNotBlank() },
             progressSyncMode = obj.str("progress_sync_mode")?.takeIf { it.isNotBlank() },
             mediaType = obj.str("media_type") ?: "video",
@@ -9879,8 +9909,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val parts = mutableListOf("\"title\":\"${esc(title)}\"")
         if (!artist.isNullOrBlank()) parts += "\"artist\":\"${esc(artist)}\""
         if (!album.isNullOrBlank()) parts += "\"album\":\"${esc(album)}\""
+        val opened = android.os.SystemClock.elapsedRealtime()
         val resp = authedRequest(
             segments = listOf("mediaserver", "stream-info", "music"),
+            query = listOf("playback_control" to "1"), expectedSession = auth,
             method = "POST",
             body = "{${parts.joinToString(",")}}",
             extraHeaders = playbackProgressReporter.clientHeaders(),
@@ -9909,6 +9941,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             server = resolvedServer,
             serverType = obj.str("server_type").orEmpty(),
             mediaSourceId = obj.str("media_source_id"),
+            playbackLease = localLease(obj, auth, opened),
             playSessionId = obj.str("play_session_id")?.takeIf { it.isNotBlank() },
             progressSyncMode = obj.str("progress_sync_mode")?.takeIf { it.isNotBlank() },
             mediaType = "audio",

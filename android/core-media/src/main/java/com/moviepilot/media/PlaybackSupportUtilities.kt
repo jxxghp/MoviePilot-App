@@ -94,7 +94,7 @@ object ExternalPlayerLauncher {
 
     /** 默认外播覆盖全部影片入口；音乐仅在用户明确选择外播时交接。 */
     fun shouldLaunchExternally(request: MediaPlaybackRequest, defaultExternalPlayer: Boolean): Boolean =
-        request.externalPlaybackRequested || (!request.isAudio && defaultExternalPlayer)
+        request.playbackLease == null && (request.externalPlaybackRequested || (!request.isAudio && defaultExternalPlayer))
 
     /** 只恢复仍在候选列表中的完整组件，已卸载、禁用或不再支持播放的应用重新选择。 */
     fun preferredPlayer(players: List<ExternalPlayerTarget>, component: String): ExternalPlayerTarget? =

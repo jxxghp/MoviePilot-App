@@ -1228,7 +1228,7 @@ private fun MediaServerDetailState.DetailContent(
                         server = manifest.server.ifBlank { activeServerName },
                         serverType = manifest.serverType.ifBlank { d?.serverType.orEmpty() },
                         mediaSourceId = manifest.mediaSourceId ?: effectiveSourceId.orEmpty(),
-                        playSessionId = manifest.playSessionId,
+                        playSessionId = manifest.playSessionId, playbackLease = manifest.playbackLease,
                         progressSyncMode = manifest.progressSyncMode,
                         resumePositionMs = manifest.resumePositionMs,
                         chapters = manifest.chapters,

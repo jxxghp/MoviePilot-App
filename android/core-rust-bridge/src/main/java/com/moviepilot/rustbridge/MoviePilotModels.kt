@@ -1351,6 +1351,7 @@ data class PlaybackChapterDto(
 /** 媒体服务器/音乐播放流清单（对应 `GET /api/v1/mediaserver/stream-info` 与 `/stream-info/music`）。 */
 @Serializable
 data class MediaPlaybackManifestDto(
+    @kotlinx.serialization.Transient val playbackLease: LocalPlaybackLease? = null,
     val itemId: String = "",
     val server: String = "",
     @SerialName("server_type") val serverType: String = "",

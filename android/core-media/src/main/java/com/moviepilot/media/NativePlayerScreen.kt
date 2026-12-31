@@ -302,6 +302,7 @@ data class MediaPlaybackRequest(
     val serverType: String = "",
     val mediaSourceId: String = "",
     val playSessionId: String? = null,
+    val playbackLease: com.moviepilot.rustbridge.LocalPlaybackLease? = null,
     val progressSyncMode: String? = null,
     val resumePositionMs: Long = 0L,
     val subtitles: List<SubtitleTrackItem> = emptyList(),
@@ -1894,6 +1895,10 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
             return@DisposableEffect onDispose {}
         }
         val engine = MpvPlaybackEngine(
+            onLeaseEnded = { message ->
+                controller.closeVideoCleanly()
+                android.widget.Toast.makeText(controller.context, message ?: "播放授权已结束", android.widget.Toast.LENGTH_LONG).show()
+            },
             context = controller.context,
             request = request,
             prefs = controller.playbackPrefs,

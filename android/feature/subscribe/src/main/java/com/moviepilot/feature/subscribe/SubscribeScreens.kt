@@ -3861,7 +3861,7 @@ private fun LibraryFileEntryCard(
                                             server = manifest.server,
                                             serverType = manifest.serverType,
                                             mediaSourceId = manifest.mediaSourceId.orEmpty(),
-                                            playSessionId = manifest.playSessionId,
+                                            playSessionId = manifest.playSessionId, playbackLease = manifest.playbackLease,
                                             progressSyncMode = manifest.progressSyncMode,
                                             resumePositionMs = manifest.resumePositionMs,
                                             chapters = manifest.chapters,
