@@ -41,9 +41,15 @@ python3 tools/ios/test-api-smoke.py \
 
 所有本机 xcodebuild 命令复用 `-clonedSourcePackagesDirPath /Volumes/DISK/Xcode/SourcePackages`。smoke 脚本复用 Products，在专用模拟器上运行 Agent、桌面宠物、权限、OTP/不记住登录、保留用户字段、插件弹窗与日志、系统诊断、动图及最新入库角标等交互测试；日志覆盖正常加载、空快照、手动刷新与失败后重试。不访问真实后端、账号或媒体库。为使 XCTest 可稳定等待空闲，测试启动参数关闭动态背景。脚本只清理自己创建的服务、设备和缓存，保留汇总 JSON，并在失败时导出结果包。
 
-iPad 登录与主导航需额外在约 1 MB 的真机主线程栈量级下验收。默认模拟器较大的主线程栈会掩盖 `TabView / TabSection` 展开庞大泛型导航树时的溢出。`--device-stack` 向临时目录中的模拟器 App 副本注入测试库，实际保护栈底，只保留栈顶 1 MiB 可访问空间；进程启动后写入保护凭据，脚本校验凭据后才判定通过。原始构建产物保持可复用，汇总 JSON 记录机型、系统版本与实际施加的栈保护：
+iPhone 和 iPad 登录与主导航需额外在约 1 MB 的真机主线程栈量级下验收。默认模拟器较大的主线程栈会掩盖 `TabView / TabSection` 展开庞大泛型导航树时的溢出。`--device-stack` 向临时目录中的模拟器 App 副本注入测试库，实际保护栈底，只保留栈顶 1 MiB 可访问空间。进程启动后写入保护凭据，脚本校验凭据后才判定通过。原始构建产物保持可复用，汇总 JSON 记录机型、系统版本与实际施加的栈保护。
 
 ```bash
+python3 tools/ios/test-api-smoke.py \
+  --derived-data ~/Library/Caches/MoviePilotSimulator/<任务>/DerivedData \
+  --output-dir ~/Library/Caches/MoviePilotSimulator/<任务>/iphone-results \
+  --device-type com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro \
+  --device-stack --only-test testIPhoneLoginAndColdLaunchWithTabs
+
 python3 tools/ios/test-api-smoke.py \
   --derived-data ~/Library/Caches/MoviePilotSimulator/<任务>/DerivedData \
   --output-dir ~/Library/Caches/MoviePilotSimulator/<任务>/ipad-results \

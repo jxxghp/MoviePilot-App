@@ -6,9 +6,9 @@ import MoviePilotSession
 import SwiftUI
 import UIKit
 
-/// 为 iPad 标签提供固定大小的类型边界，避免 TabSection 在真机约 1 MB 的主线程栈上同时展开全部业务导航树。
+/// 主导航各入口只保存构建闭包，避免标签和分支同时展开多棵导航树，耗尽真机约 1 MB 的主线程栈。
 @MainActor
-private struct NativeIPadTabRoot: View {
+private struct NativeMainTabRoot: View {
   private let makeContent: () -> AnyView
 
   /// 只保存页面构建闭包，待标签根视图求值时再构建业务导航栈，释放 TabView / TabSection 的构建栈帧。
@@ -882,28 +882,28 @@ struct NativeV2MainShell: View {
     switch selectedTab {
     case .discover:
       if canDiscover {
-        discoveryTab
+        NativeMainTabRoot { discoveryTab }
       } else {
-        mineTab
+        NativeMainTabRoot { mineTab }
       }
     case .subscriptions:
       if canSubscribe {
-        subscriptionsTab
+        NativeMainTabRoot { subscriptionsTab }
       } else {
-        mineTab
+        NativeMainTabRoot { mineTab }
       }
     case .mine:
-      mineTab
+      NativeMainTabRoot { mineTab }
     case .more:
-      moreTab
+      NativeMainTabRoot { moreTab }
     case .search:
       if canDiscover {
-        searchTab
+        NativeMainTabRoot { searchTab }
       } else {
-        mineTab
+        NativeMainTabRoot { mineTab }
       }
     case .sidebarWorkspace(let destination):
-      sidebarWorkspaceTab(destination)
+      NativeMainTabRoot { sidebarWorkspaceTab(destination) }
     }
   }
 
@@ -1057,18 +1057,18 @@ struct NativeV2MainShell: View {
     TabView(selection: tabSelection) {
       if canDiscover {
         Tab(t("发现"), image: "DiscoverCards", value: Page.discover) {
-          NativeIPadTabRoot { discoveryTab }
+          NativeMainTabRoot { discoveryTab }
         }
         .accessibilityIdentifier("native-v2-tab-发现")
       }
       if canSubscribe {
         Tab(t("订阅"), systemImage: "bookmark", value: Page.subscriptions) {
-          NativeIPadTabRoot { subscriptionsTab }
+          NativeMainTabRoot { subscriptionsTab }
         }
         .accessibilityIdentifier("native-v2-tab-订阅")
       }
       Tab(value: Page.mine) {
-        NativeIPadTabRoot { mineTab }
+        NativeMainTabRoot { mineTab }
       } label: {
         if let avatar = displayedMineTabAvatar {
           Label {
@@ -1083,7 +1083,7 @@ struct NativeV2MainShell: View {
       .accessibilityIdentifier("native-v2-tab-我的")
 
       Tab(t("更多"), systemImage: "square.grid.2x2", value: Page.more) {
-        NativeIPadTabRoot { moreTab }
+        NativeMainTabRoot { moreTab }
       }
       .accessibilityIdentifier("native-v2-tab-更多")
 
@@ -1094,7 +1094,7 @@ struct NativeV2MainShell: View {
           value: Page.search,
           role: trailingTabRole
         ) {
-          NativeIPadTabRoot { searchTab }
+          NativeMainTabRoot { searchTab }
         }
         .accessibilityIdentifier("native-v2-search-tab-item")
       }
@@ -1106,7 +1106,7 @@ struct NativeV2MainShell: View {
               t("订阅日历"), systemImage: "calendar",
               value: Page.sidebarWorkspace(.calendar)
             ) {
-              NativeIPadTabRoot { sidebarWorkspaceTab(.calendar) }
+              NativeMainTabRoot { sidebarWorkspaceTab(.calendar) }
             }
             .accessibilityIdentifier("native-sidebar-calendar")
           }
@@ -1115,7 +1115,7 @@ struct NativeV2MainShell: View {
               t("站点资源"), systemImage: "magnifyingglass.circle.fill",
               value: Page.sidebarWorkspace(.resources)
             ) {
-              NativeIPadTabRoot { sidebarWorkspaceTab(.resources) }
+              NativeMainTabRoot { sidebarWorkspaceTab(.resources) }
             }
             .accessibilityIdentifier("native-sidebar-resources")
           }
@@ -1125,7 +1125,7 @@ struct NativeV2MainShell: View {
                 t("下载"), systemImage: "arrow.down.circle.fill",
                 value: Page.sidebarWorkspace(.downloads)
               ) {
-                NativeIPadTabRoot { sidebarWorkspaceTab(.downloads) }
+                NativeMainTabRoot { sidebarWorkspaceTab(.downloads) }
               }
               .accessibilityIdentifier("native-sidebar-downloads")
             }
@@ -1134,7 +1134,7 @@ struct NativeV2MainShell: View {
               t("文件管理"), systemImage: "folder.fill",
               value: Page.sidebarWorkspace(.files)
             ) {
-              NativeIPadTabRoot { sidebarWorkspaceTab(.files) }
+              NativeMainTabRoot { sidebarWorkspaceTab(.files) }
             }
             .accessibilityIdentifier("native-sidebar-files")
 
@@ -1142,7 +1142,7 @@ struct NativeV2MainShell: View {
               t("整理历史"), systemImage: "clock.arrow.circlepath",
               value: Page.sidebarWorkspace(.history)
             ) {
-              NativeIPadTabRoot { sidebarWorkspaceTab(.history) }
+              NativeMainTabRoot { sidebarWorkspaceTab(.history) }
             }
             .accessibilityIdentifier("native-sidebar-history")
           }
@@ -1171,18 +1171,18 @@ struct NativeV2MainShell: View {
     let tabView = TabView(selection: tabSelection) {
       if canDiscover {
         Tab(t("发现"), image: "DiscoverCards", value: Page.discover) {
-          discoveryTab
+          NativeMainTabRoot { discoveryTab }
         }
         .accessibilityIdentifier("native-v2-tab-发现")
       }
       if canSubscribe {
         Tab(t("订阅"), systemImage: "bookmark", value: Page.subscriptions) {
-          subscriptionsTab
+          NativeMainTabRoot { subscriptionsTab }
         }
         .accessibilityIdentifier("native-v2-tab-订阅")
       }
       Tab(value: Page.mine) {
-        mineTab
+        NativeMainTabRoot { mineTab }
       } label: {
         if let avatar = displayedMineTabAvatar {
           Label {
@@ -1197,7 +1197,7 @@ struct NativeV2MainShell: View {
       .accessibilityIdentifier("native-v2-tab-我的")
 
       Tab(t("更多"), systemImage: "square.grid.2x2", value: Page.more) {
-        moreTab
+        NativeMainTabRoot { moreTab }
       }
       .accessibilityIdentifier("native-v2-tab-更多")
 
@@ -1208,7 +1208,7 @@ struct NativeV2MainShell: View {
           value: Page.search,
           role: trailingTabRole
         ) {
-          searchTab
+          NativeMainTabRoot { searchTab }
         }
         .accessibilityIdentifier("native-v2-search-tab-item")
       }
@@ -1228,7 +1228,7 @@ struct NativeV2MainShell: View {
   private var legacyTabShell: some View {
     TabView(selection: tabSelection) {
       if canDiscover {
-        discoveryTab
+        NativeMainTabRoot { discoveryTab }
           .tag(Page.discover)
           .tabItem {
             Label(t("发现"), image: "DiscoverCards")
@@ -1236,14 +1236,14 @@ struct NativeV2MainShell: View {
           }
       }
       if canSubscribe {
-        subscriptionsTab
+        NativeMainTabRoot { subscriptionsTab }
           .tag(Page.subscriptions)
           .tabItem {
             Label(t("订阅"), systemImage: "bookmark")
               .accessibilityIdentifier("native-v2-tab-订阅")
           }
       }
-      mineTab
+      NativeMainTabRoot { mineTab }
         .tag(Page.mine)
         .tabItem {
           if let avatar = displayedMineTabAvatar {
@@ -1258,14 +1258,14 @@ struct NativeV2MainShell: View {
               .accessibilityIdentifier("native-v2-tab-我的")
           }
         }
-      moreTab
+      NativeMainTabRoot { moreTab }
         .tag(Page.more)
         .tabItem {
           Label(t("更多"), systemImage: "square.grid.2x2")
             .accessibilityIdentifier("native-v2-tab-更多")
         }
       if canDiscover || hasTrailingCustomAction {
-        searchTab
+        NativeMainTabRoot { searchTab }
           .tag(Page.search)
           .tabItem {
             Label(

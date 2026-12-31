@@ -102,7 +102,8 @@ def main():
                              "testNativeDownloadsSubscriptionsAndCalendarFlows",
                              "testNativeCalendarCompletesWeekPaginationAfterRetry",
                              "testNativeSubscriptionAirTimeAndLongPressMenu",
-                             "testIPadLoginAndColdLaunchWithSidebarTabs", "testAdaptiveIPadAndDuoNavigationShowcase",
+                             "testIPhoneLoginAndColdLaunchWithTabs", "testIPadLoginAndColdLaunchWithSidebarTabs",
+                             "testAdaptiveIPadAndDuoNavigationShowcase",
                              "testNativeDiscoverLoadsArtworkAndPaginatedDetail"]
         supported += ["testNativeAgentSteeringAckKeepsMainAndMergesAppliedUser",
                       "testNativeAgentExplicitAckDoneKeepsMainOpen", "testNativeAgentExplicitAckErrorKeepsMainOpen",

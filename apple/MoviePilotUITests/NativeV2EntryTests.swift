@@ -1580,11 +1580,24 @@ final class NativeV2EntryTests: XCTestCase {
     }
   }
 
-  /// 全权限 iPad 登录后与横竖屏冷启动均能构建完整侧栏；配合 1 MB 模拟器主线程栈复现真机导航构建边界。
+  /// 在受限主线程栈上验证 iPhone 登录和恢复会话时能构建底部标签及发现页。
+  func testIPhoneLoginAndColdLaunchWithTabs() async throws {
+    guard UIDevice.current.userInterfaceIdiom == .phone else {
+      throw XCTSkip("仅在 iPhone 模拟器验证底部标签。")
+    }
+    try await verifyLoginAndColdLaunchWithTabs()
+  }
+
+  /// 全权限 iPad 登录后与横竖屏冷启动均能构建完整侧栏。
   func testIPadLoginAndColdLaunchWithSidebarTabs() async throws {
     guard UIDevice.current.userInterfaceIdiom == .pad else {
       throw XCTSkip("仅在 iPad 模拟器验证完整自适应侧栏。")
     }
+    try await verifyLoginAndColdLaunchWithTabs()
+  }
+
+  /// 首次登录后用持久会话横竖屏冷启动，验证发现与我的能切换且无需重复登录。
+  private func verifyLoginAndColdLaunchWithTabs() async throws {
     let app = try await signInToNativeBusiness()
     defer {
       XCUIDevice.shared.orientation = .portrait
