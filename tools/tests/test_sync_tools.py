@@ -76,6 +76,36 @@ class SyncToolsTests(unittest.TestCase):
                 "plugin-shell 不得劫持 AgentPets /settings 将自主活动覆盖为 fixed",
             )
 
+    def test_plugin_shell_preserves_agent_pet_runtime_dropdown_css_and_config_switch(self):
+        """防止同步前端 plugin-shell 时丢失 agentPet 宿主契约、下拉菜单样式或 #309/#e8fffc1a 修复。"""
+        shell_assets = sorted((ROOT / "shared/plugin-shell/assets").glob("plugin-shell-*.js"))
+        self.assertTrue(shell_assets, "缺少 shared/plugin-shell 主脚本资产")
+        js = "\n".join(bundle.read_text(encoding="utf-8") for bundle in shell_assets)
+        for token in (
+            '"agentPet"',
+            "exposeComponent",
+            "agent.state",
+            "agent.pet.anchor",
+            "agent.pet.interacting",
+            "agent.pet.say",
+            "moviepilot:agent",
+            "mp-shell-mount-stage",
+            "onSaved:",
+            'plugin/form/${encodeURIComponent(',
+            "delete t.initialConfig",
+        ):
+            self.assertIn(token, js, f"plugin-shell 主脚本缺少关键契约：{token}")
+
+        css_assets = sorted((ROOT / "shared/plugin-shell/assets").glob("style-*.css"))
+        self.assertTrue(css_assets, "缺少 shared/plugin-shell 样式资产")
+        css = "\n".join(asset.read_text(encoding="utf-8") for asset in css_assets)
+        for selector in (
+            "html[data-mp-shell-surface=agentPet]",
+            "html[data-mp-shell-surface=agentPet][data-mp-agent-pet-mode=renderer]",
+            ".v-menu>.v-overlay__content",
+        ):
+            self.assertIn(selector, css, f"plugin-shell 样式缺少关键规则：{selector}")
+
     def test_screenshot_gallery_links_match_files_on_disk(self):
         import re
 
