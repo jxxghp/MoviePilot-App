@@ -342,6 +342,7 @@ struct NativeCalendarPage: View {
                 .foregroundStyle(.secondary)
             }
           }
+          .frame(maxWidth: .infinity, alignment: .leading)
           if !entry.episodesSummary.isEmpty {
             Text(entry.episodesSummary)
               .font(.subheadline)
@@ -354,12 +355,14 @@ struct NativeCalendarPage: View {
               .foregroundStyle(.secondary)
           }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         if showChevron {
           Image(systemName: "chevron.right")
             .font(.caption2.weight(.semibold))
             .foregroundStyle(.secondary.opacity(0.55))
         }
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
   }
 
