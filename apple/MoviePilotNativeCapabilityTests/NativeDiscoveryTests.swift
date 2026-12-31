@@ -7,6 +7,24 @@ import XCTest
 /// 从媒体服务器响应、发现页快照与旧版滚动处理验证原生页面行为。
 @MainActor
 final class NativeDiscoveryTests: XCTestCase {
+  /// 本地封面按渲染尺寸取图，外部参数、分库封面和大图不能被改写。
+  func testLocalArtworkRequest() throws {
+    let path =
+      "/api/v1/mediaserver/chapter-image?server=MoviePilot+Local&itemid="
+      + String(repeating: "a", count: 32) + "&index="
+    for (size, expected) in [(400, "512"), (650, "768"), (980, "1280"), (1600, nil)] {
+      let endpoint = try XCTUnwrap(
+        NativeMediaArtwork.localArtworkEndpoint(path + "-1", maximumWidth: size))
+      XCTAssertEqual(endpoint.query.first { $0.name == "poster_width" }?.value, expected)
+    }
+    let cover = try XCTUnwrap(
+      NativeMediaArtwork.localArtworkEndpoint(path + "-4", maximumWidth: 500))
+    XCTAssertEqual(cover.query.count, 3)
+    XCTAssertNil(
+      NativeMediaArtwork.localArtworkEndpoint(path + "-1&poster_width=50", maximumWidth: 512))
+    XCTAssertNil(NativeMediaArtwork.localArtworkEndpoint(path + "0", maximumWidth: 512))
+  }
+
   /// 不同实例重复编号可以独立打开，低百分比不能按比例放大。
   func testContinueWatchingPreservesServerAndPercent() throws {
     for percent in [0, 0.5, 1, 15, 100, 120] {

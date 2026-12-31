@@ -4147,6 +4147,11 @@ struct NativeMediaArtwork: View {
 
   /// 只接受当前实例的本地库海报、背景图、剧照与分库封面路径，重建受限端点，不转发任意查询或登录凭据。
   private var localPoster: APIEndpoint? {
+    Self.localArtworkEndpoint(reference, maximumWidth: maximumWidth)
+  }
+
+  /// 在已校验的本地库地址上选择足够清晰的卡片尺寸，保留原图入口。
+  static func localArtworkEndpoint(_ reference: String?, maximumWidth: Int) -> APIEndpoint? {
     guard let raw = reference?.trimmingCharacters(in: .whitespacesAndNewlines),
       raw.hasPrefix("/api/v1/mediaserver/chapter-image?"),
       let parts = URLComponents(string: raw.replacingOccurrences(of: "+", with: "%20")),
@@ -4157,8 +4162,14 @@ struct NativeMediaArtwork: View {
       let id = query.first(where: { $0.name == "itemid" })?.value,
       id.utf8.count == 32, id.allSatisfy({ $0.isASCII && $0.isHexDigit })
     else { return nil }
+    // 先校验原始三项契约，再由当前视图选择档位。分库封面和超大预览保留原图。
+    var requestQuery = query
+    if indexVal != "-4", maximumWidth > 0, maximumWidth <= 1280 {
+      let width = maximumWidth <= 512 ? 512 : (maximumWidth <= 768 ? 768 : 1280)
+      requestQuery.append(URLQueryItem(name: "poster_width", value: String(width)))
+    }
     return try? APIEndpoint(
-      path: ["mediaserver", "chapter-image"], query: query, responseContract: .payload,
+      path: ["mediaserver", "chapter-image"], query: requestQuery, responseContract: .payload,
       maximumResponseBytes: 16 * 1024 * 1024)
   }
 
@@ -4622,7 +4633,8 @@ final class NativeSourceCatalogCache {
     forceRefresh: Bool
   ) async -> Value? {
     let scope = session.scope
-    let key = "\(scope.instanceID.uuidString)|\(scope.generation.uuidString)|\(path.joined(separator: "/"))"
+    let key =
+      "\(scope.instanceID.uuidString)|\(scope.generation.uuidString)|\(path.joined(separator: "/"))"
     if !forceRefresh,
       let cached = entries[key],
       cached.scope == scope,
