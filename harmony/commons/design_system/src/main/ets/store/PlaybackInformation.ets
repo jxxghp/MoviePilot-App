@@ -21,7 +21,7 @@ export const PLAYBACK_INFO_CHOICES: PlaybackInfoChoice[] = [
   { key: 'system', title: '设备状态', values: [], labels: [] },
   { key: 'file', title: '文件名', values: [], labels: [] },
   { key: 'splash', title: '启用开播徽章', values: [], labels: [] },
-  { key: 'position', title: '位置', values: ['bottom_end', 'bottom_start', 'top_end', 'top_start'], labels: ['右下', '左下', '右上', '左上'] },
+  { key: 'position', title: '位置', values: ['top_end', 'top_start', 'bottom_end', 'bottom_start'], labels: ['右上', '左上', '右下', '左下'] },
   { key: 'color', title: '颜色', values: ['theme', 'white', 'cyan', 'gold'], labels: ['跟随主题', '白', '青', '金'] },
   { key: 'seconds', title: '停留时长', values: ['4', '3', '6'], labels: ['4 秒', '3 秒', '6 秒'] },
   { key: 'menu', title: '在播放器更多菜单显示入口', values: [], labels: [] },

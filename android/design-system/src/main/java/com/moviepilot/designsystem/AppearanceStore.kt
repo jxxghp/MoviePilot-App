@@ -992,9 +992,9 @@ class PlaybackPreferencesStore(context: Context?) {
     var infoSplashEnabled by mutableStateOf(prefs?.getBoolean(KEY_INFO_SPLASH_ENABLED, true) ?: true)
         private set
 
-    /** 开播徽章位置：`bottom_end` / `bottom_start` / `top_end` / `top_start`。 */
+    /** 开播徽章位置：`top_end` / `top_start` / `bottom_end` / `bottom_start`。 */
     var infoSplashPosition by mutableStateOf(
-        prefs?.getString(KEY_INFO_SPLASH_POSITION, "bottom_end") ?: "bottom_end",
+        prefs?.getString(KEY_INFO_SPLASH_POSITION, "top_end") ?: "top_end",
     )
         private set
 
@@ -1076,10 +1076,10 @@ class PlaybackPreferencesStore(context: Context?) {
 
     /** 更新开播徽章位置。 */
     fun updateInfoSplashPosition(position: String) {
-        val normalized = if (position in setOf("bottom_end", "bottom_start", "top_end", "top_start")) {
+        val normalized = if (position in setOf("top_end", "top_start", "bottom_end", "bottom_start")) {
             position
         } else {
-            "bottom_end"
+            "top_end"
         }
         infoSplashPosition = normalized
         prefs?.edit()?.putString(KEY_INFO_SPLASH_POSITION, normalized)?.apply()
@@ -1112,7 +1112,7 @@ class PlaybackPreferencesStore(context: Context?) {
         infoSections = p.getString(KEY_INFO_SECTIONS, DEFAULT_INFO_SECTIONS) ?: DEFAULT_INFO_SECTIONS
         infoMenuEnabled = p.getBoolean(KEY_INFO_MENU_ENABLED, true)
         infoSplashEnabled = p.getBoolean(KEY_INFO_SPLASH_ENABLED, true)
-        infoSplashPosition = p.getString(KEY_INFO_SPLASH_POSITION, "bottom_end") ?: "bottom_end"
+        infoSplashPosition = p.getString(KEY_INFO_SPLASH_POSITION, "top_end") ?: "top_end"
         infoSplashColor = p.getString(KEY_INFO_SPLASH_COLOR, "theme") ?: "theme"
         infoSplashSeconds = p.getInt(KEY_INFO_SPLASH_SECONDS, 4)
     }

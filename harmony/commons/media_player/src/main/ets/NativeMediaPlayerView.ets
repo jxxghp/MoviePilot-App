@@ -1659,6 +1659,20 @@ export struct NativeMediaPlayerView {
       this.appendNextSeason(gen).catch(() => {});
     }
     const version = req.remotePlaylistId === undefined ? req.editionOptions?.find((source: MpMediaServerSource) => source.id === req.mediaSourceId) : undefined;
+    if (!req.partGroupId && req.itemId && req.server && (req.editionOptions?.length ?? 0) === 0) {
+      const repo = MoviePilotRepository.shared();
+      const owner = repo.settingsSessionGeneration();
+      const targetItem = req.itemId;
+      repo.fetchMediaServerDetail(targetItem, req.server).then((detail) => {
+        if (!detail || owner !== repo.settingsSessionGeneration() || gen !== this.videoLoadGeneration ||
+          this.viewDisappeared || this.activeVideoReq.itemId !== targetItem) { return; }
+        const sources = (detail.mediaSources ?? []).filter((s: MpMediaServerSource) => s.id.length > 0);
+        if (sources.length > 0) {
+          this.activeVideoReq.editionOptions = sources;
+          this.activeVideoReq.editionDetail = detail;
+        }
+      }).catch(() => {});
+    }
     const player = this.enhancedPlayer;
     const audioList: HarmonyAudioTrackOption[] = [];
     const embeddedSubs: HarmonySubtitleOption[] = [];
@@ -1996,6 +2010,7 @@ export struct NativeMediaPlayerView {
     request.editionProfile = editionSignature(source);
     request.sourceContainer = source.container;
     request.editionLabel = playbackEditionLabel(source);
+    request.editionOptions = original.editionOptions;
     request.editionDetail = original.editionDetail;
     const sameCut = original.remotePlaylistId === undefined && this.durationMs > 0 && source.durationMs > 0 && Math.abs(source.durationMs - this.durationMs) <= 30000;
     const target = sameCut ? this.positionMs : undefined;
@@ -4883,7 +4898,8 @@ export struct NativeMediaPlayerView {
           PlaybackInfoView({ sample: this.infoSample, splash: this.infoMode === 'splash',
             onClose: () => { this.clearPlaybackInfo(); this.resetControlsAutoHideTimer(); } })
             .padding({ left: this.safeLeftVp, right: this.safeRightVp,
-              top: this.safeTopVp + (this.infoMode === 'splash' ? 50 : 0),
+              // 顶部留出顶栏按钮安全高度，配合 PlaybackInfoView 自身 margin 避免遮挡右上角按钮。
+              top: this.safeTopVp + (this.infoMode === 'splash' ? 56 : 0),
               bottom: this.safeBottomVp + (this.infoMode === 'splash' ? 60 : 0) })
         }
 

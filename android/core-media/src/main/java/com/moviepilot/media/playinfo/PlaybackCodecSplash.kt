@@ -45,9 +45,9 @@ fun splashAccent(colorKey: String, themeAccent: Color): Color = when (colorKey) 
 /** 设置里的位置键 → 枚举。 */
 fun splashPositionOf(key: String): PlaybackSplashPosition = when (key) {
     "bottom_start" -> PlaybackSplashPosition.BOTTOM_START
-    "top_end" -> PlaybackSplashPosition.TOP_END
+    "bottom_end" -> PlaybackSplashPosition.BOTTOM_END
     "top_start" -> PlaybackSplashPosition.TOP_START
-    else -> PlaybackSplashPosition.BOTTOM_END
+    else -> PlaybackSplashPosition.TOP_END
 }
 
 /** 位置 → Compose 对齐，播放器与设置页预览共用。 */

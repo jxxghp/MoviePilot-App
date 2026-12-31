@@ -1661,6 +1661,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   // MARK: - State
   private var pictureInPictureAvailable = false
   private var isLocked = false
+  private var isLongPressBoosting = false
   private var isAspectFill = UserDefaults.standard.bool(forKey: "nativeV2.playback.aspectFill")
   private var isMinimizedAudio = false
   private var showRemainingTime = false
@@ -1688,6 +1689,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private var lyricsTask: Task<Void, Never>?
   private var artworkTask: Task<Void, Never>?
   private var embeddedMetadataTask: Task<Void, Never>?
+  private var availableMediaSources: [MediaServerSourceDTO] = []
+  private var mediaSourcesLoadTask: Task<Void, Never>?
+  private var sourceSwitchTask: Task<Void, Never>?
+  private var sourceSwitchGeneration = 0
   private var trackSwitchTask: Task<Void, Never>?
   private var nowPlayingArtwork: MPMediaItemArtwork?
   private var subtitleFiles: [URL] = []
@@ -1905,6 +1910,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       danmakuOverlay.applyPreferences(danmakuPrefs)
       updateDanmakuControlsVisibility()
       loadDanmakuForCurrentItem()
+      refreshAvailableMediaSources()
     }
   }
 
@@ -2344,6 +2350,12 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     singleTap.cancelsTouchesInView = false
     singleTap.require(toFail: doubleTap)
     view.addGestureRecognizer(singleTap)
+
+    let longPress = UILongPressGestureRecognizer(
+      target: self, action: #selector(handleVideoLongPress(_:)))
+    longPress.minimumPressDuration = 0.45
+    longPress.delegate = self
+    view.addGestureRecognizer(longPress)
   }
 
   /// 底部选集按钮的原生 iOS 实时弹出菜单。
@@ -2765,6 +2777,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       )
       elements.append(danmakuMenu)
     }
+    if let mediaSourceMenu = makeMediaSourceMenu() {
+      elements.insert(mediaSourceMenu, at: 0)
+    }
     if directSession != nil {
       elements.insert(makeQualityMenu(), at: 0)
     }
@@ -2813,6 +2828,197 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           ]))
     }
     return elements
+  }
+
+  /// 当前条目是否为分卷播放，分卷队列不展示跨段版本切换。
+  private var isCurrentItemMultipart: Bool {
+    queue.indices.contains(queueIndex) && queue[queueIndex].partGroupID != nil
+  }
+
+  /// 异步读取当前视频条目的全部可选版本（多视频流），避免阻塞起播。
+  private func refreshAvailableMediaSources() {
+    mediaSourcesLoadTask?.cancel()
+    mediaSourcesLoadTask = nil
+    availableMediaSources = []
+    guard isSessionBound, !isAudioPlayback, !isCurrentItemMultipart,
+      let client, !itemId.isEmpty, manifest.server != nil
+    else { return }
+    let targetItemID = itemId
+    let targetServer = manifest.server
+    mediaSourcesLoadTask = Task { [weak self] in
+      let detail = await client.loadDetail(itemId: targetItemID, server: targetServer)
+      guard !Task.isCancelled, let self, !self.closed, self.itemId == targetItemID else { return }
+      let sources = (detail?.mediaSources ?? []).filter { !$0.id.isEmpty }
+      self.availableMediaSources = sources
+      self.videoMoreButton.menu = self.makePlaybackMenu()
+    }
+  }
+
+  /// 格式化多视频流标签，HLS 转码档位优先保留服务端名称，重名项附带来源名称区分。
+  private func formattedMediaSourceTitles(_ sources: [MediaServerSourceDTO]) -> [String: String] {
+    let baseLabels = sources.map { source -> String in
+      if source.container?.lowercased() == "hls", let name = source.name, !name.isEmpty {
+        return name
+      }
+      var parts: [String] = []
+      if let video = source.videoStreams.first {
+        if let height = video.height, height > 0 {
+          let width = video.width ?? 0
+          let longEdge = max(width, height)
+          let shortEdge = width > 0 ? min(width, height) : height
+          if longEdge >= 3800 || shortEdge >= 2000 {
+            parts.append("4K")
+          } else if longEdge >= 2500 || shortEdge >= 1350 {
+            parts.append("1440P")
+          } else if longEdge >= 1900 || shortEdge >= 1000 {
+            parts.append("1080P")
+          } else if longEdge >= 1200 || shortEdge >= 700 {
+            parts.append("720P")
+          } else {
+            parts.append("\(height)P")
+          }
+        }
+        if let codec = video.codec, !codec.isEmpty {
+          parts.append(codec.uppercased())
+        }
+      }
+      if let container = source.container, !container.isEmpty {
+        parts.append(container.uppercased())
+      }
+      if let size = source.size, size > 0 {
+        parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+      }
+      return parts.isEmpty ? (source.name ?? source.id) : parts.joined(separator: " · ")
+    }
+    var counts: [String: Int] = [:]
+    for label in baseLabels { counts[label, default: 0] += 1 }
+    var result: [String: String] = [:]
+    for (source, label) in zip(sources, baseLabels) {
+      if (counts[label] ?? 0) > 1, let name = source.name, !name.isEmpty, name != label {
+        result[source.id] = "\(name) · \(label)"
+      } else {
+        result[source.id] = label
+      }
+    }
+    return result
+  }
+
+  /// 对齐 Web 播放器版本切换，多视频流时在更多菜单中提供可选版本列表。
+  private func makeMediaSourceMenu() -> UIMenu? {
+    guard !isCurrentItemMultipart, client != nil, availableMediaSources.count > 1 else {
+      return nil
+    }
+    let labels = formattedMediaSourceTitles(availableMediaSources)
+    let currentID = manifest.mediaSourceId
+    let items = availableMediaSources.map { source in
+      let selected = source.id == currentID
+      return UIAction(
+        title: labels[source.id] ?? source.name ?? source.id,
+        attributes: (sourceSwitchTask == nil && qualityTask == nil && trackSwitchTask == nil)
+          ? [] : .disabled,
+        state: selected ? .on : .off
+      ) { [weak self] _ in
+        self?.selectMediaSource(source)
+      }
+    }
+    return UIMenu(
+      title: L10n.text("播放版本"),
+      subtitle: currentID.flatMap { labels[$0] },
+      image: UIImage(systemName: "square.stack"),
+      children: items)
+  }
+
+  /// 在同一条目内切换视频流/版本，失败时保留当前播放不中断。
+  private func selectMediaSource(_ source: MediaServerSourceDTO) {
+    guard !closed, !isAudioPlayback, !isCurrentItemMultipart,
+      sourceSwitchTask == nil, qualityTask == nil, trackSwitchTask == nil,
+      !source.id.isEmpty, source.id != manifest.mediaSourceId || currentEngineFailed,
+      let client
+    else { return }
+    endLongPressBoost()
+    cancelQualityChange()
+    sourceSwitchGeneration += 1
+    let generation = sourceSwitchGeneration
+    let targetItemID = itemId
+    let targetServer = manifest.server
+    let currentPos = max(engine?.currentTimeMs ?? 0, lastObservedPositionMs)
+    let currentDur = max(engine?.durationMs ?? 0, lastObservedDurationMs)
+    let autoPlay = !userPausedPlayback
+    presentSeekHud(L10n.text("正在切换版本…"))
+    sourceSwitchTask = Task { [weak self] in
+      guard let self else { return }
+      defer {
+        if self.sourceSwitchGeneration == generation {
+          self.sourceSwitchTask = nil
+          self.videoMoreButton.menu = self.makePlaybackMenu()
+        }
+      }
+      do {
+        let nextManifest = try await client.loadManifest(
+          itemId: targetItemID, server: targetServer, mediaSourceId: source.id)
+        guard !Task.isCancelled, !self.closed,
+          self.sourceSwitchGeneration == generation,
+          self.itemId == targetItemID,
+          nextManifest.itemId == targetItemID,
+          (nextManifest.mediaSourceId ?? "").isEmpty || nextManifest.mediaSourceId == source.id
+        else { return }
+        let nextSource: EngineMediaSource
+        if let target = nextManifest.resolvedTarget {
+          nextSource = try client.makeEngineSource(
+            url: target.url, customHeaders: target.headers, manifest: nextManifest)
+          self.activeRoute = target.route
+          self.remainingFallbackRoutes = nextManifest.fallbackRoutes
+        } else {
+          let nextURL = nextManifest.preferredPlaybackURL(
+            strmDirectEnabled: self.isStrmDirectEnabled)
+          nextSource = try client.makeEngineSource(
+            url: nextURL, customHeaders: nextManifest.streamHeaders(for: nextURL),
+            manifest: nextManifest)
+          self.activeRoute = nil
+          self.remainingFallbackRoutes = []
+        }
+        let sameCut: Bool
+        if let nextDur = source.durationMs, nextDur > 0, currentDur > 0 {
+          sameCut = abs(nextDur - currentDur) <= 30_000
+        } else {
+          sameCut = true
+        }
+        let targetPos = sameCut ? currentPos : max(0, nextManifest.resumePositionMs ?? 0)
+        self.stopQualityStream()
+        self.quality = .original
+        self.qualityNotice = nil
+        self.directSource = nextSource
+        self.routeFallbackTask?.cancel()
+        self.routeFallbackTask = nil
+        self.didFallbackFromStrmDirect = false
+        self.reportPlaybackEvent(
+          self.manifest.server == LocalPlaybackOutbox.server ? .pause : .stop)
+        self.cleanupTemporarySubtitles()
+        self.manifest = nextManifest
+        self.edition = PlaybackEdition(itemID: targetItemID, server: nextManifest.server, source: source)
+        guard self.bindPlaybackControl() else { return }
+        self.updateRouteBadge()
+        self.appliedAudioSelection = false
+        self.appliedSubtitleSelection = false
+        self.appliedDefaultRate = false
+        self.pickedAudio = false
+        self.pickedSubtitle = false
+        self.hasPlayedCurrentItem = false
+        self.initialPlaybackPositionMs = targetPos
+        self.lastObservedPositionMs = targetPos
+        self.lastObservedDurationMs = 0
+        self.syncState = PlaybackSyncState(
+          playSessionId: nextManifest.playSessionId ?? UUID().uuidString.lowercased()
+        )
+        try self.activateEngine(source: nextSource, startPositionMs: targetPos, autoPlay: autoPlay)
+        self.showControls()
+      } catch {
+        guard !Task.isCancelled, !self.closed, self.sourceSwitchGeneration == generation else {
+          return
+        }
+        self.presentSeekHud(L10n.text("所选版本不可用"), holdMilliseconds: 1500)
+      }
+    }
   }
 
   /// 从实际预检后的原画来源识别直连。外部重定向和后台中转不提供转码选项。
@@ -5850,6 +6056,37 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     skip(seconds: location.x < view.bounds.midX ? -10 : 10, showHud: true)
   }
 
+  /// 长按视频画面临时 2.0x 倍速快进，松手或取消时恢复原倍速。
+  @objc private func handleVideoLongPress(_ gesture: UILongPressGestureRecognizer) {
+    switch gesture.state {
+    case .began:
+      guard !isAudioPlayback, !isLocked, !closed, videoReadyForControls,
+        let engine, engine.isPlaying
+      else { return }
+      isLongPressBoosting = true
+      UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+      let targetRate: Float = max(
+        2.0, min(engine.maxRate, currentPlaybackRate > 2.0 ? currentPlaybackRate : 2.0))
+      engine.rate = targetRate
+      seekHudTask?.cancel()
+      seekHudTask = nil
+      seekHudLabel.text = "  \(targetRate.formatted())x 快进中  "
+      UIView.animate(withDuration: 0.14) { self.seekHudLabel.alpha = 1 }
+    case .ended, .cancelled, .failed:
+      endLongPressBoost()
+    default:
+      break
+    }
+  }
+
+  /// 结束长按倍速并恢复用户原本选择的播放速度。
+  private func endLongPressBoost() {
+    guard isLongPressBoosting else { return }
+    isLongPressBoosting = false
+    engine?.rate = currentPlaybackRate
+    UIView.animate(withDuration: 0.18) { self.seekHudLabel.alpha = 0 }
+  }
+
   /// 下滑手势将音乐播放器收起为悬浮迷你播放条，持续后台播放不中断。
   @objc private func handleSwipeDown() {
     guard isAudioPlayback else { return }
@@ -5938,6 +6175,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 切换防误触锁屏并锁住当前方向，竖屏也可原位解锁。
   private func setLocked(_ locked: Bool) {
     guard !isAudioPlayback else { return }
+    if locked { endLongPressBoost() }
     if locked {
       let orientation = view.window?.windowScene?.interfaceOrientation
       lockedOrientation =
@@ -6005,6 +6243,13 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     guard trackSwitchTask == nil, queue.indices.contains(index),
       index != queueIndex, let client
     else { return }
+    endLongPressBoost()
+    sourceSwitchGeneration += 1
+    sourceSwitchTask?.cancel()
+    sourceSwitchTask = nil
+    mediaSourcesLoadTask?.cancel()
+    mediaSourcesLoadTask = nil
+    availableMediaSources = []
     cancelQualityChange()
     clearPlaybackInfo()
     cancelUpNextCountdown(markDismissed: false)
@@ -6156,6 +6401,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         self.syncState = PlaybackSyncState(
           playSessionId: nextManifest.playSessionId ?? UUID().uuidString.lowercased()
         )
+        if !wasAudio { self.refreshAvailableMediaSources() }
         self.queueIndex = index
         self.userPausedPlayback = false
         try self.activateEngine(
@@ -6369,6 +6615,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 请求 iOS 原生画中画接管窗口，保留同一解码器、字幕和播放进度。
   private func minimizePlayback() {
     guard !closed, !isAudioPlayback else { return }
+    endLongPressBoost()
     clearPlaybackInfo()
     pictureInPicture.start()
   }
@@ -6666,11 +6913,17 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     setNeedsUpdateOfSupportedInterfaceOrientations()
     restoreEntryInterfaceOrientationIfNeeded()
     guard !closed else { return }
+    endLongPressBoost()
     if hasPlayedCurrentItem {
       reportPlaybackEvent(.stop)
     }
     closed = true
     previewTask?.cancel()
+    mediaSourcesLoadTask?.cancel()
+    mediaSourcesLoadTask = nil
+    sourceSwitchGeneration += 1
+    sourceSwitchTask?.cancel()
+    sourceSwitchTask = nil
     pendingAudioResume = nil
     cancelQualityChange()
     stopQualityStream()
