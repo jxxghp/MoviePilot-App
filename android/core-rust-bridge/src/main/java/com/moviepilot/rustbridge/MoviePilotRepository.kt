@@ -112,7 +112,12 @@ private class LoginAttemptExpiredException : CancellationException("认证尝试
  * - 底层传输通过 Android 原生 OkHttp（ADR-01 + 资源 CookieJar），凭据通过 Android Keystore（ADR-02）；
  * - 所有 JSON 字段访问均采用 JsonNull 免疫扩展（asObj / asArr / asPrim），杜绝后端空字段引发崩溃。
  */
-class MoviePilotRepository internal constructor(context: Context, val secretStore: NativeSecretStore) {
+class MoviePilotRepository internal constructor(
+    context: Context,
+    val secretStore: NativeSecretStore,
+    /** 与播放器共用含深度休眠的单调时钟，清单请求耗时计入播放授权。 */
+    private val playbackElapsedMs: () -> Long = android.os.SystemClock::elapsedRealtime,
+) {
     /** 正式业务统一使用私有文件中断日志与系统 Keystore，不允许退化为内存日志。 */
     constructor(context: Context) : this(context, NativeSecretStore(context.applicationContext))
 
@@ -9815,7 +9820,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             playbackProgressReporter.beforeManifest(this, itemId)
             if (_session.value !== auth) return null
         }
-        val opened = android.os.SystemClock.elapsedRealtime()
+        val opened = playbackElapsedMs()
         val resp = authedRequest(
             segments = listOf("mediaserver", "stream-info"),
             expectedSession = auth,
@@ -9909,7 +9914,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val parts = mutableListOf("\"title\":\"${esc(title)}\"")
         if (!artist.isNullOrBlank()) parts += "\"artist\":\"${esc(artist)}\""
         if (!album.isNullOrBlank()) parts += "\"album\":\"${esc(album)}\""
-        val opened = android.os.SystemClock.elapsedRealtime()
+        val opened = playbackElapsedMs()
         val resp = authedRequest(
             segments = listOf("mediaserver", "stream-info", "music"),
             query = listOf("playback_control" to "1"), expectedSession = auth,
