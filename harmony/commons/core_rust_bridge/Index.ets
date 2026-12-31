@@ -226,6 +226,8 @@ export {
   MpExternalSubtitle,
   MpPlaybackChapter,
   MpVideoStreamInfo,
+  PlaybackLease,
+  playbackNow,
   MpDanmakuCacheStats,
   MpDanmakuConfig,
   MpDanmakuConfigTestResult,

@@ -1,3 +1,4 @@
+import { systemDateTime } from '@kit.BasicServicesKit';
 import { ScrapingPolicy } from './ScrapingPolicy';
 import { SystemPolicy } from './SystemPolicy';
 import { SystemField } from './SystemField';
@@ -1553,6 +1554,20 @@ export interface MpPlaybackChapter {
   imageUrl?: string;
 }
 
+/** 仅使用包含休眠的系统启动时间作为授权基准。 */
+export function playbackNow(): number {
+  return systemDateTime.getUptime(systemDateTime.TimeType.STARTUP);
+}
+
+/** 清单签发时的身份及单调截止。 */
+export interface PlaybackLease {
+  session: string;
+  owner: number;
+  deadline: number;
+  reason: string;
+  state: string;
+}
+
 /** 媒体播放流与鉴权头清单（严禁在 `contentUrl` 拼接 `?token=`，统一经 `headers` 同源携带 `Cookie` + `Authorization`）。 */
 export interface MpVideoStreamInfo {
   itemId: string;
@@ -1572,6 +1587,7 @@ export interface MpVideoStreamInfo {
   artworkUrl: string;
   mediaSourceId: string;
   playSessionId?: string;
+  playbackLease?: PlaybackLease;
   progressSyncMode?: string;
   resumePositionMs: number;
   durationMs: number;
@@ -8990,7 +9006,9 @@ export class MoviePilotRepository {
     r: Record<string, Object>,
     fallbackItemId: string,
     fallbackServer: string,
-    fallbackMediaSourceId: string
+    fallbackMediaSourceId: string,
+    opened: number,
+    owner: number
   ): Promise<MpVideoStreamInfo | null> {
     let rawUrl = strVal(r, 'content_url') || strVal(r, 'url') || strVal(r, 'stream_url') || strVal(r, 'direct_url');
     if (!rawUrl && this.baseUrl.length > 0) {
@@ -9174,6 +9192,7 @@ export class MoviePilotRepository {
       album: strVal(r, 'album'),
       artworkUrl: artworkRaw.length > 0 ? this.resolveImageUrl(artworkRaw) : '',
       mediaSourceId: strVal(r, 'media_source_id', fallbackMediaSourceId),
+      playbackLease: r['playback_lease'] ? this.playbackReceipt(asRec(r['playback_lease']), rawPlaySessionId, owner, opened) : undefined,
       playSessionId: rawPlaySessionId.length > 0 ? rawPlaySessionId : undefined,
       progressSyncMode: rawSyncMode.length > 0 ? rawSyncMode : undefined,
       resumePositionMs: Math.max(0, Math.round(numVal(r, 'resume_position_ms', numVal(r, 'position_ms', 0)))),
@@ -9190,6 +9209,31 @@ export class MoviePilotRepository {
       fileName: strVal(r, 'file_name').trim() || undefined,
       fileSize: r['file_size'] !== undefined && r['file_size'] !== null ? Math.max(0, Math.round(numVal(r, 'file_size', 0))) : undefined
     };
+  }
+
+  /** 非法时长或身份缺失时不允许继续播放。 */
+  private playbackReceipt(record: Record<string, Object> | null, id: string, owner: number, opened: number): PlaybackLease {
+    const duration = numVal(record, 'remaining_ms');
+    const valid = id.length > 0 && Number.isInteger(duration) && duration > 0 && duration <= 15000;
+    return { session: id, owner: owner, deadline: valid ? opened + duration : 0,
+      reason: strVal(record, 'reason'), state: strVal(record, 'state', 'stopped') };
+  }
+
+  /** 仅由原账号发出控制请求，轮询仅用于检测终态。 */
+  async playbackExchange(lease: PlaybackLease, action: string, sequence: number, position: number): Promise<PlaybackLease | null> {
+    const sent = playbackNow();
+    const owner = lease.owner;
+    const id = lease.session;
+    if (owner !== this.settingsSessionGeneration()) { return this.playbackReceipt(null, id, owner, sent); }
+    const fields: Record<string, Object> = { 'action': action, 'sequence': sequence, 'position_ms': Math.max(0, Math.floor(position)) };
+    const parts = ['mediaserver', 'playback', id];
+    const response = action.length > 0 ? await this.postJson(parts, JSON.stringify(fields)) :
+      await this.get(parts, {}, false, undefined, 13000);
+    if (owner !== this.settingsSessionGeneration() || [401, 403, 404].includes(response.status)) {
+      return this.playbackReceipt(null, id, owner, sent);
+    }
+    if (response.status !== 200) { return null; }
+    return this.playbackReceipt(unwrapObject(parseJsonSafe(response.body)), id, owner, sent);
   }
 
   /**
@@ -9213,12 +9257,14 @@ export class MoviePilotRepository {
       await reporter.beforeLocalManifest(this, cleanId);
     }
     if (owner !== this.settingsSessionGeneration()) { return null; }
+    const opened = playbackNow();
+    q['playback_control'] = '1';
     const resp = await this.get(['mediaserver', 'stream-info'], q, false, clientHeaders);
     if (owner !== this.settingsSessionGeneration() || resp.status !== 200) { return null; }
     HarmonyPlaybackProgressReporter.shared().flushPendingStops(this);
     const r = unwrapObject(parseJsonSafe(resp.body));
     if (!r) { return null; }
-    return await this.parseStreamManifestResponse(r, cleanId, server.trim(), mediaSourceId.trim());
+    return await this.parseStreamManifestResponse(r, cleanId, server.trim(), mediaSourceId.trim(), opened, owner);
   }
 
   /**
@@ -9252,6 +9298,9 @@ export class MoviePilotRepository {
       payload['track_number'] = Math.round(trackNumber);
     }
     const clientHeaders = await HarmonyPlaybackProgressReporter.shared().getClientHeaders();
+    const opened = playbackNow();
+    const leaseOwner = this.settingsSessionGeneration();
+    clientHeaders['X-MP-Playback-Control'] = '1';
     let resp = await this.postJson(['mediaserver', 'stream-info', 'music'], JSON.stringify(payload), false, clientHeaders);
     if (resp.status === 422) {
       const legacyPayload: Record<string, string> = { 'title': cleanTitle };
@@ -9263,7 +9312,7 @@ export class MoviePilotRepository {
     HarmonyPlaybackProgressReporter.shared().flushPendingStops(this);
     const r = unwrapObject(parseJsonSafe(resp.body));
     if (!r) { return null; }
-    const parsed = await this.parseStreamManifestResponse(r, '', '', '');
+    const parsed = await this.parseStreamManifestResponse(r, '', '', '', opened, leaseOwner);
     if (parsed) {
       parsed.mediaType = 'audio';
       if (!parsed.title) { parsed.title = cleanTitle; }
