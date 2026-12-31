@@ -14,6 +14,7 @@ import java.time.LocalDate
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
@@ -2306,6 +2307,28 @@ class NativeApiRegressionTest {
                 PlaybackSyncDecisionDto(true, "playing", seq = 4L), "previous", 120000L))
             reporter.flushLibrary(repo)?.join()
             assertEquals(2, events.size)
+        }
+    }
+
+    /** 视频和音乐清单均从发起请求时计算期限，网络等待不能延长播放授权。 */
+    @Test fun localPlaybackDeadlineIncludesManifestLatency() = runBlocking {
+        ApiFixture().use { api ->
+            val clock = AtomicLong(10_000L)
+            val repo = testRepository(MemoryContext.create(), playbackElapsedMs = clock::get)
+            repo.secretStore.keepLogin = false
+            api.route = { ex ->
+                if (ex.requestURI.path.endsWith("/mediaserver/stream-info") ||
+                    ex.requestURI.path.endsWith("/mediaserver/stream-info/music")
+                ) {
+                    assertTrue("playback_control=1" in ex.requestURI.query.orEmpty().split("&"))
+                    clock.addAndGet(1_500L)
+                    ex.reply(200, """{"success":true,"data":{"server":"MoviePilot Local","item_id":"item",
+                        "content_url":"/stream","play_session_id":"session","playback_lease":{"remaining_ms":5000}}}""")
+                } else ex.reply(404, "{}")
+            }
+            api.login(repo, "a")
+            assertEquals(15_000L, repo.fetchVideoStreamInfo("item", LOCAL_LIBRARY)?.playbackLease?.deadlineMs)
+            assertEquals(16_500L, repo.fetchMusicStreamInfo("track")?.playbackLease?.deadlineMs)
         }
     }
 
@@ -7520,7 +7543,14 @@ private fun memoryPreferences(canCommit: () -> Boolean): SharedPreferences {
 
 }
 
-/** 仅测试显式注入独立日志介质；网络、存储提交和生产秘密读取均保持真实实现。 */
-internal fun testRepository(context: Context, cipher: NativeSecretCipher = AndroidKeystoreSecretCipher()): MoviePilotRepository = MoviePilotRepository(context,
+/** JVM 测试注入独立日志和单调时钟，网络、存储提交和生产秘密读取均保持真实实现。 */
+internal fun testRepository(
+    context: Context,
+    cipher: NativeSecretCipher = AndroidKeystoreSecretCipher(),
+    playbackElapsedMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
+): MoviePilotRepository = MoviePilotRepository(
+    context,
     NativeSecretStore(context.getSharedPreferences("mp_native_secure_store", Context.MODE_PRIVATE),
-        cipher, TestAuthenticationJournal()))
+        cipher, TestAuthenticationJournal()),
+    playbackElapsedMs,
+)
