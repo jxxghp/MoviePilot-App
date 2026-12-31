@@ -8045,6 +8045,76 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(moreBtn.waitForExistence(timeout: 5))
   }
 
+  /// 通过直链打开合成视频，实测旋转、后台回收以及横屏关闭后的页面和方向。
+  @available(iOS 16.4, *)
+  func testNativeVideoWindowTransitions() async throws {
+    try await configure("a", mode: "emby-quality", reset: true)
+    let app = try cleanPicker()
+    defer { app.terminate() }
+    var link = URLComponents()
+    link.scheme = "moviepilot"
+    link.host = "play"
+    let stream = base + "synthetic-emby/Videos/fixture/stream?api_key=synthetic-emby"
+    link.queryItems = [
+      URLQueryItem(name: "url", value: stream + "&sample=" + UUID().uuidString),
+      URLQueryItem(name: "type", value: "video"),
+      URLQueryItem(name: "title", value: "横屏播放测试"),
+    ]
+    app.open(try XCTUnwrap(link.url))
+    let close = app.buttons["video-playback-close"].firstMatch
+    let orientation = app.buttons["video-playback-orientation"].firstMatch
+    let elapsed = app.staticTexts["playback-elapsed"].firstMatch
+    let pause = app.buttons["暂停"].firstMatch
+    XCTAssertTrue(close.waitForExistence(timeout: 15))
+    XCTAssertTrue(pause.waitForExistence(timeout: 15))
+    pause.tap()
+    if app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height {
+      orientation.tap()
+      let portrait = XCTNSPredicateExpectation(
+        predicate: NSPredicate { _, _ in
+          app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width
+        }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [portrait], timeout: 8), .completed)
+    }
+    // 保持暂停切回竖屏后主动起播，再转横屏，确保无需再次点击播放。
+    let play = app.buttons["播放"].firstMatch
+    XCTAssertTrue(play.isHittable)
+    play.tap()
+    XCTAssertTrue(pause.waitForExistence(timeout: 5))
+    orientation.tap()
+    let rotated = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in
+        app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height
+      }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 8), .completed)
+    let position = elapsed.label
+    let advancing = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label != %@", position), object: elapsed)
+    XCTAssertEqual(XCTWaiter.wait(for: [advancing], timeout: 4), .completed)
+    XCTAssertTrue(pause.isHittable)
+    pause.tap()
+    XCTAssertTrue(play.waitForExistence(timeout: 5))
+
+    // 超过引擎的 15 秒后台保留窗口，横屏回来仍应保持暂停并可继续播放。
+    XCUIDevice.shared.press(.home)
+    try await Task.sleep(for: .seconds(18))
+    app.activate()
+    XCTAssertTrue(play.waitForExistence(timeout: 15))
+    XCTAssertGreaterThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
+    let resumedAt = elapsed.label
+    XCTAssertNotEqual(resumedAt, "00:00")
+    play.tap()
+    let resumed = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label != %@", resumedAt), object: elapsed)
+    XCTAssertEqual(XCTWaiter.wait(for: [resumed], timeout: 10), .completed)
+    XCTAssertTrue(pause.isHittable)
+    capture("aether-landscape-resumed")
+    close.tap()
+    XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(app.textFields["native-v2-address"].waitForExistence(timeout: 8))
+    XCTAssertGreaterThan(app.windows.firstMatch.frame.height, app.windows.firstMatch.frame.width)
+  }
+
   /// 验收 AetherEngine 的设置、媒体服务器起播、章节跳转与单内核菜单。
   func testNativeAetherPlayback() async throws {
     try await configure("a", mode: "mediaserver", reset: true)
@@ -8079,8 +8149,9 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(discoverTab.waitForExistence(timeout: 10))
     tap(discoverTab, app: app)
 
-    let providerCard = app.descendants(matching: .any)["native-discover-provider-library|lib-tv"]
-      .firstMatch
+    let providerCard = app.descendants(matching: .any)[
+      "native-discover-provider-library|4:Emby|lib-tv"
+    ].firstMatch
     reveal(providerCard, app: app)
     XCTAssertTrue(providerCard.waitForExistence(timeout: 15))
     tap(providerCard, app: app)

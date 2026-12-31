@@ -67,8 +67,9 @@ export class HarmonyEnhancedPlayerController {
   private pendingSeekMs: number = -1;
   private seekDeadline: number = 0;
 
-  /** 绑定 `XComponent(libraryname: 'ijkplayer_napi')` 的 `onLoad` 上下文；若已有待加载配置则立即启动。 */
-  bindSurfaceContext(xComponentId: string, ctx: object): void {
+  /** 首次挂载消费排队的加载；已打开视频换到新画布时通知宿主恢复原进度。 */
+  bindSurfaceContext(xComponentId: string, ctx: object): boolean {
+    const replaced = this.surfaceContext !== null && this.surfaceContext !== ctx && this.ijk !== null;
     this.xComponentId = xComponentId;
     this.surfaceContext = ctx;
     if (!this.released && this.pendingConfig && this.callbacks) {
@@ -76,7 +77,9 @@ export class HarmonyEnhancedPlayerController {
       const cbs = this.callbacks;
       this.pendingConfig = null;
       this.startInternal(cfg, cbs);
+      return false;
     }
+    return !this.released && replaced;
   }
 
   /** 音乐、语音和插件音频可独立释放，无需创建视频表面。 */

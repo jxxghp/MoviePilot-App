@@ -290,6 +290,8 @@ export struct NativeMediaPlayerView {
   @State private chapterTimelineWidth: number = 0;
   private xComponentController: XComponentController = new XComponentController();
   private preparedUrl: string = '';
+  private preparedWithSoftware: boolean = false;
+  private pendingSurfaceGeneration: number = -1;
   private remoteSource: RemotePlaybackSource | null = null;
   @State private remoteDiscTitles: RemoteDiscTitle[] = [];
   @State private showDiscMenu: boolean = false;
@@ -1294,6 +1296,27 @@ export struct NativeMediaPlayerView {
       ' · ' + formatMediaDurationMs(title.durationMs);
   }
 
+  /** 小窗交接时保留原解码器，只有画布上下文实际被替换才在当前线路恢复。 */
+  private bindVideoSurface(ctx: object): void {
+    if (!this.enhancedPlayer.bindSurfaceContext(this.ijkSurfaceId, ctx)) { return; }
+    this.pendingSurfaceGeneration = this.videoLoadGeneration;
+    this.restoreVideoSurface();
+  }
+
+  /** 复用当前文件、授权和解码选择，避免回前台或转屏时读到过期断点。 */
+  private restoreVideoSurface(): void {
+    if (this.pendingSurfaceGeneration !== this.videoLoadGeneration ||
+      this.isPipActive || this.pipController.isRestoring()) { return; }
+    this.pendingSurfaceGeneration = -1;
+    if (this.viewDisappeared || this.videoLoadFailed || !this.preparedUrl || !this.control.valid()) { return; }
+    this.preservePlaybackSession = true;
+    const restoredGeneration = this.videoLoadGeneration + 1;
+    this.initVideoPlayer(this.activeVideoReq, this.positionMs, this.isPlaying, true,
+      this.preparedWithSoftware, undefined, true).catch(() => {
+      if (this.videoLoadGeneration === restoredGeneration) { this.markVideoFailed(); }
+    });
+  }
+
   /** 初始化当前播放线路，换画质或软解重试时沿用播放进度。 */
   private async initVideoPlayer(
     incoming: HarmonyPlaybackRequest,
@@ -1301,7 +1324,8 @@ export struct NativeMediaPlayerView {
     autoPlay: boolean = true,
     keepSession: boolean = false,
     softwareDecodeRetry: boolean = false,
-    preparedDisc?: PreparedDiscTitle
+    preparedDisc?: PreparedDiscTitle,
+    restoringSurface: boolean = false
   ): Promise<void> {
     if (!keepSession) {
       this.invalidateQuality();
@@ -1327,8 +1351,9 @@ export struct NativeMediaPlayerView {
     this.videoReadyForControls = false;
     this.controlsVisible = true;
     this.syncImmersiveSystemBars(true);
-    // 软解重试复用已经打开的文件和正片，避免再次读取光盘目录或提前删除临时文件。
-    const keepSource = softwareDecodeRetry && this.preparedUrl.length > 0 && this.activeVideoReq === req;
+    // 画布重建和软解重试都必须保留已打开的文件、光盘与本地代理。
+    const keepSource = (softwareDecodeRetry || restoringSurface) &&
+      this.preparedUrl.length > 0 && this.activeVideoReq === req;
     this.releaseVideoPlayerResources(keepSource);
     if (!keepSession && !this.control.start(req.playbackLease, () => this.positionMs, (reason: string) => {
       this.videoLoadGeneration++;
@@ -1462,8 +1487,9 @@ export struct NativeMediaPlayerView {
       forceSoftwareDecode: softwareDecodeRetry || PlaybackPreferencesStore.getDecodeMode() === 'sw_force',
       largeBuffer: PlaybackPreferencesStore.getBufferProfile() === 'large'
     };
+    this.preparedWithSoftware = cfg.forceSoftwareDecode;
     this.decodeStrategy = cfg.forceSoftwareDecode ? '软件解码' : '自动';
-    if (softwareDecodeRetry) { this.recoveryStage = '首帧前切换软件解码'; }
+    if (softwareDecodeRetry && !restoringSurface) { this.recoveryStage = '首帧前切换软件解码'; }
     let pendingResume = effectiveStartMs > 0;
     let lastClock = effectiveStartMs;
     let clockStart = effectiveStartMs;
@@ -1478,7 +1504,7 @@ export struct NativeMediaPlayerView {
       if (!isHotSwitch && effectiveStartMs > 30000) { this.showResumeBanner(effectiveStartMs); }
       this.startVideoProgressTimer();
       this.resetControlsAutoHideTimer();
-      this.attachPipIfSupported();
+      if (!restoringSurface) { this.attachPipIfSupported(); }
       this.inspectTracksAndApplyDefaults(targetUrl, req, gen).catch(() => {});
     };
     this.enhancedPlayer.load(cfg, {
@@ -1632,6 +1658,7 @@ export struct NativeMediaPlayerView {
         onPipStateChanged: (active: boolean, stoppedWithoutRestore: boolean) => {
           this.isPipActive = active;
           if (active) { this.clearPlaybackInfo(); }
+          if (!active) { this.restoreVideoSurface(); }
           this.danmakuConfigVersion += 1;
           if (stoppedWithoutRestore && this.viewDisappeared) {
             this.control.close();
@@ -4458,7 +4485,7 @@ export struct NativeMediaPlayerView {
           })
             .onLoad((ctx?: object) => {
               if (ctx) {
-                this.enhancedPlayer.bindSurfaceContext(this.ijkSurfaceId, ctx);
+                this.bindVideoSurface(ctx);
               }
             })
             .width(this.videoSurfaceWidth())

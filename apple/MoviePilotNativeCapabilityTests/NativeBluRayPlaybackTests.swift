@@ -200,6 +200,62 @@ final class NativeBluRayPlaybackTests: XCTestCase {
     XCTAssertTrue(NativeBluRayDisc.sidecarSubtitles(in: iso).isEmpty)
   }
 
+  /// 模拟转场造成的内核暂停与用户主动暂停，再让内核实际回收并重建暂停的视频。
+  func testVideoTransitionAndBackgroundRestorePreserveIntent() async throws {
+    continueAfterFailure = false
+    let file = try unpackDisc()
+    let player = try AetherEngine()
+    player.backgroundTeardownGraceSeconds = 0
+    let engine = AetherPlaybackEngine(player: player)
+    let view = UIView(frame: CGRect(x: 0, y: 0, width: 640, height: 360))
+    defer {
+      engine.stop()
+      try? FileManager.default.removeItem(at: file)
+    }
+    let disc = try NativeBluRayDisc.read(file)
+    engine.attachVideoContainer(view)
+    engine.load(
+      source: EngineMediaSource(url: file, bluRayPlaylistID: disc.mainPlaylistID),
+      isAudio: false, startPositionMs: 2_000, autoPlay: true, aspectFill: false, rate: 1,
+      subtitle: nil)
+    try await waitForPlayback(engine, after: 2_400, before: 8_000, timeout: .seconds(45))
+    let initial = engine.currentTimeMs
+    player.pause()
+    XCTAssertTrue(engine.wantsPlayback)
+    engine.resumeVideoAfterTransition()
+    try await waitForPlayback(engine, after: initial + 300, before: 10_000)
+
+    engine.pause()
+    engine.resumeVideoAfterTransition()
+    XCTAssertFalse(engine.wantsPlayback)
+    XCTAssertFalse(engine.isPlaying)
+    let pausedAt = engine.currentTimeMs
+    let center = NotificationCenter.default
+    center.post(name: UIApplication.didEnterBackgroundNotification, object: UIApplication.shared)
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !engine.needsVideoRestore && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    center.post(name: UIApplication.willEnterForegroundNotification, object: UIApplication.shared)
+    center.post(name: UIApplication.didBecomeActiveNotification, object: UIApplication.shared)
+    await Task.yield()
+    XCTAssertTrue(engine.needsVideoRestore)
+    engine.restoreVideoIfNeeded()
+    engine.restoreVideoIfNeeded()
+    let restoredBy = ContinuousClock.now + .seconds(30)
+    while !engine.isReady && ContinuousClock.now < restoredBy {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    XCTAssertTrue(engine.isReady)
+    XCTAssertFalse(engine.needsVideoRestore)
+    XCTAssertFalse(engine.isPlaying)
+    XCTAssertEqual(engine.currentTimeMs, pausedAt, accuracy: 1_000)
+    XCTAssertEqual(engine.selectedDiscTitleID, Int(disc.mainPlaylistID))
+    engine.play()
+    try await waitForPlayback(engine, after: pausedAt + 500, before: 11_900)
+    XCTAssertTrue(engine.hasRenderedFrame)
+  }
+
   /// 原盘列表含 4 秒和 8 秒章节，第二章在第二段视频内。
   func testMultiClipDiscPlaysAndSeeksPastTheClipBoundary() async throws {
     continueAfterFailure = false

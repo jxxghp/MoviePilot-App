@@ -80,7 +80,7 @@ async function harness({ resumeMs = 120000, seekFails = false, cachedMs = 0, ser
     syncImmersiveSystemBars() {},
     clearUpNextTimer() {}, clearResumeBannerTimer() {}, loadDanmakuForRequest: async () => {},
     inspectTracksAndApplyDefaults: async () => {}, attachPipIfSupported() {},
-    showResumeBanner() {}, pipController: { updatePlayState() {} },
+    showResumeBanner() {}, pipController: { updatePlayState() {}, isRestoring: () => false },
     startVideoProgressTimer() {}, resetControlsAutoHideTimer() {}, showTransientHud() {},
     speedIndex: 0,
   })
@@ -88,6 +88,66 @@ async function harness({ resumeMs = 120000, seekFails = false, cachedMs = 0, ser
     subtitle: '', serverType, resumePositionMs: resumeMs, subtitles: [] })
   return { host, calls, emit: (type, value) => events.get(type)(value) }
 }
+
+test('画中画交接期间不重启，换画布后复用原线路并按最后的播放意图恢复', async () => {
+  for (const playing of [true, false]) {
+    const { host, calls, emit } = await harness({ resumeMs: 0 })
+    emit('stateChange')
+    const source = host.remoteSource
+    const generation = host.videoLoadGeneration
+    host.positionMs = 12456
+    host.isPlaying = playing
+    host.pendingSurfaceGeneration = generation
+    host.isPipActive = true
+    host.restoreVideoSurface()
+    assert.equal(host.videoLoadGeneration, generation)
+    host.isPipActive = false
+    host.restoreVideoSurface()
+    host.restoreVideoSurface()
+    assert.equal(host.videoLoadGeneration, generation + 1)
+    assert.equal(host.remoteSource, source)
+    emit('stateChange')
+    assert.deepEqual(calls, [['play'], ['seek', 12456]])
+    emit('seekDone')
+    assert.equal(calls.length, playing ? 3 : 2)
+    assert.equal(host.isPlaying, playing)
+  }
+})
+
+test('智慧屏更换画布不重复创建播放器，退出后迟到的创建结果立即释放', async () => {
+  const tv = fs.readFileSync(path.join(root, 'harmony/tv_entry/src/main/ets/tv/TvPlayerView.ets'), 'utf8')
+  const methods = tv.slice(tv.indexOf('  private releasePlayer('), tv.indexOf('  private togglePlayPause('))
+  const code = ts.transpileModule(`class TV { ${methods} } exports.TV = TV`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+  })
+  let resolvePlayer
+  let creates = 0
+  const media = {
+    /** 控制系统创建请求完成的时点。 */
+    createAVPlayer() {
+      creates++
+      return new Promise(resolve => { resolvePlayer = resolve })
+    },
+  }
+  const exports = {}
+  vm.runInNewContext(code.outputText, { exports, media })
+  const tvPlayer = Object.assign(new exports.TV(), { playerGeneration: 0, spec: { url: 'fixture' } })
+  const video = { state: 'paused', surfaceId: 'first', release: async () => {} }
+  tvPlayer.avPlayer = video
+  tvPlayer.bindVideoSurface('second')
+  assert.equal(video.surfaceId, 'second')
+  assert.equal(creates, 0)
+  tvPlayer.releasePlayer()
+  tvPlayer.bindVideoSurface('third')
+  tvPlayer.bindVideoSurface('fourth')
+  assert.equal(creates, 1)
+  tvPlayer.releasePlayer()
+  let released = false
+  resolvePlayer({ release: async () => { released = true } })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(released, true)
+  assert.equal(tvPlayer.avPlayer, null)
+})
 
 test('有续播点时先定位，seekDone 确认前不能播放或被零进度覆盖', async () => {
   const { host, calls, emit } = await harness()

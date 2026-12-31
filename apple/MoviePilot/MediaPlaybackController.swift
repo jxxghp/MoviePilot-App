@@ -613,10 +613,12 @@ final class MediaPlaybackClient {
     -> LocalPlaybackControl
   {
     let url = endpoint(["api", "v1", "mediaserver", "playback", id])
-    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 13)
+    var request = URLRequest(
+      url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 13)
     request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
     CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
-    return LocalPlaybackControl(request: request, session: session, position: position, terminate: terminate)
+    return LocalPlaybackControl(
+      request: request, session: session, position: position, terminate: terminate)
   }
 
   /// 使用流清单返回的同源资源 Cookie 拉取章节缩略图，避免把访问令牌写入图片 URL。
@@ -956,7 +958,8 @@ final class MediaPlaybackClient {
     -> MediaPlaybackManifest
   {
     let opened = ContinuousClock.now
-    let url = endpoint(["api", "v1", "mediaserver", "stream-info", "music"],
+    let url = endpoint(
+      ["api", "v1", "mediaserver", "stream-info", "music"],
       queryItems: [URLQueryItem(name: "playback_control", value: "1")])
     var payload: [String: String] = ["title": title]
     if let artist, !artist.isEmpty { payload["artist"] = artist }
@@ -1486,6 +1489,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     PlaybackInfoOptions(UserDefaults.standard.string(forKey: PlaybackInfoOptions.storageKey) ?? "")
   }
   private var engine: AetherPlaybackEngine?
+  private weak var backgroundVideoEngine: AetherPlaybackEngine?
   private var currentLoadedSource: EngineMediaSource?
   private var currentEngineFailed = false
 
@@ -1679,7 +1683,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   var onAudioMiniStateChanged: ((NativeMiniMusicState) -> Void)?
   var isAudioMiniMode: Bool { isAudioPlayback && isMinimizedAudio }
   private let onMinimize: (MediaPlaybackViewController) -> Void
-  private let onExpand: (MediaPlaybackViewController) -> Void
+  private let onExpand: (MediaPlaybackViewController, @escaping (Bool) -> Void) -> Void
   private let onClosePlayback: (MediaPlaybackViewController) -> Void
   private var updateTimer: Timer?
   private var hideControlsTask: Task<Void, Never>?
@@ -1727,11 +1731,17 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       self.hideControlsTask?.cancel()
       self.onMinimize(self)
     },
-    onRestore: { [weak self] in
-      guard let self, !self.closed else { return }
+    onRestore: { [weak self] completion in
+      guard let self, !self.closed else {
+        completion(false)
+        return
+      }
       self.danmakuOverlay.setPictureInPictureActive(false)
-      self.onExpand(self)
-      self.showControls()
+      self.onExpand(self, completion)
+    },
+    onSetPlaying: { [weak self] playing in
+      guard let self, !self.closed else { return }
+      _ = playing ? self.remotePlay() : self.remotePause()
     },
     onStop: { [weak self] restored in
       guard let self, !self.closed else { return }
@@ -1768,7 +1778,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     securityScopeLease: SecurityScopedResourceLease? = nil,
     subtitleLeases: [SecurityScopedResourceLease] = [],
     onMinimize: @escaping (MediaPlaybackViewController) -> Void,
-    onExpand: @escaping (MediaPlaybackViewController) -> Void,
+    onExpand: @escaping (MediaPlaybackViewController, @escaping (Bool) -> Void) -> Void,
     onClosePlayback: @escaping (MediaPlaybackViewController) -> Void
   ) {
     self.manifest = manifest
@@ -1835,9 +1845,11 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       closeFromShell()
       return false
     }
-    let control = client.control(id, position: { [weak self] in
-      self?.engine?.currentTimeMs ?? 0
-    }, terminate: { [weak self] _ in self?.closeFromShell() })
+    let control = client.control(
+      id,
+      position: { [weak self] in
+        self?.engine?.currentTimeMs ?? 0
+      }, terminate: { [weak self] _ in self?.closeFromShell() })
     playbackControl = control
     return control.start(lease)
   }
@@ -1912,6 +1924,37 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       updateDanmakuControlsVisibility()
       loadDanmakuForCurrentItem()
       refreshAvailableMediaSources()
+    }
+  }
+
+  /// 旋转只改变画布。等 UIKit 完成转场，再核对原会话和用户最新的播放意图。
+  override func viewWillTransition(
+    to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator
+  ) {
+    super.viewWillTransition(to: size, with: coordinator)
+    guard !isAudioPlayback, !closed, !pictureInPicture.keepsPlaybackAlive,
+      let engine, engine.wantsPlayback
+    else { return }
+    coordinator.animate(alongsideTransition: nil) { [weak self, weak engine] _ in
+      guard let self, let engine else { return }
+      self.reconcileVisibleVideo(engine)
+    }
+  }
+
+  /// 只修复当前前台画面。会话授权、用户暂停和系统中断都优先于恢复播放。
+  private func reconcileVisibleVideo(_ video: AetherPlaybackEngine) {
+    guard !closed, engine === video, !isBeingDismissed, !pictureInPicture.keepsPlaybackAlive,
+      viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
+      playbackControl?.validate() != false
+    else { return }
+    if video.needsVideoRestore {
+      playingWithoutFrameBaselineMs = nil
+      loading.startAnimating()
+      video.restoreVideoIfNeeded()
+    } else if !userPausedPlayback, !resumeDecisionPending, !interruption.isInterrupted,
+      pendingAudioResume == nil
+    {
+      video.resumeVideoAfterTransition()
     }
   }
 
@@ -2010,15 +2053,15 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
   #endif
 
-  /// 控制器真正脱离窗口时（且非画中画保活及非音乐最小化收起）安全释放资源。
+  /// 只有退出层级才结束会话，旋转或被临时全屏界面覆盖时窗口也可能短暂为空。
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
     updateIdleTimerDisabled(false)
-    if isMovingFromParent
-      || (view.window == nil && !pictureInPicture.keepsPlaybackAlive && !isMinimizedAudio)
-    {
-      closePlayback()
-    }
+    guard !closed, !pictureInPicture.keepsPlaybackAlive, !isMinimizedAudio,
+      isMovingFromParent || isBeingDismissed
+        || (view.window == nil && presentingViewController == nil)
+    else { return }
+    closeFromShell(animated: false)
   }
 
   // MARK: - View Hierarchy Setup
@@ -3016,7 +3059,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           self.manifest.server == LocalPlaybackOutbox.server ? .pause : .stop)
         self.cleanupTemporarySubtitles()
         self.manifest = nextManifest
-        self.edition = PlaybackEdition(itemID: targetItemID, server: nextManifest.server, source: source)
+        self.edition = PlaybackEdition(
+          itemID: targetItemID, server: nextManifest.server, source: source)
         guard self.bindPlaybackControl() else { return }
         self.updateRouteBadge()
         self.appliedAudioSelection = false
@@ -3170,7 +3214,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         if let refreshed {
           self.reportPlaybackEvent(.stop)
           self.manifest = refreshed
-          guard self.bindPlaybackControl() else { proxy.close(); return }
+          guard self.bindPlaybackControl() else {
+            proxy.close()
+            return
+          }
           self.activeRoute = session.route
           self.remainingFallbackRoutes = refreshed.fallbackRoutes
           self.syncState = PlaybackSyncState(playSessionId: session.sessionID)
@@ -4890,7 +4937,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
   }
 
-  /// 监听应用前后台与终止生命周期，确保非画中画视频切后台上报暂停、强退前提交 `stopped`，回前台补报离线队列。
+  /// 分开处理回前台时的授权校验和窗口激活后的画面恢复。
   private func configureAppLifecycleObservers() {
     NotificationCenter.default.addObserver(
       self,
@@ -4904,17 +4951,22 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       object: nil)
     NotificationCenter.default.addObserver(
       self,
+      selector: #selector(handleAppDidBecomeActive),
+      name: UIApplication.didBecomeActiveNotification,
+      object: nil)
+    NotificationCenter.default.addObserver(
+      self,
       selector: #selector(handleAppWillTerminate),
       name: UIApplication.willTerminateNotification,
       object: nil)
   }
 
+  /// 只记录普通视频会话，保留音乐和系统小窗原有的后台播放行为。
   @objc private func handleAppDidEnterBackground() {
     clearPlaybackInfo()
-    guard !closed, hasPlayedCurrentItem else { return }
-    if !isAudioPlayback && !pictureInPicture.keepsPlaybackAlive {
-      reportPlaybackEvent(.background)
-    }
+    guard !closed, !isAudioPlayback, !pictureInPicture.keepsPlaybackAlive else { return }
+    backgroundVideoEngine = engine
+    if hasPlayedCurrentItem { reportPlaybackEvent(.background) }
   }
 
   /// 切回前台时先检查休眠期间的截止时间。
@@ -4924,6 +4976,17 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     PlaybackProgressReporter.shared.flushPendingStops(using: client)
   }
 
+  /// 等内核退出后台音频模式后再检查视频，跳过系统弹窗等没有真正进后台的激活通知。
+  @objc private func handleAppDidBecomeActive() {
+    guard let video = backgroundVideoEngine else { return }
+    backgroundVideoEngine = nil
+    DispatchQueue.main.async { [weak self, weak video] in
+      guard let video else { return }
+      self?.reconcileVisibleVideo(video)
+    }
+  }
+
+  /// 系统终止前结算已起播的条目。
   @objc private func handleAppWillTerminate() {
     guard !closed, hasPlayedCurrentItem else { return }
     reportPlaybackEvent(.stop)
@@ -6651,13 +6714,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     pictureInPicture.start()
   }
 
-  /// 立即安全停止播放器并通知调度器关闭模态页面（零主线程阻塞）。
-  func closeFromShell() {
-    isMinimizedAudio = false
-    closePlayback()
-    onClosePlayback(self)
-  }
-
   /// 将音乐播放器最小化收起为悬浮迷你条，保持音频在后台持续播放不中断。
   private func minimizeAudioPlayback() {
     guard isAudioPlayback, !closed else {
@@ -6933,22 +6989,21 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     closeFromShell()
   }
 
-  /// 立即解除 UI/定时/画中画绑定，并将底层播放内核释放、音频会话释放与临时文件清理全部移交后台串行队列，彻底根除点返回主线程死锁。
-  private func closePlayback() {
+  /// 立即停止声音和会话回调，保留最后一帧到退出动画结束，避免黑底和转屏抢占动画。
+  func closeFromShell(animated: Bool = true) {
+    guard !closed else { return }
+    closed = true
+    isMinimizedAudio = false
     playbackControl?.close()
     playbackControl = nil
     updateIdleTimerDisabled(false)
-    manualOrientation = nil
-    lockedOrientation = nil
-    isLocked = false
-    setNeedsUpdateOfSupportedInterfaceOrientations()
-    restoreEntryInterfaceOrientationIfNeeded()
-    guard !closed else { return }
     endLongPressBoost()
     if hasPlayedCurrentItem {
       reportPlaybackEvent(.stop)
     }
-    closed = true
+    engine?.onStateChanged = nil
+    engine?.onTracksChanged = nil
+    engine?.pause()
     previewTask?.cancel()
     mediaSourcesLoadTask?.cancel()
     mediaSourcesLoadTask = nil
@@ -6958,7 +7013,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     pendingAudioResume = nil
     cancelQualityChange()
     stopQualityStream()
-    clearPlaybackInfo()
     updateTimer?.invalidate()
     updateTimer = nil
     upNextTask?.cancel()
@@ -6970,7 +7024,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     embeddedMetadataTask = nil
     danmakuTask?.cancel()
     danmakuTask = nil
-    danmakuOverlay.stopAndClear()
     trackSwitchTask?.cancel()
     routeFallbackTask?.cancel()
     routeFallbackTask = nil
@@ -6992,11 +7045,25 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     MPNowPlayingInfoCenter.default().playbackState = .stopped
 
+    if let presenter = presentingViewController, !isBeingDismissed {
+      presenter.dismiss(animated: animated) { self.finishClosingPlayback() }
+    } else {
+      finishClosingPlayback()
+    }
+  }
+
+  /// 页面退出后再拆除图层、恢复进入前的方向，并等待解码器结束后释放文件权限。
+  private func finishClosingPlayback() {
+    manualOrientation = nil
+    lockedOrientation = nil
+    isLocked = false
+    restoreEntryInterfaceOrientationIfNeeded()
+    clearPlaybackInfo()
+    danmakuOverlay.stopAndClear()
     // 先停止解码与读流，再释放文件权限和临时文件。
-    engine?.onStateChanged = nil
-    engine?.onTracksChanged = nil
     let playbackStop = engine?.stop()
     engine = nil
+    onClosePlayback(self)
     var filesToClean = subtitleFiles
     if manifest.contentUrl.isFileURL,
       deleteContentFileOnClose

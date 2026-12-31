@@ -1,8 +1,11 @@
 package com.moviepilot.media.engine
 
-/** 主线程上跟踪每条播放线路的首次视频输出及一次软解机会。 */
+/** 手机与电视共用。每块画布单独确认出画，整条播放线路共享播放进度和一次软解机会。 */
 internal class VideoDecodeRecovery(private val allowSoftwareRetry: Boolean) {
+    /** 本线路曾经出画，重新解码时应从实时进度恢复。 */
     var rendered = false
+        private set
+    var surfaceReady = false
         private set
     var retried = false
         private set
@@ -13,6 +16,12 @@ internal class VideoDecodeRecovery(private val allowSoftwareRetry: Boolean) {
     fun changeRoute() {
         retried = false
         rendered = false
+        awaitSurfaceOutput()
+    }
+
+    /** 切换画布或在原线路重新载入时，旧画面不能说明新输出已经就绪。 */
+    fun awaitSurfaceOutput() {
+        surfaceReady = false
         resetClock()
     }
 
@@ -24,8 +33,11 @@ internal class VideoDecodeRecovery(private val allowSoftwareRetry: Boolean) {
 
     /** 只计算连续前进的时间，忽略断点、跳转以及停顿。 */
     fun timedOut(positionMs: Long, outputReady: Boolean): Boolean {
-        rendered = rendered || outputReady
-        if (rendered) return false
+        if (outputReady) {
+            surfaceReady = true
+            rendered = true
+        }
+        if (surfaceReady) return false
         val delta = positionMs - previousMs
         elapsedMs = if (previousMs >= 0 && delta in 0..1000L) elapsedMs + delta else 0L
         previousMs = positionMs
