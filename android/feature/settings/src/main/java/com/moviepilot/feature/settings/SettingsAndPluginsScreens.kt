@@ -190,9 +190,7 @@ import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.PluginItemDto
 import com.moviepilot.rustbridge.PluginMarketPage
 import com.moviepilot.rustbridge.PluginMarketQuery
-import com.moviepilot.rustbridge.PluginMarketRefreshPollOutcome
-import com.moviepilot.rustbridge.PluginMarketRefreshScheduleSnapshot
-import com.moviepilot.rustbridge.PluginMarketRefreshTracker
+import com.moviepilot.rustbridge.PluginMarketRefresh
 import com.moviepilot.rustbridge.RustCoreBridge
 import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.SystemUpdateStatusDto
@@ -1081,7 +1079,12 @@ fun PluginsCenterScreen(
     }
 
     /** 同一轮刷新只接收最新票据，筛选与翻页不会截断已安装更新。 */
-    suspend fun readLists(installed: Boolean, market: Boolean, forceRefresh: Boolean): Boolean {
+    suspend fun readLists(
+        installed: Boolean,
+        market: Boolean,
+        forceRefresh: Boolean,
+        marketRefresh: PluginMarketRefresh = if (forceRefresh) PluginMarketRefresh.SNAPSHOT else PluginMarketRefresh.NONE,
+    ): Boolean {
         val expectedSession = pluginSession ?: return false
         if (!repository.isPluginFormSessionCurrent(expectedSession)) return false
         val (next, ticket) = readState.begin(installed, market)
@@ -1097,22 +1100,22 @@ fun PluginsCenterScreen(
                     if (installed) repository.fetchPluginsOrNull(installedOnly = true, forceRefresh = forceRefresh) else null
                 }
                 val marketRead = async {
-                    if (market) repository.fetchPluginMarketPage(marketQuery, 1, refresh = forceRefresh) else null
+                    if (market) repository.fetchPluginMarketPage(marketQuery, 1, refresh = marketRefresh) else null
                 }
                 installedRead.await() to marketRead.await()
             }
             if (!repository.isPluginFormSessionCurrent(expectedSession)) return false
-            successful = (!installed || loadedInstalled != null) && (!market || loadedMarket != null)
+            successful = (!installed || loadedInstalled != null) && (!market || loadedMarket?.stale == false)
             if (readState.acceptsMarket(ticket)) {
                 marketFailed = loadedMarket == null
-                marketSnapshotIsFresh = loadedMarket != null
-                if (loadedMarket?.stale == true) successful = false
+                marketSnapshotIsFresh = loadedMarket?.stale == false
                 if (loadedMarket != null) {
                     marketHead = loadedMarket
                     marketPlugins = loadedMarket.items
                     marketUpdates = loadedMarket.updates
                     loadedQuery = marketQuery
-                    completedUpdateIds = emptySet()
+                    // 仓库读取失败时服务端会回退到旧快照，不能据此恢复已完成的更新提示。
+                    if (!loadedMarket.stale) completedUpdateIds = emptySet()
                 }
             } else if (market) {
                 accepted = false
@@ -1152,40 +1155,17 @@ fun PluginsCenterScreen(
         return readLists(installed = true, market = true, forceRefresh = forceRefresh)
     }
 
-    /** 触发服务端刷新上游插件仓库任务，等待结束后再同步本地市场和已安装快照。 */
+    /** 让首屏请求直接刷新上游索引并返回新快照，不依赖后台调度状态。 */
     suspend fun refreshUpstreamPluginMarket(): Boolean {
         if (isRefreshingUpstream) return false
         val expectedAuth = facetSession as? SessionState.Authenticated ?: return false
         isRefreshingUpstream = true
-        isRefreshing = true
         try {
-            val baseline = repository.fetchScheduledServicesOrNull(expectedAuth)
-                ?: throw IllegalStateException("无法读取刷新任务状态")
-            val tracker = PluginMarketRefreshTracker(
-                baseline.firstOrNull { it.id == PluginMarketRefreshTracker.JOB_ID }
-                    ?.let(PluginMarketRefreshScheduleSnapshot::from),
+            val refreshed = readLists(
+                installed = true, market = true, forceRefresh = true, marketRefresh = PluginMarketRefresh.UPSTREAM,
             )
-            repository.triggerScheduler(PluginMarketRefreshTracker.JOB_ID, expectedAuth).getOrThrow()
-
-            var completed = false
-            for (attempt in 0 until 300) {
-                delay(1_000)
-                if (repository.session.value != expectedAuth) return false
-                val services = repository.fetchScheduledServicesOrNull(expectedAuth)
-                    ?: throw IllegalStateException("读取刷新任务状态失败，请稍后重试")
-                val task = services.firstOrNull { it.id == PluginMarketRefreshTracker.JOB_ID }
-                when (val outcome = tracker.observe(task?.let(PluginMarketRefreshScheduleSnapshot::from))) {
-                    PluginMarketRefreshPollOutcome.Pending -> Unit
-                    is PluginMarketRefreshPollOutcome.Failed -> throw IllegalStateException(outcome.message)
-                    PluginMarketRefreshPollOutcome.Succeeded -> {
-                        completed = true
-                        break
-                    }
-                }
-            }
-            if (!completed) throw IllegalStateException(PluginMarketRefreshTracker.TIMEOUT_MESSAGE)
             if (repository.session.value != expectedAuth) return false
-            if (!reloadBoth(forceRefresh = true)) throw IllegalStateException("插件列表刷新失败，请稍后重试")
+            if (!refreshed) throw IllegalStateException("插件列表刷新失败，请稍后重试")
             snackbar?.showSnackbar("上游插件仓库已刷新，插件列表已更新")
             return true
         } catch (error: CancellationException) {

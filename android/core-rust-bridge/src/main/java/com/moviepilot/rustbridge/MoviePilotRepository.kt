@@ -8616,13 +8616,19 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 )
             }.distinctBy { it.id }
 
-    /** 按会话读取市场指定页，独立保留已安装插件更新和全目录筛选项。 */
-    suspend fun fetchPluginMarketPage(query: PluginMarketQuery, page: Int, refresh: Boolean = false): PluginMarketPage? {
+    /** 上游同步只在首屏发送 force，慢速仓库沿用原有的五分钟等待上限。 */
+    suspend fun fetchPluginMarketPage(
+        query: PluginMarketQuery,
+        page: Int,
+        refresh: PluginMarketRefresh = PluginMarketRefresh.NONE,
+    ): PluginMarketPage? {
         val expected = capturePluginFormSession() ?: return null
         val auth = synchronized(sessionLock) { pluginFormAuth(expected) } ?: return null
+        val timeout = if (page == 1 && refresh == PluginMarketRefresh.UPSTREAM) 300L else null
         val response = authedRequest(
             listOf("plugin", "market", "page"), query = query.parameters(page, refresh),
             expectedSession = auth, cancellable = true,
+            readTimeoutSeconds = timeout, callTimeoutSeconds = timeout,
         ).getOrNull() ?: return null
         currentCoroutineContext().ensureActive()
         if (!isPluginFormSessionCurrent(expected) || response.status !in 200..299) return null
