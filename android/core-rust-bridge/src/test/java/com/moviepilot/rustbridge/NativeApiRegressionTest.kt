@@ -2796,6 +2796,11 @@ class NativeApiRegressionTest {
             assertEquals(1, page.total)
             assertTrue(legacyQueries.single().contains("state=market"))
             assertTrue(legacyQueries.single().contains("force=true"))
+            // 普通筛选读取复用已缓存的旧清单，不重复请求完整市场接口。
+            val filtered = repo.fetchPluginMarketPage(query, 1, PluginMarketRefresh.NONE)
+                ?: error("旧版市场缓存应可筛选")
+            assertEquals(listOf("Demo"), filtered.items.map { it.id })
+            assertEquals(1, legacyQueries.size)
         }
     }
 

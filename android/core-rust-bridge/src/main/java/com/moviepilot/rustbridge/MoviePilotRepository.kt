@@ -8669,7 +8669,7 @@ class MoviePilotRepository internal constructor(
             // 已发布服务端尚未提供分页市场接口，回退旧市场清单并在本地完成筛选、排序。
             val legacy = fetchPluginsInternal(
                 installedOnly = false,
-                forceRefresh = true,
+                forceRefresh = refresh != PluginMarketRefresh.NONE,
                 forceMarket = refresh == PluginMarketRefresh.UPSTREAM,
             ) ?: return null
             return legacyPluginMarketPage(query, legacy)
