@@ -24,7 +24,9 @@ public final class NativeSessionManager: ObservableObject {
         NativeAuthenticationClient(address: $0.address, language: language ?? .current)
       },
       makeAPI: {
-        try APIClient(address: $0.address, token: $0.accessToken, language: language ?? .current)
+        try APIClient(
+          address: $0.address, token: $0.accessToken, language: language ?? .current,
+          clientHeaders: ClientDeviceContext.currentHeaders())
       })
   }
 

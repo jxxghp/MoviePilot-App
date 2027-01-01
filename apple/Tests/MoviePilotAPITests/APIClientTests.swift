@@ -929,10 +929,39 @@ struct APIClientTests {
     #expect(directHitsAfterReset == 3)
   }
 
+  /// 全部已认证 API 请求附带客户端设备上下文头，未登录请求不泄露设备头且调用方显式头优先。
+  @Test func attachesClientDeviceHeadersOnlyOnAuthenticatedRequests() async throws {
+    let deviceHeaders = ClientDeviceContext.headers(
+      clientID: "device-ios-1",
+      deviceName: "iPhone 16",
+      platform: "iOS",
+      appVersion: "2.2.3"
+    )
+    APIURLProtocol.state.prepare(body: Data(#"{"success":true,"message":"","data":[]}"#.utf8))
+    let authedClient = try Self.client(token: "synthetic.token", clientHeaders: deviceHeaders)
+    _ = try await authedClient.request(
+      APIEndpoint(path: ["mediaserver", "browse"]), as: [JSONValue].self)
+    let authedRequest = try #require(APIURLProtocol.state.requests().first?.request)
+    #expect(authedRequest.value(forHTTPHeaderField: "X-MP-Client-Id") == "device-ios-1")
+    #expect(authedRequest.value(forHTTPHeaderField: "X-MP-Device-Name") == "iPhone 16")
+    #expect(authedRequest.value(forHTTPHeaderField: "X-MP-Platform") == "iOS")
+    #expect(authedRequest.value(forHTTPHeaderField: "X-MP-App-Version") == "2.2.3")
+
+    // 未认证请求（token == nil）不附带客户端设备上下文头。
+    APIURLProtocol.state.prepare(body: Data(#"{"success":true,"message":"","data":[]}"#.utf8))
+    let anonClient = try Self.client(token: nil, clientHeaders: deviceHeaders)
+    _ = try await anonClient.request(
+      APIEndpoint(path: ["mediaserver", "browse"]), as: [JSONValue].self)
+    let anonRequest = try #require(APIURLProtocol.state.requests().first?.request)
+    #expect(anonRequest.value(forHTTPHeaderField: "X-MP-Client-Id") == nil)
+    #expect(anonRequest.value(forHTTPHeaderField: "X-MP-Device-Name") == nil)
+  }
+
   /// 注入污染配置来证明客户端清理边界；不会读本机真实账号或 Cookie。
   private static func client(
     address: String = "https://example.test/moviepilot/", token: String? = "synthetic.token",
-    language: AppLanguage = .simplifiedChinese
+    language: AppLanguage = .simplifiedChinese,
+    clientHeaders: [String: String] = [:]
   ) throws -> APIClient {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [APIURLProtocol.self]
@@ -941,7 +970,7 @@ struct APIClientTests {
     ]
     return try APIClient(
       address: ServerAddress(address), token: token, language: language,
-      configuration: configuration)
+      clientHeaders: clientHeaders, configuration: configuration)
   }
 }
 

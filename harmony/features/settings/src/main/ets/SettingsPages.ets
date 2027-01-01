@@ -1382,7 +1382,7 @@ export struct HarmonyPluginsPage {
     const query = this.marketQuery();
     const key = JSON.stringify(query);
     if (append && (this.activeTabIdx !== 1 || this.marketPending || this.marketQueryKey !== key ||
-      this.marketPage * 20 >= this.marketTotal)) { return false; }
+      this.marketPlugins.length >= this.marketTotal || this.marketPage * 20 >= this.marketTotal)) { return false; }
     if (!force && !append && this.marketPending && this.pendingMarketKey === key) { return false; }
     if (!force && !append && this.marketLoadedOnce && this.marketQueryKey === key) { return true; }
     const generation = this.marketSessionGeneration;

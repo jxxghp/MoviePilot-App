@@ -185,6 +185,9 @@ export {
   MpWorkflowItem,
   MpPluginMarketPage,
   MpPluginItem,
+  shouldFallbackLegacyPluginMarket,
+  normalizeLegacyPluginRepoKey,
+  buildLegacyPluginMarketPage,
   MpRecommendSource,
   MpOperationOutcome,
   MpUserItem,
@@ -330,6 +333,7 @@ export {
 export {
   HarmonyPlaybackSyncTracker,
   HarmonyPlaybackProgressReporter,
+  sanitizeHarmonyHttpHeaderValue,
   PLAYBACK_SYNC_REVISION_KEY,
   FAVORITES_SYNC_REVISION_KEY
 } from './src/main/ets/api/HarmonyPlaybackProgressReporter';

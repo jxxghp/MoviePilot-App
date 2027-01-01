@@ -16,6 +16,26 @@ export const PLAYBACK_SYNC_REVISION_KEY: string = 'mp_playback_progress_revision
 /** 媒体库收藏状态变更后递增，通知发现页同步刷新「我的收藏」。 */
 export const FAVORITES_SYNC_REVISION_KEY: string = 'mp_favorites_sync_revision';
 
+/** 清洗 HTTP 请求头值：仅保留可见 ASCII 并折叠空白，防止非 ASCII 设备名引发请求头异常。 */
+export function sanitizeHarmonyHttpHeaderValue(raw: string, fallback: string): string {
+  let result = '';
+  let previousWasSpace = true;
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code >= 0x21 && code <= 0x7e) {
+      result += raw.charAt(i);
+      previousWasSpace = false;
+    } else if (code === 0x20 || code === 0x09) {
+      if (!previousWasSpace) {
+        result += ' ';
+        previousWasSpace = true;
+      }
+    }
+  }
+  const trimmed = result.trim();
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
 /** 单次播放会话的状态机持有器（封装 `RustCoreBridge.planPlaybackSyncStep`）。 */
 export class HarmonyPlaybackSyncTracker {
   private state: PlaybackSyncState;
@@ -172,14 +192,29 @@ export class HarmonyPlaybackProgressReporter {
     return '2.0.3';
   }
 
-  /** 请求 `/stream-info` 时附加的客户端设备上下文请求头。 */
+  /** 客户端设备上下文请求头：随全部已认证 API 请求附带（含 `/stream-info`），供服务端识别设备身份。 */
   async getClientHeaders(): Promise<Record<string, string>> {
     const cid = await this.ensureClientId();
     const headers: Record<string, string> = {};
-    headers['X-MP-Client-Id'] = cid;
-    headers['X-MP-Device-Name'] = this.getDeviceName();
+    headers['X-MP-Client-Id'] = sanitizeHarmonyHttpHeaderValue(cid, 'moviepilot-harmony');
+    headers['X-MP-Device-Name'] = sanitizeHarmonyHttpHeaderValue(this.getDeviceName(), 'HarmonyOS');
     headers['X-MP-Platform'] = 'HarmonyOS';
-    headers['X-MP-App-Version'] = this.getAppVersion();
+    headers['X-MP-App-Version'] = sanitizeHarmonyHttpHeaderValue(this.getAppVersion(), '2.0.3');
+    return headers;
+  }
+
+  /** 同步构造已认证常规 API 所需的设备上下文头，避免在请求派发前引入微任务延迟；未加载时异步预热持久化设备 ID。 */
+  getClientHeadersSync(): Record<string, string> {
+    if (!this.clientIdLoaded) {
+      this.ensureClientId().catch((): void => {});
+    }
+    const headers: Record<string, string> = {};
+    if (this.cachedClientId.length > 0) {
+      headers['X-MP-Client-Id'] = sanitizeHarmonyHttpHeaderValue(this.cachedClientId, 'moviepilot-harmony');
+    }
+    headers['X-MP-Device-Name'] = sanitizeHarmonyHttpHeaderValue(this.getDeviceName(), 'HarmonyOS');
+    headers['X-MP-Platform'] = 'HarmonyOS';
+    headers['X-MP-App-Version'] = sanitizeHarmonyHttpHeaderValue(this.getAppVersion(), '2.0.3');
     return headers;
   }
 

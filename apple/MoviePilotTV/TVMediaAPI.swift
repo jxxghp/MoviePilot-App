@@ -126,6 +126,9 @@ final class TVMediaAPI {
     req.httpMethod = method
     req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
     req.setValue("application/json", forHTTPHeaderField: "Accept")
+    for (headerName, headerValue) in ClientDeviceContext.currentHeaders() {
+      req.setValue(headerValue, forHTTPHeaderField: headerName)
+    }
     if let body {
       req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
       req.httpBody = body
@@ -1165,6 +1168,9 @@ final class TVMediaAPI {
     var req = URLRequest(url: url)
     req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
     req.setValue("application/json", forHTTPHeaderField: "Accept")
+    for (headerName, headerValue) in ClientDeviceContext.currentHeaders() {
+      req.setValue(headerValue, forHTTPHeaderField: headerName)
+    }
     let (data, response) = try await session.data(for: req)
     guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
       throw URLError(.badServerResponse)

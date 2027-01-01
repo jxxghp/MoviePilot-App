@@ -767,6 +767,8 @@ struct NativePluginMarketPage: View {
       cachedMarket = updatedMarket
       NativePageDataCache.shared.set(cachedMarket, for: marketCacheKey, session: session)
     }
+    NativeLegacyMarketCatalogCache.shared.markUpdated(
+      scope: session.scope, pluginID: id, sourcePluginID: sourcePluginID)
   }
 
   private func scheduleMarketUpdateSync(refreshMarketFromServer: Bool, forceRemoteIndex: Bool) {
@@ -1068,6 +1070,7 @@ struct NativePluginMarketPage: View {
       }
       installedPlugins.removeAll { $0.id == plugin.id }
       NativePageDataCache.shared.set(installedPlugins, for: "plugins|installed", session: session)
+      NativeLegacyMarketCatalogCache.shared.invalidate(scope: session.scope)
       feedback = NativePluginMarketFeedback(isError: false, message: "已卸载「\(plugin.displayName)」。")
     } catch {
       feedback = NativePluginMarketFeedback(isError: true, message: "卸载插件失败，请稍后重试。")
@@ -1132,6 +1135,68 @@ private struct NativeInstalledPluginOrderSheet: View {
   }
 }
 
+/// 旧版服务端完整市场清单的会话级缓存：避免回退旧接口后每次筛选、排序都重复请求 404 或全量拉取。
+@MainActor
+private final class NativeLegacyMarketCatalogCache {
+  static let shared = NativeLegacyMarketCatalogCache()
+
+  private var scope: NativeSessionScope?
+  private var isLegacy = false
+  private var catalog: [NativeMarketPluginRecord]?
+
+  /// 当前会话已确认缺少分页市场接口且有缓存时返回完整清单。
+  func cachedCatalog(for scope: NativeSessionScope) -> [NativeMarketPluginRecord]? {
+    guard self.scope == scope, isLegacy else { return nil }
+    return catalog
+  }
+
+  /// 标记当前会话回退旧市场接口并缓存补齐统计、评分后的清单。
+  func storeLegacyCatalog(_ items: [NativeMarketPluginRecord], for scope: NativeSessionScope) {
+    self.scope = scope
+    isLegacy = true
+    catalog = items
+  }
+
+  /// 新分页接口恢复可用时解除当前会话的旧版回退标记。
+  func clearLegacy(for scope: NativeSessionScope) {
+    guard self.scope == scope else { return }
+    isLegacy = false
+    catalog = nil
+  }
+
+  /// 卸载或结构变化时清空缓存清单，下次读取重新拉取。
+  func invalidate(scope: NativeSessionScope) {
+    guard self.scope == scope else { return }
+    catalog = nil
+  }
+
+  /// 安装或更新单个插件后同步更新缓存中的安装与更新标记。
+  func markUpdated(scope: NativeSessionScope, pluginID: String, sourcePluginID: String?) {
+    guard self.scope == scope, let current = catalog, !current.isEmpty else { return }
+    let projected = PluginUpdateProjection.markUpdatedInMarket(
+      current.map {
+        PluginUpdateProjectionItem(
+          id: $0.id, sourcePluginID: $0.sourcePluginID, hasUpdate: $0.hasUpdate,
+          repoURL: $0.repoURL)
+      },
+      pluginID: pluginID,
+      sourcePluginID: sourcePluginID
+    )
+    catalog = zip(current, projected).map { record, item in
+      var next = record
+      let matched =
+        next.id.caseInsensitiveCompare(pluginID) == .orderedSame
+        || (sourcePluginID.map { !$0.isEmpty && next.id.caseInsensitiveCompare($0) == .orderedSame }
+          == true)
+      if next.hasUpdate != item.hasUpdate || matched {
+        next.installed = true
+        next.hasUpdate = item.hasUpdate
+      }
+      return next
+    }
+  }
+}
+
 /// 市场展示页与全局元数据。
 private struct NativeMarketPage: Decodable, Sendable {
   /// 全市场筛选项与不受当前分页影响的更新候选。
@@ -1147,17 +1212,156 @@ private struct NativeMarketPage: Decodable, Sendable {
   let stale: Bool
   let options: Options?
 
-  /// 使用相同的管理员会话读取更新投影或市场卡片。
+  /// 使用相同的管理员会话读取更新投影或市场卡片；旧版服务端返回 404/405 时回退旧市场清单并在本地筛选排序。
   @MainActor static func fetch(
     session: NativeSession, query: [URLQueryItem], force: Bool = false
   ) async throws -> Self {
+    let parsedQuery = PluginMarketLegacyQuery(queryItems: query, force: force)
+    if parsedQuery.page == 1 && !parsedQuery.refresh && !parsedQuery.force,
+      let cached = NativeLegacyMarketCatalogCache.shared.cachedCatalog(for: session.scope)
+    {
+      return buildLegacyPage(query: parsedQuery, catalog: cached)
+    }
+
     let endpoint = try APIEndpoint(
       path: ["plugin", "market", "page"],
       query: query + [URLQueryItem(name: "force", value: String(force))],
       maximumResponseBytes: 8 * 1024 * 1024, timeout: force ? 90 : 30)
-    return try await session.request(
-      endpoint, as: Self.self, requiring: PermissionRequirement(category: .admin)
+    do {
+      let loaded = try await session.request(
+        endpoint, as: Self.self, requiring: PermissionRequirement(category: .admin)
+      ).value
+      NativeLegacyMarketCatalogCache.shared.clearLegacy(for: session.scope)
+      return loaded
+    } catch let error as APIError
+      where parsedQuery.page == 1 && shouldFallbackToLegacy(error)
+    {
+      let catalog = try await fetchLegacyCatalog(
+        session: session, forceRefresh: parsedQuery.refresh || parsedQuery.force,
+        forceUpstream: parsedQuery.force)
+      return buildLegacyPage(query: parsedQuery, catalog: catalog)
+    }
+  }
+
+  /// 仅在分页接口明确不存在（404/405）时回退旧清单接口，不掩盖鉴权失败或网络错误。
+  private static func shouldFallbackToLegacy(_ error: APIError) -> Bool {
+    switch error {
+    case .notFound:
+      return true
+    case .httpStatus(let code):
+      return PluginMarketLegacyPageBuilder.shouldFallback(statusCode: code)
+    default:
+      return false
+    }
+  }
+
+  /// 回退拉取旧版 `GET /api/v1/plugin/?state=market` 并并行补齐统计与评分，缓存供后续筛选复用。
+  @MainActor private static func fetchLegacyCatalog(
+    session: NativeSession, forceRefresh: Bool, forceUpstream: Bool
+  ) async throws -> [NativeMarketPluginRecord] {
+    if !forceRefresh,
+      let cached = NativeLegacyMarketCatalogCache.shared.cachedCatalog(for: session.scope)
+    {
+      return cached
+    }
+    var legacyQuery = [URLQueryItem(name: "state", value: "market")]
+    if forceUpstream {
+      legacyQuery.append(URLQueryItem(name: "force", value: "true"))
+    }
+    let listEndpoint = try APIEndpoint(
+      path: ["plugin"],
+      query: legacyQuery,
+      maximumResponseBytes: 8 * 1024 * 1024,
+      timeout: forceUpstream ? 120 : 30,
+      trailingSlash: true)
+    async let statsTask: [String: Int]? = {
+      guard let ep = try? APIEndpoint(path: ["plugin", "statistic"]) else { return nil }
+      return try? await session.request(
+        ep, as: [String: Int].self, requiring: PermissionRequirement(category: .admin)
+      ).value
+    }()
+    async let ratingsTask: [String: NativePluginRatingSummary]? = {
+      guard let ep = try? APIEndpoint(path: ["plugin", "rating"]) else { return nil }
+      return try? await session.request(
+        ep, as: [String: NativePluginRatingSummary].self,
+        requiring: PermissionRequirement(category: .admin)
+      ).value
+    }()
+    let rawList = try await session.request(
+      listEndpoint, as: [NativeMarketPluginRecord].self,
+      requiring: PermissionRequirement(category: .admin)
     ).value
+    let (stats, ratings) = await (statsTask, ratingsTask)
+    try Task.checkCancellation()
+
+    var lowerStats: [String: Int] = [:]
+    if let stats {
+      for (key, value) in stats {
+        lowerStats[key.lowercased()] = value
+      }
+    }
+    var lowerRatings: [String: NativePluginRatingSummary] = [:]
+    if let ratings {
+      for (key, value) in ratings {
+        lowerRatings[key.lowercased()] = value
+      }
+    }
+    var seenIDs: Set<String> = []
+    let enriched: [NativeMarketPluginRecord] = rawList.compactMap { raw in
+      guard !raw.id.isEmpty, seenIDs.insert(raw.id).inserted else { return nil }
+      var item = raw
+      let idKey = item.id.lowercased()
+      let sourceKey = item.sourcePluginID?.lowercased()
+      let statCount = max(
+        lowerStats[idKey] ?? 0,
+        sourceKey.flatMap { lowerStats[$0] } ?? 0
+      )
+      item.installCount = max(item.installCount, statCount)
+      if let rating = lowerRatings[idKey] ?? sourceKey.flatMap({ lowerRatings[$0] }) {
+        if item.averageRating <= 0 {
+          item.averageRating = rating.averageRating
+        }
+        item.ratingCount = max(item.ratingCount, rating.ratingCount)
+      }
+      return item
+    }
+    NativeLegacyMarketCatalogCache.shared.storeLegacyCatalog(enriched, for: session.scope)
+    return enriched
+  }
+
+  /// 使用与服务端一致的规则将旧版完整清单组装为首屏分页结果。
+  private static func buildLegacyPage(
+    query: PluginMarketLegacyQuery, catalog: [NativeMarketPluginRecord]
+  ) -> Self {
+    let entries = catalog.map {
+      PluginMarketLegacyEntry(
+        id: $0.id,
+        name: $0.displayName,
+        summary: $0.summary,
+        author: $0.author,
+        labels: $0.labels,
+        repositoryURL: $0.repoURL,
+        version: $0.version,
+        installed: $0.installed,
+        hasUpdate: $0.hasUpdate,
+        installCount: $0.installCount,
+        addTime: $0.addTime,
+        averageRating: $0.averageRating
+      )
+    }
+    let built = PluginMarketLegacyPageBuilder.build(query: query, entries: entries)
+    return Self(
+      items: built.itemIndices.map { catalog[$0] },
+      total: built.total,
+      revision: built.revision,
+      stale: false,
+      options: Options(
+        authors: built.authors,
+        labels: built.labels,
+        repos: built.repos,
+        updates: built.updateIndices.map { catalog[$0] }
+      )
+    )
   }
 }
 
@@ -4147,10 +4351,10 @@ private struct NativeMarketPluginRecord: Codable, Sendable, Identifiable, Equata
   let renderMode: String?
   let state: Bool?
   var repoURL: String?
-  let installCount: Int
+  var installCount: Int
   let addTime: Int
-  let averageRating: Double
-  let ratingCount: Int
+  var averageRating: Double
+  var ratingCount: Int
   let history: [String: String]?
 
   var isVuePlugin: Bool { renderMode?.lowercased() == "vue" }

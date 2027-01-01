@@ -42,7 +42,7 @@ public struct PluginMarketFacetOptions: Equatable, Sendable {
     return Self(
       authors: authors.sorted(by: facetValuePrecedes),
       labels: labels.sorted(by: facetValuePrecedes),
-      repositories: repositories.sorted(by: facetValuePrecedes))
+      repositories: repositories.sorted(by: repositoryPrecedes))
   }
 
   /// 过滤时同维度使用 OR，不同维度使用 AND；返回快照中的逐条索引，避免同 ID 记录互相串扰。
@@ -129,8 +129,12 @@ public struct PluginMarketFacetOptions: Equatable, Sendable {
     }
   }
 
-  private static func normalizedRepositoryKey(_ value: String) -> String {
+  /// 规范化仓库标识：本地仓库统一归并至 `local://`，其余仓库去除多余尾斜杠。
+  public static func normalizedRepositoryKey(_ value: String) -> String {
     var normalized = cleanFacetValue(value)
+    if normalized.lowercased().hasPrefix("local://") {
+      return "local://"
+    }
     while normalized.count > 1 && normalized.hasSuffix("/") {
       normalized.removeLast()
     }
@@ -139,6 +143,12 @@ public struct PluginMarketFacetOptions: Equatable, Sendable {
 
   private static func cleanFacetValue(_ value: String) -> String {
     value.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private static func repositoryPrecedes(_ lhs: String, _ rhs: String) -> Bool {
+    if lhs == "local://" && rhs != "local://" { return true }
+    if lhs != "local://" && rhs == "local://" { return false }
+    return facetValuePrecedes(lhs, rhs)
   }
 
   private static func facetValuePrecedes(_ lhs: String, _ rhs: String) -> Bool {

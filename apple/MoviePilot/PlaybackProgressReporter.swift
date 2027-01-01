@@ -136,7 +136,6 @@ private final class PlaybackBackgroundTaskLease {
 final class PlaybackProgressReporter {
   static let shared = PlaybackProgressReporter()
 
-  private static let clientIDKey = "nativeV2.playback.clientId"
   // v1 没有记录归属，不能将旧记录猜测归入当前账号。
   private static let legacyPendingStopsKey = "nativeV2.playback.pendingStops"
 
@@ -146,35 +145,22 @@ final class PlaybackProgressReporter {
 
   /// 当前设备匿名稳定的安装标识，用于隔离多台设备在媒体服务器上的并发播放会话。
   var clientID: String {
-    if let existing = UserDefaults.standard.string(forKey: Self.clientIDKey), !existing.isEmpty {
-      return existing
-    }
-    let generated = UUID().uuidString.lowercased()
-    UserDefaults.standard.set(generated, forKey: Self.clientIDKey)
-    return generated
+    ClientDeviceContext.currentClientID()
   }
 
   /// 当前设备展示名称，供 Emby / Jellyfin / Plex 仪表盘展示。
   var deviceName: String {
-    let model = UIDevice.current.model.trimmingCharacters(in: .whitespacesAndNewlines)
-    let name = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !name.isEmpty { return name }
-    return model.isEmpty ? "iPhone" : model
+    ClientDeviceContext.currentDeviceName()
   }
 
   /// 当前 App 版本号。
   var appVersion: String {
-    (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "2.0.3"
+    ClientDeviceContext.currentAppVersion()
   }
 
-  /// 请求 `/stream-info` 时附加的客户端设备上下文请求头。
+  /// 客户端设备上下文请求头：随全部已认证 API 请求附带（含 `/stream-info`），供服务端识别设备身份。
   func clientHeaders() -> [String: String] {
-    [
-      "X-MP-Client-Id": clientID,
-      "X-MP-Device-Name": deviceName,
-      "X-MP-Platform": "iOS",
-      "X-MP-App-Version": appVersion,
-    ]
+    ClientDeviceContext.currentHeaders()
   }
 
   /// 按串行队列提交一条播放进度或会话状态，不取消已在途的暂停/停止请求。

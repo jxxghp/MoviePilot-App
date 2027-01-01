@@ -109,12 +109,12 @@ class PlaybackProgressReporter(
             info.versionName?.takeIf { it.isNotBlank() } ?: "2.0.3"
         }.getOrDefault("2.0.3")
 
-    /** 客户端设备上下文请求头：随全部已认证 API 请求附带（含 `/stream-info`），供服务端识别设备身份。 */
+    /** 客户端设备上下文请求头：随全部已认证 API 请求附带（含 `/stream-info`），供服务端识别设备身份；清洗非 ASCII 避免 OkHttp 拒绝请求头。 */
     fun clientHeaders(): Map<String, String> = mapOf(
-        "X-MP-Client-Id" to clientId,
-        "X-MP-Device-Name" to deviceName,
+        "X-MP-Client-Id" to sanitizeHeaderValue(clientId, "moviepilot-android"),
+        "X-MP-Device-Name" to sanitizeHeaderValue(deviceName, "Android"),
         "X-MP-Platform" to "Android",
-        "X-MP-App-Version" to appVersion,
+        "X-MP-App-Version" to sanitizeHeaderValue(appVersion, "2.0.3"),
     )
 
     /** 自有库先保存具备会话的进度再提交，第三方服务器仍在停止事件失败后排队。 */
@@ -343,5 +343,25 @@ class PlaybackProgressReporter(
         private const val PREFS_NAME = "mp_playback_sync_v1"
         private const val KEY_CLIENT_ID = "client_id"
         private const val KEY_PENDING_STOPS = "pending_stops"
+
+        /** 清洗 HTTP 请求头值：仅保留可见 ASCII 并折叠空白，防止非 ASCII 设备名被 OkHttp 拒绝。 */
+        internal fun sanitizeHeaderValue(raw: String, fallback: String): String {
+            val out = StringBuilder(raw.length)
+            var previousWasSpace = true
+            for (ch in raw) {
+                val code = ch.code
+                if (code in 0x21..0x7E) {
+                    out.append(ch)
+                    previousWasSpace = false
+                } else if (code == 0x20 || code == 0x09) {
+                    if (!previousWasSpace) {
+                        out.append(' ')
+                        previousWasSpace = true
+                    }
+                }
+            }
+            val cleaned = out.toString().trim()
+            return cleaned.ifEmpty { fallback }
+        }
     }
 }

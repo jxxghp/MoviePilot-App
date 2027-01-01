@@ -2818,6 +2818,37 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 全部已认证 API 请求附带客户端设备上下文头，且非 ASCII/控制字符设备名会被安全清洗以免被 OkHttp 拒绝。 */
+    @Test fun authenticatedRequestsAttachSanitizedClientDeviceHeaders() = runBlocking {
+        assertEquals("Pixel 9 Pro", PlaybackProgressReporter.sanitizeHeaderValue("Pixel 9 Pro", "Android"))
+        assertEquals("XiaoMi TV", PlaybackProgressReporter.sanitizeHeaderValue("小米电视 XiaoMi\r\n TV", "Android"))
+        assertEquals("Android", PlaybackProgressReporter.sanitizeHeaderValue("小米盒子", "Android"))
+        ApiFixture().use { api ->
+            val seenHeaders = CopyOnWriteArrayList<Map<String, String>>()
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/mediaserver/clients")) {
+                    seenHeaders += mapOf(
+                        "id" to exchange.requestHeaders["X-MP-Client-Id"]?.firstOrNull().orEmpty(),
+                        "device" to exchange.requestHeaders["X-MP-Device-Name"]?.firstOrNull().orEmpty(),
+                        "platform" to exchange.requestHeaders["X-MP-Platform"]?.firstOrNull().orEmpty(),
+                        "version" to exchange.requestHeaders["X-MP-App-Version"]?.firstOrNull().orEmpty(),
+                    )
+                    exchange.reply(200, "[]")
+                } else {
+                    exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            repo.fetchMediaServerClients()
+            val captured = seenHeaders.single()
+            assertTrue(captured["id"].orEmpty().isNotBlank())
+            assertTrue(captured["device"].orEmpty().isNotBlank())
+            assertEquals("Android", captured["platform"])
+            assertTrue(captured["version"].orEmpty().isNotBlank())
+        }
+    }
+
     /** 插件图标解析须对齐 Web `/plugin_icon/` 静态约定，兼容绝对地址与 `/api/` 并拒绝路径穿越，且已安装与市场列表规则一致。 */
     @Test fun pluginIconResolutionAlignsWithWebStaticDirAndRejectsUnsafePaths() = runBlocking {
         ApiFixture().use { api ->

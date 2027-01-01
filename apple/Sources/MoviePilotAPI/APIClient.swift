@@ -337,6 +337,7 @@ public final class ExternalImageHostCircuitBreaker: @unchecked Sendable {
 public final class APIClient: Sendable {
   private let address: ServerAddress
   private let token: String?
+  private let clientHeaders: [String: String]
   private let languageBox: APILanguageBox
   private let imageSettingsBox: APIImageSettingsBox
   private let session: URLSession
@@ -369,17 +370,19 @@ public final class APIClient: Sendable {
   /// 生产使用独立临时会话；未登录端点可省略令牌，不从全局 Cookie 或 Keychain 猜测身份。
   public convenience init(
     address: ServerAddress, token: String? = nil, language: AppLanguage = .simplifiedChinese,
-    imageSettings: APIImageSettings = APIImageSettings()
+    imageSettings: APIImageSettings = APIImageSettings(),
+    clientHeaders: [String: String] = [:]
   ) throws {
     try self.init(
       address: address, token: token, language: language, imageSettings: imageSettings,
-      configuration: .ephemeral)
+      clientHeaders: clientHeaders, configuration: .ephemeral)
   }
 
   /// 测试仅注入 URLProtocol，仍执行真实请求构造和流式边界；清理配置中的共享身份。
   init(
     address: ServerAddress, token: String?, language: AppLanguage = .simplifiedChinese,
     imageSettings: APIImageSettings = APIImageSettings(),
+    clientHeaders: [String: String] = [:],
     configuration: URLSessionConfiguration
   ) throws {
     if let token {
@@ -389,6 +392,7 @@ public final class APIClient: Sendable {
     }
     self.address = address
     self.token = token
+    self.clientHeaders = clientHeaders
     self.languageBox = APILanguageBox(language)
     self.imageSettingsBox = APIImageSettingsBox(imageSettings)
     configuration.httpShouldSetCookies = false
@@ -461,6 +465,7 @@ public final class APIClient: Sendable {
           for (key, value) in extraHeaders {
             request.setValue(value, forHTTPHeaderField: key)
           }
+          self.applyAuthenticatedClientHeaders(to: &request)
           if endpoint.agentHistoryV2 {
             request.setValue("2", forHTTPHeaderField: "X-MoviePilot-Agent-History")
           }
@@ -746,6 +751,7 @@ public final class APIClient: Sendable {
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
     request.setValue(currentLanguage.rawValue, forHTTPHeaderField: "X-MoviePilot-Locale")
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    applyAuthenticatedClientHeaders(to: &request)
     CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
 
     do {
@@ -1045,6 +1051,7 @@ public final class APIClient: Sendable {
       request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
     }
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    applyAuthenticatedClientHeaders(to: &request)
     if endpoint.agentHistoryV2 {
       request.setValue("2", forHTTPHeaderField: "X-MoviePilot-Agent-History")
     }
@@ -1123,6 +1130,14 @@ public final class APIClient: Sendable {
       throw error.code == .timedOut ? APIError.timedOut : APIError.unavailable
     } catch {
       throw APIError.unavailable
+    }
+  }
+
+  /// 全部已认证 API 请求附带客户端设备上下文头，供服务端向媒体服务器声明真实设备身份；不覆盖调用方已设同名头。
+  private func applyAuthenticatedClientHeaders(to request: inout URLRequest) {
+    guard token != nil, !clientHeaders.isEmpty else { return }
+    for (key, value) in clientHeaders where request.value(forHTTPHeaderField: key) == nil {
+      request.setValue(value, forHTTPHeaderField: key)
     }
   }
 
