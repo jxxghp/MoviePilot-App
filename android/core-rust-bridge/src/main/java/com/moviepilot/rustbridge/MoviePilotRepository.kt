@@ -1438,13 +1438,16 @@ class MoviePilotRepository internal constructor(
             } else captureAuthFailureHandler(url, auth.token)
             onAuthFailure to transport.captureCookieRequest(url, auth.token)
         }
+        // 全部已认证 API 请求统一附带客户端设备上下文头（X-MP-Client-Id 等），
+        // 让服务端在浏览、详情等代客户端向媒体服务器发起的请求上也能识别真实设备身份。
+        val requestHeaders = playbackProgressReporter.clientHeaders() + extraHeaders
         val resp = runCatching {
             transport.execute(
                 url = url,
                 method = method,
                 token = auth.token,
                 body = body,
-                extraHeaders = extraHeaders,
+                extraHeaders = requestHeaders,
                 readTimeoutSeconds = readTimeoutSeconds,
                 callTimeoutSeconds = callTimeoutSeconds,
                 cancellable = cancellable,
