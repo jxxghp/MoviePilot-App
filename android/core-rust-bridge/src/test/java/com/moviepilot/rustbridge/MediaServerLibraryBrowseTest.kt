@@ -207,6 +207,43 @@ class MediaServerLibraryBrowseTest {
         assertEquals((239 until 279).map(Int::toString), pager.state.value.items.map { it.itemId })
     }
 
+    /** 验证音乐曲目过滤排序、时长格式化及 Navidrome 接口分流，与 Web/Apple 契约一致。 */
+    @Test fun albumTrackSortingFormattingAndRoutingMatchWebContract() {
+        assertTrue(MoviePilotRepository.prefersSeasonEpisodesForAlbumTracks("navidrome"))
+        assertTrue(MoviePilotRepository.prefersSeasonEpisodesForAlbumTracks(" Navidrome "))
+        assertFalse(MoviePilotRepository.prefersSeasonEpisodesForAlbumTracks("local"))
+        assertFalse(MoviePilotRepository.prefersSeasonEpisodesForAlbumTracks("emby"))
+
+        assertEquals("3:45", MoviePilotRepository.formatTrackDurationMs(225_000L))
+        assertEquals("1:02:05", MoviePilotRepository.formatTrackDurationMs(3_725_000L))
+        assertNull(MoviePilotRepository.formatTrackDurationMs(0L))
+        assertNull(MoviePilotRepository.formatTrackDurationMs(null))
+
+        val raw = listOf(
+            MediaServerBrowseItemDto(itemId = "folder", type = "Folder", title = "Bonus"),
+            MediaServerBrowseItemDto(itemId = "t3", type = "Audio", title = "Track 3", discNumber = 1, trackNumber = 3),
+            MediaServerBrowseItemDto(itemId = "t1", type = "Audio", title = "Track 1", discNumber = 1, trackNumber = 1),
+            MediaServerBrowseItemDto(itemId = "t1", type = "Audio", title = "Track 1 dup", discNumber = 1, trackNumber = 1),
+            MediaServerBrowseItemDto(itemId = "t2", type = "Audio", title = "Track 2", seasonNumber = 1, episodeNumber = 2, resumePositionMs = 45_000L),
+            MediaServerBrowseItemDto(itemId = "d2t1", type = "Audio", title = "Disc 2 Track 1", discNumber = 2, trackNumber = 1),
+        )
+        val sorted = MoviePilotRepository.filterAndSortAlbumTracks(raw)
+        assertEquals(listOf("t1", "t2", "t3", "d2t1"), sorted.map { it.itemId })
+        assertEquals(1, MoviePilotRepository.smartNextPlayableTrackIndex(sorted))
+
+        val unordered = listOf(
+            MediaServerBrowseItemDto(itemId = "b", type = "Audio", title = "Beta"),
+            MediaServerBrowseItemDto(itemId = "a", type = "Audio", title = "Alpha"),
+        )
+        assertEquals(listOf("b", "a"), MoviePilotRepository.filterAndSortAlbumTracks(unordered).map { it.itemId })
+        assertEquals(0, MoviePilotRepository.smartNextPlayableTrackIndex(unordered))
+
+        val album = MediaServerBrowseItemDto(itemId = "alb", type = "MusicAlbum", title = "床边故事", subtitle = "周杰伦")
+        assertTrue(album.isMusicAlbum)
+        assertTrue(album.isMusicItem)
+        assertEquals("周杰伦", album.resolvedArtist)
+    }
+
     /** 构造真实零基偏移的合成分页响应，保留最后不足一页的语义。 */
     private fun page(start: Int, total: Int = 300): MediaServerBrowsePageDto {
         val end = minOf(start + 20, total)

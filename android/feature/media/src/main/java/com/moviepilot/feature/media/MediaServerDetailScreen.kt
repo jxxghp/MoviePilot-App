@@ -118,6 +118,7 @@ import com.moviepilot.designsystem.CinematicCircleButton
 import com.moviepilot.designsystem.CinematicGlassCapsule
 import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.LocalBottomOverlayInset
+import com.moviepilot.designsystem.NativeSkeletonBlock
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.MultiSourceRatingsRow
 import com.moviepilot.designsystem.NativeAdaptiveBadge
@@ -688,16 +689,17 @@ private fun MediaServerDetailState.DetailContent(
         }
 
         val activeSrv = fetched.server.ifBlank { server }
-        val isMusicAlbumItem = fetched.itemType.equals("MusicAlbum", ignoreCase = true) ||
-            fetched.mediaType.equals("MusicAlbum", ignoreCase = true)
+        val isMusicAlbumItem = fetched.isMusicAlbum
+        val isAudioItem = fetched.isAudioTrack
+        val isMusicDetailItem = isMusicAlbumItem || isAudioItem
         val isEpisodeItem = fetched.itemType.equals("Episode", ignoreCase = true)
-        val isSeries = !isMusicAlbumItem && (fetched.itemType.equals("Series", ignoreCase = true) ||
+        val isSeries = !isMusicDetailItem && (fetched.itemType.equals("Series", ignoreCase = true) ||
             (MoviePilotRepository.isTvType(fetched.mediaType) &&
                 !isEpisodeItem &&
                 !fetched.itemType.equals("Season", ignoreCase = true)))
         val isSeason = fetched.itemType.equals("Season", ignoreCase = true)
 
-        isLoadingSimilar = similarItems.isEmpty()
+        isLoadingSimilar = !isMusicDetailItem && similarItems.isEmpty()
         isLoadingEpisodes = (isSeries || isSeason || isMusicAlbumItem) && episodes.isEmpty()
         detail = fetched
         fetched.favorite?.let { isFavorited = it }
@@ -715,6 +717,7 @@ private fun MediaServerDetailState.DetailContent(
 
         coroutineScope {
             val metadata = async {
+                if (isMusicDetailItem) return@async fetched
                 val enriched = repository.enrichMediaServerItemDetail(fetched, activeSrv, sessionOwner)
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (request == detailReloadRequest && repository.isGlobalSearchSessionCurrent(sessionOwner)) {
@@ -737,31 +740,36 @@ private fun MediaServerDetailState.DetailContent(
                     }
                 }
             }
-            launch {
-                try {
-                    val items = repository.fetchSimilarMediaForServerItem(metadata.await())
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    if (request == detailReloadRequest && repository.isGlobalSearchSessionCurrent(sessionOwner)) {
-                        similarItems = items
+            if (!isMusicDetailItem) {
+                launch {
+                    try {
+                        val items = repository.fetchSimilarMediaForServerItem(metadata.await())
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        if (request == detailReloadRequest && repository.isGlobalSearchSessionCurrent(sessionOwner)) {
+                            similarItems = items
+                        }
+                    } finally {
+                        if (request == detailReloadRequest) isLoadingSimilar = false
                     }
-                } finally {
-                    if (request == detailReloadRequest) isLoadingSimilar = false
                 }
             }
 
             if (isMusicAlbumItem) {
                 launch {
                     try {
-                        val tracks = repository.fetchMediaServerSeasonEpisodes(
-                            seriesId = fetched.itemId,
+                        val tracks = repository.fetchMediaServerAlbumTracks(
+                            albumId = fetched.itemId,
                             server = activeSrv,
-                            seasonId = null,
-                            seasonNumber = null,
+                            serverType = fetched.serverType,
                         )
-                        episodes = tracks
-                        selectedEpisodeId = tracks.firstOrNull()?.itemId
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        if (request == detailReloadRequest && repository.isGlobalSearchSessionCurrent(sessionOwner)) {
+                            episodes = tracks
+                            val smartTrackIdx = MoviePilotRepository.smartNextPlayableTrackIndex(tracks) ?: 0
+                            selectedEpisodeId = tracks.getOrNull(smartTrackIdx)?.itemId
+                        }
                     } finally {
-                        isLoadingEpisodes = false
+                        if (request == detailReloadRequest) isLoadingEpisodes = false
                     }
                 }
             } else if (isEpisodeItem && !fetched.seriesId.isNullOrBlank()) {
@@ -833,24 +841,26 @@ private fun MediaServerDetailState.DetailContent(
                 }
             }
 
-            launch {
-                val enriched = metadata.await()
-                val isTv = MoviePilotRepository.isTvType(enriched.mediaType.ifBlank { enriched.itemType })
-                val querySeason = if (isTv) (selectedSeasonNum ?: enriched.seasonNumber ?: 1) else null
-                val libSt = repository.checkMediaInLibraryStatus(toCardSeed(enriched), season = querySeason)
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                if (request != detailReloadRequest || !repository.isGlobalSearchSessionCurrent(sessionOwner)) return@launch
-                libraryStatus = libSt
-                if (isTv) {
-                    subscribedSeasons = libSt.subscribedSeasons.keys +
-                        (if (libSt.subscribed && querySeason != null) setOf(querySeason) else emptySet())
-                    libSt.seasonSubscribeIds.forEach { (k, v) -> seasonSubscribeIds[k] = v }
-                    if (querySeason != null && libSt.subscribeId != null) {
-                        seasonSubscribeIds.putIfAbsent(querySeason, libSt.subscribeId!!)
+            if (!isMusicDetailItem) {
+                launch {
+                    val enriched = metadata.await()
+                    val isTv = MoviePilotRepository.isTvType(enriched.mediaType.ifBlank { enriched.itemType })
+                    val querySeason = if (isTv) (selectedSeasonNum ?: enriched.seasonNumber ?: 1) else null
+                    val libSt = repository.checkMediaInLibraryStatus(toCardSeed(enriched), season = querySeason)
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (request != detailReloadRequest || !repository.isGlobalSearchSessionCurrent(sessionOwner)) return@launch
+                    libraryStatus = libSt
+                    if (isTv) {
+                        subscribedSeasons = libSt.subscribedSeasons.keys +
+                            (if (libSt.subscribed && querySeason != null) setOf(querySeason) else emptySet())
+                        libSt.seasonSubscribeIds.forEach { (k, v) -> seasonSubscribeIds[k] = v }
+                        if (querySeason != null && libSt.subscribeId != null) {
+                            seasonSubscribeIds.putIfAbsent(querySeason, libSt.subscribeId!!)
+                        }
+                    } else {
+                        subscribedMovie = libSt.subscribed
+                        if (libSt.subscribeId != null) movieSubscribeId = libSt.subscribeId
                     }
-                } else {
-                    subscribedMovie = libSt.subscribed
-                    if (libSt.subscribeId != null) movieSubscribeId = libSt.subscribeId
                 }
             }
         }
@@ -884,7 +894,21 @@ private fun MediaServerDetailState.DetailContent(
                     current.itemType.equals("Season", ignoreCase = true) ||
                     (MoviePilotRepository.isTvType(current.mediaType) && !isEpisodeItem)
                 )
-            if (isSeriesOrSeason && activeSrv.isNotBlank()) {
+            if (current.isMusicAlbum && activeSrv.isNotBlank()) {
+                launch {
+                    val refreshedTracks = repository.fetchMediaServerAlbumTracks(
+                        albumId = current.itemId,
+                        server = activeSrv,
+                        serverType = current.serverType,
+                    )
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (refreshedTracks.isNotEmpty() && detail?.itemId == current.itemId &&
+                        repository.isGlobalSearchSessionCurrent(sessionOwner)
+                    ) {
+                        episodes = refreshedTracks
+                    }
+                }
+            } else if (isSeriesOrSeason && activeSrv.isNotBlank()) {
                 launch {
                     val seriesRootId = if (current.itemType.equals("Season", ignoreCase = true)) {
                         current.seriesId?.takeIf { it.isNotBlank() } ?: current.parentId?.takeIf { it.isNotBlank() } ?: current.itemId
@@ -972,10 +996,10 @@ private fun MediaServerDetailState.DetailContent(
     }
 
     val d = detail
-    val isMusicAlbum = d?.let {
-        it.itemType.equals("MusicAlbum", ignoreCase = true) || it.mediaType.equals("MusicAlbum", ignoreCase = true)
-    } ?: false
-    val isTv = d?.let { !isMusicAlbum && MoviePilotRepository.isTvType(it.mediaType.ifBlank { it.itemType }) } ?: false
+    val isMusicAlbum = d?.isMusicAlbum == true
+    val isAudioItem = d?.isAudioTrack == true
+    val isMusicDetail = isMusicAlbum || isAudioItem
+    val isTv = d?.let { !isMusicDetail && MoviePilotRepository.isTvType(it.mediaType.ifBlank { it.itemType }) } ?: false
     val activeServerName = d?.server?.ifBlank { server } ?: server
     val partOwnerId = prePlayState.activeOwnerItemId ?: d?.itemId
     val partSourceId = prePlayState.activeSource?.id
@@ -1006,7 +1030,7 @@ private fun MediaServerDetailState.DetailContent(
         }
     } ?: false
     val canPrecheckBluray = BlurayNative.available && mayBeBlurayDisc && d?.let {
-        !isMusicAlbum && !isTv && (
+        !isMusicDetail && !isTv && (
             it.itemType.equals("Movie", ignoreCase = true) ||
                 it.itemType.equals("Video", ignoreCase = true)
             )
@@ -1102,8 +1126,9 @@ private fun MediaServerDetailState.DetailContent(
     fun buildSeasonOrAlbumQueue(currentDetail: MediaServerItemDetailDto): List<MediaPlaybackRequest> {
         if (episodes.isEmpty()) return emptyList()
         val seriesPrefix = currentDetail.seriesName.ifBlank { currentDetail.title }
+        val albumArtist = currentDetail.resolvedArtist.ifBlank { currentDetail.title }
         return episodes.mapIndexed { i, ep ->
-            val epNum = ep.episodeNumber ?: (i + 1)
+            val epNum = if (isMusicAlbum) (ep.effectiveTrackNumber ?: (i + 1)) else (ep.episodeNumber ?: (i + 1))
             val epSrv = ep.server.ifBlank { activeServerName }
             val epTitle = if (isMusicAlbum) {
                 ep.title.ifBlank { "曲目 $epNum" }
@@ -1113,7 +1138,7 @@ private fun MediaServerDetailState.DetailContent(
             MediaPlaybackRequest(
                 url = "",
                 title = epTitle,
-                subtitle = if (isMusicAlbum) seriesPrefix else epSrv,
+                subtitle = if (isMusicAlbum) ep.resolvedArtist.ifBlank { albumArtist } else epSrv,
                 albumTitle = if (isMusicAlbum) currentDetail.title else "",
                 artworkUrl = ep.thumb ?: ep.backdrop ?: ep.poster ?: currentDetail.poster ?: fallbackPoster,
                 isAudio = isMusicAlbum,
@@ -1127,7 +1152,7 @@ private fun MediaServerDetailState.DetailContent(
                     server = epSrv,
                 ),
                 seriesName = seriesPrefix,
-                seasonNumber = ep.seasonNumber,
+                seasonNumber = ep.effectiveDiscNumber ?: ep.seasonNumber,
                 episodeNumber = epNum,
             )
         }
@@ -1174,11 +1199,11 @@ private fun MediaServerDetailState.DetailContent(
         scope.launch {
             feedback = null
             val resolvedPrePlay = prePlayOverride
-                ?: if (isMusicAlbum) null else prePlayState.resolvePlayback(targetItemId, playbackPrefs.preferChineseSub)
+                ?: if (isMusicDetail) null else prePlayState.resolvePlayback(targetItemId, playbackPrefs.preferChineseSub)
             val effectiveSourceId = sourceId ?: resolvedPrePlay?.mediaSourceId
             val manifest = repository.fetchVideoStreamInfo(targetItemId, activeServerName.ifBlank { null }, effectiveSourceId)
             if (manifest != null) {
-                val forceAudio = isMusicAlbum || manifest.mediaType == "audio"
+                val forceAudio = isMusicDetail || manifest.mediaType == "audio"
                 val lrc = manifest.lyricsUrl?.let { repository.downloadSameOriginText(it) }
                 // 普通正片播放继承 Emby 当前用户选中的字幕；探测失败时退回播前选择。
                 val embySub = if (!forceAudio && targetItemId !in prePlayState.manualSubtitleItems) {
@@ -1397,6 +1422,7 @@ private fun MediaServerDetailState.DetailContent(
                     fallbackTitle = fallbackTitle,
                     fallbackPoster = fallbackPoster,
                     isPortraitPhone = isPortraitPhone,
+                    isMusicDetail = isMusicDetail,
                 )
             }
 
@@ -1438,6 +1464,38 @@ private fun MediaServerDetailState.DetailContent(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 4.dp else 8.dp),
                             ) {
+                                if (isMusicDetail) {
+                                    val coverUrl = d?.poster ?: d?.thumb ?: d?.backdrop ?: fallbackPoster
+                                    var coverFailed by remember(coverUrl) { mutableStateOf(false) }
+                                    val coverSize = if (isCompactLandscape) 92.dp else 164.dp
+                                    Box(
+                                        modifier = Modifier
+                                            .size(coverSize)
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(Brush.linearGradient(listOf(colors.accent.copy(alpha = 0.28f), Color(0xFF28203A))))
+                                            .border(0.8.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(18.dp)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (!coverUrl.isNullOrBlank() && !coverFailed) {
+                                            AsyncImage(
+                                                model = coverUrl,
+                                                contentDescription = displayTitle,
+                                                contentScale = ContentScale.Crop,
+                                                onError = { coverFailed = true },
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = if (isAudioItem) Icons.Rounded.MusicNote else Icons.Rounded.Album,
+                                                contentDescription = null,
+                                                tint = colors.textMuted.copy(alpha = 0.78f),
+                                                modifier = Modifier.size(if (isCompactLandscape) 36.dp else 56.dp),
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(if (isCompactLandscape) 2.dp else 4.dp))
+                                }
+
                                 if (activeServerName.isNotBlank()) {
                                     Row(
                                         modifier = Modifier
@@ -1557,7 +1615,23 @@ private fun MediaServerDetailState.DetailContent(
                                     }
                                 }
 
-                                if (!d?.tagline.isNullOrBlank() && !isCompactLandscape) {
+                                if (isMusicDetail) {
+                                    val musicSub = listOfNotNull(
+                                        d?.resolvedArtist?.takeIf { it.isNotBlank() },
+                                        d?.album?.takeIf { it.isNotBlank() && !it.equals(displayTitle, ignoreCase = true) },
+                                    ).joinToString(" · ")
+                                    if (musicSub.isNotBlank()) {
+                                        Text(
+                                            text = musicSub,
+                                            color = if (colors.isDark) Color.White.copy(alpha = 0.80f) else colors.textSecondary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                } else if (!d?.tagline.isNullOrBlank() && !isCompactLandscape) {
                                     Text(
                                         text = d!!.tagline,
                                         color = if (colors.isDark) Color.White.copy(alpha = 0.78f) else colors.textSecondary,
@@ -1613,20 +1687,37 @@ private fun MediaServerDetailState.DetailContent(
                                     if (!d?.year.isNullOrBlank()) {
                                         HeroMetaChip(d!!.year)
                                     }
-                                    formatDurationMinutes(d?.durationMs ?: selectedSource?.durationMs)?.let { dur ->
-                                        HeroMetaChip(dur)
-                                    }
-                                    if (!d?.officialRating.isNullOrBlank()) {
-                                        HeroMetaChip(d!!.officialRating)
-                                    }
-                                    if (!selectedSource?.container.isNullOrBlank()) {
-                                        HeroMetaChip(selectedSource!!.container.uppercase())
-                                    }
-                                    if (resolutionTag != null) {
-                                        HeroMetaChip(resolutionTag)
-                                    }
-                                    if (!primaryVideoTrack?.videoRange.isNullOrBlank()) {
-                                        HeroMetaChip(primaryVideoTrack!!.videoRange!!)
+                                    if (isMusicAlbum) {
+                                        val count = episodes.size.takeIf { it > 0 } ?: d?.childCount?.takeIf { it > 0 }
+                                        if (count != null) {
+                                            HeroMetaChip("共 $count 首")
+                                        }
+                                        formatDurationMinutes(d?.durationMs)?.let { dur ->
+                                            HeroMetaChip(dur)
+                                        }
+                                    } else if (isAudioItem) {
+                                        MoviePilotRepository.formatTrackDurationMs(d?.durationMs ?: selectedSource?.durationMs)?.let { dur ->
+                                            HeroMetaChip(dur)
+                                        }
+                                        if (!selectedSource?.container.isNullOrBlank()) {
+                                            HeroMetaChip(selectedSource!!.container.uppercase())
+                                        }
+                                    } else {
+                                        formatDurationMinutes(d?.durationMs ?: selectedSource?.durationMs)?.let { dur ->
+                                            HeroMetaChip(dur)
+                                        }
+                                        if (!d?.officialRating.isNullOrBlank()) {
+                                            HeroMetaChip(d!!.officialRating)
+                                        }
+                                        if (!selectedSource?.container.isNullOrBlank()) {
+                                            HeroMetaChip(selectedSource!!.container.uppercase())
+                                        }
+                                        if (resolutionTag != null) {
+                                            HeroMetaChip(resolutionTag)
+                                        }
+                                        if (!primaryVideoTrack?.videoRange.isNullOrBlank()) {
+                                            HeroMetaChip(primaryVideoTrack!!.videoRange!!)
+                                        }
                                     }
                                 }
 
@@ -1647,8 +1738,12 @@ private fun MediaServerDetailState.DetailContent(
                         // 2. 主操作按钮行（立即播放 / 继续播放 / 播放全部 + 权威订阅切换 + 外部播放器/客户端 + 播前选轨卡）
                         item(key = "ms_actions") {
                             val btnHeight = if (isCompactLandscape) 44.dp else 50.dp
-                            val smartEpIdx = remember(episodes) {
-                                MoviePilotRepository.smartNextPlayableEpisodeIndex(episodes) ?: 0
+                            val smartEpIdx = remember(episodes, isMusicAlbum) {
+                                if (isMusicAlbum) {
+                                    MoviePilotRepository.smartNextPlayableTrackIndex(episodes) ?: 0
+                                } else {
+                                    MoviePilotRepository.smartNextPlayableEpisodeIndex(episodes) ?: 0
+                                }
                             }
                             val targetPlayEpIdx = if (episodes.isNotEmpty()) {
                                 if (d.itemType.equals("Episode", ignoreCase = true)) {
@@ -1666,19 +1761,24 @@ private fun MediaServerDetailState.DetailContent(
                             }
                             val playTargetId = targetPlayEp?.itemId ?: d.itemId
                             val resumeMs = targetPlayEp?.resumePositionMs ?: d.resumePositionMs
-                            val resolvedPrePlay = if (isMusicAlbum) {
+                            val hasAlbumResume = isMusicAlbum &&
+                                (targetPlayEp?.let { it.resumePositionMs >= 1_000L || it.playedPercentage > 1.0 } == true)
+                            val resolvedPrePlay = if (isMusicDetail) {
                                 null
                             } else {
                                 prePlayState.resolvePlayback(playTargetId, playbackPrefs.preferChineseSub)
                             }
                             val resolvedSourceId = resolvedPrePlay?.mediaSourceId
                             // BD-J 探测未完成前先显示检测态，避免按钮从「蓝光原盘」闪成「立即播放」。
-                            val blurayChecking = !isMusicAlbum && targetPlayEp == null && canPrecheckBluray &&
+                            val blurayChecking = !isMusicDetail && targetPlayEp == null && canPrecheckBluray &&
                                 (!blurayPrechecked || (blurayPresence?.isBluray == true && blurayBdj == null))
-                            val blurayActive = !isMusicAlbum && targetPlayEp == null && !blurayBdjUnknown &&
+                            val blurayActive = !isMusicDetail && targetPlayEp == null && !blurayBdjUnknown &&
                                 blurayPresence?.isBluray == true && blurayBdj == false
                             val playLabel = when {
+                                isMusicAlbum && hasAlbumResume -> "继续播放"
                                 isMusicAlbum -> "播放全部"
+                                isAudioItem && resumeMs >= 1_000L -> "继续播放 · ${formatResumeClock(resumeMs)}"
+                                isAudioItem -> "立即播放"
                                 blurayChecking -> "检测蓝光…"
                                 blurayActive -> "蓝光原盘"
                                 resumeMs > 0L -> "继续播放 · ${formatResumeClock(resumeMs)}"
@@ -1701,6 +1801,7 @@ private fun MediaServerDetailState.DetailContent(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Button(
+                                        enabled = !isMusicAlbum || episodes.isNotEmpty(),
                                         onClick = {
                                             val queue = buildSeasonOrAlbumQueue(d)
                                             val titleFallback = if (targetPlayEp != null && !isMusicAlbum) {
@@ -1848,7 +1949,7 @@ private fun MediaServerDetailState.DetailContent(
                                                     },
                                                 )
                                             }
-                                            if (!isMusicAlbum) {
+                                            if (!isMusicDetail) {
                                                 DropdownMenuItem(
                                                     text = { Text("查看刮削元数据详情") },
                                                     leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
@@ -1863,7 +1964,7 @@ private fun MediaServerDetailState.DetailContent(
                                 }
 
                                 // 第二行：高频业务动作（订阅 + 搜索资源），按钮视觉权重均衡不拥挤。
-                                val allowSubscribe = !isMusicAlbum && grants?.subscribe == true &&
+                                val allowSubscribe = !isMusicDetail && grants?.subscribe == true &&
                                     grants.features[if (isTv) "subscribe.tv" else "subscribe.movie"] != false
                                 if (allowSubscribe || resourceSearchEnabled) {
                                     Row(
@@ -1994,7 +2095,7 @@ private fun MediaServerDetailState.DetailContent(
                                 }
 
                                 // 播前版本 / 音轨 / 字幕选择器卡（1:1 对齐 iOS prePlayTrackSelectorCard）
-                                if (!isMusicAlbum && selectedSource != null) {
+                                if (!isMusicDetail && selectedSource != null) {
                                     val curAudioLabel = audioStreams.getOrNull(selectedPrePlayAudioOrdinal)?.let {
                                         formatAudioStreamSummary(it, selectedPrePlayAudioOrdinal)
                                     } ?: "默认音轨"
@@ -2195,7 +2296,44 @@ private fun MediaServerDetailState.DetailContent(
                                         }
                                     }
 
-                                    if (isLoadingEpisodes) {
+                                    if (isLoadingEpisodes && isMusicAlbum) {
+                                        CinematicPanel(
+                                            padding = 0.dp,
+                                            showsShadow = false,
+                                            modifier = Modifier.padding(horizontal = margin),
+                                        ) {
+                                            Column {
+                                                repeat(4) { idx ->
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                    ) {
+                                                        NativeSkeletonBlock(
+                                                            cornerRadius = 4.dp,
+                                                            modifier = Modifier.size(width = 20.dp, height = 14.dp),
+                                                        )
+                                                        NativeSkeletonBlock(
+                                                            cornerRadius = 6.dp,
+                                                            modifier = Modifier.weight(1f).height(15.dp),
+                                                        )
+                                                        NativeSkeletonBlock(
+                                                            cornerRadius = 10.dp,
+                                                            modifier = Modifier.size(22.dp),
+                                                        )
+                                                    }
+                                                    if (idx < 3) {
+                                                        HorizontalDivider(
+                                                            color = colors.divider,
+                                                            modifier = Modifier.padding(start = 48.dp, end = 16.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else if (isLoadingEpisodes) {
                                         NativeEpisodeShelfSkeleton(
                                             cardWidth = 228.dp,
                                             cardHeight = 128.dp,
@@ -2203,6 +2341,7 @@ private fun MediaServerDetailState.DetailContent(
                                             contentPadding = PaddingValues(horizontal = margin),
                                         )
                                     } else if (isMusicAlbum && episodes.isNotEmpty()) {
+                                        val albumArtist = d.resolvedArtist
                                         CinematicPanel(
                                             padding = 0.dp,
                                             showsShadow = false,
@@ -2210,7 +2349,10 @@ private fun MediaServerDetailState.DetailContent(
                                         ) {
                                             Column {
                                                 episodes.forEachIndexed { idx, track ->
-                                                    val trackNum = track.episodeNumber ?: (idx + 1)
+                                                    val trackNum = track.effectiveTrackNumber ?: (idx + 1)
+                                                    val trackArtist = track.resolvedArtist
+                                                        .takeIf { it.isNotBlank() && !it.equals(albumArtist, ignoreCase = true) }
+                                                    val trackDur = MoviePilotRepository.formatTrackDurationMs(track.durationMs)
                                                     Row(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
@@ -2220,7 +2362,7 @@ private fun MediaServerDetailState.DetailContent(
                                                                 startStreamPlayback(
                                                                     targetItemId = track.itemId,
                                                                     titleFallback = track.title.ifBlank { "曲目 $trackNum" },
-                                                                    subtitleFallback = d.seriesName.ifBlank { d.title },
+                                                                    subtitleFallback = track.resolvedArtist.ifBlank { albumArtist.ifBlank { d.title } },
                                                                     artwork = track.thumb ?: track.poster ?: d.poster ?: fallbackPoster,
                                                                     queue = queue,
                                                                     queueIndex = idx,
@@ -2231,11 +2373,12 @@ private fun MediaServerDetailState.DetailContent(
                                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                                     ) {
                                                         Text(
-                                                            text = "%02d".format(trackNum),
-                                                            color = colors.textMuted,
+                                                            text = trackNum.toString(),
+                                                            color = if (selectedEpisodeId == track.itemId) colors.accent else colors.textMuted,
                                                             fontSize = 13.sp,
                                                             fontWeight = FontWeight.SemiBold,
-                                                            modifier = Modifier.width(26.dp),
+                                                            textAlign = TextAlign.Center,
+                                                            modifier = Modifier.width(24.dp),
                                                         )
                                                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                             Text(
@@ -2246,9 +2389,22 @@ private fun MediaServerDetailState.DetailContent(
                                                                 maxLines = 1,
                                                                 overflow = TextOverflow.Ellipsis,
                                                             )
-                                                            formatDurationMinutes(track.durationMs)?.let { dur ->
-                                                                Text(dur, color = colors.textMuted, fontSize = 12.sp)
+                                                            if (trackArtist != null) {
+                                                                Text(
+                                                                    text = trackArtist,
+                                                                    color = colors.textMuted,
+                                                                    fontSize = 12.sp,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                )
                                                             }
+                                                        }
+                                                        if (trackDur != null) {
+                                                            Text(
+                                                                text = trackDur,
+                                                                color = colors.textMuted,
+                                                                fontSize = 12.sp,
+                                                            )
                                                         }
                                                         Icon(
                                                             Icons.Rounded.PlayCircle,
@@ -2260,7 +2416,7 @@ private fun MediaServerDetailState.DetailContent(
                                                     if (idx < episodes.lastIndex) {
                                                         HorizontalDivider(
                                                             color = colors.divider,
-                                                            modifier = Modifier.padding(start = 54.dp, end = 16.dp),
+                                                            modifier = Modifier.padding(start = 52.dp, end = 16.dp),
                                                         )
                                                     }
                                                 }
@@ -3070,6 +3226,7 @@ private fun MediaServerDetailBackdrop(
     fallbackTitle: String,
     fallbackPoster: String?,
     isPortraitPhone: Boolean,
+    isMusicDetail: Boolean = false,
 ) {
     val colors = LocalMoviePilotColors.current
     val backdropHeight = heroHeight * 1.06f
@@ -3136,13 +3293,22 @@ private fun MediaServerDetailBackdrop(
                     contentDescription = detail?.title ?: fallbackTitle,
                     contentScale = ContentScale.Crop,
                     onError = { if (artIdx + 1 < artCandidates.size) artIdx++ },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (isMusicDetail) Modifier.blur(26.dp) else Modifier),
                 )
             } else {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.verticalGradient(listOf(colors.accent.copy(alpha = 0.42f), Color(0xFF231C35)))),
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    colors.accent.copy(alpha = if (isMusicDetail) 0.24f else 0.42f),
+                                    Color(0xFF231C35),
+                                ),
+                            ),
+                        ),
                 )
             }
         }

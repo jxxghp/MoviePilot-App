@@ -4098,6 +4098,7 @@ struct NativeMediaArtwork: View {
   let role: NativeDiscoverArtworkRole
   let maximumWidth: Int
   var useCookies: Bool = false
+  var fallbackSymbol: String? = nil
   var contentMode: ContentMode = .fill
   var alignment: Alignment = .center
   var onImageResolved: ((UIImage) -> Void)? = nil
@@ -4286,14 +4287,17 @@ struct NativeMediaArtwork: View {
     }
   }
 
-  /// 按图片角色返回语义缺图图标名。
+  /// 按图片角色返回语义缺图图标名；调用方显式指定时优先使用自定义语义图标。
   private var missingSymbolName: String {
+    if let fallbackSymbol, !fallbackSymbol.isEmpty {
+      return fallbackSymbol
+    }
     switch role {
-    case .poster: "film"
-    case .backdrop: "photo"
-    case .continueWatching: "play.tv"
-    case .provider: "server.rack"
-    case .logo: "sparkles"
+    case .poster: return "film"
+    case .backdrop: return "photo"
+    case .continueWatching: return "play.tv"
+    case .provider: return "server.rack"
+    case .logo: return "sparkles"
     }
   }
 

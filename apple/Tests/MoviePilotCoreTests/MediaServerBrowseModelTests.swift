@@ -410,4 +410,56 @@ struct MediaServerBrowseModelTests {
       state.resolvedTrackSelection(for: "ep-13", preferChineseSub: true)?.mediaSourceID
         == "src-main")
   }
+
+  /// 音乐卡片与详情使用音乐占位图标，专辑曲目按 browse(parent_id) 过滤排序并格式化为 m:ss。
+  @Test func musicArtworkSymbolsAndAlbumTrackLoaderMatchWebContract() throws {
+    #expect(MediaServerItemKind(rawItemType: "MusicAlbum").isMusic)
+    #expect(MediaServerItemKind(rawItemType: "Audio").isMusic)
+    #expect(!MediaServerItemKind(rawItemType: "Movie").isMusic)
+    #expect(MediaServerItemKind(rawItemType: "MusicAlbum").artworkFallbackSymbol == "opticaldisc")
+    #expect(MediaServerItemKind(rawItemType: "Audio").artworkFallbackSymbol == "music.note")
+    #expect(MediaServerItemKind(rawItemType: "Movie").artworkFallbackSymbol == "film")
+    #expect(MediaServerItemKind(rawItemType: "Series").artworkFallbackSymbol == "tv")
+
+    #expect(MediaServerAlbumTrackLoader.prefersSeasonEpisodesEndpoint(serverType: "navidrome"))
+    #expect(!MediaServerAlbumTrackLoader.prefersSeasonEpisodesEndpoint(serverType: "local"))
+    #expect(!MediaServerAlbumTrackLoader.prefersSeasonEpisodesEndpoint(serverType: "emby"))
+
+    let query = MediaServerAlbumTrackLoader.browseQueryItems(
+      server: "MoviePilot Local", albumID: "alb-1", startIndex: 0, limit: 100)
+    #expect(query.contains(URLQueryItem(name: "server", value: "MoviePilot Local")))
+    #expect(query.contains(URLQueryItem(name: "parent_id", value: "alb-1")))
+    #expect(query.contains(URLQueryItem(name: "item_type", value: "Audio")))
+
+    #expect(MediaServerAlbumTrackLoader.formatTrackDuration(225_000) == "3:45")
+    #expect(MediaServerAlbumTrackLoader.formatTrackDuration(3_661_000) == "1:01:01")
+    #expect(MediaServerAlbumTrackLoader.formatTrackDuration(500) == nil)
+
+    // 服务端无显式曲号时保留本地媒体库原始顺序并剔除非音频和重复项。
+    let localOrdered = [
+      MediaServerBrowseItemDTO(itemId: "non-audio", itemType: "MusicAlbum", title: "无关专辑"),
+      MediaServerBrowseItemDTO(itemId: "t1", itemType: "Audio", title: "床边故事", durationMs: 225_000),
+      MediaServerBrowseItemDTO(itemId: "t2", itemType: "Audio", title: "说走就走", durationMs: 267_000),
+      MediaServerBrowseItemDTO(itemId: "t1", itemType: "Audio", title: "床边故事重复"),
+    ]
+    let filteredLocal = MediaServerAlbumTrackLoader.filterAndSortTracks(localOrdered)
+    #expect(filteredLocal.map(\.itemId) == ["t1", "t2"])
+    #expect(filteredLocal.first?.formattedTrackDuration == "3:45")
+
+    // 服务端提供碟号/曲号时按 (disc, track) 稳定排序。
+    let rawJSON = """
+      [
+        {"item_id": "d2t1", "item_type": "Audio", "title": "第二碟首曲", "artist": "周杰伦", "disc_number": 2, "track_number": 1, "duration_ms": 210000},
+        {"item_id": "d1t2", "item_type": "Audio", "title": "说走就走", "subtitle": "周杰伦", "disc_number": 1, "track_number": 2, "duration_ms": 267000},
+        {"item_id": "d1t1", "item_type": "Audio", "title": "床边故事", "artist": "周杰伦", "disc_number": 1, "track_number": 1, "duration_ms": 225000}
+      ]
+      """
+    let decoded = try JSONDecoder().decode(
+      [MediaServerBrowseItemDTO].self, from: Data(rawJSON.utf8))
+    let sorted = MediaServerAlbumTrackLoader.filterAndSortTracks(decoded)
+    #expect(sorted.map(\.itemId) == ["d1t1", "d1t2", "d2t1"])
+    #expect(sorted[0].resolvedArtist == "周杰伦")
+    #expect(sorted[0].effectiveTrackNumber == 1)
+    #expect(sorted[1].resolvedArtist == "周杰伦")
+  }
 }

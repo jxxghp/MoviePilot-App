@@ -685,7 +685,7 @@ struct NativeMediaServerLibraryPage: View {
     } else if items.isEmpty {
       CinematicPanel {
         VStack(spacing: 10) {
-          Image(systemName: "film.stack")
+          Image(systemName: isMusicLibrary ? "music.note.list" : "film.stack")
             .font(.title2)
             .foregroundStyle(.secondary)
           Text(hasActiveFilter ? "当前筛选条件下没有匹配内容" : "媒体库暂无内容")
@@ -777,10 +777,18 @@ struct NativeMediaServerLibraryPage: View {
     }
   }
 
-  /// 单张媒体库浏览卡片，优先展示当前用户的未看数字或明确已看状态。
+  /// 单张媒体库浏览卡片，优先展示当前用户的未看数字或明确已看状态；音乐专辑与曲目采用 1:1 封面与语义音乐占位图标。
   private func browseCard(_ item: MediaServerBrowseItemDTO, zoomSourceID: String) -> some View {
-    let aspectRatio: CGFloat =
-      isMusicLibrary || item.kind == .musicAlbum || item.kind == .audio ? 1.0 : (2.0 / 3.0)
+    let isMusicCard = isMusicLibrary || item.kind.isMusic
+    let aspectRatio: CGFloat = isMusicCard ? 1.0 : (2.0 / 3.0)
+    let fallbackSymbol: String =
+      if item.kind.isMusic {
+        item.kind.artworkFallbackSymbol
+      } else if case .other = item.kind, isMusicLibrary {
+        "opticaldisc"
+      } else {
+        item.kind.artworkFallbackSymbol
+      }
     return VStack(alignment: .leading, spacing: 6) {
       Color.clear
         .aspectRatio(aspectRatio, contentMode: .fit)
@@ -790,7 +798,9 @@ struct NativeMediaServerLibraryPage: View {
               session: session,
               reference: item.poster ?? item.thumb ?? item.backdrop,
               role: .poster,
-              maximumWidth: 360
+              maximumWidth: 360,
+              useCookies: item.useCookies == true,
+              fallbackSymbol: fallbackSymbol
             )
 
             if let progress = item.progressFraction, progress > 0.01, item.played != true {
@@ -822,7 +832,7 @@ struct NativeMediaServerLibraryPage: View {
           }
         }
         .overlay(alignment: .topTrailing) {
-          if item.watchState.accessibilityLabel != nil {
+          if !item.kind.isMusic, item.watchState.accessibilityLabel != nil {
             NativeMediaWatchStateBadge(state: item.watchState)
               .padding(6)
           } else if let rating = item.rating, rating > 0 {
@@ -857,11 +867,31 @@ struct NativeMediaServerLibraryPage: View {
       Spacer(minLength: 0)
     }
     .accessibilityElement(children: .combine)
-    .accessibilityValue(item.watchState.accessibilityLabel ?? "")
+    .accessibilityValue(item.kind.isMusic ? "" : (item.watchState.accessibilityLabel ?? ""))
   }
 
-  /// 组合卡片的年份与副标题。
+  /// 组合卡片的年份、艺人与曲目/合集副标题（音乐卡片对齐 Web `LocalLibraryCard`）。
   private func cardSubtitle(_ item: MediaServerBrowseItemDTO) -> String? {
+    if item.kind == .musicAlbum {
+      var parts: [String] = []
+      if let artist = item.resolvedArtist { parts.append(artist) }
+      if let count = item.childCount, count > 0 {
+        parts.append("共 \(count) 首")
+      } else if let year = item.yearText, !year.isEmpty {
+        parts.append(year)
+      }
+      return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+    if item.kind == .audio {
+      var parts: [String] = []
+      if let artist = item.resolvedArtist { parts.append(artist) }
+      if let dur = item.formattedTrackDuration {
+        parts.append(dur)
+      } else if let year = item.yearText, !year.isEmpty {
+        parts.append(year)
+      }
+      return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
     var parts: [String] = []
     if let year = item.yearText, !year.isEmpty { parts.append(year) }
     if let subtitle = item.subtitle, !subtitle.isEmpty, subtitle != item.yearText {
@@ -1398,15 +1428,17 @@ struct NativeMediaServerLibraryPage: View {
     }
     .disabled(isBusy)
 
-    Button {
-      Task { await togglePlayed(item, targetPlayed: !isWatched) }
-    } label: {
-      Label(
-        L10n.text(isWatched ? "标记为未观看" : "标记为已观看"),
-        systemImage: isWatched ? "circle" : "checkmark.circle"
-      )
+    if !item.kind.isMusic {
+      Button {
+        Task { await togglePlayed(item, targetPlayed: !isWatched) }
+      } label: {
+        Label(
+          L10n.text(isWatched ? "标记为未观看" : "标记为已观看"),
+          systemImage: isWatched ? "circle" : "checkmark.circle"
+        )
+      }
+      .disabled(isBusy)
     }
-    .disabled(isBusy)
 
     if activeServerType?.lowercased() != "local" && activeServer != LocalPlaybackOutbox.server {
       Divider()

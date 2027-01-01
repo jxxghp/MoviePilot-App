@@ -9198,6 +9198,10 @@ class MoviePilotRepository internal constructor(
             tmdbId = obj.int("tmdbid") ?: obj.int("tmdb_id") ?: obj.str("tmdb_id")?.toIntOrNull(),
             mediaId = obj.str("media_id"),
             favorite = obj.strictBoolean("favorite"),
+            artist = obj.str("artist").orEmpty(),
+            album = obj.str("album").orEmpty(),
+            discNumber = obj.int("disc_number"),
+            trackNumber = obj.int("track_number"),
         )
     }
 
@@ -9426,6 +9430,10 @@ class MoviePilotRepository internal constructor(
                 playUrl = obj.str("play_url")?.takeIf { it.isNotBlank() },
                 canPlay = obj.bool("can_play") ?: false,
                 favorite = obj.strictBoolean("favorite"),
+                artist = obj.str("artist").orEmpty(),
+                album = obj.str("album").orEmpty(),
+                discNumber = obj.int("disc_number"),
+                trackNumber = obj.int("track_number"),
             )
         } ?: return null
 
@@ -9566,6 +9574,72 @@ class MoviePilotRepository internal constructor(
         ).getOrNull() ?: return emptyList()
         if (resp.status !in 200..299) return emptyList()
         return extractArray(resp.body).mapNotNull { parseMediaServerBrowseItem(it, defaultServer = server) }
+    }
+
+    /**
+     * 查询媒体服务器音乐专辑下的全部音频曲目（与 Web 本地/Emby/Navidrome 契约对齐）：
+     * - Navidrome 优先调用 `GET /api/v1/mediaserver/season-episodes`；
+     * - MoviePilot Local / Emby / Jellyfin / Plex 等服务分页调用 `GET /api/v1/mediaserver/browse?parent_id=...&item_type=Audio`；
+     * - 若 browse 返回空，再回退 `season-episodes` 兼容旧服务。
+     */
+    suspend fun fetchMediaServerAlbumTracks(
+        albumId: String,
+        server: String,
+        serverType: String = "",
+    ): List<MediaServerBrowseItemDto> {
+        val cleanAlbumId = albumId.trim()
+        val cleanServer = server.trim()
+        if (cleanAlbumId.isEmpty() || cleanServer.isEmpty()) return emptyList()
+
+        if (prefersSeasonEpisodesForAlbumTracks(serverType)) {
+            val direct = fetchMediaServerSeasonEpisodes(seriesId = cleanAlbumId, server = cleanServer)
+            if (direct.isNotEmpty()) return filterAndSortAlbumTracks(direct)
+        }
+
+        val pageSize = 100
+        var startIndex = 0
+        val collected = mutableListOf<MediaServerBrowseItemDto>()
+        for (page in 0 until 20) {
+            val q = listOf(
+                "server" to cleanServer,
+                "parent_id" to cleanAlbumId,
+                "item_type" to "Audio",
+                "start_index" to startIndex.toString(),
+                "limit" to pageSize.toString(),
+            )
+            val resp = authedRequest(
+                segments = listOf("mediaserver", "browse"),
+                query = q,
+                cancellable = true,
+            ).getOrNull() ?: break
+            if (resp.status !in 200..299) break
+            val parsed = parseOnDefault {
+                val root = extractObject(resp.body) ?: return@parseOnDefault MediaServerBrowsePageDto()
+                val rawItems = root["items"].asArr() ?: extractArray(resp.body)
+                val total = root.int("total_count") ?: root.int("total") ?: rawItems.size
+                val hasMore = root.bool("has_more") ?: (startIndex + rawItems.size < total)
+                val items = rawItems.mapNotNull { el -> parseMediaServerBrowseItem(el, defaultServer = cleanServer) }
+                MediaServerBrowsePageDto(
+                    items = items,
+                    totalCount = total,
+                    hasMore = hasMore,
+                    nextStartIndex = root.int("next_start_index") ?: (startIndex + rawItems.size),
+                )
+            }
+            if (parsed.items.isEmpty()) break
+            collected += parsed.items
+            if (!parsed.hasMore || parsed.nextStartIndex <= startIndex) break
+            startIndex = parsed.nextStartIndex
+        }
+
+        val sorted = filterAndSortAlbumTracks(collected)
+        if (sorted.isNotEmpty()) return sorted
+
+        if (!prefersSeasonEpisodesForAlbumTracks(serverType)) {
+            val fallback = fetchMediaServerSeasonEpisodes(seriesId = cleanAlbumId, server = cleanServer)
+            if (fallback.isNotEmpty()) return filterAndSortAlbumTracks(fallback)
+        }
+        return emptyList()
     }
 
     /** 为继续观看等单集播放入口补全同季分集列表与当前条目索引；非单集或不足两集返回 null。 */
@@ -11601,6 +11675,62 @@ class MoviePilotRepository internal constructor(
             val unplayedIdx = episodes.indexOfFirst { !it.played }
             if (unplayedIdx >= 0) return unplayedIdx
             return 0
+        }
+
+        /** Navidrome 专辑曲目优先走 `season-episodes` 接口，其余服务优先走 `browse?parent_id=...`。 */
+        fun prefersSeasonEpisodesForAlbumTracks(serverType: String): Boolean =
+            serverType.trim().equals("navidrome", ignoreCase = true)
+
+        /** 过滤去重专辑音频曲目；仅当存在显式碟片/曲目号时按 `(disc, track)` 稳定排序，否则保留服务端顺序。 */
+        fun filterAndSortAlbumTracks(items: List<MediaServerBrowseItemDto>): List<MediaServerBrowseItemDto> {
+            val audioOnly = items.filter { it.isAudioTrack || it.type.isBlank() }
+            val source = if (audioOnly.isNotEmpty()) {
+                audioOnly
+            } else {
+                items.filterNot {
+                    it.isMusicAlbum ||
+                        it.type.equals("Series", ignoreCase = true) ||
+                        it.type.equals("Season", ignoreCase = true) ||
+                        it.type.equals("Folder", ignoreCase = true) ||
+                        it.type.equals("BoxSet", ignoreCase = true)
+                }
+            }
+            val seen = HashSet<String>(source.size)
+            val deduped = source.filter { it.itemId.isNotBlank() && seen.add(it.itemId) }
+            val hasExplicitTrackOrder = deduped.any { it.effectiveTrackNumber != null || it.effectiveDiscNumber != null }
+            if (!hasExplicitTrackOrder) return deduped
+            return deduped
+                .withIndex()
+                .sortedWith(
+                    compareBy<IndexedValue<MediaServerBrowseItemDto>>(
+                        { it.value.effectiveDiscNumber ?: 1 },
+                        { it.value.effectiveTrackNumber ?: Int.MAX_VALUE },
+                        { it.index },
+                    ),
+                )
+                .map { it.value }
+        }
+
+        /** 专辑智能续播定位（对齐 Web 1 秒 / 1% 阈值）：优先继续有播放进度的曲目，否则从首曲开始。 */
+        fun smartNextPlayableTrackIndex(tracks: List<MediaServerBrowseItemDto>): Int? {
+            if (tracks.isEmpty()) return null
+            val resumingIdx = tracks.indexOfFirst { it.resumePositionMs >= 1_000L || it.playedPercentage > 1.0 }
+            return if (resumingIdx >= 0) resumingIdx else 0
+        }
+
+        /** 将音轨毫秒时长格式化为与 Web 曲目表一致的 `m:ss` 或 `h:mm:ss` 字符串。 */
+        fun formatTrackDurationMs(durationMs: Long?): String? {
+            val ms = durationMs?.takeIf { it > 0L } ?: return null
+            val totalSeconds = (ms / 1_000L).toInt()
+            if (totalSeconds <= 0) return null
+            val hours = totalSeconds / 3600
+            val minutes = (totalSeconds % 3600) / 60
+            val seconds = totalSeconds % 60
+            return if (hours > 0) {
+                "%d:%02d:%02d".format(hours, minutes, seconds)
+            } else {
+                "%d:%02d".format(minutes, seconds)
+            }
         }
 
         private val SUBSCRIBE_QUALITY_ALIASES = mapOf(

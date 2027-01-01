@@ -29,11 +29,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -101,6 +103,7 @@ fun TvMediaDetailScreen(
     var mediaDetail by remember { mutableStateOf(fallbackMedia) }
     var seasons by remember { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
     var boxsetItems by remember { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
+    var albumTracks by remember { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
     var similarItems by remember { mutableStateOf<List<MediaCardItem>>(emptyList()) }
     var selectedSeason by remember { mutableStateOf<MediaServerBrowseItemDto?>(null) }
     var seasonEpisodes by remember { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
@@ -128,6 +131,7 @@ fun TvMediaDetailScreen(
         seasonEpisodes = emptyList()
         seasons = emptyList()
         boxsetItems = emptyList()
+        albumTracks = emptyList()
         similarItems = emptyList()
 
         if (!itemId.isNullOrBlank()) {
@@ -142,11 +146,13 @@ fun TvMediaDetailScreen(
                 val activeServer = loaded.server.ifBlank { server }
                 isFavorite = loaded.favorite == true
                 onBackdropChanged(loaded.backdrop?.takeIf { it.isNotBlank() } ?: loaded.poster ?: loaded.thumb)
-                val isSeries = loaded.itemType.equals("Series", ignoreCase = true) ||
-                    loaded.mediaType.contains("剧", ignoreCase = true) || (loaded.seasonCount ?: 0) > 0
+                val isMusicAlbum = loaded.isMusicAlbum
+                val isMusicDetail = loaded.isMusicItem
+                val isSeries = !isMusicDetail && (loaded.itemType.equals("Series", ignoreCase = true) ||
+                    loaded.mediaType.contains("剧", ignoreCase = true) || (loaded.seasonCount ?: 0) > 0)
                 val isBoxSet = loaded.itemType.equals("BoxSet", ignoreCase = true) ||
                     loaded.itemType.equals("CollectionFolder", ignoreCase = true)
-                loadingChildren = isSeries || isBoxSet
+                loadingChildren = isSeries || isBoxSet || isMusicAlbum
                 coroutineScope {
                     if (loadingChildren) {
                         launch {
@@ -169,6 +175,18 @@ fun TvMediaDetailScreen(
                                     if (!repository.isGlobalSearchSessionCurrent(owner)) return@launch
                                     boxsetItems = items
                                 }
+                                if (isMusicAlbum) {
+                                    val tracks = runCatching {
+                                        repository.fetchMediaServerAlbumTracks(
+                                            albumId = loaded.itemId,
+                                            server = activeServer,
+                                            serverType = loaded.serverType,
+                                        )
+                                    }.getOrDefault(emptyList())
+                                    currentCoroutineContext().ensureActive()
+                                    if (!repository.isGlobalSearchSessionCurrent(owner)) return@launch
+                                    albumTracks = tracks
+                                }
                             } finally {
                                 if (currentCoroutineContext().isActive && repository.isGlobalSearchSessionCurrent(owner)) {
                                     loadingChildren = false
@@ -176,18 +194,20 @@ fun TvMediaDetailScreen(
                             }
                         }
                     }
-                    launch {
-                        val enriched = runCatching {
-                            repository.enrichMediaServerItemDetail(loaded, activeServer, owner)
-                        }.getOrDefault(loaded)
-                        currentCoroutineContext().ensureActive()
-                        if (!repository.isGlobalSearchSessionCurrent(owner)) return@launch
-                        detail = enriched
-                        val items = runCatching {
-                            repository.fetchSimilarMediaForServerItem(enriched)
-                        }.getOrDefault(emptyList())
-                        currentCoroutineContext().ensureActive()
-                        if (repository.isGlobalSearchSessionCurrent(owner)) similarItems = items
+                    if (!isMusicDetail) {
+                        launch {
+                            val enriched = runCatching {
+                                repository.enrichMediaServerItemDetail(loaded, activeServer, owner)
+                            }.getOrDefault(loaded)
+                            currentCoroutineContext().ensureActive()
+                            if (!repository.isGlobalSearchSessionCurrent(owner)) return@launch
+                            detail = enriched
+                            val items = runCatching {
+                                repository.fetchSimilarMediaForServerItem(enriched)
+                            }.getOrDefault(emptyList())
+                            currentCoroutineContext().ensureActive()
+                            if (repository.isGlobalSearchSessionCurrent(owner)) similarItems = items
+                        }
                     }
                 }
             } else {
@@ -363,7 +383,7 @@ fun TvMediaDetailScreen(
     var isPlayed by remember(detail?.itemId, detail?.played) { mutableStateOf(detail?.played == true) }
     val detailListState = rememberLazyListState()
     val detailInitialFocus = remember(itemId, server, fallbackMedia) { FocusRequester() }
-    val hasPrimaryFocusTarget = (detail != null && (!loadingChildren || seasons.isNotEmpty() || boxsetItems.isNotEmpty())) || (detail == null && mediaDetail != null)
+    val hasPrimaryFocusTarget = (detail != null && (!loadingChildren || seasons.isNotEmpty() || boxsetItems.isNotEmpty() || albumTracks.isNotEmpty())) || (detail == null && mediaDetail != null)
 
     LaunchedEffect(itemId, server, fallbackMedia, selectedSeason, loading, hasPrimaryFocusTarget) {
         if (!loading && selectedSeason == null) {
@@ -439,10 +459,19 @@ fun TvMediaDetailScreen(
                         Text("★ ${"%.1f".format(rating)}", color = TvPalette.AccentGold, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                     val parts = buildList {
+                        detail?.resolvedArtist?.takeIf { detail?.isMusicItem == true && it.isNotBlank() }?.let { add(it) }
                         if (year.isNotBlank()) add(year)
                         addAll(genres)
                         if (seasons.isNotEmpty()) add("共 ${seasons.size} 季")
-                        detail?.durationMs?.takeIf { it > 0 }?.let { add("${it / 60000} 分钟") }
+                        if (detail?.isMusicAlbum == true) {
+                            val count = albumTracks.size.takeIf { it > 0 } ?: detail?.childCount?.takeIf { it > 0 }
+                            if (count != null) add("共 $count 首")
+                        }
+                        if (detail?.isAudioTrack == true) {
+                            MoviePilotRepository.formatTrackDurationMs(detail?.durationMs)?.let { add(it) }
+                        } else {
+                            detail?.durationMs?.takeIf { it > 0 }?.let { add("${it / 60000} 分钟") }
+                        }
                     }
                     parts.forEachIndexed { idx, part ->
                         if (idx > 0 || (rating != null && rating > 0.0)) {
@@ -504,8 +533,33 @@ fun TvMediaDetailScreen(
                                     },
                                 )
                             }
+                            albumTracks.isNotEmpty() -> {
+                                val startIdx = MoviePilotRepository.smartNextPlayableTrackIndex(albumTracks) ?: 0
+                                val firstTrack = albumTracks[startIdx]
+                                val hasResume = firstTrack.resumePositionMs >= 1_000L || firstTrack.playedPercentage > 1.0
+                                TvGlassPillButton(
+                                    text = if (hasResume) "继续播放" else "播放全部",
+                                    icon = Icons.Rounded.PlayArrow,
+                                    primary = true,
+                                    modifier = Modifier.focusRequester(detailInitialFocus),
+                                    onClick = {
+                                        onPlayServerItem(
+                                            firstTrack.itemId,
+                                            firstTrack.server.ifBlank { srvDetail.server },
+                                            firstTrack.title,
+                                            firstTrack.poster ?: srvDetail.poster,
+                                            albumTracks,
+                                            startIdx,
+                                        )
+                                    },
+                                )
+                            }
                             loadingChildren -> {
-                                TvGlassPillButton(text = "正在载入片单…", enabled = false, onClick = {})
+                                TvGlassPillButton(
+                                    text = if (srvDetail.isMusicAlbum) "正在载入曲目…" else "正在载入片单…",
+                                    enabled = false,
+                                    onClick = {},
+                                )
                             }
                             else -> {
                                 TvGlassPillButton(
@@ -520,23 +574,25 @@ fun TvMediaDetailScreen(
                             }
                         }
 
-                        TvGlassPillButton(
-                            text = if (isPlayed) "已看" else "标为已看",
-                            icon = if (isPlayed) Icons.Rounded.CheckCircle else Icons.Rounded.Check,
-                            onClick = {
-                                scope.launch {
-                                    val target = !isPlayed
-                                    isPlayed = target
-                                    val result = repository.setMediaServerPlayed(srvDetail.server, srvDetail.itemId, target)
-                                    statusBanner = if (result.isSuccess) {
-                                        if (target) "已标记为已看" else "已标记为未看"
-                                    } else {
-                                        isPlayed = !target
-                                        "观看状态更新失败"
+                        if (!srvDetail.isMusicItem) {
+                            TvGlassPillButton(
+                                text = if (isPlayed) "已看" else "标为已看",
+                                icon = if (isPlayed) Icons.Rounded.CheckCircle else Icons.Rounded.Check,
+                                onClick = {
+                                    scope.launch {
+                                        val target = !isPlayed
+                                        isPlayed = target
+                                        val result = repository.setMediaServerPlayed(srvDetail.server, srvDetail.itemId, target)
+                                        statusBanner = if (result.isSuccess) {
+                                            if (target) "已标记为已看" else "已标记为未看"
+                                        } else {
+                                            isPlayed = !target
+                                            "观看状态更新失败"
+                                        }
                                     }
-                                }
-                            },
-                        )
+                                },
+                            )
+                        }
 
                         TvGlassPillButton(
                             text = if (isFavorite) "已收藏" else "收藏",
@@ -597,6 +653,45 @@ fun TvMediaDetailScreen(
                                 }
                             },
                         )
+                    }
+                }
+            }
+        }
+
+        // 专辑曲目列表
+        if (albumTracks.isNotEmpty()) {
+            item(key = "detail_album_tracks") {
+                TvShelfSection(title = "曲目列表", trailing = "共 ${albumTracks.size} 首") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 48.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    ) {
+                        items(albumTracks, key = { it.itemId }) { track ->
+                            val idx = albumTracks.indexOf(track).coerceAtLeast(0)
+                            val trackNum = track.effectiveTrackNumber ?: (idx + 1)
+                            val posterUrl = track.poster ?: track.thumb ?: detail?.poster
+                            val dur = MoviePilotRepository.formatTrackDurationMs(track.durationMs).orEmpty()
+                            val sub = listOf(track.resolvedArtist, dur).filter { it.isNotBlank() }.joinToString(" · ")
+                            TvPosterCard(
+                                title = "$trackNum. ${track.title}",
+                                subtitle = sub,
+                                imageUrl = posterUrl,
+                                width = 160.dp,
+                                aspectRatio = 1f,
+                                placeholderIcon = Icons.Rounded.MusicNote,
+                                onFocused = { onBackdropChanged(posterUrl ?: detail?.poster) },
+                                onClick = {
+                                    onPlayServerItem(
+                                        track.itemId,
+                                        track.server.ifBlank { detail?.server.orEmpty() },
+                                        track.title,
+                                        posterUrl,
+                                        albumTracks,
+                                        idx,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
             }

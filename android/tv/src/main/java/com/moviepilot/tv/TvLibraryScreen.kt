@@ -21,6 +21,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -339,11 +342,22 @@ fun TvLibraryScreen(
                 ) {
                     items(items, key = { "${it.server}_${it.itemId}" }) { entry ->
                         val poster = entry.poster ?: entry.imageUrl ?: entry.thumb ?: entry.backdrop
+                        val isMusicEntry = entry.isMusicItem
                         TvPosterCard(
                             title = entry.title,
-                            subtitle = entry.year.ifBlank { entry.subtitle },
+                            subtitle = if (isMusicEntry) {
+                                entry.resolvedArtist.ifBlank { entry.year }
+                            } else {
+                                entry.year.ifBlank { entry.subtitle }
+                            },
                             imageUrl = poster,
-                            badge = if (entry.played) "已看" else "",
+                            badge = if (!isMusicEntry && entry.played) "已看" else "",
+                            aspectRatio = if (isMusicEntry) 1f else (2f / 3f),
+                            placeholderIcon = when {
+                                entry.isMusicAlbum -> Icons.Rounded.Album
+                                entry.isAudioTrack -> Icons.Rounded.MusicNote
+                                else -> null
+                            },
                             onFocused = { onBackdropChanged(entry.backdrop ?: poster) },
                             onClick = { onOpenServerItem(entry.itemId, entry.server, entry.title, poster) },
                         )

@@ -1900,7 +1900,8 @@ struct NativeDiscoverRailGrid<Destination: View>: View {
         .overlay {
           NativeMediaArtwork(
             session: session, reference: item.posterReference, role: .poster, maximumWidth: 420,
-            useCookies: item.useCookies)
+            useCookies: item.useCookies,
+            fallbackSymbol: rail.style == .square ? "opticaldisc" : nil)
         }
         .clipShape(.rect(cornerRadius: 13))
         .overlay {

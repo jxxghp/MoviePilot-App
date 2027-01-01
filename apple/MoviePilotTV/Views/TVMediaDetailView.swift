@@ -1050,6 +1050,15 @@ struct TVMediaDetailView: View {
         episodes = loadedEps
       }
 
+    case .musicAlbum:
+      if let activeSrv, !activeSrv.isEmpty,
+        let loadedTracks = try? await api.fetchAlbumTracks(
+          server: activeSrv, albumID: d.itemId, serverType: d.serverType
+        ), !Task.isCancelled
+      {
+        episodes = loadedTracks
+      }
+
     case .boxSet:
       if let activeSrv, !activeSrv.isEmpty,
         let res = try? await api.browseMediaServer(

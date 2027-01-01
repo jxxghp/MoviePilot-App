@@ -192,3 +192,53 @@ test('我的：媒体库总数和本月新增不混入订阅数或近期整理�
   const legacy = await repo.fetchDashboardStats(false)
   assert.deepEqual([legacy.movieMonthly, legacy.tvMonthly, legacy.episodeMonthly, legacy.musicMonthly], [7, 2, 5, 4])
 })
+
+test('本地和 Emby 音乐专辑曲目分页读取 browse 并按碟片曲序稳定排序，Navidrome 走 season-episodes', async () => {
+  const { repo } = harness()
+  const calls = []
+  repo.get = async (parts, query) => {
+    calls.push([parts.join('/'), query])
+    if (parts.join('/') === 'mediaserver/browse') {
+      const start = Number(query.start_index || 0)
+      if (start === 0) {
+        return response({
+          items: [
+            { item_id: 'f1', item_type: 'Folder', title: 'Booklet' },
+            { item_id: 't3', item_type: 'Audio', title: '一点点', disc_number: 1, track_number: 3, duration_ms: 222000 },
+            { item_id: 't1', item_type: 'Audio', title: '床边故事', disc_number: 1, track_number: 1, duration_ms: 225000 },
+          ],
+          total_count: 4,
+          has_more: true,
+          next_start_index: 3,
+        })
+      }
+      return response({
+        items: [
+          { item_id: 't2', item_type: 'Audio', title: '说走就走', disc_number: 1, track_number: 2, duration_ms: 266000 },
+        ],
+        total_count: 4,
+        has_more: false,
+        next_start_index: 4,
+      })
+    }
+    if (parts.join('/') === 'mediaserver/season-episodes') {
+      return response([
+        { item_id: 'nav2', item_type: 'Audio', title: 'Track 2', episode_number: 2 },
+        { item_id: 'nav1', item_type: 'Audio', title: 'Track 1', episode_number: 1 },
+      ])
+    }
+    throw new Error('Unexpected GET ' + parts.join('/'))
+  }
+
+  const localTracks = await repo.fetchMediaServerAlbumTracks('MoviePilot Local', 'album-1', 'local')
+  assert.deepEqual(Array.from(localTracks, t => t.itemId), ['t1', 't2', 't3'])
+  assert.equal(calls[0][0], 'mediaserver/browse')
+  assert.equal(calls[0][1].parent_id, 'album-1')
+  assert.equal(calls[0][1].item_type, 'Audio')
+  assert.equal(calls[1][1].start_index, '3')
+
+  calls.length = 0
+  const navTracks = await repo.fetchMediaServerAlbumTracks('Navidrome', 'album-2', 'navidrome')
+  assert.deepEqual(Array.from(navTracks, t => t.itemId), ['nav1', 'nav2'])
+  assert.equal(calls[0][0], 'mediaserver/season-episodes')
+})

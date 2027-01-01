@@ -329,6 +329,16 @@ struct PosterCard {
     return this.item.serverName.length > 0 ? this.item.serverName : this.defaultServerName;
   }
 
+  /** 判断当前卡片是否属于音乐条目（专辑、单曲或艺人）。 */
+  private isMusicCard(): boolean {
+    const serverKind = (this.item.serverItemType ?? '').trim().toLowerCase();
+    if (serverKind === 'musicalbum' || serverKind === 'music_album' || serverKind === 'audio' || serverKind === 'musicartist') {
+      return true;
+    }
+    const typeLabel = this.item.type.trim().toLowerCase();
+    return typeLabel === '音乐' || typeLabel === '音乐专辑' || typeLabel === '音频' || typeLabel === 'music' || typeLabel === 'audio';
+  }
+
   /** 判断当前卡片是否属于媒体服务器资源卡片。 */
   private isMediaServerCard(): boolean {
     return (this.item.source === 'mediaserver' || this.item.source === 'library') &&
@@ -426,23 +436,25 @@ struct PosterCard {
               this.bumpSyncRevision(FAVORITES_SYNC_REVISION_KEY);
             }
           })
-        MenuItem({ content: this.label((this.showsWatchedBadge() || this.item.played === true) ? '标记为未观看' : '标记为已观看') })
-          .onClick(async () => {
-            const srv = this.resolvedServerName();
-            const sid = this.resolvedServerItemId();
-            const targetPlayed = !(this.showsWatchedBadge() || this.item.played === true);
-            const res = await MoviePilotRepository.shared().setMediaServerPlayed(srv, sid, targetPlayed);
-            try {
-              promptAction.showToast({
-                message: res.success ? this.label(targetPlayed ? '已标记为已观看' : '已标记为未观看') : res.message,
-                duration: 2200
-              });
-            } catch { /* ignore */ }
-            if (res.success) {
-              this.onMediaServerPlayedChanged(sid, srv, targetPlayed);
-              this.bumpSyncRevision(PLAYBACK_SYNC_REVISION_KEY);
-            }
-          })
+        if (!this.isMusicCard()) {
+          MenuItem({ content: this.label((this.showsWatchedBadge() || this.item.played === true) ? '标记为未观看' : '标记为已观看') })
+            .onClick(async () => {
+              const srv = this.resolvedServerName();
+              const sid = this.resolvedServerItemId();
+              const targetPlayed = !(this.showsWatchedBadge() || this.item.played === true);
+              const res = await MoviePilotRepository.shared().setMediaServerPlayed(srv, sid, targetPlayed);
+              try {
+                promptAction.showToast({
+                  message: res.success ? this.label(targetPlayed ? '已标记为已观看' : '已标记为未观看') : res.message,
+                  duration: 2200
+                });
+              } catch { /* ignore */ }
+              if (res.success) {
+                this.onMediaServerPlayedChanged(sid, srv, targetPlayed);
+                this.bumpSyncRevision(PLAYBACK_SYNC_REVISION_KEY);
+              }
+            })
+        }
         if (this.resolvedServerName() !== 'MoviePilot Local') {
           MenuItem({ content: this.label('删除') })
             .contentFontColor('#FF3B30')
@@ -478,7 +490,7 @@ struct PosterCard {
             MpRemoteImage({
               src: this.item.posterUrl,
               imgWidth: '100%',
-              imgAspectRatio: 0.67,
+              imgAspectRatio: this.isMusicCard() ? 1 : 0.67,
               imgRadius: 14,
               placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
             })
@@ -486,24 +498,32 @@ struct PosterCard {
             MpRemoteImage({
               src: this.item.posterUrl,
               imgWidth: this.cardWidth,
-              imgHeight: Math.round(this.cardWidth * 1.48),
+              imgHeight: this.isMusicCard() ? this.cardWidth : Math.round(this.cardWidth * 1.48),
               imgRadius: 14,
               placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
             })
           }
         } else {
           if (this.fillWidth) {
-            Column()
-              .width('100%')
-              .aspectRatio(0.67)
-              .borderRadius(14)
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph(this.isMusicCard() ? $r('sys.symbol.music') : $r('sys.symbol.film'))
+                .fontSize(28)
+                .fontColor([mpMutedText(this.isDark)])
+            }
+            .width('100%')
+            .aspectRatio(this.isMusicCard() ? 1 : 0.67)
+            .borderRadius(14)
+            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
           } else {
-            Column()
-              .width(this.cardWidth)
-              .height(Math.round(this.cardWidth * 1.48))
-              .borderRadius(14)
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph(this.isMusicCard() ? $r('sys.symbol.music') : $r('sys.symbol.film'))
+                .fontSize(26)
+                .fontColor([mpMutedText(this.isDark)])
+            }
+            .width(this.cardWidth)
+            .height(this.isMusicCard() ? this.cardWidth : Math.round(this.cardWidth * 1.48))
+            .borderRadius(14)
+            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
           }
         }
 
@@ -517,7 +537,7 @@ struct PosterCard {
           .backgroundColor('#99000000')
           .position({ right: 6, bottom: 6 })
         }
-        if (this.showWatchState && (this.unplayedEpisodeCount() ?? 0) > 0) {
+        if (!this.isMusicCard() && this.showWatchState && (this.unplayedEpisodeCount() ?? 0) > 0) {
           Text(String(this.unplayedEpisodeCount()))
             .fontSize(11)
             .fontWeight(FontWeight.Bold)
@@ -529,7 +549,7 @@ struct PosterCard {
             .border({ width: 1.2, color: Color.White, radius: 11 })
             .margin(6)
             .accessibilityText(this.label('还有 %d 集未看', this.unplayedEpisodeCount() ?? 0))
-        } else if (this.showWatchState ? this.showsWatchedBadge() : this.item.inLibrary) {
+        } else if (!this.isMusicCard() && (this.showWatchState ? this.showsWatchedBadge() : this.item.inLibrary)) {
           Stack() {
             SymbolGlyph($r('sys.symbol.checkmark')).fontSize(12).fontColor([Color.White])
           }

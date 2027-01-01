@@ -2190,6 +2190,10 @@ export interface MpMediaServerEpisode {
   playedKnown?: boolean;
   playedPercentage: number;
   resumePositionMs: number;
+  artist?: string;
+  album?: string;
+  discNumber?: number;
+  trackNumber?: number;
 }
 
 /** 单来源媒体评分微标展示模型（如 IMDb / TMDB / 烂番茄新鲜度 / 豆瓣 / Bangumi）。 */
@@ -2265,6 +2269,7 @@ export interface MpMediaServerDetail {
   episodeNumber: number;
   seasonCount: number;
   episodeCount: number;
+  childCount?: number;
   played: boolean;
   playedKnown?: boolean;
   playedPercentage: number;
@@ -2275,6 +2280,66 @@ export interface MpMediaServerDetail {
   playUrl: string;
   canPlay: boolean;
   favorite?: boolean;
+  artist?: string;
+  album?: string;
+  discNumber?: number;
+  trackNumber?: number;
+}
+
+/** Navidrome 专辑曲目优先走 `season-episodes`，本地与 Emby/Jellyfin 优先走 `browse?parent_id=...`。 */
+export function prefersSeasonEpisodesForAlbumTracks(serverType: string): boolean {
+  return (serverType ?? '').trim().toLowerCase() === 'navidrome';
+}
+
+/** 过滤去重专辑曲目；仅存在显式碟片/曲目序号时按 `(disc, track)` 稳定排序，否则保留服务端顺序。 */
+export function filterAndSortAlbumTracks(items: MpMediaServerEpisode[]): MpMediaServerEpisode[] {
+  const audioOnly: MpMediaServerEpisode[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const kind = (it.itemType ?? '').trim().toLowerCase();
+    if (kind === 'audio' || kind === '') {
+      audioOnly.push(it);
+    }
+  }
+  const source: MpMediaServerEpisode[] = audioOnly.length > 0 ? audioOnly : items.filter((it: MpMediaServerEpisode) => {
+    const kind = (it.itemType ?? '').trim().toLowerCase();
+    return kind !== 'musicalbum' && kind !== 'music_album' && kind !== 'series' && kind !== 'season' && kind !== 'folder' && kind !== 'boxset';
+  });
+  const seen = new Set<string>();
+  const deduped: MpMediaServerEpisode[] = [];
+  for (let i = 0; i < source.length; i++) {
+    const it = source[i];
+    if (it.itemId.length > 0 && !seen.has(it.itemId)) {
+      seen.add(it.itemId);
+      deduped.push(it);
+    }
+  }
+  const hasExplicitOrder = deduped.some((it: MpMediaServerEpisode) => {
+    const trackNo = (it.trackNumber ?? 0) > 0 ? (it.trackNumber ?? 0) : it.episodeNumber;
+    const discNo = (it.discNumber ?? 0) > 0 ? (it.discNumber ?? 0) : (it.seasonNumber > 0 ? it.seasonNumber : 0);
+    return trackNo > 0 || discNo > 0;
+  });
+  if (!hasExplicitOrder) {
+    return deduped;
+  }
+  const indexed: Array<[number, MpMediaServerEpisode]> = [];
+  for (let i = 0; i < deduped.length; i++) {
+    indexed.push([i, deduped[i]]);
+  }
+  indexed.sort((a: [number, MpMediaServerEpisode], b: [number, MpMediaServerEpisode]) => {
+    const discA = (a[1].discNumber ?? 0) > 0 ? (a[1].discNumber ?? 1) : (a[1].seasonNumber > 0 ? a[1].seasonNumber : 1);
+    const discB = (b[1].discNumber ?? 0) > 0 ? (b[1].discNumber ?? 1) : (b[1].seasonNumber > 0 ? b[1].seasonNumber : 1);
+    if (discA !== discB) { return discA - discB; }
+    const trackA = (a[1].trackNumber ?? 0) > 0 ? (a[1].trackNumber ?? 0) : (a[1].episodeNumber > 0 ? a[1].episodeNumber : Number.MAX_SAFE_INTEGER);
+    const trackB = (b[1].trackNumber ?? 0) > 0 ? (b[1].trackNumber ?? 0) : (b[1].episodeNumber > 0 ? b[1].episodeNumber : Number.MAX_SAFE_INTEGER);
+    if (trackA !== trackB) { return trackA - trackB; }
+    return a[0] - b[0];
+  });
+  const sorted: MpMediaServerEpisode[] = [];
+  for (let i = 0; i < indexed.length; i++) {
+    sorted.push(indexed[i][1]);
+  }
+  return sorted;
 }
 
 function gcdPositive(a: number, b: number): number {
@@ -8872,23 +8937,72 @@ export class MoviePilotRepository {
     }
   }
 
-  /** 读取媒体库专辑下的实际音频条目，保留服务与曲目身份。 */
-  async fetchMediaServerAlbumTracks(server: string, albumId: string): Promise<MpMediaServerEpisode[]> {
-    const response = await this.get(['mediaserver', 'browse'], {
-      'server': server, 'parent_id': albumId, 'item_type': 'Audio',
-      'sort_by': 'name', 'sort_order': 'asc', 'limit': '100'
-    });
-    const body = parseJsonSafe(response.body);
-    if (response.status !== 200 || asRec(body)?.['success'] === false) { throw new Error('曲目加载失败'); }
-    const tracks: MpMediaServerEpisode[] = [];
-    for (const raw of unwrapArray(body)) {
-      const row = asRec(raw);
-      if (row && strVal(row, 'item_type').toLowerCase() === 'audio') {
-        const track = this.parseMediaServerEpisodeCard(row, server);
-        if (track) { tracks.push(track); }
+  /**
+   * 读取媒体库专辑下的全部音频曲目（与 Web 本地/Emby/Navidrome 契约对齐）：
+   * - Navidrome 优先调用 `season-episodes`；
+   * - 本地 / Emby / Jellyfin / Plex 分页调用 `browse?parent_id=...&item_type=Audio`；
+   * - browse 为空时回退 `season-episodes` 兼容旧服务。
+   */
+  async fetchMediaServerAlbumTracks(
+    server: string,
+    albumId: string,
+    serverType: string = ''
+  ): Promise<MpMediaServerEpisode[]> {
+    const cleanServer = server.trim();
+    const cleanAlbumId = albumId.trim();
+    if (!cleanServer || !cleanAlbumId) { return []; }
+
+    if (prefersSeasonEpisodesForAlbumTracks(serverType)) {
+      const direct = await this.fetchMediaServerSeasonEpisodes(cleanAlbumId, cleanServer);
+      if (direct.length > 0) {
+        return filterAndSortAlbumTracks(direct);
       }
     }
-    return tracks;
+
+    const pageSize = 100;
+    let startIndex = 0;
+    const collected: MpMediaServerEpisode[] = [];
+    for (let page = 0; page < 20; page++) {
+      const response = await this.get(['mediaserver', 'browse'], {
+        'server': cleanServer,
+        'parent_id': cleanAlbumId,
+        'item_type': 'Audio',
+        'start_index': String(startIndex),
+        'limit': String(pageSize)
+      });
+      if (response.status !== 200) { break; }
+      const body = parseJsonSafe(response.body);
+      const root = asRec(body);
+      if (root && root['success'] === false) { break; }
+      const data = (root ? asRec(root['data']) : null) ?? root;
+      const rawItems = unwrapArray(body);
+      if (rawItems.length === 0) { break; }
+      for (let i = 0; i < rawItems.length; i++) {
+        const track = this.parseMediaServerEpisodeCard(rawItems[i], cleanServer);
+        if (track) {
+          collected.push(track);
+        }
+      }
+      const nextStartIndex = data ? numVal(data, 'next_start_index', startIndex + rawItems.length) : startIndex + rawItems.length;
+      const total = data ? numVal(data, 'total_count', numVal(data, 'total', nextStartIndex)) : nextStartIndex;
+      const explicitMore = data ? data['has_more'] : undefined;
+      const hasMore = typeof explicitMore === 'boolean' ? explicitMore : nextStartIndex < total;
+      if (!hasMore || nextStartIndex <= startIndex) { break; }
+      startIndex = nextStartIndex;
+    }
+
+    const sorted = filterAndSortAlbumTracks(collected);
+    if (sorted.length > 0) {
+      return sorted;
+    }
+
+    if (!prefersSeasonEpisodesForAlbumTracks(serverType)) {
+      const fallback = await this.fetchMediaServerSeasonEpisodes(cleanAlbumId, cleanServer);
+      if (fallback.length > 0) {
+        return filterAndSortAlbumTracks(fallback);
+      }
+    }
+    return [];
   }
 
   /** 完整分页浏览媒体库，首屏与续页均显式传递库类型、排序、搜索和风格。 */
@@ -9842,7 +9956,11 @@ export class MoviePilotRepository {
       played: boolVal(r, 'played', false),
       playedKnown: typeof r['played'] === 'boolean',
       playedPercentage: numVal(r, 'played_percentage', 0),
-      resumePositionMs: Math.round(numVal(r, 'resume_position_ms', 0))
+      resumePositionMs: Math.round(numVal(r, 'resume_position_ms', 0)),
+      artist: strVal(r, 'artist') || undefined,
+      album: strVal(r, 'album') || undefined,
+      discNumber: r['disc_number'] !== undefined && r['disc_number'] !== null ? Math.round(numVal(r, 'disc_number', 0)) : undefined,
+      trackNumber: r['track_number'] !== undefined && r['track_number'] !== null ? Math.round(numVal(r, 'track_number', 0)) : undefined
     };
   }
 
@@ -10068,6 +10186,7 @@ export class MoviePilotRepository {
       episodeNumber: Math.round(numVal(r, 'episode_number', 0)),
       seasonCount: Math.round(numVal(r, 'season_count', 0)),
       episodeCount: Math.round(numVal(r, 'episode_count', 0)),
+      childCount: r['child_count'] !== undefined && r['child_count'] !== null ? Math.round(numVal(r, 'child_count', 0)) : undefined,
       played: boolVal(r, 'played', false),
       playedKnown: typeof r['played'] === 'boolean',
       playedPercentage: numVal(r, 'played_percentage', 0),
@@ -10077,7 +10196,11 @@ export class MoviePilotRepository {
       parts: parts,
       playUrl: strVal(r, 'play_url') || strVal(r, 'link'),
       canPlay: boolVal(r, 'can_play', false),
-      favorite: typeof r['favorite'] === 'boolean' ? Boolean(r['favorite']) : undefined
+      favorite: typeof r['favorite'] === 'boolean' ? Boolean(r['favorite']) : undefined,
+      artist: strVal(r, 'artist') || undefined,
+      album: strVal(r, 'album') || undefined,
+      discNumber: r['disc_number'] !== undefined && r['disc_number'] !== null ? Math.round(numVal(r, 'disc_number', 0)) : undefined,
+      trackNumber: r['track_number'] !== undefined && r['track_number'] !== null ? Math.round(numVal(r, 'track_number', 0)) : undefined
     };
   }
 

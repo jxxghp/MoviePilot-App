@@ -153,7 +153,8 @@ struct NativeMusicExploreSection: View {
           .aspectRatio(1.0, contentMode: .fit)
           .overlay {
             NativeMediaArtwork(
-              session: session, reference: item.coverReference, role: .poster, maximumWidth: 420
+              session: session, reference: item.coverReference, role: .poster, maximumWidth: 420,
+              fallbackSymbol: "opticaldisc"
             )
           }
           .clipped()
@@ -403,7 +404,8 @@ struct NativeMusicAlbumDetailPage: View {
   private var headerBlock: some View {
     VStack(spacing: 14) {
       NativeMediaArtwork(
-        session: session, reference: resolvedCover, role: .poster, maximumWidth: 420
+        session: session, reference: resolvedCover, role: .poster, maximumWidth: 420,
+        fallbackSymbol: "opticaldisc"
       )
       .frame(width: 210, height: 210)
       .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -795,7 +797,7 @@ struct NativeMusicArtistDetailPage: View {
                           .overlay {
                             NativeMediaArtwork(
                               session: session, reference: item.coverReference, role: .poster,
-                              maximumWidth: 420
+                              maximumWidth: 420, fallbackSymbol: "opticaldisc"
                             )
                           }
                           .clipped()
@@ -847,7 +849,7 @@ struct NativeMusicArtistDetailPage: View {
     VStack(spacing: 12) {
       NativeMediaArtwork(
         session: session, reference: artist?.imageURL ?? artist?.posterPath, role: .poster,
-        maximumWidth: 420
+        maximumWidth: 420, fallbackSymbol: "person.fill"
       )
       .frame(width: 112, height: 112)
       .clipShape(Circle())

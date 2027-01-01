@@ -611,6 +611,7 @@ fun TvPosterCard(
     onFocused: (() -> Unit)? = null,
     width: Dp = 166.dp,
     aspectRatio: Float = 2f / 3f,
+    placeholderIcon: ImageVector? = null,
 ) {
     val context = LocalContext.current
     var focused by remember { mutableStateOf(false) }
@@ -671,12 +672,21 @@ fun TvPosterCard(
                         .background(Brush.linearGradient(listOf(Color(0xFF1D202E), Color(0xFF10121B)))),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = title.take(2),
-                        color = TvPalette.TextMuted,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    if (placeholderIcon != null) {
+                        Icon(
+                            imageVector = placeholderIcon,
+                            contentDescription = null,
+                            tint = TvPalette.TextMuted,
+                            modifier = Modifier.size(38.dp),
+                        )
+                    } else {
+                        Text(
+                            text = title.take(2),
+                            color = TvPalette.TextMuted,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
             if (topStartBadge.isNotBlank()) {

@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -38,9 +39,13 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -799,19 +804,29 @@ fun MediaServerLibraryScreen(
                     }
                 } else {
                     itemsIndexed(items, key = { idx, it -> "${it.itemId}_$idx" }) { _, entry ->
-                        val ratio = if (isMusicLib) 1f else (2f / 3f)
+                        val isMusicEntry = isMusicLib || entry.isMusicItem
+                        val ratio = if (isMusicEntry) 1f else (2f / 3f)
                         var menuExpanded by remember(entry.itemId) { mutableStateOf(false) }
+                        var imageFailed by remember(entry.imageUrl) { mutableStateOf(false) }
                         val resolvedSrv = entry.server.ifBlank { activeServer }
                         val entryFavorited = isEntryFavorited(entry)
                         val entryWatched = entry.showsWatchedBadge || entry.played
+                        val placeholderIcon = when {
+                            entry.isMusicAlbum -> Icons.Rounded.Album
+                            entry.isAudioTrack -> Icons.Rounded.MusicNote
+                            isMusicLib -> Icons.Rounded.Album
+                            entry.type.equals("Series", ignoreCase = true) || entry.type.equals("Season", ignoreCase = true) -> Icons.Rounded.Tv
+                            entry.type.equals("Folder", ignoreCase = true) -> Icons.Rounded.Folder
+                            else -> Icons.Rounded.Movie
+                        }
                         Box(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .combinedClickable(
                                     onClick = {
-                                    val isDirectAudioTrack = entry.type.equals("Audio", ignoreCase = true)
-                                    val isMusicAlbumEntry = entry.type.equals("MusicAlbum", ignoreCase = true) ||
+                                    val isDirectAudioTrack = entry.isAudioTrack
+                                    val isMusicAlbumEntry = entry.isMusicAlbum ||
                                         (isMusicLib && !isDirectAudioTrack)
                                     if (!isDirectAudioTrack && onOpenServerDetail != null && entry.itemId.isNotBlank()) {
                                         onOpenServerDetail(entry.itemId, resolvedSrv, entry.title, entry.imageUrl)
@@ -822,7 +837,7 @@ fun MediaServerLibraryScreen(
                                             if (manifest != null) {
                                                 val lrc = manifest.lyricsUrl?.let { repository.downloadSameOriginText(it) }
                                                 val siblingAudio = if (isDirectAudioTrack || isMusicLib) {
-                                                    items.filter { it.type.equals("Audio", ignoreCase = true) || (!isMusicAlbumEntry && isMusicLib) }
+                                                    items.filter { it.isAudioTrack || (!isMusicAlbumEntry && isMusicLib) }
                                                 } else {
                                                     emptyList()
                                                 }
@@ -831,7 +846,10 @@ fun MediaServerLibraryScreen(
                                                     MediaPlaybackRequest(
                                                         url = "",
                                                         title = a.title,
-                                                        subtitle = listOfNotNull(aSrv.ifBlank { null }, a.year.ifBlank { null }).joinToString(" · "),
+                                                        subtitle = listOfNotNull(
+                                                            a.resolvedArtist.takeIf { it.isNotBlank() } ?: aSrv.ifBlank { null },
+                                                            a.year.ifBlank { null },
+                                                        ).joinToString(" · "),
                                                         artworkUrl = a.imageUrl,
                                                         isAudio = true,
                                                         itemId = a.itemId,
@@ -846,11 +864,11 @@ fun MediaServerLibraryScreen(
                                                         url = manifest.contentUrl,
                                                         title = manifest.title.ifBlank { entry.title },
                                                         subtitle = listOfNotNull(
-                                                            resolvedSrv.ifBlank { null },
+                                                            entry.resolvedArtist.takeIf { it.isNotBlank() } ?: resolvedSrv.ifBlank { null },
                                                             entry.year.ifBlank { null },
                                                         ).joinToString(" · "),
                                                         artworkUrl = entry.imageUrl,
-                                                        isAudio = manifest.mediaType == "audio" || isMusicLib,
+                                                        isAudio = manifest.mediaType == "audio" || isMusicEntry,
                                                         lyricsLrc = lrc,
                                                         headers = manifest.headers,
                                                         sameOriginHeaders = manifest.sameOriginHeaders,
@@ -919,21 +937,30 @@ fun MediaServerLibraryScreen(
                                     .clip(RoundedCornerShape(13.dp))
                                     .background(Brush.linearGradient(listOf(colors.accent.copy(alpha = 0.22f), Color(0xFF28203A))))
                                     .border(0.6.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(13.dp)),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                if (!entry.imageUrl.isNullOrBlank()) {
+                                if (!entry.imageUrl.isNullOrBlank() && !imageFailed) {
                                     AsyncImage(
                                         model = entry.imageUrl,
                                         contentDescription = entry.title,
                                         contentScale = ContentScale.Crop,
+                                        onError = { imageFailed = true },
                                         modifier = Modifier.fillMaxSize(),
                                     )
+                                } else {
+                                    Icon(
+                                        imageVector = placeholderIcon,
+                                        contentDescription = null,
+                                        tint = colors.textMuted.copy(alpha = 0.68f),
+                                        modifier = Modifier.size(34.dp),
+                                    )
                                 }
-                                if ((entry.unplayedEpisodeCount ?: 0) > 0) {
+                                if (!isMusicEntry && (entry.unplayedEpisodeCount ?: 0) > 0) {
                                     NativeUnplayedCountBadge(
                                         unplayedCount = entry.unplayedEpisodeCount ?: 0,
                                         modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
                                     )
-                                } else if (entry.showsWatchedBadge) {
+                                } else if (!isMusicEntry && entry.showsWatchedBadge) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
@@ -956,7 +983,19 @@ fun MediaServerLibraryScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            val sub = entry.subtitle.ifBlank { entry.year }
+                            val sub = when {
+                                entry.isMusicAlbum -> listOfNotNull(
+                                    entry.resolvedArtist.takeIf { it.isNotBlank() },
+                                    entry.childCount?.takeIf { it > 0 }?.let { "共 $it 首" }
+                                        ?: entry.year.takeIf { it.isNotBlank() },
+                                ).joinToString(" · ")
+                                entry.isAudioTrack -> listOfNotNull(
+                                    entry.resolvedArtist.takeIf { it.isNotBlank() },
+                                    MoviePilotRepository.formatTrackDurationMs(entry.durationMs)
+                                        ?: entry.year.takeIf { it.isNotBlank() },
+                                ).joinToString(" · ")
+                                else -> entry.subtitle.ifBlank { entry.year }
+                            }
                             if (sub.isNotBlank()) {
                                 Text(sub, color = colors.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -1005,38 +1044,40 @@ fun MediaServerLibraryScreen(
                                     }
                                 },
                             )
-                            DropdownMenuItem(
-                                text = { Text(strings.text(if (entryWatched) "标记为未观看" else "标记为已观看")) },
-                                leadingIcon = {
-                                    Icon(
-                                        if (entryWatched) Icons.Rounded.VisibilityOff else Icons.Rounded.CheckCircle,
-                                        contentDescription = null,
-                                    )
-                                },
-                                enabled = busyActionItemId == null,
-                                onClick = {
-                                    menuExpanded = false
-                                    if (resolvedSrv.isBlank()) return@DropdownMenuItem
-                                    val targetPlayed = !entryWatched
-                                    busyActionItemId = entry.itemId
-                                    scope.launch {
-                                        val res = repository.setMediaServerPlayed(resolvedSrv, entry.itemId, targetPlayed)
-                                        res.onSuccess {
-                                            pager.updateItem(entry.itemId) {
-                                                it.copy(
-                                                    played = targetPlayed,
-                                                    playedKnown = true,
-                                                    unplayedCount = if (targetPlayed) 0 else it.unplayedCount,
-                                                )
+                            if (!isMusicEntry) {
+                                DropdownMenuItem(
+                                    text = { Text(strings.text(if (entryWatched) "标记为未观看" else "标记为已观看")) },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (entryWatched) Icons.Rounded.VisibilityOff else Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    enabled = busyActionItemId == null,
+                                    onClick = {
+                                        menuExpanded = false
+                                        if (resolvedSrv.isBlank()) return@DropdownMenuItem
+                                        val targetPlayed = !entryWatched
+                                        busyActionItemId = entry.itemId
+                                        scope.launch {
+                                            val res = repository.setMediaServerPlayed(resolvedSrv, entry.itemId, targetPlayed)
+                                            res.onSuccess {
+                                                pager.updateItem(entry.itemId) {
+                                                    it.copy(
+                                                        played = targetPlayed,
+                                                        playedKnown = true,
+                                                        unplayedCount = if (targetPlayed) 0 else it.unplayedCount,
+                                                    )
+                                                }
+                                                statusTip = strings.text(if (targetPlayed) "已标记为已观看" else "已标记为未观看")
+                                            }.onFailure { err ->
+                                                statusTip = err.message ?: strings.text("修改观看状态失败")
                                             }
-                                            statusTip = strings.text(if (targetPlayed) "已标记为已观看" else "已标记为未观看")
-                                        }.onFailure { err ->
-                                            statusTip = err.message ?: strings.text("修改观看状态失败")
+                                            busyActionItemId = null
                                         }
-                                        busyActionItemId = null
-                                    }
-                                },
-                            )
+                                    },
+                                )
+                            }
                             if (!activeServerType.equals("local", ignoreCase = true) && !activeServer.equals("MoviePilot Local", ignoreCase = true)) {
                                 HorizontalDivider()
                                 DropdownMenuItem(

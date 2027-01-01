@@ -99,6 +99,89 @@ public enum MediaServerItemKind: Hashable, Sendable {
     default: false
     }
   }
+
+  /// 该维度是否属于音乐专辑或单曲（无影视观看语义，使用 1:1 方形封面）。
+  public var isMusic: Bool {
+    switch self {
+    case .musicAlbum, .audio: true
+    default: false
+    }
+  }
+
+  /// 无封面或封面加载失败时的语义占位 SF Symbol（与 Web `MediaArtworkPlaceholder` 对齐）。
+  public var artworkFallbackSymbol: String {
+    switch self {
+    case .movie: "film"
+    case .series: "tv"
+    case .season: "rectangle.stack"
+    case .episode: "play.rectangle"
+    case .musicAlbum: "opticaldisc"
+    case .audio: "music.note"
+    case .boxSet: "square.stack.3d.up"
+    case .folder: "folder"
+    case .other: "film"
+    }
+  }
+}
+
+/// 媒体服务器专辑曲目加载与格式化策略（统一本地库、Emby/Jellyfin 与 Navidrome 的曲目读取契约）。
+public enum MediaServerAlbumTrackLoader {
+  /// Navidrome 的 `browse` 忽略 `parent_id`，需直接走 `/mediaserver/season-episodes` 读取专辑曲目。
+  public static func prefersSeasonEpisodesEndpoint(serverType: String?) -> Bool {
+    (serverType ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "navidrome"
+  }
+
+  /// 构造按 `parent_id` 分页浏览专辑下 `Audio` 子曲目的查询参数（与 Web `local.vue` 保持一致）。
+  public static func browseQueryItems(
+    server: String,
+    albumID: String,
+    startIndex: Int = 0,
+    limit: Int = 100
+  ) -> [URLQueryItem] {
+    [
+      URLQueryItem(name: "server", value: server),
+      URLQueryItem(name: "parent_id", value: albumID),
+      URLQueryItem(name: "item_type", value: "Audio"),
+      URLQueryItem(name: "start_index", value: String(max(0, startIndex))),
+      URLQueryItem(name: "limit", value: String(max(1, min(limit, 100)))),
+    ]
+  }
+
+  /// 仅保留去重后的 `Audio` 曲目；服务端带曲号时按碟号与曲号稳定排序，否则保留服务端原始顺序。
+  public static func filterAndSortTracks(
+    _ items: [MediaServerBrowseItemDTO]
+  ) -> [MediaServerBrowseItemDTO] {
+    var seen = Set<String>()
+    let audioOnly = items.filter { item in
+      item.kind == .audio && seen.insert(item.itemId).inserted
+    }
+    let hasTrackNumbers = audioOnly.contains { $0.effectiveTrackNumber != nil }
+    guard hasTrackNumbers else { return audioOnly }
+    return audioOnly.enumerated()
+      .sorted { lhs, rhs in
+        let lDisc = lhs.element.effectiveDiscNumber ?? 0
+        let rDisc = rhs.element.effectiveDiscNumber ?? 0
+        if lDisc != rDisc { return lDisc < rDisc }
+        let lTrack = lhs.element.effectiveTrackNumber ?? Int.max
+        let rTrack = rhs.element.effectiveTrackNumber ?? Int.max
+        if lTrack != rTrack { return lTrack < rTrack }
+        return lhs.offset < rhs.offset
+      }
+      .map(\.element)
+  }
+
+  /// 将音乐曲目时长格式化为 `m:ss` 或 `h:mm:ss`（对齐 Web `formatTrackDuration`）。
+  public static func formatTrackDuration(_ durationMs: Int?) -> String? {
+    guard let durationMs, durationMs >= 1_000 else { return nil }
+    let totalSec = durationMs / 1_000
+    let hours = totalSec / 3_600
+    let minutes = (totalSec % 3_600) / 60
+    let seconds = totalSec % 60
+    if hours > 0 {
+      return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+    }
+    return String(format: "%d:%02d", minutes, seconds)
+  }
 }
 
 /// 兼容字符串或整数年份的受限 JSON 标量解码器。
@@ -447,6 +530,19 @@ public struct MediaServerSourceDTO: Decodable, Identifiable, Hashable, Sendable 
         parts.append(range)
       }
       if let codec = video.codec, !codec.isEmpty { parts.append(codec.uppercased()) }
+    } else if let audio = audioStreams.first {
+      let containerName = container?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+      if let codec = audio.codec?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !codec.isEmpty,
+        codec.uppercased() != containerName
+      {
+        parts.append(codec.uppercased())
+      }
+      if let layout = audio.channelLayout, !layout.isEmpty {
+        parts.append(layout)
+      } else if let ch = audio.channels, ch > 0 {
+        parts.append("\(ch)ch")
+      }
     }
     if let container, !container.isEmpty { parts.append(container.uppercased()) }
     if let size, size > 0 {
@@ -501,6 +597,8 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
   public let title: String
   public let originalTitle: String?
   public let subtitle: String?
+  public let artist: String?
+  public let album: String?
   public let overview: String?
   public let yearScalar: MediaServerFlexibleScalar?
   public let premiereDate: String?
@@ -515,6 +613,8 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
   public let seasonId: String?
   public let seasonNumber: Int?
   public let episodeNumber: Int?
+  public let discNumber: Int?
+  public let trackNumber: Int?
   public let childCount: Int?
   public let played: Bool?
   /// 当前查询用户在本剧或本季内已有且未看的集数，缺失时保持未知。
@@ -578,8 +678,35 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
     return "\(minutes) 分钟"
   }
 
+  /// 音乐曲目时长展示（例如 `3:45` 或 `1:02:15`）。
+  public var formattedTrackDuration: String? {
+    MediaServerAlbumTrackLoader.formatTrackDuration(durationMs)
+  }
+
+  /// 优先读取显式 `artist`，缺失时回退 `subtitle`。
+  public var resolvedArtist: String? {
+    if let artist = artist?.trimmingCharacters(in: .whitespacesAndNewlines), !artist.isEmpty {
+      return artist
+    }
+    if let subtitle = subtitle?.trimmingCharacters(in: .whitespacesAndNewlines), !subtitle.isEmpty {
+      return subtitle
+    }
+    return nil
+  }
+
+  /// 曲目所属碟号（优先 `disc_number`，兼容 Navidrome/Emby 的 `season_number`）。
+  public var effectiveDiscNumber: Int? {
+    discNumber ?? seasonNumber
+  }
+
+  /// 曲目序号（优先 `track_number`，兼容 Navidrome/Emby 的 `episode_number`）。
+  public var effectiveTrackNumber: Int? {
+    trackNumber ?? episodeNumber
+  }
+
   private enum CodingKeys: String, CodingKey {
-    case server, title, subtitle, overview, rating, poster, backdrop, thumb, played, favorite
+    case server, title, subtitle, artist, album, overview, rating, poster, backdrop, thumb, played,
+      favorite
     case criticRating = "critic_rating"
     case itemId = "item_id"
     case serverType = "server_type"
@@ -594,6 +721,8 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
     case seasonId = "season_id"
     case seasonNumber = "season_number"
     case episodeNumber = "episode_number"
+    case discNumber = "disc_number"
+    case trackNumber = "track_number"
     case childCount = "child_count"
     case unplayedCount = "unplayed_count"
     case playedPercentage = "played_percentage"
@@ -611,6 +740,8 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
     title: String,
     originalTitle: String? = nil,
     subtitle: String? = nil,
+    artist: String? = nil,
+    album: String? = nil,
     overview: String? = nil,
     year: String? = nil,
     premiereDate: String? = nil,
@@ -625,6 +756,8 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
     seasonId: String? = nil,
     seasonNumber: Int? = nil,
     episodeNumber: Int? = nil,
+    discNumber: Int? = nil,
+    trackNumber: Int? = nil,
     childCount: Int? = nil,
     played: Bool? = nil,
     unplayedCount: Int? = nil,
@@ -641,6 +774,8 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
     self.title = title
     self.originalTitle = originalTitle
     self.subtitle = subtitle
+    self.artist = artist
+    self.album = album
     self.overview = overview
     self.yearScalar = year.map(MediaServerFlexibleScalar.init)
     self.premiereDate = premiereDate
@@ -655,6 +790,8 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
     self.seasonId = seasonId
     self.seasonNumber = seasonNumber
     self.episodeNumber = episodeNumber
+    self.discNumber = discNumber
+    self.trackNumber = trackNumber
     self.childCount = childCount
     self.played = played
     self.unplayedCount = unplayedCount.flatMap { $0 >= 0 ? $0 : nil }
@@ -675,6 +812,8 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
     title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
     originalTitle = try container.decodeIfPresent(String.self, forKey: .originalTitle)
     subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle)
+    artist = try? container.decodeIfPresent(String.self, forKey: .artist)
+    album = try? container.decodeIfPresent(String.self, forKey: .album)
     overview = try container.decodeIfPresent(String.self, forKey: .overview)
     yearScalar = try container.decodeIfPresent(MediaServerFlexibleScalar.self, forKey: .yearScalar)
     premiereDate = try container.decodeIfPresent(String.self, forKey: .premiereDate)
@@ -691,6 +830,8 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
       .value
     seasonNumber = try container.decodeIfPresent(Int.self, forKey: .seasonNumber)
     episodeNumber = try container.decodeIfPresent(Int.self, forKey: .episodeNumber)
+    discNumber = try? container.decodeIfPresent(Int.self, forKey: .discNumber)
+    trackNumber = try? container.decodeIfPresent(Int.self, forKey: .trackNumber)
     childCount = try container.decodeIfPresent(Int.self, forKey: .childCount)
     played = try? container.decodeIfPresent(Bool.self, forKey: .played)
     let count = try? container.decodeIfPresent(Int.self, forKey: .unplayedCount)
@@ -719,6 +860,8 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
       title: title,
       originalTitle: originalTitle,
       subtitle: subtitle,
+      artist: artist,
+      album: album,
       overview: overview,
       year: yearScalar?.value,
       premiereDate: premiereDate,
@@ -733,6 +876,8 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
       seasonId: seasonId,
       seasonNumber: seasonNumber,
       episodeNumber: episodeNumber,
+      discNumber: discNumber,
+      trackNumber: trackNumber,
       childCount: childCount,
       played: updatePlayed ? played : self.played,
       unplayedCount: updateUnplayedCount ? unplayedCount : self.unplayedCount,
@@ -837,6 +982,8 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
   public let title: String
   public let originalTitle: String?
   public let subtitle: String?
+  public let artist: String?
+  public let album: String?
   public let overview: String?
   public let tagline: String?
   public let yearScalar: MediaServerFlexibleScalar?
@@ -867,6 +1014,8 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
   public let seasonName: String?
   public let seasonNumber: Int?
   public let episodeNumber: Int?
+  public let discNumber: Int?
+  public let trackNumber: Int?
   public let seasonCount: Int?
   public let episodeCount: Int?
   public let childCount: Int?
@@ -907,6 +1056,22 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
     return "\(minutes) 分钟"
   }
 
+  /// 音乐曲目时长展示（例如 `3:45` 或 `1:02:15`）。
+  public var formattedTrackDuration: String? {
+    MediaServerAlbumTrackLoader.formatTrackDuration(durationMs)
+  }
+
+  /// 优先读取显式 `artist`，缺失时回退 `subtitle`。
+  public var resolvedArtist: String? {
+    if let artist = artist?.trimmingCharacters(in: .whitespacesAndNewlines), !artist.isEmpty {
+      return artist
+    }
+    if let subtitle = subtitle?.trimmingCharacters(in: .whitespacesAndNewlines), !subtitle.isEmpty {
+      return subtitle
+    }
+    return nil
+  }
+
   /// 解析用于订阅或跳转 MoviePilot 外部元数据详情页的身份（优先 TMDB / 豆瓣）；合集、目录与音频无对应的影视媒体源编号，统一返回 nil。
   public var resolvedExternalIdentity: (source: String, mediaID: String, type: String)? {
     guard kind == .movie || kind.isTelevisionHierarchy else { return nil }
@@ -924,7 +1089,8 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
   }
 
   private enum CodingKeys: String, CodingKey {
-    case server, title, subtitle, overview, tagline, rating, ratings, poster, backdrop, thumb, logo
+    case server, title, subtitle, artist, album, overview, tagline, rating, ratings, poster,
+      backdrop, thumb, logo
     case criticRating = "critic_rating"
     case logoPath = "logo_path"
     case logoLanguage = "logo_language"
@@ -951,6 +1117,8 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
     case seasonName = "season_name"
     case seasonNumber = "season_number"
     case episodeNumber = "episode_number"
+    case discNumber = "disc_number"
+    case trackNumber = "track_number"
     case seasonCount = "season_count"
     case episodeCount = "episode_count"
     case childCount = "child_count"
@@ -977,6 +1145,8 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
     title = (try? container.decodeIfPresent(String.self, forKey: .title)) ?? ""
     originalTitle = try container.decodeIfPresent(String.self, forKey: .originalTitle)
     subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle)
+    artist = try? container.decodeIfPresent(String.self, forKey: .artist)
+    album = try? container.decodeIfPresent(String.self, forKey: .album)
     overview = try container.decodeIfPresent(String.self, forKey: .overview)
     tagline = try container.decodeIfPresent(String.self, forKey: .tagline)
     yearScalar = try? container.decodeIfPresent(MediaServerFlexibleScalar.self, forKey: .yearScalar)
@@ -1020,6 +1190,8 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
     seasonName = try container.decodeIfPresent(String.self, forKey: .seasonName)
     seasonNumber = try container.decodeIfPresent(Int.self, forKey: .seasonNumber)
     episodeNumber = try container.decodeIfPresent(Int.self, forKey: .episodeNumber)
+    discNumber = try? container.decodeIfPresent(Int.self, forKey: .discNumber)
+    trackNumber = try? container.decodeIfPresent(Int.self, forKey: .trackNumber)
     seasonCount = try container.decodeIfPresent(Int.self, forKey: .seasonCount)
     episodeCount = try container.decodeIfPresent(Int.self, forKey: .episodeCount)
     childCount = try container.decodeIfPresent(Int.self, forKey: .childCount)
