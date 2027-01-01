@@ -38,3 +38,45 @@ data class PluginMarketPage(
     val items: List<PluginItemDto>, val total: Int, val revision: String, val updates: List<PluginItemDto>,
     val authors: List<String>, val labels: List<String>, val repos: List<String>, val stale: Boolean,
 )
+
+/** 旧版服务端没有分页市场接口，使用返回的完整市场列表补齐首屏筛选、排序与更新选项。 */
+internal fun legacyPluginMarketPage(query: PluginMarketQuery, all: List<PluginItemDto>): PluginMarketPage {
+    val keyword = query.keyword.trim().lowercase()
+    fun authorValues(raw: String) = raw.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    fun repoKey(raw: String): String {
+        val trimmed = raw.trim()
+        return if (trimmed.startsWith("local://", ignoreCase = true)) "local://" else trimmed.trimEnd('/')
+    }
+    val selectedRepos = query.repos.map(::repoKey).toSet()
+    val filtered = all.filter { item ->
+        (keyword.isEmpty() || listOf(item.id, item.name, item.desc, item.author).any { it.lowercase().contains(keyword) } ||
+            item.labels.any { it.lowercase().contains(keyword) }) &&
+            (query.authors.isEmpty() || authorValues(item.author).any(query.authors::contains)) &&
+            (query.labels.isEmpty() || item.labels.any(query.labels::contains)) &&
+            (selectedRepos.isEmpty() || repoKey(item.repoUrl) in selectedRepos)
+    }.let { items ->
+        when (query.sort) {
+            "latest" -> items.sortedWith(
+                compareBy<PluginItemDto>({ if (it.addTime > 0) it.addTime else Int.MAX_VALUE }, { it.name.lowercase() }),
+            )
+            "installs" -> items.sortedByDescending { it.installCount }
+            "rating" -> items.sortedByDescending { it.averageRating }
+            "name" -> items.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            else -> items
+        }
+    }
+    val revisionSource = all.joinToString("|") { "${it.id}@${it.version}@${it.installed}@${it.hasUpdate}" }
+    return PluginMarketPage(
+        items = filtered,
+        total = filtered.size,
+        revision = "legacy:${all.size}:${revisionSource.hashCode()}",
+        updates = all.filter { it.hasUpdate },
+        authors = all.flatMap { authorValues(it.author) }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER),
+        labels = all.flatMap { it.labels }.filter { it.isNotEmpty() }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER),
+        repos = all.map { repoKey(it.repoUrl) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sortedWith(compareBy<String>({ it != "local://" }).then(String.CASE_INSENSITIVE_ORDER)),
+        stale = false,
+    )
+}

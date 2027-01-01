@@ -2770,6 +2770,54 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 服务端缺少分页市场接口时回退旧清单，保留当前筛选并仅强制刷新透传 force，普通筛选免重复探测 404。 */
+    @Test fun pluginMarketFallsBackToLegacyListOnMissingEndpoint() = runBlocking {
+        ApiFixture().use { api ->
+            val pageCalls = java.util.concurrent.atomic.AtomicInteger(0)
+            val legacyQueries = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/plugin/market/page") -> {
+                        pageCalls.incrementAndGet()
+                        exchange.reply(404, "{}")
+                    }
+                    exchange.requestURI.path.endsWith("/plugin/") -> {
+                        legacyQueries += exchange.requestURI.query.orEmpty()
+                        exchange.reply(200, """[{"id":"Demo","plugin_name":"演示","has_update":true,"plugin_author":"Alice","repo_url":"local://"}]""")
+                    }
+                    exchange.requestURI.path.endsWith("/plugin/statistic") -> exchange.reply(200, "{}")
+                    exchange.requestURI.path.endsWith("/plugin/rating") -> exchange.reply(200, "{}")
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val query = PluginMarketQuery("演示", "name", setOf("Alice"), emptySet(), setOf("local://"))
+            val page = repo.fetchPluginMarketPage(query, 1, PluginMarketRefresh.UPSTREAM)
+                ?: error("旧版市场清单应可回退加载")
+            assertEquals(listOf("Demo"), page.items.map { it.id })
+            assertEquals(listOf("Demo"), page.updates.map { it.id })
+            assertEquals(listOf("local://"), page.repos)
+            assertEquals(1, page.total)
+            assertEquals(1, pageCalls.get())
+            assertTrue(legacyQueries.single().contains("state=market"))
+            assertTrue(legacyQueries.single().contains("force=true"))
+            // 普通筛选读取直接复用已缓存的旧清单，不再重复请求分页接口触发 404。
+            val filtered = repo.fetchPluginMarketPage(query, 1, PluginMarketRefresh.NONE)
+                ?: error("旧版市场缓存应可筛选")
+            assertEquals(listOf("Demo"), filtered.items.map { it.id })
+            assertEquals(1, pageCalls.get())
+            assertEquals(1, legacyQueries.size)
+            // 显式刷新重新探测分页接口，旧服务端继续回退并不透传 force=true。
+            val refreshed = repo.fetchPluginMarketPage(query, 1, PluginMarketRefresh.SNAPSHOT)
+                ?: error("显式刷新应可继续回退旧清单")
+            assertEquals(listOf("Demo"), refreshed.items.map { it.id })
+            assertEquals(2, pageCalls.get())
+            assertEquals(2, legacyQueries.size)
+            assertFalse(legacyQueries.last().contains("force=true"))
+        }
+    }
+
     /** 插件图标解析须对齐 Web `/plugin_icon/` 静态约定，兼容绝对地址与 `/api/` 并拒绝路径穿越，且已安装与市场列表规则一致。 */
     @Test fun pluginIconResolutionAlignsWithWebStaticDirAndRejectsUnsafePaths() = runBlocking {
         ApiFixture().use { api ->
