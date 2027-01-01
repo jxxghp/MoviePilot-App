@@ -455,53 +455,183 @@ private suspend fun MediaPlaybackRequest.findLocalBlurayRoot(
     }.map { it.trimEnd('/') + "/" }.distinct()
 
     val cleanTitle = title.trim()
-    val tmdbToken = tmdbId?.trim()?.takeIf { it.isNotBlank() }?.let { "tmdbid=$it" }
+    val targetTmdbId = tmdbId?.trim()?.takeIf { it.isNotBlank() }
+    val targetYear = year?.takeIf { it in 1900..2099 }?.toString()
 
     suspend fun hasBdmvChild(dirPath: String): Boolean {
         val children = repository.fetchFiles("local", dirPath, expectedSession = auth)
         return children.any { it.type == "dir" && it.name.equals("BDMV", ignoreCase = true) }
     }
 
-    suspend fun inspectMovieDir(dir: StorageFileDto): String? {
+    suspend fun collectBdmvCandidatesIn(dir: StorageFileDto): List<BdmvDirCandidate> {
         val children = repository.fetchFiles("local", dir.path, expectedSession = auth)
+        val out = ArrayList<BdmvDirCandidate>()
         if (children.any { it.type == "dir" && it.name.equals("BDMV", ignoreCase = true) }) {
-            return dir.path.trimEnd('/')
+            out += BdmvDirCandidate(
+                path = dir.path.trimEnd('/'),
+                name = dir.name,
+                parentName = null,
+            )
         }
-        val match = children.firstOrNull { child ->
-            child.type == "dir" && (
-                child.name.equals(folderHint, ignoreCase = true) ||
-                    child.name.contains(folderHint, ignoreCase = true) ||
-                    folderHint.contains(child.name, ignoreCase = true)
+        children.filter { it.type == "dir" && !it.name.equals("BDMV", ignoreCase = true) }.forEach { child ->
+            if (child.name.equals(folderHint, ignoreCase = true) || hasBdmvChild(child.path)) {
+                out += BdmvDirCandidate(
+                    path = child.path.trimEnd('/'),
+                    name = child.name,
+                    parentName = dir.name,
                 )
+            }
         }
-        if (match != null && hasBdmvChild(match.path)) return match.path.trimEnd('/')
-        return null
+        return out
     }
 
-    fun matchesMediaDir(name: String): Boolean {
+    fun mightMatchForScan(name: String): Boolean {
+        val dirTmdb = extractTmdbIdFromDirName(name)
+        // 目录已标注明确且冲突的 TMDB ID 时直接跳过，避免扫描到错误续集或同名片。
+        if (targetTmdbId != null && dirTmdb != null && dirTmdb != targetTmdbId) return false
         if (name.equals(folderHint, ignoreCase = true)) return true
-        if (tmdbToken != null && name.contains(tmdbToken, ignoreCase = true)) return true
-        return cleanTitle.length >= 2 && name.contains(cleanTitle, ignoreCase = true)
+        if (targetTmdbId != null && dirTmdb == targetTmdbId) return true
+        return cleanTitle.length >= 2 && normalizeBdmvTitle(name).equals(normalizeBdmvTitle(cleanTitle), ignoreCase = true)
     }
 
+    val allCandidates = ArrayList<BdmvDirCandidate>()
     for (root in roots) {
         val level1 = repository.fetchFiles("local", root, expectedSession = auth).filter { it.type == "dir" }
-        // 1. 直接在根目录下命中片名或原盘文件夹名
+        // 1. 收集根目录下的潜在候选目录（收集完再做严格唯一性消歧，不盲选首个命中）
         for (dir in level1) {
-            if (matchesMediaDir(dir.name)) {
-                inspectMovieDir(dir)?.let { return it }
+            if (mightMatchForScan(dir.name)) {
+                allCandidates += collectBdmvCandidatesIn(dir)
             }
         }
         // 2. 在分类子目录（如「华语电影」「欧美电影」）下查找
-        val categories = level1.filter { !it.name.contains("tmdbid=", true) && !it.name.contains("Blu-ray", true) && it.name.length <= 16 }
+        val categories = level1.filter { !it.name.contains("tmdbid", true) && !it.name.contains("Blu-ray", true) && it.name.length <= 16 }
         for (cat in categories) {
             val level2 = repository.fetchFiles("local", cat.path, expectedSession = auth).filter { it.type == "dir" }
             for (dir in level2) {
-                if (matchesMediaDir(dir.name)) {
-                    inspectMovieDir(dir)?.let { return it }
+                if (mightMatchForScan(dir.name)) {
+                    allCandidates += collectBdmvCandidatesIn(dir)
                 }
             }
         }
+    }
+    return pickMatchingBdmvCandidate(
+        candidates = allCandidates.distinctBy { it.path },
+        folderHint = folderHint,
+        title = cleanTitle,
+        tmdbId = targetTmdbId,
+        year = targetYear,
+        sourcePathHint = fileName,
+    )
+}
+
+/** BDMV 候选目录元信息，供严格匹配与单元测试复用。 */
+internal data class BdmvDirCandidate(
+    val path: String,
+    val name: String,
+    val parentName: String? = null,
+)
+
+private val TMDB_ID_DIR_REGEX = Regex("""(?i)\btmdb(?:id)?\s*[=:\-_]\s*(\d+)\b""")
+private val YEAR_IN_DIR_REGEX = Regex("""[(（\s.\[_-](\d{4})[)）\s.\]_$-]""")
+private val DIR_TAG_STRIP_REGEX = Regex("""(\{[^}]*\}|\[[^\]]*\]|\(\d{4}\)|（\d{4}）)""")
+
+/** 从目录名中提取显式标注的 TMDB ID（支持 `{tmdbid=123}`、`[tmdb-123]` 等常见命名）。 */
+internal fun extractTmdbIdFromDirName(name: String): String? =
+    TMDB_ID_DIR_REGEX.find(name)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+
+/** 从目录名中提取 4 位发行年份（1900..2099）。 */
+internal fun extractYearFromDirName(name: String): String? =
+    YEAR_IN_DIR_REGEX.findAll(name)
+        .mapNotNull { it.groupValues.getOrNull(1) }
+        .firstOrNull { it.toIntOrNull() in 1900..2099 }
+
+/** 去除目录名中的年份与 `{tmdbid=...}` 等元信息标签，得到可精确比对的核心片名。 */
+internal fun normalizeBdmvTitle(name: String): String =
+    DIR_TAG_STRIP_REGEX.replace(name, " ")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+
+/**
+ * 严格匹配 BDMV 目录：
+ * 1. 先排除明确 TMDB ID 冲突（或无 ID 命中时年份冲突）的候选；
+ * 2. 优先级：精确来源路径 > 唯一完整 TMDB ID > 唯一精确文件夹名 > 唯一精确规范化片名；
+ * 3. 存在多个无法消歧的候选时返回 `null`，绝不自动替换成其他影片。
+ */
+internal fun pickMatchingBdmvCandidate(
+    candidates: List<BdmvDirCandidate>,
+    folderHint: String,
+    title: String,
+    tmdbId: String?,
+    year: String? = null,
+    sourcePathHint: String? = null,
+): String? {
+    if (candidates.isEmpty()) return null
+    val targetTmdb = tmdbId?.trim()?.takeIf { it.isNotBlank() }
+    val targetYear = year?.trim()?.takeIf { it.length == 4 && it.all(Char::isDigit) }
+    val cleanHint = folderHint.trim()
+    val cleanTitleNorm = normalizeBdmvTitle(title)
+    val normSourcePath = sourcePathHint?.trim()?.replace('\\', '/')?.trimEnd('/')
+        ?.takeIf { it.contains('/') }
+
+    fun candidateTmdb(c: BdmvDirCandidate): String? =
+        extractTmdbIdFromDirName(c.name) ?: c.parentName?.let(::extractTmdbIdFromDirName)
+
+    fun candidateYear(c: BdmvDirCandidate): String? =
+        extractYearFromDirName(c.name) ?: c.parentName?.let(::extractYearFromDirName)
+
+    // 1. 精确来源路径优先（排除 TMDB ID 明确冲突的异常条目）
+    val nonConflicting = candidates.filter { c ->
+        val cTmdb = candidateTmdb(c)
+        targetTmdb == null || cTmdb == null || cTmdb == targetTmdb
+    }
+    if (nonConflicting.isEmpty()) return null
+
+    if (normSourcePath != null) {
+        val exactPathMatches = nonConflicting.filter { c ->
+            val normCand = c.path.replace('\\', '/').trimEnd('/')
+            normCand.equals(normSourcePath, ignoreCase = true) ||
+                normSourcePath.startsWith("$normCand/", ignoreCase = true)
+        }
+        if (exactPathMatches.size == 1) return exactPathMatches.single().path
+        if (exactPathMatches.size > 1) return null
+    }
+
+    // 2. 完整 TMDB ID 精确匹配
+    if (targetTmdb != null) {
+        val tmdbMatches = nonConflicting.filter { candidateTmdb(it) == targetTmdb }
+        if (tmdbMatches.size == 1) return tmdbMatches.single().path
+        if (tmdbMatches.size > 1) {
+            val refined = tmdbMatches.filter {
+                cleanHint.isNotBlank() && it.name.equals(cleanHint, ignoreCase = true)
+            }
+            return if (refined.size == 1) refined.single().path else null
+        }
+    }
+
+    // 无 TMDB ID 直接命中时，排除明确年份冲突的候选。
+    val yearCompatible = nonConflicting.filter { c ->
+        val cYear = candidateYear(c)
+        targetYear == null || cYear == null || cYear == targetYear
+    }
+    if (yearCompatible.isEmpty()) return null
+
+    // 3. 精确目录名匹配（仅唯一命中时采用）
+    if (cleanHint.isNotBlank()) {
+        val hintMatches = yearCompatible.filter {
+            it.name.equals(cleanHint, ignoreCase = true) ||
+                it.parentName?.equals(cleanHint, ignoreCase = true) == true
+        }
+        if (hintMatches.size == 1) return hintMatches.single().path
+        if (hintMatches.size > 1) return null
+    }
+
+    // 4. 精确规范化片名匹配（不做宽松子串命中，且仅唯一命中时采用）
+    if (cleanTitleNorm.length >= 2) {
+        val titleMatches = yearCompatible.filter { c ->
+            normalizeBdmvTitle(c.name).equals(cleanTitleNorm, ignoreCase = true) ||
+                c.parentName?.let { normalizeBdmvTitle(it).equals(cleanTitleNorm, ignoreCase = true) } == true
+        }
+        if (titleMatches.size == 1) return titleMatches.single().path
     }
     return null
 }

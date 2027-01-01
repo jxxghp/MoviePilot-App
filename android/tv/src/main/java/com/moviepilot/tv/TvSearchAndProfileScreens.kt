@@ -193,27 +193,44 @@ fun TvSearchScreen(
                     searchedOnce = true
                 }
                 coroutineScope {
-                    val serverDeferred = async { repository.searchMediaResult(clean, "library") }
-                    val pinyinHits = runCatching { libraryPinyinIndex.searchWithLoad(repository, clean, limit = 40) }
-                        .getOrDefault(emptyList())
-                    if (pinyinHits.isNotEmpty() && isActive && requestGeneration == gen) {
-                        results = pinyinHits.distinctBy { it.searchKey() }
-                        searchedOnce = true
-                        val firstPinyin = results.firstOrNull()
-                        onBackdropChanged(firstPinyin?.backdropPath?.takeIf { it.isNotBlank() } ?: firstPinyin?.posterPath)
+                    var serverHitsSoFar: List<MediaCardItem> = emptyList()
+                    var pinyinHitsSoFar: List<MediaCardItem> = emptyList()
+                    var serverResult: Result<List<MediaCardItem>>? = null
+
+                    fun publishMerged(finalized: Boolean) {
+                        if (!isActive || requestGeneration != gen) return
+                        val merged = TvLibraryPinyinIndex.mergeLibraryResults(
+                            serverHits = serverHitsSoFar,
+                            pinyinHits = pinyinHitsSoFar,
+                            query = clean,
+                        ).distinctBy { it.searchKey() }
+                        if (merged.isNotEmpty() || finalized) {
+                            results = merged
+                            searchedOnce = true
+                            val firstItem = merged.firstOrNull()
+                            onBackdropChanged(firstItem?.backdropPath?.takeIf { it.isNotBlank() } ?: firstItem?.posterPath)
+                        }
+                        if (finalized) {
+                            searching = false
+                            failed = serverResult?.isFailure == true && merged.isEmpty()
+                        }
                     }
-                    val serverResult = serverDeferred.await()
-                    if (!isActive || requestGeneration != gen) return@coroutineScope
-                    searching = false
-                    searchedOnce = true
-                    val serverHits = serverResult.getOrDefault(emptyList())
-                    val merged = TvLibraryPinyinIndex.mergeLibraryResults(
-                        serverHits = serverHits,
-                        pinyinHits = pinyinHits,
-                        query = clean,
-                    ).distinctBy { it.searchKey() }
-                    failed = serverResult.isFailure && merged.isEmpty()
-                    results = merged
+
+                    // 服务端搜索与客户端拼音索引完全并发：谁先返回谁立即展示，避免互等拖慢首屏响应。
+                    val serverJob = launch {
+                        val res = repository.searchMediaResult(clean, "library")
+                        serverResult = res
+                        serverHitsSoFar = res.getOrDefault(emptyList())
+                        publishMerged(finalized = false)
+                    }
+                    val pinyinJob = launch {
+                        pinyinHitsSoFar = runCatching { libraryPinyinIndex.searchWithLoad(repository, clean, limit = 40) }
+                            .getOrDefault(emptyList())
+                        publishMerged(finalized = false)
+                    }
+                    serverJob.join()
+                    pinyinJob.join()
+                    publishMerged(finalized = true)
                 }
             } else {
                 val found = repository.searchMediaResult(clean, kind)
@@ -260,14 +277,19 @@ fun TvSearchScreen(
         runCatching { searchBoxFocus.requestFocus() }
     }
 
-    // 输入变化自动防抖实时检索；详情页返回时不重复请求。
+    // 输入变化自动防抖实时检索；命中已完成的同键时也必须取消旧的防抖任务并递增序号，防止退格回旧词后被迟到的请求覆盖。
     LaunchedEffect(query, domain) {
         val clean = query.trim()
         if (clean.isEmpty()) {
             executeSearch("", domain, immediate = true)
             return@LaunchedEffect
         }
-        if (lastCompletedKey == (clean to domain) && !failed) return@LaunchedEffect
+        if (lastCompletedKey == (clean to domain) && !failed) {
+            pendingJob?.cancel()
+            requestGeneration += 1
+            searching = false
+            return@LaunchedEffect
+        }
         executeSearch(clean, domain, immediate = false)
     }
 

@@ -40,6 +40,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToLong
@@ -100,6 +102,7 @@ class MpvPlaybackEngine(
     private val audioSessionId: Int = 0,
     manageAudioFocus: Boolean = true,
     private val onLeaseEnded: (String?) -> Unit = {},
+    internal val sharedControl: LocalPlaybackControl? = null,
 ) : VideoPlaybackEngine {
     override val engineName: String = "mpv"
     /** 等待当前媒体就绪后挂载的本地字幕。 */
@@ -393,7 +396,15 @@ class MpvPlaybackEngine(
         }
     }
 
-    private val control = request.playbackLease?.let { lease ->
+    private val ownsControl: Boolean = sharedControl == null
+    private val control: LocalPlaybackControl? = sharedControl?.also { shared ->
+        shared.rebind({ positionMs }) { reason ->
+            if (!released.get()) {
+                release()
+                onLeaseEnded(reason)
+            }
+        }
+    } ?: request.playbackLease?.let { lease ->
         LocalPlaybackControl(lease, { positionMs }, { reason ->
             if (!released.get()) {
                 release()
@@ -450,9 +461,10 @@ class MpvPlaybackEngine(
             }.getOrDefault(false)
         }
 
+        val (initialUrl, _) = resolveInitialStreamRoute(request, activeStreamRouteRef)
         if (initOk && control?.start() != false) {
             refreshOutput()
-            loadCurrentTarget(request.url)
+            loadCurrentTarget(initialUrl)
         } else if (!initOk) {
             if (::mpv.isInitialized) runCatching { mpv.destroy() }
             enginePlaybackState = Player.STATE_IDLE
@@ -716,15 +728,18 @@ class MpvPlaybackEngine(
             runCatching { NativeSecretStore(appContext).allowSelfSignedTls }.getOrDefault(false)
         val effectiveOrigin = request.originUrl.ifBlank { request.url }
         val effectiveOriginHeaders = request.sameOriginHeaders.ifEmpty { request.headers }
+        val currentRoute = activeStreamRouteRef.get()
+        val effectiveUrl = currentRoute.first.ifBlank { initialUrl }
+        val effectiveHeaders = if (currentRoute.first.isNotBlank()) currentRoute.second else request.streamHeaders
         val okHttp = PlaybackHttpDataSource.createOkHttpClient(
             originUrl = effectiveOrigin,
             headers = effectiveOriginHeaders,
             allowSelfSignedTls = allowInsecureTls,
-            streamUrl = initialUrl,
-            streamHeaders = request.streamHeaders,
+            streamUrl = effectiveUrl,
+            streamHeaders = effectiveHeaders,
             activeStreamProvider = { activeStreamRouteRef.get() },
         )
-        return LoopbackAuthProxy(okHttp, initialUrl, activeStreamRouteRef, mainPlaylist = request.isHlsVariant).also {
+        return LoopbackAuthProxy(okHttp, effectiveUrl, activeStreamRouteRef, mainPlaylist = request.isHlsVariant).also {
             loopbackProxy = it
         }
     }
@@ -1390,7 +1405,9 @@ class MpvPlaybackEngine(
         if (!released.compareAndSet(false, true)) return
         currentPlaying = false
         currentPaused = true
-        control?.close()
+        if (ownsControl) {
+            control?.close()
+        }
         output.monitor(false, mainHandler)
         output.requestFrameRate(null, 0f)
         focus?.abandon()
@@ -1415,7 +1432,7 @@ class MpvPlaybackEngine(
                 attachedSurface = null
             }
         }
-        teardownExecutor.execute {
+        val task = teardownExecutor.submit {
             synchronized(mpvLifecycleLock) {
                 if (mpvInitialized) {
                     runCatching { mpv.command(arrayOf("stop")) }
@@ -1425,11 +1442,19 @@ class MpvPlaybackEngine(
             }
             runCatching { pfdToClose?.close() }
         }
+        lastTeardownFuture.set(task)
     }
 
     companion object {
         private val teardownExecutor = Executors.newSingleThreadExecutor { r ->
             Thread(r, "mp-mpv-teardown").apply { isDaemon = true }
+        }
+        private val lastTeardownFuture = AtomicReference<Future<*>?>(null)
+
+        /** 切换至 ExoPlayer 前等待前序 MPV 原生解码器销毁完成，避免单路 4K 硬解电视争抢 MediaCodec 导致花屏。 */
+        internal fun awaitPendingTeardown(timeoutMs: Long = 1_500L) {
+            val future = lastTeardownFuture.get() ?: return
+            runCatching { future.get(timeoutMs, TimeUnit.MILLISECONDS) }
         }
     }
 }

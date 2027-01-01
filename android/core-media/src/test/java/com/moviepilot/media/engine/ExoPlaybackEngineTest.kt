@@ -194,4 +194,230 @@ class ExoPlaybackEngineTest {
         assertEquals(1, clustersAfterNormal.size)
         assertEquals(2, clustersAfterNormal[0].size)
     }
+
+    @Test
+    fun externalSupFileWithPgHeadersAndTimestampsParsesTimedDisplaySets() {
+        val parser = BlurayPgsSubtitleParser()
+
+        fun wrapSupPacket(pts90k: Long, segmentType: Int, payload: ByteArray): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            out.write(0x50) // 'P'
+            out.write(0x47) // 'G'
+            out.write(((pts90k ushr 24) and 0xFF).toInt())
+            out.write(((pts90k ushr 16) and 0xFF).toInt())
+            out.write(((pts90k ushr 8) and 0xFF).toInt())
+            out.write((pts90k and 0xFF).toInt())
+            // DTS = 0
+            out.write(0); out.write(0); out.write(0); out.write(0)
+            out.write(segmentType and 0xFF)
+            out.write((payload.size ushr 8) and 0xFF)
+            out.write(payload.size and 0xFF)
+            out.write(payload)
+            return out.toByteArray()
+        }
+
+        val pcsShow = byteArrayOf(
+            0x07, 0x80.toByte(), 0x04, 0x38, 0x10, 0x00, 0x01, 0x80.toByte(), 0x00, 0x00, 0x01,
+            0x00, 0x00, 0x00, 0x00, 0x01, 0x90.toByte(), 0x01, 0xF4.toByte(),
+        )
+        val pds = byteArrayOf(0x00, 0x00, 0x01, 0xEB.toByte(), 0x80.toByte(), 0x80.toByte(), 0xFF.toByte())
+        val rle = byteArrayOf(0x00, 0x84.toByte(), 0x01, 0x00, 0x00, 0x00, 0x84.toByte(), 0x01, 0x00, 0x00)
+        val odsLen = 4 + rle.size
+        val ods = byteArrayOf(
+            0x00, 0x00, 0x00, 0xC0.toByte(),
+            0x00, 0x00, odsLen.toByte(),
+            0x00, 0x04, 0x00, 0x02,
+        ) + rle
+        val pcsClear = byteArrayOf(
+            0x07, 0x80.toByte(), 0x04, 0x38, 0x10, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
+        )
+
+        val supBytes = java.io.ByteArrayOutputStream().apply {
+            // 1.0s (90_000 ticks) 显示 1 个字幕图层
+            write(wrapSupPacket(90_000L, 0x16, pcsShow))
+            write(wrapSupPacket(90_000L, 0x14, pds))
+            write(wrapSupPacket(90_000L, 0x15, ods))
+            write(wrapSupPacket(90_000L, 0x80, ByteArray(0)))
+            // 4.0s (360_000 ticks) 清屏
+            write(wrapSupPacket(360_000L, 0x16, pcsClear))
+            write(wrapSupPacket(360_000L, 0x80, ByteArray(0)))
+        }.toByteArray()
+
+        val pba = androidx.media3.common.util.ParsableByteArray(supBytes)
+        assertTrue(parser.isSupFramed(pba))
+        val sets = parser.parseSupTimedDisplaySets(pba)
+        assertEquals(2, sets.size)
+        assertEquals(1_000_000L, sets[0].startTimeUs)
+        assertEquals(3_000_000L, sets[0].durationUs)
+        assertEquals(1, sets[0].layers.size)
+        assertEquals(4_000_000L, sets[1].startTimeUs)
+        assertEquals(androidx.media3.common.C.TIME_UNSET, sets[1].durationUs)
+        assertTrue(sets[1].layers.isEmpty())
+    }
+
+    @Test
+    fun sharedLocalPlaybackControlSurvivesEngineSwitchPastInitialDeadline() {
+        kotlinx.coroutines.runBlocking {
+            var fakeNow = 1_000L
+            val actions = mutableListOf<String?>()
+            val lease = com.moviepilot.rustbridge.LocalPlaybackLease(
+                deadlineMs = 3_000L,
+                reason = "expired",
+                exchange = { action, _, _ ->
+                    actions += action
+                    when (action) {
+                        "renew" -> com.moviepilot.rustbridge.PlaybackReceipt("playing", 10_000L, null)
+                        "stop" -> com.moviepilot.rustbridge.PlaybackReceipt("stopped", 0L, null)
+                        else -> com.moviepilot.rustbridge.PlaybackReceipt("playing", 10_000L, null)
+                    }
+                },
+            )
+            val testScope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default,
+            )
+            var currentPos = 5_000L
+            var terminated = false
+            val shared = LocalPlaybackControl(
+                lease = lease,
+                position = { currentPos },
+                terminate = { terminated = true },
+                now = { fakeNow },
+                scope = testScope,
+            )
+            assertTrue(shared.start())
+            // 等一次续期发生，将截止时间延展到初始截止（3000）之后
+            val deadlineWait = System.currentTimeMillis() + 3_000L
+            while ("renew" !in actions && System.currentTimeMillis() < deadlineWait) {
+                kotlinx.coroutines.delay(50)
+            }
+            assertTrue("expected lease renewal before switching engine", "renew" in actions)
+            // 时钟跨过初始截止时间 3_000L，模拟手动切换内核或自动回退：旧内核不关闭共享控制，新内核仅 rebind + start()
+            fakeNow = 5_500L
+            currentPos = 12_000L
+            shared.rebind({ currentPos }) { terminated = true }
+            assertTrue(shared.start())
+            assertFalse("switching engine must not send stop", "stop" in actions)
+            assertFalse(terminated)
+            // 仅真正退出会话时关闭一次
+            shared.close()
+            kotlinx.coroutines.delay(100)
+            assertEquals(1, actions.count { it == "stop" })
+        }
+    }
+
+    @Test
+    fun authorizedMediaSessionPlayerEnforcesLeaseOnResumeAndRejection() {
+        kotlinx.coroutines.runBlocking {
+            val delegate = java.lang.reflect.Proxy.newProxyInstance(
+                androidx.media3.common.Player::class.java.classLoader,
+                arrayOf(androidx.media3.common.Player::class.java),
+            ) { _, method, _ ->
+                when (method.returnType) {
+                    java.lang.Boolean.TYPE -> false
+                    java.lang.Integer.TYPE -> 0
+                    java.lang.Long.TYPE -> 0L
+                    java.lang.Float.TYPE -> 1f
+                    else -> null
+                }
+            } as androidx.media3.common.Player
+
+            // 1. 允许恢复：应用内暂停后，系统媒体会话触发 play / setPlayWhenReady(true) 经授权恢复
+            var allowResume = true
+            var underlyingPlays = 0
+            var underlyingPauses = 0
+            var endedReason: String? = null
+            val lease = com.moviepilot.rustbridge.LocalPlaybackLease(
+                deadlineMs = 10_000L,
+                reason = "denied",
+                exchange = { action, _, _ ->
+                    when (action) {
+                        "pause" -> com.moviepilot.rustbridge.PlaybackReceipt("paused", 0L, null)
+                        "resume" -> if (allowResume) {
+                            com.moviepilot.rustbridge.PlaybackReceipt("playing", 10_000L, null)
+                        } else {
+                            com.moviepilot.rustbridge.PlaybackReceipt("stopped", 0L, "lease denied")
+                        }
+                        else -> com.moviepilot.rustbridge.PlaybackReceipt("playing", 10_000L, null)
+                    }
+                },
+            )
+            val control = LocalPlaybackControl(
+                lease = lease,
+                position = { 1_000L },
+                terminate = { endedReason = it },
+                now = { 1_000L },
+                scope = kotlinx.coroutines.CoroutineScope(
+                    kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default,
+                ),
+            )
+            val sessionPlayer = AuthorizedMediaSessionPlayer(
+                delegate = delegate,
+                onPlayRequested = { control.resume { underlyingPlays++ } },
+                onPauseRequested = {
+                    control.pause()
+                    underlyingPauses++
+                },
+            )
+            assertTrue(control.start())
+            // 应用内先暂停
+            control.pause()
+            kotlinx.coroutines.delay(80)
+            // 系统播放键恢复（允许）
+            sessionPlayer.play()
+            kotlinx.coroutines.delay(120)
+            assertEquals(1, underlyingPlays)
+            assertEquals(null, endedReason)
+
+            // 2. 拒绝恢复：再次暂停后租约拒绝 resume，系统 setPlayWhenReady(true) 绝不能恢复播放
+            allowResume = false
+            sessionPlayer.pause()
+            kotlinx.coroutines.delay(80)
+            assertEquals(1, underlyingPauses)
+            sessionPlayer.playWhenReady = true
+            kotlinx.coroutines.delay(120)
+            assertEquals(1, underlyingPlays)
+            assertEquals("lease denied", endedReason)
+            control.close()
+        }
+    }
+
+    @Test
+    fun resolveInitialStreamRoutePreservesSwitchedBackupRouteAndHeaders() {
+        okhttp3.mockwebserver.MockWebServer().use { primary ->
+            okhttp3.mockwebserver.MockWebServer().use { backup ->
+                primary.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(503))
+                backup.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(200).setBody("ok-backup"))
+                val primaryUrl = primary.url("/stream.mkv").toString()
+                val backupUrl = backup.url("/backup.mkv").toString()
+                val request = com.moviepilot.media.MediaPlaybackRequest(
+                    url = primaryUrl,
+                    title = "Switch Route Test",
+                    streamHeaders = mapOf("X-Route" to "primary"),
+                )
+                val backupHeaders = mapOf("X-Route" to "backup-token")
+                val activeRef = java.util.concurrent.atomic.AtomicReference(backupUrl to backupHeaders)
+
+                val (resolvedUrl, resolvedHeaders) = resolveInitialStreamRoute(request, activeRef)
+                assertEquals(backupUrl, resolvedUrl)
+                assertEquals(backupHeaders, resolvedHeaders)
+
+                // 按切换后的参数初始化代理与 OkHttp 客户端，确认仅访问备用线路且携带成对请求头，主线路 0 请求
+                val okHttp = com.moviepilot.media.PlaybackHttpDataSource.createOkHttpClient(
+                    originUrl = primaryUrl,
+                    headers = emptyMap(),
+                    allowSelfSignedTls = false,
+                    streamUrl = resolvedUrl,
+                    streamHeaders = resolvedHeaders,
+                    activeStreamProvider = { activeRef.get() },
+                )
+                LoopbackAuthProxy(okHttp, resolvedUrl, activeRef).use { proxy ->
+                    val body = java.net.URL(proxy.streamUrl).readText()
+                    assertEquals("ok-backup", body)
+                }
+                assertEquals(0, primary.requestCount)
+                assertEquals(1, backup.requestCount)
+                assertEquals("backup-token", backup.takeRequest().getHeader("X-Route"))
+            }
+        }
+    }
 }

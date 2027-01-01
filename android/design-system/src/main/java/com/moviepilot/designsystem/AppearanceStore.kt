@@ -728,9 +728,9 @@ val LocalMoviePilotColors = compositionLocalOf {
 class PlaybackPreferencesStore(context: Context?) {
     private val prefs = context?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    /** 播放内核：`exo`（ExoPlayer 硬件零拷贝直出，默认推荐） / `mpv`（MPV 全能渲染，完整 libass 特效）。 */
+    /** 播放内核：`mpv`（MPV 全能渲染，默认） / `exo`（ExoPlayer 硬件直出，按需手动切换）。 */
     var playerEngine by mutableStateOf(
-        prefs?.getString(KEY_PLAYER_ENGINE, "exo")?.takeIf { it == "exo" || it == "mpv" } ?: "exo",
+        prefs?.getString(KEY_PLAYER_ENGINE, "mpv")?.takeIf { it == "exo" || it == "mpv" } ?: "mpv",
     )
         private set
 
@@ -833,9 +833,9 @@ class PlaybackPreferencesStore(context: Context?) {
     )
         private set
 
-    /** 更新播放内核偏好（`exo` / `mpv`）。 */
+    /** 更新播放内核偏好（`mpv` / `exo`）。 */
     fun updatePlayerEngine(engine: String) {
-        val normalized = if (engine == "mpv") "mpv" else "exo"
+        val normalized = if (engine == "exo") "exo" else "mpv"
         playerEngine = normalized
         prefs?.edit()?.putString(KEY_PLAYER_ENGINE, normalized)?.apply()
     }

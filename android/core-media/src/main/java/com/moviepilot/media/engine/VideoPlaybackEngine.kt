@@ -2,6 +2,8 @@ package com.moviepilot.media.engine
 
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import com.moviepilot.media.MediaPlaybackRequest
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 视频播放内核统一契约：由全能增强内核（[MpvPlaybackEngine]）与硬件直出内核（[ExoPlaybackEngine]）共同实现。
@@ -28,6 +30,18 @@ interface VideoPlaybackEngine {
 
     /** 当前启用的副字幕轨道 ID（未启用或当前内核不支持时为 `null`）。 */
     val secondarySubtitle: String?
+
+    /** 当前内核是否支持动态调整音频延迟。 */
+    val supportsAudioDelay: Boolean
+        get() = true
+
+    /** 当前内核是否支持动态调整字幕时间差。 */
+    val supportsSubtitleDelay: Boolean
+        get() = true
+
+    /** 当前内核是否支持同时叠加第二字幕轨道。 */
+    val supportsSecondarySubtitle: Boolean
+        get() = true
 
     /** 开始或继续播放。 */
     fun play()
@@ -186,4 +200,19 @@ internal fun trackChannelLabel(channels: Int?): String? = when (channels) {
     6 -> "5.1"
     8 -> "7.1"
     else -> null
+}
+
+/**
+ * 成对恢复当前播放会话正在使用的流 URL 与请求头，避免内核手动切换或回退时丢失已切换的备用线路。
+ */
+internal fun resolveInitialStreamRoute(
+    request: MediaPlaybackRequest,
+    activeStreamRouteRef: AtomicReference<Pair<String, Map<String, String>>>,
+): Pair<String, Map<String, String>> {
+    val active = activeStreamRouteRef.get()
+    return if (active != null && active.first.isNotBlank()) {
+        active.first to active.second
+    } else {
+        request.url to request.streamHeaders
+    }
 }

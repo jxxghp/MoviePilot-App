@@ -399,4 +399,69 @@ class RemoteBlurayTest {
             }
         }
     }
+
+    /** 续集排在前面且 TMDB ID 冲突时，必须跳过冲突目录并准确命中完整 ID 对应的目录；存在歧义或仅冲突时返回 null。 */
+    @Test fun bdmvDirectoryMatcherRejectsConflictingTmdbIdAndAmbiguity() {
+        val candidates = listOf(
+            BdmvDirCandidate(path = "/movies/方世玉续集 (1993) {tmdbid=456}", name = "方世玉续集 (1993) {tmdbid=456}"),
+            BdmvDirCandidate(path = "/movies/方世玉 (1993) {tmdbid=123}", name = "方世玉 (1993) {tmdbid=123}"),
+        )
+        assertEquals(
+            "/movies/方世玉 (1993) {tmdbid=123}",
+            pickMatchingBdmvCandidate(
+                candidates = candidates,
+                folderHint = "方世玉",
+                title = "方世玉",
+                tmdbId = "123",
+                year = "1993",
+            ),
+        )
+        // 仅有冲突 TMDB ID 时绝不错误替换片源
+        assertNull(
+            pickMatchingBdmvCandidate(
+                candidates = listOf(candidates[0]),
+                folderHint = "方世玉",
+                title = "方世玉",
+                tmdbId = "123",
+                year = "1993",
+            ),
+        )
+        // 存在多个无法消歧的同名目录时返回 null
+        assertNull(
+            pickMatchingBdmvCandidate(
+                candidates = listOf(
+                    BdmvDirCandidate(path = "/movies/a/阿凡达", name = "阿凡达"),
+                    BdmvDirCandidate(path = "/movies/b/阿凡达", name = "阿凡达"),
+                ),
+                folderHint = "阿凡达",
+                title = "阿凡达",
+                tmdbId = null,
+            ),
+        )
+    }
+
+    /** 32 块文件中第 8~10 块搬迁后恢复原偏移时，逐块校验必须拆成 3 个精确物理区段而非误判成单连续区段。 */
+    @Test fun udfVerifiedExtentsDetectsNonMonotonicRelocatedBlocks() {
+        val blockSize = 2048
+        val totalBlocks = 32
+        val fileSize = totalBlocks * blockSize.toLong()
+        val relocatedLba: (Int) -> Long = { b ->
+            if (b in 8..10) 9000L + (b - 8) else 1000L + b
+        }
+        val extents = UdfNative.collectVerifiedExtents(fileSize, blockSize, maxExtents = 64, lbaAt = relocatedLba)
+        assertEquals(
+            listOf(
+                1000L * blockSize to 8L * blockSize,
+                9000L * blockSize to 3L * blockSize,
+                1011L * blockSize to 21L * blockSize,
+            ),
+            extents,
+        )
+        // 含稀疏空洞块（LBA == 0）时返回 null 回落标准 UDF 读取
+        assertNull(
+            UdfNative.collectVerifiedExtents(fileSize, blockSize, maxExtents = 64) { b ->
+                if (b == 9) 0L else 1000L + b
+            },
+        )
+    }
 }

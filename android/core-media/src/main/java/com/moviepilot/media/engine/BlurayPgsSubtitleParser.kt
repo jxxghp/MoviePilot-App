@@ -105,6 +105,11 @@ internal class BlurayPgsSubtitleParser : SubtitleParser {
             buffer.reset(inflatedBuffer.data, inflatedBuffer.limit())
         }
 
+        if (isSupFramed(buffer)) {
+            parseSupStream(buffer, output)
+            return
+        }
+
         var emittedCues: List<Cue>? = null
         while (buffer.bytesLeft() >= 3) {
             val sectionType = buffer.readUnsignedByte()
@@ -130,6 +135,129 @@ internal class BlurayPgsSubtitleParser : SubtitleParser {
                 C.TIME_UNSET,
             ),
         )
+    }
+
+    /** 已按外挂 `.sup` 时间戳解封装的定时 Display Set（供测试与定时分发复用）。 */
+    internal data class TimedSupDisplaySet(
+        val startTimeUs: Long,
+        val durationUs: Long,
+        val layers: List<List<ResolvedLayer>>,
+        val paletteSnapshot: IntArray,
+    )
+
+    /** 检测外挂 `.sup` 文件帧头（`PG` 魔数 `0x50 0x47` + 4 字节 PTS + 4 字节 DTS + 1 字节类型 + 2 字节长度）。 */
+    internal fun isSupFramed(data: ParsableByteArray): Boolean {
+        val pos = data.position
+        if (data.bytesLeft() < SUP_HEADER_BYTES) return false
+        val raw = data.data
+        return raw[pos] == SUP_MAGIC_P && raw[pos + 1] == SUP_MAGIC_G
+    }
+
+    /**
+     * 解封装完整外挂 `.sup` 文件，按各 Display Set 的 90kHz PTS 时间戳计算起止时长与合并图层。
+     */
+    internal fun parseSupTimedDisplaySets(data: ParsableByteArray): List<TimedSupDisplaySet> {
+        data class RawSet(val startTimeUs: Long, val layers: List<List<ResolvedLayer>>, val palette: IntArray)
+        val rawSets = ArrayList<RawSet>()
+        var currentSetPtsUs = C.TIME_UNSET
+
+        while (data.bytesLeft() >= SUP_HEADER_BYTES) {
+            val pos = data.position
+            val raw = data.data
+            if (raw[pos] != SUP_MAGIC_P || raw[pos + 1] != SUP_MAGIC_G) {
+                data.skipBytes(1)
+                continue
+            }
+            data.skipBytes(2) // "PG"
+            val pts90k = data.readUnsignedInt()
+            data.skipBytes(4) // DTS (90kHz)
+            val sectionType = data.readUnsignedByte()
+            val sectionLength = data.readUnsignedShort()
+            val nextSectionPos = data.position + sectionLength
+            if (nextSectionPos > data.limit()) {
+                data.position = data.limit()
+                break
+            }
+            val ptsUs = (pts90k * 1_000L) / 90L
+            if (sectionType == SEGMENT_PCS || currentSetPtsUs == C.TIME_UNSET) {
+                currentSetPtsUs = ptsUs
+            }
+            when (sectionType) {
+                SEGMENT_PCS -> parsePcs(data, sectionLength)
+                SEGMENT_PDS -> parsePds(data, sectionLength)
+                SEGMENT_ODS -> parseOds(data, sectionLength)
+                SEGMENT_END -> {
+                    val palette = palettes[activePaletteId]?.copyOf() ?: IntArray(256)
+                    val clusters = resolveLayerClusters()
+                    rawSets += RawSet(currentSetPtsUs, clusters, palette)
+                    currentSetPtsUs = C.TIME_UNSET
+                }
+            }
+            data.position = nextSectionPos
+        }
+
+        return rawSets.mapIndexed { idx, cur ->
+            val nextStartUs = rawSets.getOrNull(idx + 1)?.startTimeUs
+            val durationUs = if (nextStartUs != null && nextStartUs > cur.startTimeUs) {
+                nextStartUs - cur.startTimeUs
+            } else {
+                C.TIME_UNSET
+            }
+            TimedSupDisplaySet(cur.startTimeUs, durationUs, cur.layers, cur.palette)
+        }
+    }
+
+    /**
+     * 解封装完整外挂 `.sup` 文件并按各 Display Set 的 PTS/持续时长依次分发给 Media3。
+     */
+    private fun parseSupStream(
+        data: ParsableByteArray,
+        output: Consumer<CuesWithTiming>,
+    ) {
+        val timedSets = parseSupTimedDisplaySets(data)
+        if (timedSets.isEmpty()) {
+            output.accept(CuesWithTiming(emptyList(), C.TIME_UNSET, C.TIME_UNSET))
+            return
+        }
+        for (set in timedSets) {
+            val cues = buildCuesFromClusters(set.layers, set.paletteSnapshot)
+            output.accept(CuesWithTiming(cues, set.startTimeUs, set.durationUs))
+        }
+    }
+
+    /** 将给定图层集群与调色板快照渲染为 Media3 位图 `Cue` 列表。 */
+    private fun buildCuesFromClusters(
+        clusters: List<List<ResolvedLayer>>,
+        palette: IntArray,
+    ): List<Cue> {
+        if (clusters.isEmpty() || planeWidth <= 0 || planeHeight <= 0) return emptyList()
+        val cues = ArrayList<Cue>(clusters.size)
+        for (cluster in clusters) {
+            var minX = Int.MAX_VALUE
+            var minY = Int.MAX_VALUE
+            var maxX = Int.MIN_VALUE
+            var maxY = Int.MIN_VALUE
+            for (layer in cluster) {
+                minX = minOf(minX, layer.dstX)
+                minY = minOf(minY, layer.dstY)
+                maxX = maxOf(maxX, layer.dstX + layer.width)
+                maxY = maxOf(maxY, layer.dstY + layer.height)
+            }
+            val cw = (maxX - minX).coerceAtLeast(1)
+            val ch = (maxY - minY).coerceAtLeast(1)
+            val pixels = compositeClusterPixels(cluster, palette, minX, minY, cw, ch)
+            val bitmap = Bitmap.createBitmap(pixels, cw, ch, Bitmap.Config.ARGB_8888)
+            cues += Cue.Builder()
+                .setBitmap(bitmap)
+                .setPosition(minX.toFloat() / planeWidth.toFloat())
+                .setPositionAnchor(Cue.ANCHOR_TYPE_START)
+                .setLine(minY.toFloat() / planeHeight.toFloat(), Cue.LINE_TYPE_FRACTION)
+                .setLineAnchor(Cue.ANCHOR_TYPE_START)
+                .setSize(cw.toFloat() / planeWidth.toFloat())
+                .setBitmapHeight(ch.toFloat() / planeHeight.toFloat())
+                .build()
+        }
+        return cues
     }
 
     /** 解析 `PCS (0x16)`：视频平面尺寸、Epoch 状态、激活调色板及全部组合对象列表。 */
@@ -378,6 +506,10 @@ internal class BlurayPgsSubtitleParser : SubtitleParser {
             }
             return out
         }
+
+        private const val SUP_HEADER_BYTES = 13
+        private const val SUP_MAGIC_P: Byte = 0x50
+        private const val SUP_MAGIC_G: Byte = 0x47
 
         /** YCbCr (BT.709 / BT.601 有限范围) 转 ARGB 颜色值。 */
         internal fun ycbcrToArgb(y: Int, cr: Int, cb: Int, a: Int, isHd: Boolean): Int {

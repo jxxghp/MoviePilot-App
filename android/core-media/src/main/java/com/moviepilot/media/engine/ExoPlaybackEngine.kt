@@ -12,6 +12,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ColorInfo
 import androidx.media3.common.Format
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
@@ -28,9 +29,13 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.text.SubtitleDecoderFactory
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.text.TextRenderer
@@ -97,6 +102,7 @@ class ExoPlaybackEngine(
     private val onBuffering: (Boolean) -> Unit = {},
     private val onSeekComplete: () -> Unit = {},
     private val onLeaseEnded: (String?) -> Unit = {},
+    internal val sharedControl: LocalPlaybackControl? = null,
 ) : VideoPlaybackEngine {
 
     /** 挂载到 `MergingMediaSource` 的外挂字幕条目。 */
@@ -116,6 +122,9 @@ class ExoPlaybackEngine(
     )
 
     override val engineName: String = "exo"
+    override val supportsAudioDelay: Boolean = false
+    override val supportsSubtitleDelay: Boolean = false
+    override val supportsSecondarySubtitle: Boolean = false
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -123,15 +132,18 @@ class ExoPlaybackEngine(
     private val fallbackTriggered = AtomicBoolean(false)
     private val output = PlaybackDeviceOutput(appContext) { refreshOutput() }
 
+    private val initialRoute: Pair<String, Map<String, String>> =
+        resolveInitialStreamRoute(request, activeStreamRouteRef)
+
     private val allowInsecureTls: Boolean = request.allowSelfSignedTls ||
         runCatching { NativeSecretStore(appContext).allowSelfSignedTls }.getOrDefault(false)
 
     private val okHttpClient = PlaybackHttpDataSource.createOkHttpClient(
-        originUrl = request.originUrl.ifBlank { request.url },
+        originUrl = request.originUrl.ifBlank { initialRoute.first },
         headers = request.sameOriginHeaders.ifEmpty { request.headers },
         allowSelfSignedTls = allowInsecureTls,
-        streamUrl = request.url,
-        streamHeaders = request.streamHeaders,
+        streamUrl = initialRoute.first,
+        streamHeaders = initialRoute.second,
         activeStreamProvider = { activeStreamRouteRef.get() },
     )
 
@@ -194,9 +206,11 @@ class ExoPlaybackEngine(
     }
 
     private val player: ExoPlayer
+    private val authorizedSessionPlayer: Player
 
+    /** 系统媒体会话（通知栏、蓝牙、耳机、遥控媒体键）统一经过授权播放/暂停链路，禁止绕过租约直接操作底层 Player。 */
     override val sessionPlayer: Player
-        get() = player
+        get() = authorizedSessionPlayer
 
     private var attachedPlayerView: PlayerView? = null
     private var currentResizeModeIndex: Int = 0
@@ -212,7 +226,7 @@ class ExoPlaybackEngine(
     @Volatile private var currentPositionMs: Long = initialStartPositionMs.coerceAtLeast(0L)
     @Volatile private var currentDurationMs: Long = request.blurayMainPlayback?.durationMs ?: 0L
     @Volatile private var currentPlaying: Boolean = false
-    @Volatile private var currentMediaUrl: String = request.url
+    @Volatile private var currentMediaUrl: String = initialRoute.first
     @Volatile private var currentVideoFormat: Format? = null
     @Volatile private var currentAudioFormat: Format? = null
     @Volatile private var droppedVideoFrames: Long = 0L
@@ -239,7 +253,15 @@ class ExoPlaybackEngine(
     private var pendingSelectExternalId: String? = null
     private var bridgeMetadata: MediaMetadata
 
-    private val control = request.playbackLease?.let { lease ->
+    private val ownsControl: Boolean = sharedControl == null
+    private val control: LocalPlaybackControl? = sharedControl?.also { shared ->
+        shared.rebind({ positionMs }) { reason ->
+            if (!released.get()) {
+                release()
+                onLeaseEnded(reason)
+            }
+        }
+    } ?: request.playbackLease?.let { lease ->
         LocalPlaybackControl(lease, { positionMs }, { reason ->
             if (!released.get()) {
                 release()
@@ -257,6 +279,8 @@ class ExoPlaybackEngine(
     }
 
     init {
+        // 若刚从 MPV 热切换而来，先等待其底层硬解实例彻底释放，避免单路 4K 硬解电视发生 MediaCodec 冲突花屏。
+        MpvPlaybackEngine.awaitPendingTeardown()
         bridgeMetadata = MediaMetadata.Builder()
             .setTitle(request.title)
             .setDisplayTitle(request.title)
@@ -287,13 +311,26 @@ class ExoPlaybackEngine(
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
-        // 视频走硬件 MediaCodec 直出（EXTENSION_RENDERER_MODE_ON）；
-        // 音频将 Jellyfin FfmpegAudioRenderer 置于 MediaCodecAudioRenderer 之前，
-        // 彻底绕开部分电视 OMX.MS.DTS / OMX.MS.AC3 硬解异步回调崩溃与起播卡顿，同时保留 AudioTrack 原生 LPCM 直出。
-        val renderersFactory = MoviePilotRenderersFactory(appContext)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        val forceSoftwareVideo = prefs.decodeMode == "sw_force" || (!request.isAudio && request.videoSpec?.hardware == false)
+        val allowPassthrough = prefs.hdmiPassthrough && !prefs.audioNightMode
+        val codecSelector = when {
+            forceSoftwareVideo && allowPassthrough -> SoftwareVideoPassthroughAudioCodecSelector
+            forceSoftwareVideo -> SoftwarePreferredMediaCodecSelector
+            allowPassthrough -> HardwareVideoPassthroughAudioCodecSelector
+            else -> MediaCodecSelector.DEFAULT
+        }
+        val renderersFactory = MoviePilotRenderersFactory(
+            context = appContext,
+            forceSoftwareVideo = forceSoftwareVideo,
+            allowHdmiPassthrough = allowPassthrough,
+        )
+            .setExtensionRendererMode(
+                if (forceSoftwareVideo) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
+            )
             .setEnableDecoderFallback(true)
             .forceDisableMediaCodecAsynchronousQueueing()
+            .setMediaCodecSelector(codecSelector)
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -305,6 +342,11 @@ class ExoPlaybackEngine(
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+        authorizedSessionPlayer = AuthorizedMediaSessionPlayer(
+            delegate = player,
+            onPlayRequested = ::play,
+            onPauseRequested = ::pause,
+        )
 
         // 解除 1080p UI 视口对 4K 视频轨的限制，防止双层杜比视界原盘误选 1080p 增强层而非 4K 主视频流。
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
@@ -454,7 +496,7 @@ class ExoPlaybackEngine(
 
         if (control?.start() != false) {
             refreshOutput()
-            prepareCurrentMedia(request.url, initialStartPositionMs.coerceAtLeast(0L), autoPlay)
+            prepareCurrentMedia(initialRoute.first, initialStartPositionMs.coerceAtLeast(0L), autoPlay)
             mainHandler.postDelayed(positionTicker, POSITION_POLL_INTERVAL_MS)
         }
     }
@@ -1094,9 +1136,9 @@ class ExoPlaybackEngine(
                 "audio-params/format" -> mapPcmEncodingToFormat(af?.pcmEncoding)
                 "frame-drop-count" -> droppedVideoFrames.toString()
                 "decoder-frame-drop-count" -> droppedVideoFrames.toString()
-                "hwdec-current" -> "ExoPlayer (MediaCodec)"
+                "hwdec-current" -> if (prefs.decodeMode == "sw_force") "ExoPlayer (Software)" else "ExoPlayer (MediaCodec)"
                 "current-ao" -> "AudioTrack"
-                "mp-spdif" -> "PCM / Auto"
+                "mp-spdif" -> if (prefs.hdmiPassthrough && !prefs.audioNightMode) "Auto (HDMI Passthrough)" else "PCM"
                 "mp-fps" -> output.requestedFps.takeIf { it > 0f }?.toString()
                 "mp-render" -> "exo-surface"
                 "demuxer-cache-duration" -> bufferedSec?.let { "%.1f".format(it) }
@@ -1114,7 +1156,9 @@ class ExoPlaybackEngine(
         if (!released.compareAndSet(false, true)) return
         currentPlaying = false
         mainHandler.removeCallbacks(positionTicker)
-        control?.close()
+        if (ownsControl) {
+            control?.close()
+        }
         output.monitor(false, mainHandler)
         output.requestFrameRate(null, 0f)
         runOnMain {
@@ -1261,16 +1305,106 @@ class ExoPlaybackEngine(
     }
 }
 
+@OptIn(UnstableApi::class)
+internal class AuthorizedMediaSessionPlayer(
+    delegate: Player,
+    private val onPlayRequested: () -> Unit,
+    private val onPauseRequested: () -> Unit,
+) : ForwardingPlayer(delegate) {
+    override fun play() {
+        onPlayRequested()
+    }
+
+    override fun pause() {
+        onPauseRequested()
+    }
+
+    override fun setPlayWhenReady(playWhenReady: Boolean) {
+        if (playWhenReady) onPlayRequested() else onPauseRequested()
+    }
+}
+
+/** 强制软解模式下优先返回软件视频解码器，音频仍交由 FFmpeg 稳定解码。 */
+@OptIn(UnstableApi::class)
+private object SoftwarePreferredMediaCodecSelector : MediaCodecSelector {
+    override fun getDecoderInfos(
+        mimeType: String,
+        requiresSecureDecoder: Boolean,
+        requiresTunnelingDecoder: Boolean,
+    ): List<MediaCodecInfo> {
+        val all = MediaCodecUtil.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
+        if (!MimeTypes.isVideo(mimeType)) return all
+        val softwareOnly = all.filter { info ->
+            !info.hardwareAccelerated ||
+                info.name.startsWith("c2.android.", ignoreCase = true) ||
+                info.name.startsWith("OMX.google.", ignoreCase = true)
+        }
+        return softwareOnly.ifEmpty { all }
+    }
+}
+
+/**
+ * HDMI 直通模式音频选择器：屏蔽厂商 `OMX.MS.DTS`/`OMX.MS.AC3` 等不稳定音频 MediaCodec，
+ * 使 `MediaCodecAudioRenderer` 仅在 `AudioSink` 真实支持位流直通时直出，其余音轨无缝回落给 `FfmpegAudioRenderer` 解码 PCM。
+ */
+@OptIn(UnstableApi::class)
+private object HardwareVideoPassthroughAudioCodecSelector : MediaCodecSelector {
+    override fun getDecoderInfos(
+        mimeType: String,
+        requiresSecureDecoder: Boolean,
+        requiresTunnelingDecoder: Boolean,
+    ): List<MediaCodecInfo> {
+        if (MimeTypes.isAudio(mimeType)) return emptyList()
+        return MediaCodecUtil.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
+    }
+}
+
+/** 强制视频软解 + HDMI 直通组合选择器。 */
+@OptIn(UnstableApi::class)
+private object SoftwareVideoPassthroughAudioCodecSelector : MediaCodecSelector {
+    override fun getDecoderInfos(
+        mimeType: String,
+        requiresSecureDecoder: Boolean,
+        requiresTunnelingDecoder: Boolean,
+    ): List<MediaCodecInfo> {
+        if (MimeTypes.isAudio(mimeType)) return emptyList()
+        return SoftwarePreferredMediaCodecSelector.getDecoderInfos(
+            mimeType,
+            requiresSecureDecoder,
+            requiresTunnelingDecoder,
+        )
+    }
+}
+
 /**
  * 定制 Media3 渲染器工厂：
- * - 视频保持硬件 MediaCodec 优先（`OMX.MS.HEVC` / `AVC` / `DOLBY_VISION` 零拷贝直出），FFmpeg 视频仅作极端格式兜底；
- * - 音频将 Jellyfin `FfmpegAudioRenderer` 置于 `MediaCodecAudioRenderer` 之前，确保 TrueHD / DTS / DTS-HD MA /
- *   AC3 / EAC3 / FLAC / AAC / Opus 全部走稳定 FFmpeg 解码，同时保留 `MediaCodecAudioRenderer` 处理原生 `AUDIO_RAW` (LPCM)。
+ * - 视频按用户解码模式支持硬件 MediaCodec 直出或强制软解；
+ * - 音频按 `allowHdmiPassthrough` 控制 `DefaultAudioSink` 能力（关闭时限定 PCM，开启时使用设备直通能力），
+ *   并将 `FfmpegAudioRenderer` 置于 `MediaCodecAudioRenderer` 之前以稳定覆盖 TrueHD / DTS / DTS-HD MA / AC3 / EAC3。
  */
 @OptIn(UnstableApi::class)
 private class MoviePilotRenderersFactory(
     context: Context,
+    private val forceSoftwareVideo: Boolean = false,
+    private val allowHdmiPassthrough: Boolean = false,
 ) : DefaultRenderersFactory(context) {
+
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean,
+    ): AudioSink {
+        val capabilities = if (allowHdmiPassthrough) {
+            AudioCapabilities.getCapabilities(context)
+        } else {
+            AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES
+        }
+        return DefaultAudioSink.Builder(context)
+            .setAudioCapabilities(capabilities)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            .build()
+    }
 
     override fun buildAudioRenderers(
         context: Context,
@@ -1293,13 +1427,15 @@ private class MoviePilotRenderersFactory(
             eventListener,
             out,
         )
-        // 把 DefaultRenderersFactory 追加在末尾的 FfmpegAudioRenderer 提前到音频渲染器首位。
-        val ffmpegIdx = (beforeCount until out.size).firstOrNull { idx ->
-            out[idx].javaClass.name == "androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer"
-        }
-        if (ffmpegIdx != null && ffmpegIdx > beforeCount) {
-            val renderer = out.removeAt(ffmpegIdx)
-            out.add(beforeCount, renderer)
+        // 未开启 HDMI 直通时优先走 FfmpegAudioRenderer 解码输出标准 PCM，开启直通时保留硬件直通优先再由 FFmpeg 兜底。
+        if (!allowHdmiPassthrough) {
+            val ffmpegIdx = (beforeCount until out.size).firstOrNull { idx ->
+                out[idx].javaClass.name == "androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer"
+            }
+            if (ffmpegIdx != null && ffmpegIdx > beforeCount) {
+                val renderer = out.removeAt(ffmpegIdx)
+                out.add(beforeCount, renderer)
+            }
         }
     }
 

@@ -10,10 +10,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 媒体库客户端拼音/首字母检索器：
@@ -125,35 +128,47 @@ class TvLibraryPinyinIndex(
         }
         if (libraries.isEmpty()) return emptyList()
         val seen = LinkedHashMap<String, IndexableSource>()
+        val totalFetched = AtomicInteger(0)
+        val concurrencyGate = Semaphore(MAX_CONCURRENT_LIBRARIES)
         val perLibResults = coroutineScope {
             libraries.map { lib ->
                 async {
-                    val collected = ArrayList<MediaServerBrowseItemDto>()
-                    var start = 0
-                    while (collected.size < MAX_ITEMS_PER_LIBRARY) {
-                        val page = runCatching {
-                            repository.fetchMediaServerBrowse(
-                                server = lib.server,
-                                libraryId = lib.id,
-                                sortBy = "date_created",
-                                sortOrder = "desc",
-                                startIndex = start,
-                                limit = PAGE_SIZE,
+                    concurrencyGate.withPermit {
+                        val collected = ArrayList<MediaServerBrowseItemDto>()
+                        var start = 0
+                        while (collected.size < MAX_ITEMS_PER_LIBRARY) {
+                            val remainingGlobal = MAX_TOTAL_ITEMS - totalFetched.get()
+                            if (remainingGlobal <= 0) break
+                            val pageLimit = minOf(PAGE_SIZE, remainingGlobal, MAX_ITEMS_PER_LIBRARY - collected.size)
+                            if (pageLimit <= 0) break
+                            val page = runCatching {
+                                repository.fetchMediaServerBrowse(
+                                    server = lib.server,
+                                    libraryId = lib.id,
+                                    sortBy = "date_created",
+                                    sortOrder = "desc",
+                                    startIndex = start,
+                                    limit = pageLimit,
+                                )
+                            }.getOrNull() ?: break
+                            if (page.items.isEmpty()) break
+                            val allowed = (MAX_TOTAL_ITEMS - totalFetched.get()).coerceAtLeast(0)
+                            if (allowed <= 0) break
+                            val slice = if (page.items.size > allowed) page.items.take(allowed) else page.items
+                            totalFetched.addAndGet(slice.size)
+                            collected.addAll(slice)
+                            val next = page.nextStartIndex.takeIf { it > start } ?: (start + page.items.size)
+                            if (!page.hasMore || next <= start || (page.totalCount > 0 && next >= page.totalCount)) break
+                            start = next
+                        }
+                        collected.map { dto ->
+                            val serverName = dto.server.ifBlank { lib.server }
+                            val serverType = dto.serverType.ifBlank { lib.serverType }
+                            IndexableSource(
+                                card = dto.toSearchMediaCard(serverName, serverType, lib.type),
+                                originalTitle = dto.originalTitle,
                             )
-                        }.getOrNull() ?: break
-                        if (page.items.isEmpty()) break
-                        collected.addAll(page.items)
-                        val next = page.nextStartIndex.takeIf { it > start } ?: (start + page.items.size)
-                        if (!page.hasMore || next <= start || (page.totalCount > 0 && next >= page.totalCount)) break
-                        start = next
-                    }
-                    collected.map { dto ->
-                        val serverName = dto.server.ifBlank { lib.server }
-                        val serverType = dto.serverType.ifBlank { lib.serverType }
-                        IndexableSource(
-                            card = dto.toSearchMediaCard(serverName, serverType, lib.type),
-                            originalTitle = dto.originalTitle,
-                        )
+                        }
                     }
                 }
             }.awaitAll()
@@ -174,6 +189,7 @@ class TvLibraryPinyinIndex(
         private const val PAGE_SIZE = 100
         private const val MAX_ITEMS_PER_LIBRARY = 1500
         private const val MAX_TOTAL_ITEMS = 3000
+        private const val MAX_CONCURRENT_LIBRARIES = 2
 
         /** 合并服务端检索与客户端拼音检索结果：按 server+itemId 去重，并将含封面的精准匹配排在前面。 */
         fun mergeLibraryResults(

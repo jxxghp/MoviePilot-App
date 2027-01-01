@@ -298,8 +298,8 @@ Java_com_moviepilot_media_bluray_UdfNative_nativeFileOffset(JNIEnv *env, jobject
 }
 
 /**
- * 以 O(E log N) 二分探测文件在镜像内的所有连续物理区段，返回 [offset0, length0, ...]；
- * 含稀疏空洞或区段过多时返回 NULL，交由 libbluray 标准路径读取。
+ * 逐块校验物理块号并汇总连续物理区段，返回 [offset0, length0, ...]；
+ * 不做非单调二分假设，任何单块搬迁或稀疏空洞都能精确拆分或安全返回 NULL 回落至标准 UDF 读取路径。
  */
 JNIEXPORT jlongArray JNICALL
 Java_com_moviepilot_media_bluray_UdfNative_nativeFileExtents(JNIEnv *env, jobject thiz,
@@ -317,52 +317,41 @@ Java_com_moviepilot_media_bluray_UdfNative_nativeFileExtents(JNIEnv *env, jobjec
     const int MAX_EXTENTS = 64;
     jlong pairs[MAX_EXTENTS * 2];
     int count = 0;
-    uint32_t block = 0;
     int64_t remaining = fileSize;
 
-    while (block < totalBlocks) {
-        if (count >= MAX_EXTENTS) return NULL;
-        uint32_t baseLba = udfread_file_lba(file, block);
-        if (baseLba == 0) return NULL;
-        uint32_t lo = block;
-        uint32_t hi = totalBlocks - 1;
-        /* 快速校验整段是否连续（同时检查中点与四分位避免非单调空洞误判）。 */
-        uint32_t span = hi - block;
-        int fullContiguous = 0;
-        if (udfread_file_lba(file, hi) == baseLba + span) {
-            fullContiguous = 1;
-            if (span >= 4) {
-                uint32_t q1 = block + span / 4;
-                uint32_t q2 = block + span / 2;
-                uint32_t q3 = block + (span / 4) * 3;
-                if (udfread_file_lba(file, q1) != baseLba + (q1 - block) ||
-                    udfread_file_lba(file, q2) != baseLba + (q2 - block) ||
-                    udfread_file_lba(file, q3) != baseLba + (q3 - block)) {
-                    fullContiguous = 0;
-                }
-            }
-        }
-        if (fullContiguous) {
-            lo = hi;
+    uint32_t runStartLba = udfread_file_lba(file, 0);
+    if (runStartLba == 0) return NULL;
+    uint32_t prevLba = runStartLba;
+    uint64_t runBlocks = 1;
+
+    for (uint32_t block = 1; block < totalBlocks; ++block) {
+        uint32_t lba = udfread_file_lba(file, block);
+        if (lba == 0) return NULL;
+        if (lba == prevLba + 1) {
+            prevLba = lba;
+            runBlocks++;
         } else {
-            while (lo < hi) {
-                uint32_t mid = lo + (hi - lo + 1) / 2;
-                if (udfread_file_lba(file, mid) == baseLba + (mid - block)) {
-                    lo = mid;
-                } else {
-                    hi = mid - 1;
-                }
-            }
+            if (count >= MAX_EXTENTS) return NULL;
+            int64_t runBytes = (int64_t) (runBlocks * (uint64_t) UDF_BLOCK_SIZE);
+            if (runBytes > remaining) runBytes = remaining;
+            pairs[count * 2] = (jlong) ((uint64_t) runStartLba * (uint64_t) UDF_BLOCK_SIZE);
+            pairs[count * 2 + 1] = (jlong) runBytes;
+            count++;
+            remaining -= runBytes;
+            runStartLba = lba;
+            prevLba = lba;
+            runBlocks = 1;
         }
-        uint64_t runBlocks = (uint64_t) (lo - block) + 1;
-        int64_t runBytes = (int64_t) (runBlocks * (uint64_t) UDF_BLOCK_SIZE);
-        if (runBytes > remaining) runBytes = remaining;
-        pairs[count * 2] = (jlong) ((uint64_t) baseLba * (uint64_t) UDF_BLOCK_SIZE);
-        pairs[count * 2 + 1] = (jlong) runBytes;
-        count++;
-        remaining -= runBytes;
-        block = lo + 1;
     }
+
+    if (count >= MAX_EXTENTS) return NULL;
+    int64_t lastBytes = (int64_t) (runBlocks * (uint64_t) UDF_BLOCK_SIZE);
+    if (lastBytes > remaining) lastBytes = remaining;
+    pairs[count * 2] = (jlong) ((uint64_t) runStartLba * (uint64_t) UDF_BLOCK_SIZE);
+    pairs[count * 2 + 1] = (jlong) lastBytes;
+    count++;
+    remaining -= lastBytes;
+
     if (remaining != 0 || count == 0) return NULL;
     jlongArray out = (*env)->NewLongArray(env, count * 2);
     if (!out) return NULL;

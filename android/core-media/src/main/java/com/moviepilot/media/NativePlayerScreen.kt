@@ -223,6 +223,7 @@ import com.moviepilot.media.bluray.BlurayPlaybackSession
 import com.moviepilot.media.bluray.BlurayPlaybackSessions
 import com.moviepilot.media.engine.EngineTrackItem
 import com.moviepilot.media.engine.ExoPlaybackEngine
+import com.moviepilot.media.engine.LocalPlaybackControl
 import com.moviepilot.media.engine.MpvPlaybackEngine
 import com.moviepilot.media.engine.VideoPlaybackEngine
 import androidx.media3.ui.PlayerView
@@ -1964,6 +1965,32 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
     } else {
         session.engineOverride ?: controller.playbackPrefs.playerEngine
     }
+    // 播放授权租约与会话级停播结算仅随当前播放会话创建与销毁，手动切换内核或自动回退时保持同一活跃租约不断链。
+    val sessionControl = remember(request.url, session) {
+        request.playbackLease?.let { lease ->
+            LocalPlaybackControl(
+                lease = lease,
+                position = { session.mpvEngineHolder?.positionMs ?: session.positionMs },
+                terminate = { message ->
+                    controller.closeVideoCleanly()
+                    android.widget.Toast.makeText(
+                        controller.context,
+                        message ?: "播放授权已结束",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                },
+            )
+        }
+    }
+    DisposableEffect(request.url, session) {
+        onDispose {
+            val pos = (session.mpvEngineHolder?.positionMs ?: session.positionMs).coerceAtLeast(0L)
+            val dur = (session.mpvEngineHolder?.durationMs ?: session.durationMs).coerceAtLeast(0L)
+            controller.recordResumeHistory(pos, dur)
+            controller.dispatchVideoSync("stop", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = true)
+            sessionControl?.close()
+        }
+    }
     DisposableEffect(request.url, session, session.startupSubtitleGateReady, desiredEngine) {
         if (request.isAudio || !session.startupSubtitleGateReady) {
             session.mpvEngineHolder = null
@@ -2069,6 +2096,7 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
                 prefetchedSubtitlesProvider = prefetchedProvider,
                 selectedExternalSubKeyProvider = selectedExtProvider,
                 onLeaseEnded = onLeaseEnded,
+                sharedControl = sessionControl,
             )
         } else {
             MpvPlaybackEngine(
@@ -2087,6 +2115,7 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
                 prefetchedSubtitlesProvider = prefetchedProvider,
                 selectedExternalSubKeyProvider = selectedExtProvider,
                 deferRemoteSubtitlesToPrefetcher = true,
+                sharedControl = sessionControl,
             )
         }
         engine.setResizeMode(ui.resizeModeIndex)
@@ -2094,10 +2123,10 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
         engine.setSubtitleDelay(session.subtitleDelaySeconds)
         session.mpvEngineHolder = engine
         onDispose {
+            // 仅释放被替换的底层内核，不提前结算播放授权或发送 stop（由会话级 DisposableEffect 统一结算）。
             val pos = engine.positionMs.coerceAtLeast(0L)
             val dur = engine.durationMs.coerceAtLeast(0L)
             controller.recordResumeHistory(pos, dur)
-            controller.dispatchVideoSync("stop", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = true)
             if (session.mpvEngineHolder === engine) {
                 session.mpvEngineHolder = null
             }
@@ -4344,6 +4373,7 @@ private fun NativeVideoPlayerStage(
             },
             subtitleScale = controller.playbackPrefs.subtitleScale,
             subtitleDelaySeconds = session.subtitleDelaySeconds,
+            supportsSubtitleDelay = session.mpvEngineHolder?.supportsSubtitleDelay != false,
             bitmapSubtitle = bitmapSubtitle,
             assSubtitle = assSubtitle,
             onScaleChange = { controller.setSubtitleScale(it) },
@@ -5351,25 +5381,42 @@ private fun VideoOutputMenu(controller: PlayerRuntimeController, onBack: () -> U
     }
     DropdownMenuItem(text = { Text("HDMI 直通 · " + if (prefs.hdmiPassthrough) "自动" else "关") }, onClick = {
         prefs.updateHdmiPassthrough(!prefs.hdmiPassthrough)
-        engine?.refreshOutput()
+        if (engine?.engineName == "exo") {
+            session.engineResumeMs = controller.activeCurrentPositionMs()
+            session.invalidatePlaybackInfo()
+            ui.hudMessage = "HDMI 直通已更新，下次起播或切换内核生效"
+        } else {
+            engine?.refreshOutput()
+        }
         ui.bumpInteraction()
     })
     if (prefs.hdmiPassthrough) {
         DropdownMenuItem(text = { Text("倍速、夜间模式或不兼容时使用 PCM", fontSize = 12.sp) }, enabled = false, onClick = {})
     }
-    DropdownMenuItem(text = { Text("音频延迟 · $delayMs ms（点按重置）") }, onClick = {
-        delayMs = 0
-        engine?.setAudioOffset(delayMs)
-        ui.bumpInteraction()
-    })
-    listOf(-50, 50).forEach { delta ->
-        DropdownMenuItem(text = { Text(if (delta > 0) "声音延后 50 ms" else "声音提前 50 ms") }, onClick = {
-            delayMs = (delayMs + delta).coerceIn(-5000, 5000)
+    if (engine?.supportsAudioDelay != false) {
+        DropdownMenuItem(text = { Text("音频延迟 · $delayMs ms（点按重置）") }, onClick = {
+            delayMs = 0
             engine?.setAudioOffset(delayMs)
             ui.bumpInteraction()
         })
+        listOf(-50, 50).forEach { delta ->
+            DropdownMenuItem(text = { Text(if (delta > 0) "声音延后 50 ms" else "声音提前 50 ms") }, onClick = {
+                delayMs = (delayMs + delta).coerceIn(-5000, 5000)
+                engine?.setAudioOffset(delayMs)
+                ui.bumpInteraction()
+            })
+        }
+    } else {
+        DropdownMenuItem(
+            text = { Text("音频延迟与双字幕需切换至 MPV 内核", fontSize = 12.sp) },
+            enabled = false,
+            onClick = {},
+        )
     }
-    if (session.mpvSubtitleTracks.size > 1 && session.mpvSubtitleTracks.any { it.isSelected }) {
+    if (engine?.supportsSecondarySubtitle != false &&
+        session.mpvSubtitleTracks.size > 1 &&
+        session.mpvSubtitleTracks.any { it.isSelected }
+    ) {
         DropdownMenuItem(text = { Text("选择第二字幕") }, onClick = {
             pickingSub = true
             ui.bumpInteraction()
@@ -6133,6 +6180,7 @@ private fun VideoSubtitleRightDrawer(
     hint: String? = null,
     subtitleScale: Float,
     subtitleDelaySeconds: Float,
+    supportsSubtitleDelay: Boolean = true,
     bitmapSubtitle: Boolean,
     assSubtitle: Boolean,
     onScaleChange: (Float) -> Unit,
@@ -6191,6 +6239,7 @@ private fun VideoSubtitleRightDrawer(
             SubtitleAdjustContent(
                 subtitleScale = subtitleScale,
                 subtitleDelaySeconds = subtitleDelaySeconds,
+                supportsSubtitleDelay = supportsSubtitleDelay,
                 bitmapSubtitle = bitmapSubtitle,
                 assSubtitle = assSubtitle,
                 onScaleChange = onScaleChange,
@@ -6350,6 +6399,7 @@ private fun VideoSubtitleRightDrawer(
 private fun SubtitleAdjustContent(
     subtitleScale: Float,
     subtitleDelaySeconds: Float,
+    supportsSubtitleDelay: Boolean = true,
     bitmapSubtitle: Boolean,
     assSubtitle: Boolean,
     onScaleChange: (Float) -> Unit,
@@ -6433,33 +6483,37 @@ private fun SubtitleAdjustContent(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("字幕时间差", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Text(
-                    text = formatSubtitleDelay(subtitleDelaySeconds),
-                    color = accent,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+        if (supportsSubtitleDelay) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("字幕时间差", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = formatSubtitleDelay(subtitleDelaySeconds),
+                        color = accent,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SubtitleDelayChip("◀1s", enabled = true) { onDelayChange(subtitleDelaySeconds + 1f) }
+                    SubtitleDelayChip("◀0.1s", enabled = true) { onDelayChange(subtitleDelaySeconds + 0.1f) }
+                    SubtitleDelayChip(
+                        label = "归零",
+                        enabled = kotlin.math.abs(subtitleDelaySeconds) > 0.04f,
+                    ) { onDelayChange(0f) }
+                    SubtitleDelayChip("0.1s▶", enabled = true) { onDelayChange(subtitleDelaySeconds - 0.1f) }
+                    SubtitleDelayChip("1s▶", enabled = true) { onDelayChange(subtitleDelaySeconds - 1f) }
+                }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                SubtitleDelayChip("◀1s", enabled = true) { onDelayChange(subtitleDelaySeconds + 1f) }
-                SubtitleDelayChip("◀0.1s", enabled = true) { onDelayChange(subtitleDelaySeconds + 0.1f) }
-                SubtitleDelayChip(
-                    label = "归零",
-                    enabled = kotlin.math.abs(subtitleDelaySeconds) > 0.04f,
-                ) { onDelayChange(0f) }
-                SubtitleDelayChip("0.1s▶", enabled = true) { onDelayChange(subtitleDelaySeconds - 0.1f) }
-                SubtitleDelayChip("1s▶", enabled = true) { onDelayChange(subtitleDelaySeconds - 1f) }
-            }
+        } else {
+            SubtitleAdjustHint("当前 ExoPlayer 内核暂不支持动态调整字幕时间差，如需微调请切换至 MPV 内核。", warning = true)
         }
 
         Box(
@@ -7021,32 +7075,50 @@ private fun VideoMoreRightDrawer(
                     item(key = "hdmi") {
                         DrawerActionRow("HDMI 直通", trailingText = if (prefs.hdmiPassthrough) "自动" else "关") {
                             prefs.updateHdmiPassthrough(!prefs.hdmiPassthrough)
-                            engine?.refreshOutput()
+                            if (engine?.engineName == "exo") {
+                                ui.hudMessage = "HDMI 直通已更新，下次起播或切换内核生效"
+                            } else {
+                                engine?.refreshOutput()
+                            }
                             ui.bumpInteraction()
                         }
                     }
-                    item(key = "delay_reset") {
-                        DrawerActionRow("音频延迟（按确定归零）", trailingText = "$delayMs ms") {
-                            delayMs = 0
-                            engine?.setAudioOffset(delayMs)
-                            ui.bumpInteraction()
+                    if (engine?.supportsAudioDelay != false) {
+                        item(key = "delay_reset") {
+                            DrawerActionRow("音频延迟（按确定归零）", trailingText = "$delayMs ms") {
+                                delayMs = 0
+                                engine?.setAudioOffset(delayMs)
+                                ui.bumpInteraction()
+                            }
+                        }
+                        item(key = "delay_minus") {
+                            DrawerActionRow("声音提前 50 ms") {
+                                delayMs = (delayMs - 50).coerceIn(-5000, 5000)
+                                engine?.setAudioOffset(delayMs)
+                                ui.bumpInteraction()
+                            }
+                        }
+                        item(key = "delay_plus") {
+                            DrawerActionRow("声音延后 50 ms") {
+                                delayMs = (delayMs + 50).coerceIn(-5000, 5000)
+                                engine?.setAudioOffset(delayMs)
+                                ui.bumpInteraction()
+                            }
+                        }
+                    } else {
+                        item(key = "exo_cap_hint") {
+                            Text(
+                                text = "当前 ExoPlayer 内核暂不支持音频延迟与双字幕，如需调节请切换至 MPV 内核",
+                                color = Color.White.copy(alpha = 0.62f),
+                                fontSize = 11.5.sp,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                            )
                         }
                     }
-                    item(key = "delay_minus") {
-                        DrawerActionRow("声音提前 50 ms") {
-                            delayMs = (delayMs - 50).coerceIn(-5000, 5000)
-                            engine?.setAudioOffset(delayMs)
-                            ui.bumpInteraction()
-                        }
-                    }
-                    item(key = "delay_plus") {
-                        DrawerActionRow("声音延后 50 ms") {
-                            delayMs = (delayMs + 50).coerceIn(-5000, 5000)
-                            engine?.setAudioOffset(delayMs)
-                            ui.bumpInteraction()
-                        }
-                    }
-                    if (session.mpvSubtitleTracks.size > 1 && session.mpvSubtitleTracks.any { it.isSelected }) {
+                    if (engine?.supportsSecondarySubtitle != false &&
+                        session.mpvSubtitleTracks.size > 1 &&
+                        session.mpvSubtitleTracks.any { it.isSelected }
+                    ) {
                         item(key = "secondary_sub") {
                             DrawerActionRow("选择第二字幕", Icons.Rounded.ClosedCaption) {
                                 page = TvMoreDrawerPage.SecondarySub
