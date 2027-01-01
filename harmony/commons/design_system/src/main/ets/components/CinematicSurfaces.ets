@@ -11,22 +11,21 @@ import {
 
 /**
  * 鸿蒙原生 4 大主导航目标：
- * 发现 · 订阅 · 我的 · 更多（手机底部采用 4+1 分离式圆角悬浮动态光感胶囊栏，折叠屏/平板自动切换为左侧竖向侧栏）。
+ * 发现 · 片库 · 订阅 · 我的（手机底部采用 4+1 分离式圆角悬浮动态光感胶囊栏，折叠屏/平板自动切换为左侧竖向侧栏）。
  */
-export type HarmonyMainTab = 'discover' | 'subscribe' | 'dashboard' | 'more';
+export type HarmonyMainTab = 'discover' | 'library' | 'subscribe' | 'dashboard';
 
 /** 手机和宽屏共用导航词条，保持面向辅助功能和可见标签的一致性。 */
-function harmonyMainTabLabel(tab: HarmonyMainTab, locale: string, context: UIContext, libraryTab: boolean, settingsTab: boolean): string {
+function harmonyMainTabLabel(tab: HarmonyMainTab, locale: string, context: UIContext): string {
   if (tab === 'discover') { return harmonyText(locale, context, '发现'); }
-  if (tab === 'subscribe') { return harmonyText(locale, context, libraryTab ? '媒体库' : '订阅'); }
-  if (tab === 'dashboard') { return harmonyText(locale, context, '我的'); }
-  return harmonyText(locale, context, settingsTab ? '设置' : '更多');
+  if (tab === 'library') { return harmonyText(locale, context, '片库'); }
+  if (tab === 'subscribe') { return harmonyText(locale, context, '订阅'); }
+  return harmonyText(locale, context, '我的');
 }
 
 /** 使用同一语种读出名称和选中状态。 */
-function harmonyMainTabAccessibility(tab: HarmonyMainTab, selected: HarmonyMainTab, locale: string,
-  context: UIContext, libraryTab: boolean, settingsTab: boolean): string {
-  const title = harmonyMainTabLabel(tab, locale, context, libraryTab, settingsTab);
+function harmonyMainTabAccessibility(tab: HarmonyMainTab, selected: HarmonyMainTab, locale: string, context: UIContext): string {
+  const title = harmonyMainTabLabel(tab, locale, context);
   return selected === tab ? harmonyText(locale, context, '%@，已选中', title) : title;
 }
 
@@ -436,11 +435,16 @@ export struct HarmonyPageHeader {
   @Prop tertiaryAccessibility: string = '通知';
   /** 宽屏下顶栏内容的最大宽度（vp，> 0 时与页面正文居中对齐）。 */
   @Prop contentMaxWidth: number = 0;
+  @Prop hasCustomTrailing: boolean = false;
+  @BuilderParam trailingBuilder: () => void = this.emptyTrailingBuilder;
   onLeadingPrimaryClick: () => void = () => {};
   onLeadingSecondaryClick: () => void = () => {};
   onPrimaryClick: () => void = () => {};
   onSecondaryClick: () => void = () => {};
   onTertiaryClick: () => void = () => {};
+
+  @Builder
+  emptyTrailingBuilder() {}
 
   /** 窗口高度较小时使用紧凑标题和操作按钮。 */
   private isCompact(): boolean {
@@ -490,7 +494,9 @@ export struct HarmonyPageHeader {
             if (this.secondarySymbol.length > 0) {
               this.circleActionBtn(this.secondarySymbol, this.secondaryAccessibility, () => this.onSecondaryClick())
             }
-            if (this.primarySymbol.length > 0) {
+            if (this.hasCustomTrailing) {
+              this.trailingBuilder()
+            } else if (this.primarySymbol.length > 0) {
               this.circleActionBtn(this.primarySymbol, this.primaryAccessibility, () => this.onPrimaryClick())
             }
           }
@@ -563,7 +569,9 @@ export struct HarmonyPageHeader {
             this.circleActionBtn(this.secondarySymbol, this.secondaryAccessibility, () => this.onSecondaryClick())
           }
 
-          if (this.primarySymbol.length > 0) {
+          if (this.hasCustomTrailing) {
+            this.trailingBuilder()
+          } else if (this.primarySymbol.length > 0) {
             this.circleActionBtn(this.primarySymbol, this.primaryAccessibility, () => this.onPrimaryClick())
           }
         }
@@ -1011,9 +1019,8 @@ export struct HarmonyBottomNavBar {
   @Prop userInitial: string = 'A';
   @Prop userAvatar: string = '';
   @Prop canDiscover: boolean = true;
+  @Prop canLibrary: boolean = true;
   @Prop canSubscribe: boolean = true;
-  @Prop libraryTab: boolean = false;
-  @Prop settingsTab: boolean = false;
   @Prop canSearch: boolean = true;
   onTabClick: (tab: HarmonyMainTab) => void = () => {};
   onExpandClick: () => void = () => {};
@@ -1045,17 +1052,17 @@ export struct HarmonyBottomNavBar {
   private visibleTabs(): HarmonyMainTab[] {
     const tabs: HarmonyMainTab[] = [];
     if (this.canDiscover) { tabs.push('discover'); }
-    if (this.canSubscribe || this.libraryTab) { tabs.push('subscribe'); }
-    tabs.push('dashboard', 'more');
+    if (this.canLibrary) { tabs.push('library'); }
+    if (this.canSubscribe) { tabs.push('subscribe'); }
+    tabs.push('dashboard');
     return tabs;
   }
 
   private tabSymbol(tab: HarmonyMainTab, active: boolean): string {
     if (tab === 'discover') { return active ? 'sys.symbol.TV_tv_fill' : 'sys.symbol.TV_tv'; }
-    if (tab === 'more' && this.settingsTab) { return 'sys.symbol.gearshape'; }
-    if (tab === 'subscribe' && this.libraryTab) { return 'sys.symbol.play_fill'; }
+    if (tab === 'library') { return 'sys.symbol.play_round_rectangle'; }
     if (tab === 'subscribe') { return active ? 'sys.symbol.bookmark_fill' : 'sys.symbol.bookmark'; }
-    return 'sys.symbol.square_grid_2x2';
+    return 'sys.symbol.person_crop_circle';
   }
 
   private isCompact(): boolean {
@@ -1124,7 +1131,7 @@ export struct HarmonyBottomNavBar {
             ForEach(this.visibleTabs(), (tab: HarmonyMainTab) => {
               Column({ space: 2 }) {
                 this.tabIconBuilder(tab, this.selectedTab === tab)
-                Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext(), this.libraryTab, this.settingsTab))
+                Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext()))
                   .fontSize(GeneratedDesignTokens.NAV_LABEL_FONT_FP)
                   .fontWeight(this.selectedTab === tab ? FontWeight.Bold : FontWeight.Medium)
                   .fontColor(this.selectedTab === tab ? this.accentHex : (this.isDark ? '#CCFFFFFF' : '#C4111827'))
@@ -1156,7 +1163,7 @@ export struct HarmonyBottomNavBar {
                 }
               })
               .accessibilitySelected(this.selectedTab === tab)
-              .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext(), this.libraryTab, this.settingsTab))
+              .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext()))
               .onClick(() => this.onTabClick(tab))
             }, (tab: HarmonyMainTab) => tab)
           }
@@ -1183,7 +1190,7 @@ export struct HarmonyBottomNavBar {
           .hitTestBehavior(this.visualCollapsed ? HitTestMode.Default : HitTestMode.None)
           .focusable(this.visualCollapsed)
           .enabled(this.visualCollapsed)
-          .accessibilityText(`${harmonyText(this.locale, this.getUIContext(), '展开导航栏')}：${harmonyMainTabLabel(this.selectedTab, this.locale, this.getUIContext(), this.libraryTab, this.settingsTab)}`)
+          .accessibilityText(`${harmonyText(this.locale, this.getUIContext(), '展开导航栏')}：${harmonyMainTabLabel(this.selectedTab, this.locale, this.getUIContext())}`)
           .onClick(() => this.onExpandClick())
         }
         .width(this.capsuleWidthVp())
@@ -1265,9 +1272,8 @@ export struct HarmonySideNavRail {
   @Prop userInitial: string = 'A';
   @Prop userAvatar: string = '';
   @Prop canDiscover: boolean = true;
+  @Prop canLibrary: boolean = true;
   @Prop canSubscribe: boolean = true;
-  @Prop libraryTab: boolean = false;
-  @Prop settingsTab: boolean = false;
   @Prop canSearch: boolean = true;
   onTabClick: (tab: HarmonyMainTab) => void = () => {};
   onSearchClick: () => void = () => {};
@@ -1276,17 +1282,17 @@ export struct HarmonySideNavRail {
   private visibleTabs(): HarmonyMainTab[] {
     const tabs: HarmonyMainTab[] = [];
     if (this.canDiscover) { tabs.push('discover'); }
-    if (this.canSubscribe || this.libraryTab) { tabs.push('subscribe'); }
-    tabs.push('dashboard', 'more');
+    if (this.canLibrary) { tabs.push('library'); }
+    if (this.canSubscribe) { tabs.push('subscribe'); }
+    tabs.push('dashboard');
     return tabs;
   }
 
   private tabSymbol(tab: HarmonyMainTab, active: boolean): string {
     if (tab === 'discover') { return active ? 'sys.symbol.TV_tv_fill' : 'sys.symbol.TV_tv'; }
-    if (tab === 'more' && this.settingsTab) { return 'sys.symbol.gearshape'; }
-    if (tab === 'subscribe' && this.libraryTab) { return 'sys.symbol.play_fill'; }
+    if (tab === 'library') { return 'sys.symbol.play_round_rectangle'; }
     if (tab === 'subscribe') { return active ? 'sys.symbol.bookmark_fill' : 'sys.symbol.bookmark'; }
-    return 'sys.symbol.square_grid_2x2';
+    return 'sys.symbol.person_crop_circle';
   }
 
   private isCompact(): boolean {
@@ -1345,7 +1351,7 @@ export struct HarmonySideNavRail {
                   .fontSize(this.isCompact() ? 19 : 22)
                   .fontColor([this.selectedTab === tab ? this.accentHex : mpSecondaryText(this.isDark)])
               }
-              Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext(), this.libraryTab, this.settingsTab))
+              Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext()))
                 .fontSize(this.isCompact() ? 10 : 11)
                 .fontWeight(this.selectedTab === tab ? FontWeight.Bold : FontWeight.Regular)
                 .fontColor(this.selectedTab === tab ? this.accentHex : mpSecondaryText(this.isDark))
@@ -1375,7 +1381,7 @@ export struct HarmonySideNavRail {
               }
             })
             .accessibilitySelected(this.selectedTab === tab)
-            .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext(), this.libraryTab, this.settingsTab))
+            .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext()))
             .onClick(() => this.onTabClick(tab))
           }, (tab: HarmonyMainTab) => tab)
         }

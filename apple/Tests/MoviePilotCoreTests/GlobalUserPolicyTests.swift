@@ -24,16 +24,17 @@ struct GlobalUserPolicyTests {
     ] {
       let policy = GlobalUserPolicy.parse(from: data)
       #expect(policy.isAppAgentEnabled)
-      #expect(policy.canShowAssistantSettings(isAdministrator: true))
+      #expect(!policy.canShowAssistantSettings(isAdministrator: true))
       #expect(!policy.canShowAssistantSettings(isAdministrator: false))
     }
     let enabled = GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": true])
     #expect(enabled.canShowAssistantSettings(isAdministrator: false))
+    #expect(enabled.canShowAssistantSettings(isAdministrator: true))
     let hidden = GlobalUserPolicy.parse(from: [
       "AI_AGENT_ENABLE": true, "AI_AGENT_HIDE_ENTRY": true,
     ])
     #expect(!hidden.canShowAssistantSettings(isAdministrator: false))
-    #expect(hidden.canShowAssistantSettings(isAdministrator: true))
+    #expect(!hidden.canShowAssistantSettings(isAdministrator: true))
   }
 
   /// 模块名称与语言无关，过滤只影响资源功能，播放器和媒体资料依然可检查。
@@ -54,32 +55,6 @@ struct GlobalUserPolicyTests {
     ] {
       #expect(disabled.allowsHealthModule(id: id))
     }
-  }
-
-  /// 关闭资源时只收起相关设置，并验证开启后可正常恢复且不会误伤媒体服务模块。
-  @Test("资源设置与内置模块遵循相同策略")
-  func resourcePolicyFiltersSystemSettings() throws {
-    for key in [
-      "AUTO_UPDATE_RESOURCE", "DATA_CLEANUP_DOWNLOAD_HISTORY_DAYS",
-      "DATA_CLEANUP_SITE_USERDATA_DAYS", "DATA_CLEANUP_DOWNLOAD_FAILURE_DAYS",
-      "MUSIC_SITE_ACCESS_ENABLE",
-    ] {
-      let field = try #require(SystemForm.fields.first { $0.key == key })
-      let draft = [key: "true", "DATA_CLEANUP_ENABLE": "true", "MUSIC_ENABLE": "true"]
-      #expect(!field.visible(in: draft, search: false))
-      #expect(field.visible(in: draft, search: true))
-    }
-    let data = Data(#"{"id":"IndexerModule","name":"Localized indexer","enabled":true}"#.utf8)
-    let module = try JSONDecoder().decode(SystemModuleOption.self, from: data)
-    let policy = try SystemPolicy(
-      environment: [
-        "VERSION": .string("synthetic"),
-        "GLOBAL_IMAGE_CACHE": .bool(true), "MODULE_ENABLE": .object(["IndexerModule": .bool(true)]),
-      ],
-      catalog: [module])
-    let field = try #require(policy.fields.first { $0.key == "module:IndexerModule" })
-    #expect(!field.visible(in: policy.initial, search: false))
-    #expect(field.visible(in: policy.initial, search: true))
   }
 
   /// 缺失与畸形资源开关不得误关旧版后端入口。

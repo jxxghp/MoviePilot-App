@@ -217,7 +217,7 @@ function createSessionSandbox(diskBackingMap, { putDelayHook } = {}) {
   }
 }
 
-test('自定义发现模块（关闭继续观看与我的媒体库、调整顺序及插件榜单）在应用重启后完整保留', async () => {
+test('自定义发现模块（关闭热门电影与分类浏览、调整顺序及插件榜单）在应用重启后完整保留', async () => {
   const disk = new Map()
 
   // 首次启动
@@ -232,16 +232,16 @@ test('自定义发现模块（关闭继续观看与我的媒体库、调整顺�
     firstRun.AppStorage.get(firstRun.HarmonyAppearanceStore.KEY_DISCOVER_MODULES),
     extraSources,
   )
-  // 关闭「继续观看」「我的媒体库」与插件推荐榜，并把「最新入库」挪到第一位
+  // 关闭「热门电影」「分类浏览」与插件推荐榜，并把「本周趋势」挪到第一位
   const customized = initialModules.map(m => ({
     ...m,
-    enabled: (m.id === 'continue' || m.id === 'libraries' || m.id === 'plugin_recommend:/api/v1/plugin/pick')
+    enabled: (m.id === 'movies' || m.id === 'categories' || m.id === 'plugin_recommend:/api/v1/plugin/pick')
       ? false
       : m.enabled,
   }))
-  const latestIdx = customized.findIndex(m => m.id === 'latest')
-  const [latestMod] = customized.splice(latestIdx, 1)
-  customized.unshift(latestMod)
+  const trendingIdx = customized.findIndex(m => m.id === 'trending')
+  const [trendingMod] = customized.splice(trendingIdx, 1)
+  customized.unshift(trendingMod)
 
   const snapshot = firstRun.HarmonyAppearanceStore.saveDiscoverModules(customized)
   await firstRun.NativeHuksStore.shared().saveAppearanceJson(snapshot)
@@ -259,9 +259,9 @@ test('自定义发现模块（关闭继续观看与我的媒体库、调整顺�
   const mergedAfterLoad = coldRestart.HarmonyAppearanceStore.mergeDiscoverModules(restoredRaw, extraSources)
 
   for (const list of [parsedOnAppear, mergedAfterLoad]) {
-    assert.equal(list[0].id, 'latest', '自定义首位顺序在重启后应保持')
-    assert.equal(list.find(m => m.id === 'continue')?.enabled, false, '已关闭的「继续观看」重启后不得恢复默认开启')
-    assert.equal(list.find(m => m.id === 'libraries')?.enabled, false, '已关闭的「我的媒体库」重启后不得恢复默认开启')
+    assert.equal(list[0].id, 'trending', '自定义首位顺序在重启后应保持')
+    assert.equal(list.find(m => m.id === 'movies')?.enabled, false, '已关闭的「热门电影」重启后不得恢复默认开启')
+    assert.equal(list.find(m => m.id === 'categories')?.enabled, false, '已关闭的「分类浏览」重启后不得恢复默认开启')
     assert.equal(list.find(m => m.id === 'plugin_recommend:/api/v1/plugin/pick')?.enabled, false, '插件推荐榜显隐状态应保留')
   }
 })
@@ -276,7 +276,7 @@ test('自定义「我的」仪表盘模块在应用重启后完整保留且不�
   // 先保存发现模块，再保存我的模块
   const discoverCustom = firstRun.DEFAULT_DISCOVER_MODULES.map(m => ({
     ...m,
-    enabled: m.id === 'continue' ? false : m.enabled,
+    enabled: m.id === 'movies' ? false : m.enabled,
   }))
   await firstRun.NativeHuksStore.shared().saveAppearanceJson(
     firstRun.HarmonyAppearanceStore.saveDiscoverModules(discoverCustom),
@@ -303,7 +303,7 @@ test('自定义「我的」仪表盘模块在应用重启后完整保留且不�
     coldRestart.DEFAULT_DASHBOARD_MODULES,
   )
 
-  assert.equal(restoredDiscover.find(m => m.id === 'continue')?.enabled, false)
+  assert.equal(restoredDiscover.find(m => m.id === 'movies')?.enabled, false)
   assert.equal(restoredDashboard[0].id, firstRun.DEFAULT_DASHBOARD_MODULES.at(-1).id)
   assert.equal(restoredDashboard.find(m => m.id === 'memory')?.enabled, false)
   assert.equal(restoredDashboard.find(m => m.id === 'schedules')?.enabled, false)

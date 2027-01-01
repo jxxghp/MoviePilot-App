@@ -3593,7 +3593,6 @@ export struct NativeMediaPlayerView {
             if ((this.activeVideoReq.editionOptions?.length ?? 0) > 1 && !this.activeVideoReq.partGroupId) {
               this.videoMoreOption($r('sys.symbol.list_bullet'), '切换播放版本', () => this.openSheet('editions'))
             }
-            this.videoMoreOption($r('sys.symbol.list_bullet'), '复制脱敏播放诊断', () => this.copyPlaybackDiagnostics())
             if (this.television || !this.effectiveLandscape()) {
               this.videoMoreOption($r('sys.symbol.AI_subtitles'), '字幕', () => this.openSheet('subtitles'))
               this.videoMoreOption($r('sys.symbol.waveform'), '音轨', () => this.openSheet('audioTracks'))

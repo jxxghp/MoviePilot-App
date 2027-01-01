@@ -22,7 +22,7 @@ const address = 'https://instance.example/moviepilot'
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
 
 /** 只加载仓库新增的纯会话依赖，其它未声明导入仍然失败。 */
-const agentPureImports = new Set(['./ScrapingField', './ScrapingForm', './ScrapingPolicy', './SystemPolicy', './SystemField', './SystemForm', './LlmProviderSettings', './PluginSourceBinding', './SitePolicy', './SiteFormOptions', './SiteEditor', './DownloadTaskSettings', './UserFormOptions', './AgentConversationModel', './AgentConversationAdapter',
+const agentPureImports = new Set(['./PluginSourceBinding', './SitePolicy', './SiteFormOptions', './SiteEditor', './DownloadTaskSettings', './UserFormOptions', './AgentConversationModel', './AgentConversationAdapter',
   './AgentConversationCallbacks', './AgentConversationController', './AgentHistoryProtocol', './AgentHistoryRecovery', './ResourceSearchStream'])
 
 /** 只替换系统边界；生产方法与白名单内纯依赖由 SDK 编译后递归执行。 */
@@ -238,7 +238,7 @@ test('password results are inactive until one strict commit, and root rejects st
   assert.equal(await repo.commitLogin(result, true, false, null, null, () => true), true)
   assert.equal(repo.isCommittedLogin(result), true)
   const Root = pageClass('harmony/entry/src/main/ets/pages/Index.ets', [
-    'acceptCommittedLogin', 'normalizeNavigationForPermissions', 'canUsePermissionCategory', 'libraryTab', 'syncRootSessionFromRepository',
+    'acceptCommittedLogin', 'normalizeNavigationForPermissions', 'canUsePermissionCategory', 'firstAllowedMainTab', 'syncRootSessionFromRepository',
   ], {
     MoviePilotRepository: { shared: () => repo }, NativeHuksStore: { shared: () => store },
     HarmonyAgentPetManager: { shared: () => ({ ensureLoaded: async () => {} }) },

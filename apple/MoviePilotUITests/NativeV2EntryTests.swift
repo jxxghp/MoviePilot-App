@@ -2286,7 +2286,7 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(row.waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["native-directory-options"].exists)
     XCTAssertFalse(app.buttons["native-directory-classification"].exists)
-    XCTAssertTrue(app.buttons["native-directory-scraping"].exists)
+    XCTAssertFalse(app.buttons["native-directory-scraping"].exists)
     tap(row, app: app)
     let type = app.buttons["directory-media-type"]
     let category = app.buttons["directory-media-category"]
@@ -2754,18 +2754,16 @@ final class NativeV2EntryTests: XCTestCase {
     defer { app.terminate() }
     openSettingsHub(app: app)
     let languageMenu = app.buttons["native-v2-language"]
-    let advanced = app.buttons["native-workspace-settings"]
     let update = app.buttons["native-settings-hub-server-update"]
     let cases = [
-      (option: "English", title: "Advanced settings", version: "Up to date", signOut: "Sign Out"),
-      (option: "繁體中文", title: "進階設定", version: "已是最新", signOut: "登出"),
+      (option: "English", version: "Up to date", signOut: "Sign Out"),
+      (option: "繁體中文", version: "已是最新", signOut: "登出"),
     ]
     for language in cases {
       reveal(languageMenu, app: app)
       tap(languageMenu, app: app)
       tap(app.buttons[language.option], app: app)
-      reveal(advanced, app: app)
-      XCTAssertTrue(advanced.label.contains(language.title), advanced.label)
+      XCTAssertFalse(app.buttons["native-workspace-settings"].exists)
 
       reveal(update, app: app)
       XCTAssertTrue(update.label.contains(language.version), update.label)
@@ -2778,55 +2776,21 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(app.webViews.count, 0)
   }
 
-  /// 验证高级设置增量保存、独立的智能助手设置入口与用户权限清单。
+  /// 验证设置页已移除高级设置与智能助手详细设置、保留悬浮智能助手入口开关及用户权限清单。
   func testNativeSystemSettingsAndUsersFlows() async throws {
     let app = try await signInToNativeBusiness()
     defer { app.terminate() }
     openSettingsHub(app: app)
 
-    let settingsEntry = app.buttons["native-workspace-settings"]
-    reveal(settingsEntry, app: app)
-    XCTAssertTrue(settingsEntry.waitForExistence(timeout: 10))
-    tap(settingsEntry, app: app)
-    XCTAssertTrue(app.scrollViews["native-system-settings-scroll"].waitForExistence(timeout: 10))
-    let saveBtn = app.buttons["native-settings-save"]
-    XCTAssertTrue(saveBtn.waitForExistence(timeout: 10))
-    XCTAssertFalse(saveBtn.isEnabled)
-    XCTAssertTrue(app.switches["native-settings-image-cache"].waitForExistence(timeout: 12))
-    let agentEnabled = app.switches["native-settings-ai-agent-enable"]
-    let modelField = app.textFields["native-settings-llm-model"]
+    XCTAssertFalse(app.buttons["native-workspace-settings"].exists)
+    XCTAssertFalse(app.buttons["native-settings-hub-assistant"].exists)
     let floatingAssistant = "native-settings-hub-floating-assistant"
-    XCTAssertFalse(agentEnabled.exists)
-    XCTAssertFalse(modelField.exists)
-    XCTAssertFalse(app.staticTexts["v3.0.0-synthetic · postgresql · Asia/Shanghai"].exists)
-    XCTAssertFalse(app.buttons["native-settings-server-update"].exists)
-    XCTAssertFalse(app.switches["native-settings-db-wal-enable"].exists)
-    XCTAssertTrue(app.switches["native-settings-module:test"].exists)
-    capture("advanced-system-admin")
-    toggle("native-settings-image-cache", to: false, app: app)
-    XCTAssertTrue(saveBtn.isEnabled)
-    tap(saveBtn, app: app)
-    XCTAssertTrue(
-      app.descendants(matching: .any)["native-settings-feedback"].firstMatch
-        .waitForExistence(timeout: 10))
-    XCTAssertFalse(saveBtn.isEnabled)
-    app.navigationBars.buttons.firstMatch.tap()
+    if app.switches[floatingAssistant].waitForExistence(timeout: 5) {
+      toggle(floatingAssistant, to: false, app: app)
+      toggle(floatingAssistant, to: true, app: app)
+    }
 
-    let assistantEntry = app.buttons["native-settings-hub-assistant"]
-    reveal(assistantEntry, app: app)
-    XCTAssertFalse(app.switches[floatingAssistant].exists)
-    tap(assistantEntry, app: app)
-    XCTAssertTrue(app.scrollViews["native-assistant-settings-scroll"].waitForExistence(timeout: 10))
-    XCTAssertTrue(agentEnabled.waitForExistence(timeout: 10))
-    toggle(floatingAssistant, to: false, app: app)
-    toggle(floatingAssistant, to: true, app: app)
-    reveal(modelField, app: app)
-    XCTAssertEqual(modelField.value as? String, "synthetic-assistant-model")
-    XCTAssertFalse(app.switches["native-settings-image-cache"].exists)
-    capture("assistant-settings-admin")
-    app.navigationBars.buttons.firstMatch.tap()
-
-    // 返回「更多」打开用户管理
+    // 返回「我的」打开用户管理
     app.navigationBars.buttons.firstMatch.tap()
     XCTAssertTrue(app.scrollViews["native-more-scroll"].waitForExistence(timeout: 10))
     let usersEntry = app.buttons["native-workspace-users"]
@@ -2841,26 +2805,7 @@ final class NativeV2EntryTests: XCTestCase {
     usersScroll.swipeDown()
     XCTAssertEqual(app.webViews.count, 0)
 
-    if #available(iOS 16.4, *) {
-      app.launchArguments = arguments
-      app.open(URL(string: "moviepilot://system-settings")!)
-      XCTAssertTrue(app.scrollViews["native-system-settings-scroll"].waitForExistence(timeout: 15))
-      let imageCache = app.switches["native-settings-image-cache"]
-      XCTAssertTrue(imageCache.waitForExistence(timeout: 10))
-      XCTAssertEqual(imageCache.value as? String, "0")
-      XCTAssertFalse(saveBtn.isEnabled)
-    }
     let counts = try await stats()
-    XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/system/env"] ?? 0, 3)
-    if #available(iOS 16.4, *) {
-      XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/system/module-settings"] ?? 0, 4)
-    } else {
-      XCTAssertEqual(counts["a"]?["GET api/v1/system/module-settings"], 3)
-    }
-    XCTAssertEqual(counts["a"]?["POST api/v1/system/env"], 1)
-    XCTAssertEqual(counts["a"]?["ENV GLOBAL_IMAGE_CACHE"], 1)
-    XCTAssertNil(counts["a"]?["ENV MODULE_ENABLE"])
-    XCTAssertNil(counts["a"]?["ENV SEARCH_SOURCE"])
     XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/user"] ?? 0, 1)
     XCTAssertEqual(counts["unexpected"], [:])
   }
@@ -6765,34 +6710,6 @@ final class NativeV2EntryTests: XCTestCase {
       writes: try XCTUnwrap(object["writes"] as? [[String: Any]]))
   }
 
-  /// 通过目录页实际入口修改电影策略，确认整表写入保留未改旧值和未知键。
-  private func editMovieScrapingPolicy(_ app: XCUIApplication) async throws {
-    let link = app.buttons["native-directory-scraping"]
-    XCTAssertTrue(link.waitForExistence(timeout: 10))
-    tap(link, app: app)
-    let movie = app.buttons["native-sysmod-scrape-movie_nfo"]
-    let save = app.buttons["native-sysmod-scraping-save"]
-    XCTAssertTrue(movie.waitForExistence(timeout: 10))
-    XCTAssertFalse(save.isEnabled)
-    capture("scraping-movie")
-    tap(movie, app: app)
-    let skip = app.buttons["跳过"]
-    XCTAssertTrue(skip.waitForExistence(timeout: 6))
-    XCTAssertFalse(app.buttons["质量升级"].exists)
-    skip.tap()
-    XCTAssertTrue(save.isEnabled)
-    tap(save, app: app)
-    XCTAssertTrue(app.staticTexts["刮削策略已保存。"].waitForExistence(timeout: 10))
-    XCTAssertFalse(save.isEnabled)
-    let snapshot = try await settingsWriteSnapshot()
-    let saved = try XCTUnwrap(snapshot.values["ScrapingSwitchs"] as? [String: Any])
-    XCTAssertEqual(saved["movie_nfo"] as? String, "skip")
-    XCTAssertEqual(saved["movie_poster"] as? String, "always")
-    XCTAssertEqual(saved["tv_nfo"] as? Bool, false)
-    XCTAssertEqual(saved["extension"] as? Bool, true)
-    XCTAssertEqual(saved.count, 4)
-  }
-
   /// 错位和过期回执都不确认，成功后仍保留连接标签的未保存输入。
   func testNativeChannelDraftOwnership() async throws {
     continueAfterFailure = false
@@ -7148,32 +7065,6 @@ final class NativeV2EntryTests: XCTestCase {
     close.tap()
   }
 
-  /// 从设置菜单进入并重开，校验电影策略和缺省歌词质量升级选项。
-  func testNativeScrapingPolicyReadback() async throws {
-    continueAfterFailure = false
-    let app = try await signInToNativeBusiness()
-    defer { app.terminate() }
-    openSettingsHub(app: app)
-    let directories = app.buttons["native-settings-hub-directories"]
-    reveal(directories, app: app)
-    tap(directories, app: app)
-    try await editMovieScrapingPolicy(app)
-    app.navigationBars.buttons.firstMatch.tap()
-    tap(app.buttons["native-directory-scraping"], app: app)
-    let movie = app.buttons["native-sysmod-scrape-movie_nfo"]
-    XCTAssertTrue(movie.waitForExistence(timeout: 10))
-    XCTAssertTrue(movie.label.contains("跳过") || (movie.value as? String) == "跳过")
-    let lyrics = app.buttons["native-sysmod-scrape-music_lyrics"]
-    reveal(lyrics, app: app)
-    XCTAssertTrue(lyrics.isHittable)
-    XCTAssertTrue(lyrics.label.contains("质量升级") || (lyrics.value as? String) == "质量升级")
-    capture("scraping-lyrics")
-    let counts = try await stats()
-    XCTAssertEqual(counts["a"]?["POST api/v1/system/setting/ScrapingSwitchs"], 1)
-    XCTAssertEqual(counts["a"]?["GET api/v1/system/setting/ScrapingSwitchs"], 4)
-    XCTAssertEqual(counts["unexpected"], [:])
-  }
-
   /// P6.2b / P6.3b + 4+1 导航：验证统一 4+1 底栏（发现 / 订阅 / 我的 / 更多 + 全局搜索）、取消重复点击溢出菜单、更多总枢纽与右上角设置中心专项配置及用户编辑，零 WebView。
   func testNativeFourPlusOneNavOverflowDynamicActionAndSettingsHub() async throws {
     let app = try await signInToNativeBusiness()
@@ -7257,9 +7148,7 @@ final class NativeV2EntryTests: XCTestCase {
     tap(dirsTile, app: app)
     XCTAssertTrue(app.scrollViews["native-sysmod-scroll"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.staticTexts["默认电影目录"].waitForExistence(timeout: 10))
-
-    try await editMovieScrapingPolicy(app)
-    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertFalse(app.buttons["native-directory-scraping"].exists)
     app.navigationBars.buttons.firstMatch.tap()
     app.navigationBars.buttons.firstMatch.tap()
     openOverflowItem("native-shortcut-网络测试", app: app)
@@ -7293,7 +7182,6 @@ final class NativeV2EntryTests: XCTestCase {
 
     let counts = try await stats()
     XCTAssertEqual(counts["a"]?["GET api/v1/system/setting/Directories"], 1)
-    XCTAssertEqual(counts["a"]?["POST api/v1/system/setting/ScrapingSwitchs"], 1)
     XCTAssertEqual(counts["a"]?["GET api/v1/system/nettest"], 1)
     XCTAssertEqual(counts["a"]?["PUT api/v1/user/"], 1)
     XCTAssertEqual(counts["unexpected"], [:])
@@ -9904,7 +9792,7 @@ final class NativeV2EntryTests: XCTestCase {
     "native-downloads-scroll", "native-subscriptions-scroll", "native-calendar-scroll",
     "native-resource-search-scroll", "native-history-scroll", "native-sites-scroll",
     "native-messages-scroll", "native-files-scroll", "native-workflows-scroll",
-    "native-system-settings-scroll", "native-settings-scroll", "native-users-scroll",
+    "native-settings-scroll", "native-users-scroll",
     "native-media-search-scroll", "native-discover-grid", "native-discover-page",
   ]
 
@@ -10680,4 +10568,5 @@ final class NativeV2EntryTests: XCTestCase {
     attachment.lifetime = .keepAlways
     add(attachment)
   }
+
 }

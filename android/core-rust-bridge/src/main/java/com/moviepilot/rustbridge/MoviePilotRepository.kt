@@ -2772,6 +2772,15 @@ class MoviePilotRepository internal constructor(
                     parseOnDefault {
                         extractArray(resp?.body).mapNotNull { el ->
                             val obj = el.asObj() ?: return@mapNotNull null
+                            val itemServerType = obj.str("server_type")?.takeIf { it.isNotBlank() } ?: srvType
+                            if (isMusicContinueWatchingItem(
+                                    type = obj.str("type") ?: obj.str("media_type"),
+                                    itemType = obj.str("item_type"),
+                                    serverType = itemServerType,
+                                )
+                            ) {
+                                return@mapNotNull null
+                            }
                             ContinueWatchingItem(
                                 id = obj.str("id") ?: obj.str("item_id") ?: "",
                                 title = obj.str("title") ?: obj.str("name") ?: "",
@@ -2783,7 +2792,7 @@ class MoviePilotRepository internal constructor(
                                 ),
                                 percent = (obj.dbl("percent") ?: 0.0).roundToInt().coerceIn(0, 100),
                                 server = obj.str("server") ?: srv,
-                                serverType = obj.str("server_type")?.takeIf { it.isNotBlank() } ?: srvType,
+                                serverType = itemServerType,
                                 type = obj.str("type") ?: "电视剧",
                                 link = obj.str("link"),
                                 played = obj.strictBoolean("played"),
@@ -5936,192 +5945,6 @@ class MoviePilotRepository internal constructor(
             expectedSettingsOwner = owner).getOrThrow()
         require(canConfigureSystem(owner) && reply.status in 200..299)
         require(json.parseToJsonElement(reply.body).asObj()?.strictBoolean("success") == true)
-    }
-
-    /** 解包显式空值和真实策略表，缺少 value 或损坏响应时禁止写入。 */
-    suspend fun readScrapingPolicy(owner: Any): Result<ScrapingPolicy> = runCatching {
-        val raw = systemObject(owner, "setting", "ScrapingSwitchs").getValue("value")
-        ScrapingPolicy(owner, if (raw == JsonNull) JsonObject(emptyMap()) else raw as JsonObject)
-    }
-
-    /** 回写前核对最新值和管理员身份，部分保存后仅重试尚未生效的行。 */
-    suspend fun saveScrapingPolicy(policy: ScrapingPolicy, draft: Map<String, String>): Result<ScrapingPolicy> = runCatching {
-        val owner = policy.owner
-        val latest = readScrapingPolicy(owner).getOrThrow()
-        val music = musicEnabled.value
-        val payload = policy.update(draft, latest, music) ?: return@runCatching latest
-        writeSystemValue(owner, listOf("setting", "ScrapingSwitchs"), payload)
-        val saved = readScrapingPolicy(owner).getOrThrow()
-        check(policy.update(draft, saved, music) == null)
-        saved
-    }
-
-    /** 模块标识由服务端返回，旧后端缺少模块配置时只编辑已提供的环境项。 */
-    suspend fun readSystemPolicy(owner: Any): Result<SystemPolicy> = runCatching {
-        val env = systemObject(owner, "env")
-        val catalog = if ("MODULE_ENABLE" in env) systemObject(owner, "module-settings").getValue("modules") as JsonArray
-            else JsonArray(emptyList())
-        SystemPolicy(owner, env, catalog)
-    }
-
-    /** 仅发一次差量，再读回确认。失败时保留原基线以便重试未生效字段。 */
-    suspend fun saveSystemPolicy(policy: SystemPolicy, draft: Map<String, String>): Result<SystemPolicy> = runCatching {
-        val owner = policy.owner
-        val latest = readSystemPolicy(owner).getOrThrow()
-        val patch = policy.patch(draft, latest, resourceSearchEnabled.value)
-        if (patch.isEmpty()) return@runCatching latest
-        require(canConfigureSystem(owner))
-        val reply = authedRequest(listOf("system", "env"), method = "POST", body = patch.toString(),
-            expectedSettingsOwner = owner).getOrThrow()
-        require(canConfigureSystem(owner) && reply.status in 200..299)
-        require(json.parseToJsonElement(reply.body).asObj()?.strictBoolean("success") == true)
-        val saved = readSystemPolicy(owner).getOrThrow()
-        check(policy.patch(draft, saved, resourceSearchEnabled.value).isEmpty())
-        saved
-    }
-
-    /** 调用 `POST /api/v1/llm/manage`，透传服务端 `message` 以便准确提示失败原因。 */
-    private suspend fun llmManageRequest(
-        owner: Any,
-        target: String,
-        action: String,
-        params: JsonObject = JsonObject(emptyMap()),
-    ): JsonObject {
-        require(canConfigureSystem(owner))
-        val payload = buildJsonObject {
-            put("target", target)
-            put("action", action)
-            put("params", params)
-        }
-        val reply = authedRequest(
-            listOf("llm", "manage"),
-            method = "POST",
-            body = payload.toString(),
-            cancellable = true,
-            expectedSettingsOwner = owner,
-        ).getOrThrow()
-        require(canConfigureSystem(owner) && reply.status in 200..299)
-        val envelope = json.parseToJsonElement(reply.body) as JsonObject
-        if (envelope.strictBoolean("success") != true) {
-            throw IllegalStateException((envelope["message"] as? JsonPrimitive)?.content.orEmpty().ifBlank { "操作失败" })
-        }
-        return envelope
-    }
-
-    /** 查询全部 LLM 提供商目录及当前授权状态。 */
-    suspend fun listLlmProviders(owner: Any): Result<List<LlmProviderInfo>> = runCatching {
-        val data = llmManageRequest(owner, "", "list_providers")["data"] as? JsonArray ?: JsonArray(emptyList())
-        data.mapNotNull { (it as? JsonObject)?.let(LlmProviderInfo::fromJson) }
-    }
-
-    /** 按当前草稿查询指定供应商的可用模型目录。 */
-    suspend fun listLlmModels(
-        owner: Any,
-        providerId: String,
-        draft: Map<String, String>,
-        forceRefresh: Boolean,
-    ): Result<LlmModelCatalogData> = runCatching {
-        val params = buildJsonObject {
-            put("force_refresh", forceRefresh)
-            put("use_proxy", draft["LLM_USE_PROXY"] == "true")
-            listOf(
-                "LLM_API_KEY" to "api_key",
-                "LLM_BASE_URL" to "base_url",
-                "LLM_BASE_URL_PRESET" to "base_url_preset",
-                "LLM_USER_AGENT" to "user_agent",
-            ).forEach { (draftKey, paramKey) ->
-                val value = draft[draftKey].orEmpty().trim()
-                if (value.isNotEmpty()) put(paramKey, value)
-            }
-        }
-        val data = llmManageRequest(owner, providerId, "list_models", params)["data"] as? JsonObject
-            ?: throw IllegalStateException("获取模型列表失败")
-        LlmModelCatalogData.fromJson(data)
-    }
-
-    /** 启动指定供应商的 OAuth / 设备码授权会话。 */
-    suspend fun startLlmAuth(owner: Any, providerId: String, methodId: String): Result<LlmProviderAuthSession> = runCatching {
-        val params = buildJsonObject { put("method", methodId) }
-        val data = llmManageRequest(owner, providerId, "start_auth", params)["data"] as? JsonObject
-            ?: throw IllegalStateException("发起授权失败")
-        LlmProviderAuthSession.fromJson(data)
-    }
-
-    /** 查询或轮询授权会话进度；浏览器 OAuth 使用只读 `auth_status`。 */
-    suspend fun checkLlmAuth(
-        owner: Any,
-        providerId: String,
-        session: LlmProviderAuthSession,
-    ): Result<LlmProviderAuthSession> = runCatching {
-        val params = buildJsonObject { put("session_id", session.sessionId) }
-        val data = llmManageRequest(owner, providerId, session.pollActionName, params)["data"] as? JsonObject
-            ?: throw IllegalStateException("检查授权状态失败")
-        session.merging(LlmProviderAuthSession.fromJson(data))
-    }
-
-    /** 断开指定供应商的已保存 OAuth 授权。 */
-    suspend fun disconnectLlmAuth(owner: Any, providerId: String): Result<Unit> = runCatching {
-        llmManageRequest(owner, providerId, "disconnect")
-    }
-
-    /** 使用当前冻结配置快照执行一次最小 LLM 可用性测试。 */
-    suspend fun testLlmConnection(owner: Any, snapshot: LlmSettingsSnapshot): Result<LlmTestResult> = runCatching {
-        val data = llmManageRequest(owner, snapshot.provider, "test", snapshot.toTestParams())["data"] as? JsonObject
-        LlmTestResult.fromJson(data)
-    }
-
-    /** 读取已配置的外部 MCP 服务器列表。 */
-    suspend fun fetchAgentMcpServers(owner: Any): Result<List<AgentMcpServerConfig>> = runCatching {
-        require(canConfigureSystem(owner))
-        val reply = authedRequest(
-            listOf("message", "agent", "mcp", "servers"),
-            expectedSettingsOwner = owner,
-        ).getOrThrow()
-        require(canConfigureSystem(owner) && reply.status in 200..299)
-        val envelope = json.parseToJsonElement(reply.body) as JsonObject
-        if (envelope.strictBoolean("success") != true) {
-            throw IllegalStateException((envelope["message"] as? JsonPrimitive)?.content.orEmpty().ifBlank { "读取 MCP 服务器失败" })
-        }
-        val servers = (envelope["data"] as? JsonObject)?.get("servers") as? JsonArray ?: JsonArray(emptyList())
-        servers.mapNotNull { (it as? JsonObject)?.let(AgentMcpServerConfig::fromJson) }
-    }
-
-    /** 保存外部 MCP 服务器列表。 */
-    suspend fun saveAgentMcpServers(owner: Any, servers: List<AgentMcpServerConfig>): Result<Unit> = runCatching {
-        require(canConfigureSystem(owner))
-        val payload = buildJsonObject {
-            put("servers", JsonArray(servers.map { it.toJson() }))
-        }
-        val reply = authedRequest(
-            listOf("message", "agent", "mcp", "servers"),
-            method = "POST",
-            body = payload.toString(),
-            expectedSettingsOwner = owner,
-        ).getOrThrow()
-        require(canConfigureSystem(owner) && reply.status in 200..299)
-        val envelope = json.parseToJsonElement(reply.body) as JsonObject
-        if (envelope.strictBoolean("success") != true) {
-            throw IllegalStateException((envelope["message"] as? JsonPrimitive)?.content.orEmpty().ifBlank { "MCP 配置保存失败" })
-        }
-    }
-
-    /** 测试单个 MCP 服务器连接并返回发现的工具清单。 */
-    suspend fun testAgentMcpServer(owner: Any, server: AgentMcpServerConfig): Result<AgentMcpTestResult> = runCatching {
-        require(canConfigureSystem(owner))
-        val payload = buildJsonObject { put("server", server.toJson()) }
-        val reply = authedRequest(
-            listOf("message", "agent", "mcp", "servers", "test"),
-            method = "POST",
-            body = payload.toString(),
-            cancellable = true,
-            expectedSettingsOwner = owner,
-        ).getOrThrow()
-        require(canConfigureSystem(owner) && reply.status in 200..299)
-        val envelope = json.parseToJsonElement(reply.body) as JsonObject
-        if (envelope.strictBoolean("success") != true) {
-            throw IllegalStateException((envelope["message"] as? JsonPrimitive)?.content.orEmpty().ifBlank { "MCP 连接测试失败" })
-        }
-        AgentMcpTestResult.fromJson(envelope["data"] as? JsonObject)
     }
 
     /** 站点系统配置仅供当前实例的超级管理员使用。 */
@@ -11529,6 +11352,25 @@ class MoviePilotRepository internal constructor(
 
         /** AI 附件单文件上限，与后端 Web Agent 上传合同保持一致（32 MiB）。 */
         const val AGENT_ATTACHMENT_MAX_BYTES: Long = 32L * 1024L * 1024L
+
+        private val MUSIC_CONTINUE_WATCHING_TYPES = setOf(
+            "音乐", "音频", "music", "audio", "musicalbum", "musicartist", "track",
+        )
+
+        /** 判断继续观看条目是否属于音乐或音频内容（继续观看栏目仅展示影视条目）。 */
+        fun isMusicContinueWatchingItem(
+            type: String? = null,
+            itemType: String? = null,
+            serverType: String? = null,
+        ): Boolean {
+            if (listOf(type, itemType).any {
+                    it?.trim()?.lowercase() in MUSIC_CONTINUE_WATCHING_TYPES
+                }
+            ) {
+                return true
+            }
+            return serverType?.trim()?.lowercase() == "navidrome"
+        }
 
         /** 判断附件字节数是否符合非空且不超过统一上限的上传合同。 */
         fun isAgentAttachmentSizeAllowed(size: Long): Boolean =

@@ -60,7 +60,13 @@ fun TvHomeScreen(
 ) {
     val cached = remember(cache) { cache?.home }
     var loading by remember(cache) { mutableStateOf(cached == null) }
-    var continueWatching by remember(cache) { mutableStateOf(cached?.continueWatching.orEmpty()) }
+    var continueWatching by remember(cache) {
+        mutableStateOf(
+            cached?.continueWatching.orEmpty().filterNot {
+                MoviePilotRepository.isMusicContinueWatchingItem(type = it.type, serverType = it.serverType)
+            },
+        )
+    }
     var latestItems by remember(cache) { mutableStateOf(cached?.latestItems.orEmpty()) }
     var favoriteItems by remember(cache) { mutableStateOf(cached?.favoriteItems.orEmpty()) }
     var subscriptions by remember(cache) { mutableStateOf(cached?.subscriptions.orEmpty()) }

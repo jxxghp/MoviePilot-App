@@ -237,18 +237,14 @@ private const val MEDIA_CONTENT_STALE_MS = 5 * 60_000L
 private const val DISCOVER_CONTENT_CONSUMER = "discover"
 
 
-/** 模块文案保留共享资源键，只在显示时随当前语言解析。 */
+/** 模块文案保留共享资源键，只在显示时随当前语言解析（媒体库类栏目已独立至「片库」主页）。 */
 private fun defaultDiscoverModules(): List<DiscoverModuleToggle> = listOf(
-    DiscoverModuleToggle("continue", "继续观看", true),
     DiscoverModuleToggle("movies", "热门电影", true),
     DiscoverModuleToggle("tvs", "热门剧集", true),
     DiscoverModuleToggle("trending", "本周趋势", true),
     DiscoverModuleToggle("douban_music", "热门音乐", true),
     DiscoverModuleToggle("douban_showing", "豆瓣热映", false),
     DiscoverModuleToggle("douban_top250", "豆瓣 Top250", false),
-    DiscoverModuleToggle("latest", "最新入库", true),
-    DiscoverModuleToggle("favorites", "我的收藏", true),
-    DiscoverModuleToggle("libraries", "我的媒体库", true),
     DiscoverModuleToggle("categories", "分类浏览", true),
 )
 
@@ -315,7 +311,7 @@ private fun mergeDiscoverModules(
                 subtitle = src.type,
                 apiPath = src.apiPath,
             )
-            val insertIdx = result.indexOfFirst { it.id == "libraries" || it.id == "categories" }
+            val insertIdx = result.indexOfFirst { it.id == "categories" }
             if (insertIdx >= 0) result.add(insertIdx, newItem) else result += newItem
         }
     }
@@ -485,7 +481,13 @@ fun DiscoverScreen(
     val musicAlbumItems = remember(musicAlbums) { buildMusicAlbumLazyItems(musicAlbums) }
     var doubanShowing by remember { mutableStateOf(initialSnapshot?.showing.orEmpty()) }
     var doubanTop250 by remember { mutableStateOf(initialSnapshot?.top250.orEmpty()) }
-    var continueItems by remember { mutableStateOf(initialSnapshot?.continueWatching.orEmpty()) }
+    var continueItems by remember {
+        mutableStateOf(
+            initialSnapshot?.continueWatching.orEmpty().filterNot {
+                MoviePilotRepository.isMusicContinueWatchingItem(type = it.type, serverType = it.serverType)
+            },
+        )
+    }
     var latestItems by remember { mutableStateOf(initialSnapshot?.latestItems.orEmpty()) }
     var favoriteItems by remember { mutableStateOf(initialSnapshot?.favoriteItems.orEmpty()) }
     val favoriteKeySet = remember(favoriteItems) {
@@ -687,28 +689,7 @@ fun DiscoverScreen(
                 val moviesDef = async { repository.fetchExplore("tmdb_movies", 1) }
                 val tvsDef = async { repository.fetchExplore("tmdb_tvs", 1) }
 
-                val continueJob = launch {
-                    if (!canBrowse) return@launch
-                    continueItems = repository.fetchContinueWatching()
-                    syncDiscoverCache()
-                }
-                val latestJob = launch {
-                    if (!canBrowse) return@launch
-                    latestItems = repository.fetchMediaServerLatest()
-                    syncDiscoverCache()
-                }
-                val favoritesJob = launch {
-                    if (!canBrowse) return@launch
-                    refreshFavorites()
-                    syncDiscoverCache()
-                }
-                val libsJob = launch {
-                    if (!canBrowse) return@launch
-                    mediaLibraries = repository.fetchMediaServerLibraries()
-                    syncDiscoverCache()
-                }
-
-                // 核心趋势与影视栏目返回即渲染，不等待外部豆瓣/插件/媒体库全部完成
+                // 核心趋势与影视栏目返回即渲染，不等待外部豆瓣/插件榜单全部完成
                 val fetchedTrending = trendingDef.await()
                 trending = fetchedTrending
                 movies = moviesDef.await().ifEmpty { fetchedTrending }
@@ -771,10 +752,6 @@ fun DiscoverScreen(
                     }
                 }
 
-                continueJob.join()
-                latestJob.join()
-                favoritesJob.join()
-                libsJob.join()
                 musicJob?.join()
                 showingJob?.join()
                 top250Job?.join()
@@ -3541,6 +3518,7 @@ fun GlobalSearchScreen(
     onOpenMusicAlbum: ((MusicAlbumDto) -> Unit)? = null,
     onOpenMusicArtist: ((artistId: String, artistName: String, source: String) -> Unit)? = null,
     onPlayLibraryItem: (MediaPlaybackRequest) -> Unit,
+    onOpenResourceSearch: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -3759,13 +3737,46 @@ fun GlobalSearchScreen(
         title = "全局搜索",
         onBack = onBack,
         headerExtra = {
-            ExpressivePillTabRow(
-                tabs = kinds.map { it.second },
-                selectedIndex = kindIdx,
-                onSelect = { idx -> kind = kinds[idx].first },
-                scrollable = true,
-                onTintedHeader = true,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    ExpressivePillTabRow(
+                        tabs = kinds.map { it.second },
+                        selectedIndex = kindIdx,
+                        onSelect = { idx -> kind = kinds[idx].first },
+                        scrollable = true,
+                        onTintedHeader = true,
+                    )
+                }
+                if (onOpenResourceSearch != null) {
+                    Row(
+                        modifier = Modifier
+                            .padding(end = margin)
+                            .clip(CircleShape)
+                            .background(colors.accent.copy(alpha = if (colors.isDark) 0.22f else 0.14f))
+                            .border(0.7.dp, colors.accent.copy(alpha = 0.42f), CircleShape)
+                            .clickable {
+                                keyboardController?.hide()
+                                onOpenResourceSearch(query.trim())
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp))
+                        Text(
+                            text = moviePilotText("站点资源"),
+                            color = colors.accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         },
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -4136,6 +4147,24 @@ fun GlobalSearchScreen(
                         color = colors.textMuted,
                         fontSize = 14.sp,
                     )
+                    if (onOpenResourceSearch != null) {
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = {
+                                keyboardController?.hide()
+                                onOpenResourceSearch(query.trim())
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.accent,
+                                contentColor = colors.primaryButtonFg,
+                            ),
+                            shape = CircleShape,
+                        ) {
+                            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(moviePilotText("去站点搜资源"), fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             } else if (kind == "person") {
                 LazyVerticalGrid(

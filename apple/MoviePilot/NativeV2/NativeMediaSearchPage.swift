@@ -416,6 +416,7 @@ struct NativeMediaSearchPage: View {
   let zoomNamespace: Namespace.ID?
   let onSelect: (String, String?, String?) -> Void
   let onSelectMedia: ((NativeMediaIdentity, String) -> Void)?
+  let onOpenResourceSearch: ((String) -> Void)?
   @Binding var externalSearchQuery: String?
   @Binding var externalSearchKind: String?
   @Namespace private var libraryZoomNamespace
@@ -458,7 +459,8 @@ struct NativeMediaSearchPage: View {
     externalSearchKind: Binding<String?> = .constant(nil),
     zoomNamespace: Namespace.ID? = nil,
     onSelect: @escaping (String, String?, String?) -> Void = { _, _, _ in },
-    onSelectMedia: ((NativeMediaIdentity, String) -> Void)? = nil
+    onSelectMedia: ((NativeMediaIdentity, String) -> Void)? = nil,
+    onOpenResourceSearch: ((String) -> Void)? = nil
   ) {
     self.session = session
     self.isRootTab = isRootTab
@@ -467,6 +469,7 @@ struct NativeMediaSearchPage: View {
     _externalSearchKind = externalSearchKind
     self.onSelect = onSelect
     self.onSelectMedia = onSelectMedia
+    self.onOpenResourceSearch = onOpenResourceSearch
     _query = State(initialValue: initialQuery)
     _recentQueries = State(initialValue: Self.loadRecentQueries(for: session))
   }
@@ -530,9 +533,7 @@ struct NativeMediaSearchPage: View {
               searchSkeleton(for: committedQuery?.kind ?? kind)
                 .transition(.opacity)
             } else if loadedPage > 0 {
-              statusCard(
-                committedQuery?.kind == .library ? "媒体库中未找到相关内容" : "没有找到相关结果",
-                symbol: "sparkle.magnifyingglass")
+              emptySearchResultSection
             } else {
               VStack(alignment: .leading, spacing: 18) {
                 if !recentQueries.isEmpty {
@@ -611,6 +612,33 @@ struct NativeMediaSearchPage: View {
     ) {
       if let collection = selectedCollection {
         NativeMediaCollectionDetailPage(session: session, seed: collection)
+      }
+    }
+  }
+
+  /// 搜索无结果时的兜底提示，有站点资源权限时支持一键带词直达站点资源检索。
+  @ViewBuilder
+  private var emptySearchResultSection: some View {
+    VStack(spacing: 12) {
+      statusCard(
+        committedQuery?.kind == .library ? "媒体库中未找到相关内容" : "没有找到相关结果",
+        symbol: "sparkle.magnifyingglass")
+      if canOpenResourceSearch, let onOpenResourceSearch {
+        Button {
+          onOpenResourceSearch(trimmedQuery)
+        } label: {
+          Label("去站点搜资源", systemImage: "globe.badge.chevron.backward")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 44)
+            .background(NativeTheme.chipFill, in: Capsule())
+            .overlay {
+              Capsule().strokeBorder(NativeTheme.chipBorder, lineWidth: 0.7)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("native-media-search-open-resources-empty")
       }
     }
   }
@@ -849,6 +877,33 @@ struct NativeMediaSearchPage: View {
           } else {
             sourceMenu
           }
+          if canOpenResourceSearch, let onOpenResourceSearch {
+            Button {
+              searchFocused = false
+              onOpenResourceSearch(trimmedQuery)
+            } label: {
+              HStack(spacing: 5) {
+                Image(systemName: "arrow.down.doc")
+                  .font(.caption.weight(.semibold))
+                Text("站点资源")
+              }
+              .font(.subheadline.weight(.medium))
+              .foregroundStyle(accent)
+              .padding(.horizontal, 13)
+              .frame(minHeight: 34)
+              .background {
+                Capsule()
+                  .fill(accent.opacity(0.14))
+                  .overlay {
+                    Capsule().strokeBorder(accent.opacity(0.32), lineWidth: 0.6)
+                  }
+              }
+              .frame(minHeight: 44)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("native-media-search-kind-resources")
+          }
         }
         .padding(.vertical, 2)
       }
@@ -961,6 +1016,13 @@ struct NativeMediaSearchPage: View {
     .tint(.primary)
     .disabled(isLoadingSources)
     .accessibilityIdentifier("native-media-search-sources")
+  }
+
+  /// 是否具备从全局搜索一键切入多站资源检索的权限与策略开关。
+  private var canOpenResourceSearch: Bool {
+    onOpenResourceSearch != nil
+      && policyStore.isResourceSearchEnabled
+      && session.user.allows(.init(category: .search, feature: "search.resource"))
   }
 
   /// 按后端已启用媒体模块过滤可用的搜索分类；模块列表尚未返回时先展示全部避免闪烁。

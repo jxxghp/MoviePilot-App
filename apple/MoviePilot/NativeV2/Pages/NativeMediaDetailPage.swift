@@ -1061,7 +1061,8 @@ struct NativeMediaDetailPage: View {
       layout {
         if hasPlay, let itemID = status.itemID {
           let serverSuffix =
-            (status.server?.isEmpty == false) ? " · \(status.server!)" : ""
+            (status.server?.isEmpty == false)
+            ? " · \(Self.displayServerName(status.server!))" : ""
           Button {
             Task {
               isLaunchingPlayback = true
@@ -1877,8 +1878,13 @@ struct NativeMediaDetailPage: View {
     )
   }
 
+  /// 将内置本地媒体库保留标识统一展示为「本地」，同时保留原始服务名供接口请求使用。
+  private static func displayServerName(_ raw: String) -> String {
+    raw == "MoviePilot Local" ? "本地" : raw
+  }
+
   private func libraryInStockCapsule(server: String, isCompactLandscape: Bool) -> some View {
-    Label("已在 \(server) 入库", systemImage: "checkmark.seal.fill")
+    Label("已在 \(Self.displayServerName(server)) 入库", systemImage: "checkmark.seal.fill")
       .font(.caption.weight(.semibold))
       .foregroundStyle(NativeTheme.success)
       .padding(.horizontal, 10)
@@ -2446,7 +2452,7 @@ struct NativeMediaDetailPage: View {
               title: "\(seriesTitle) · \(code)",
               server: status.server,
               artworkURL: artworkURL?.absoluteString,
-              subtitle: status.server
+              subtitle: status.server.map { Self.displayServerName($0) }
             )
           }
           let epCode = String(format: "S%02dE%02d", firstSeason, firstEp)

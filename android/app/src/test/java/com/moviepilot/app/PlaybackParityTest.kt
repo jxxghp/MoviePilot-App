@@ -265,9 +265,9 @@ class PlaybackParityTest {
         var selectedTabId = com.moviepilot.designsystem.MainTab.Discover.id
         val subStacks = mutableMapOf(
             com.moviepilot.designsystem.MainTab.Discover to mutableListOf<String>(),
+            com.moviepilot.designsystem.MainTab.Library to mutableListOf<String>(),
             com.moviepilot.designsystem.MainTab.Subscribe to mutableListOf<String>(),
             com.moviepilot.designsystem.MainTab.Dashboard to mutableListOf<String>(),
-            com.moviepilot.designsystem.MainTab.Workspace to mutableListOf<String>(),
         )
         /** 读取当前测试导航栈的选中标签。 */
         fun currentTab(): com.moviepilot.designsystem.MainTab =
@@ -283,17 +283,17 @@ class PlaybackParityTest {
             }
         }
 
-        // 首次在「发现」切到「订阅」，再点回「发现」必须切回 Discover
+        // 首次在「发现」切到「片库」「订阅」，再点回「发现」必须切回 Discover
+        memoizedOnTabClick(com.moviepilot.designsystem.MainTab.Library)
+        assertEquals(com.moviepilot.designsystem.MainTab.Library, currentTab())
         memoizedOnTabClick(com.moviepilot.designsystem.MainTab.Subscribe)
         assertEquals(com.moviepilot.designsystem.MainTab.Subscribe, currentTab())
         memoizedOnTabClick(com.moviepilot.designsystem.MainTab.Discover)
         assertEquals(com.moviepilot.designsystem.MainTab.Discover, currentTab())
 
-        // 依次访问「我的」「更多」后再点「发现」依然能切回 Discover
+        // 访问「我的」后再点「发现」依然能切回 Discover
         memoizedOnTabClick(com.moviepilot.designsystem.MainTab.Dashboard)
         assertEquals(com.moviepilot.designsystem.MainTab.Dashboard, currentTab())
-        memoizedOnTabClick(com.moviepilot.designsystem.MainTab.Workspace)
-        assertEquals(com.moviepilot.designsystem.MainTab.Workspace, currentTab())
         memoizedOnTabClick(com.moviepilot.designsystem.MainTab.Discover)
         assertEquals(com.moviepilot.designsystem.MainTab.Discover, currentTab())
 

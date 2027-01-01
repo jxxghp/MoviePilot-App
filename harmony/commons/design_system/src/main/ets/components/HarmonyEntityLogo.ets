@@ -183,6 +183,14 @@ export struct HarmonyEntityLogo {
     return clean.length > 0 ? clean.substring(0, 1).toUpperCase() : 'M';
   }
 
+  private isLocalMediaServer(): boolean {
+    if ((this.kind ?? '').trim().toLowerCase() !== 'mediaserver') {
+      return false;
+    }
+    const v = (this.value ?? '').trim().toLowerCase();
+    return v === 'local' || v.includes('moviepilot local');
+  }
+
   private brandedStorageMonogram(): string[] | null {
     if ((this.kind ?? '').trim().toLowerCase() !== 'storage') {
       return null;
@@ -219,6 +227,12 @@ export struct HarmonyEntityLogo {
           .borderRadius(this.cornerRadius)
           .objectFit(ImageFit.Contain)
       }
+    } else if (this.isLocalMediaServer()) {
+      Image($r('app.media.brandmark'))
+        .width(this.logoSize)
+        .height(this.logoSize)
+        .borderRadius(this.cornerRadius)
+        .objectFit(ImageFit.Contain)
     } else if (this.brandedStorageMonogram() !== null) {
       Stack({ alignContent: Alignment.Center }) {
         Text(this.brandedStorageMonogram()![0])

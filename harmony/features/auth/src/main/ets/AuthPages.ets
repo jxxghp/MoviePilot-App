@@ -60,7 +60,6 @@ export struct HarmonyServerConnectionPage {
   onConnectSuccess: (normalizedUrl: string, allowSelfSigned: boolean) => void = () => {};
   onSelectSaved: (entry: SavedServerEntry) => void = () => {};
   onDeleteSaved: (entry: SavedServerEntry) => void = () => {};
-  onOpenDeviceSmb: () => void = () => {};
 
   /** 只在地址页面浏览本地广播。未授权或设备不支持发现时仍可手动输入。 */
   aboutToAppear(): void {
@@ -131,36 +130,6 @@ export struct HarmonyServerConnectionPage {
         this.showLangSheet = false;
       }
     })
-  }
-
-  /** 底部中性设备 SMB 入口胶囊，与登录页保持一致且不附加语义彩底。 */
-  @Builder
-  private connectionDeviceSmbPillBuilder() {
-    Button() {
-      Row({ space: 8 }) {
-        SymbolGlyph($r('sys.symbol.folder'))
-          .fontSize(15)
-          .fontColor([mpSecondaryText(this.isDark)])
-        Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '设备 SMB'))
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(mpPrimaryText(this.isDark))
-        SymbolGlyph($r('sys.symbol.chevron_forward'))
-          .fontSize(12)
-          .fontColor([HarmonyThemeColors.mutedText(this.isDark)])
-      }
-      .justifyContent(FlexAlign.Center)
-      .padding({ left: 16, right: 14 })
-    }
-    .height(44)
-    .borderRadius(22)
-    .backgroundColor(GeneratedDesignTokens.semanticColor('chipFill', this.isDark))
-    .border({
-      width: 0.7,
-      color: GeneratedDesignTokens.semanticColor('chipBorder', this.isDark),
-      radius: 22
-    })
-    .onClick(() => { this.onOpenDeviceSmb(); })
   }
 
   /** 连接页暖琥珀色 Cloudflare Access 次级认证按钮。 */
@@ -590,7 +559,6 @@ export struct HarmonyServerConnectionPage {
           Scroll() {
             Column({ space: 18 }) {
               this.connectFormBodyBuilder()
-              this.connectionDeviceSmbPillBuilder()
             }
             .width('100%')
             .alignItems(HorizontalAlign.Center)
@@ -638,11 +606,6 @@ export struct HarmonyServerConnectionPage {
             })
 
             this.connectFormBodyBuilder()
-
-            Column() {
-              this.connectionDeviceSmbPillBuilder()
-            }
-            .margin({ top: this.savedServers.length === 0 ? Math.max(40, Math.round(this.windowHeightVp * 0.08)) : 24 })
           }
           .width('100%')
           .alignItems(HorizontalAlign.Center)
@@ -752,7 +715,6 @@ export struct HarmonyLoginPage {
   @State private cfAuthorized: boolean = false;
   @State private cfChallengeDetected: boolean = false;
   onSwitchServer: () => void = () => {};
-  onOpenDeviceSmb: () => void = () => {};
   onLoginSuccess: (result: MpLoginResult) => void = () => {};
 
   /** 页面进入时恢复当前实例凭据与可用的登录方式。 */
@@ -1154,36 +1116,6 @@ export struct HarmonyLoginPage {
     .borderRadius(14)
     .backgroundColor(GeneratedDesignTokens.semanticColor('chipFill', this.isDark))
     .border({ width: 0.7, color: GeneratedDesignTokens.semanticColor('chipBorder', this.isDark), radius: 14 })
-  }
-
-  /** 底部中性设备 SMB 入口胶囊，不附加语义彩底以弱化于主登录操作。 */
-  @Builder
-  private deviceSmbPillBuilder() {
-    Button() {
-      Row({ space: 8 }) {
-        SymbolGlyph($r('sys.symbol.folder'))
-          .fontSize(15)
-          .fontColor([mpSecondaryText(this.isDark)])
-        Text(harmonyText(this.locale, this.getUIContext(), '设备 SMB'))
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(mpPrimaryText(this.isDark))
-        SymbolGlyph($r('sys.symbol.chevron_forward'))
-          .fontSize(12)
-          .fontColor([HarmonyThemeColors.mutedText(this.isDark)])
-      }
-      .justifyContent(FlexAlign.Center)
-      .padding({ left: 16, right: 14 })
-    }
-    .height(44)
-    .borderRadius(22)
-    .backgroundColor(GeneratedDesignTokens.semanticColor('chipFill', this.isDark))
-    .border({
-      width: 0.7,
-      color: GeneratedDesignTokens.semanticColor('chipBorder', this.isDark),
-      radius: 22
-    })
-    .onClick(() => { this.onOpenDeviceSmb(); })
   }
 
   @Builder

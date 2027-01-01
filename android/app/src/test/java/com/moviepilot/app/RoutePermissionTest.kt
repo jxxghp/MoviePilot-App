@@ -10,15 +10,20 @@ import org.junit.Test
 
 /** 原生入口与后端 manage/admin 权限边界及 `APP_RESOURCE_SEARCH_ENABLE` 策略一致。 */
 class RoutePermissionTest {
-    /** 第二位置只有一个，设置与更多也复用同一个位置。 */
+    /** 4+1 主导航按用户权限严格过滤一级标签，且无权限标签自动隐藏不留空位。 */
     @Test fun bottomAndRailNavigationUseOnlyAuthorizedTabs() {
-        val both = MainNavigation(subscribe = true, canBrowse = true)
-        assertEquals("订阅", both.title(MainTab.Subscribe))
-        val viewer = both.copy(subscribe = false, settings = true)
-        assertEquals("媒体库", viewer.title(MainTab.Subscribe))
-        assertEquals("设置", viewer.title(MainTab.Workspace))
-        assertEquals(listOf(MainTab.Dashboard, MainTab.Workspace),
-            viewer.copy(discovery = false, canBrowse = false).tabs)
+        val full = MainNavigation(discovery = true, canBrowse = true, subscribe = true, canSearch = true)
+        assertEquals(listOf(MainTab.Discover, MainTab.Library, MainTab.Subscribe, MainTab.Dashboard), full.tabs)
+        assertEquals(MainTab.Discover, full.homeTab)
+        assertEquals("片库", full.title(MainTab.Library))
+
+        val viewer = MainNavigation(discovery = false, canBrowse = true, subscribe = false, canSearch = true)
+        assertEquals(listOf(MainTab.Library, MainTab.Dashboard), viewer.tabs)
+        assertEquals(MainTab.Library, viewer.homeTab)
+
+        val minimal = MainNavigation(discovery = false, canBrowse = false, subscribe = false, canSearch = false)
+        assertEquals(listOf(MainTab.Dashboard), minimal.tabs)
+        assertEquals(MainTab.Dashboard, minimal.homeTab)
     }
 
     /** 独立分类和订阅子项同时约束原生入口与深链。 */
@@ -26,7 +31,7 @@ class RoutePermissionTest {
         val user = PermissionsFfi(true, true, true, false, false, false, false,
             mapOf("subscribe.share" to false, "subscribe.calendar" to false))
         assertNotNull(checkRoutePermission(AppRoute.PlaybackSettings, user))
-        assertNotNull(checkRoutePermission(AppRoute.AssistantSettings, user))
+        assertNotNull(checkRoutePermission(AppRoute.Agent(), user))
         assertNotNull(checkRoutePermission(AppRoute.Calendar, user))
         assertNotNull(checkRoutePermission(AppRoute.SubscribeCommunity, user))
         val allowed = user.copy(library = true, agent = true, features = emptyMap())
@@ -36,13 +41,11 @@ class RoutePermissionTest {
         assertNull(checkRoutePermission(AppRoute.SubscribeCommunity, allowed))
     }
 
-    /** APP 助手关闭时在管理员权限前拦截会话与设置，其他功能不受影响。 */
+    /** APP 助手关闭时在管理员权限前拦截会话，其他功能不受影响。 */
     @Test fun appAgentPolicyGatesRoutesBeforeAdministratorBypass() {
         val admin = PermissionsFfi(true, true, true, true, true, true, true, emptyMap())
-        for (route in listOf(AppRoute.Agent(), AppRoute.AssistantSettings)) {
-            assertNotNull(checkRoutePermission(route, admin, appAgentEnabled = false))
-            assertNull(checkRoutePermission(route, admin, appAgentEnabled = true))
-        }
+        assertNotNull(checkRoutePermission(AppRoute.Agent(), admin, appAgentEnabled = false))
+        assertNull(checkRoutePermission(AppRoute.Agent(), admin, appAgentEnabled = true))
         assertNull(checkRoutePermission(AppRoute.SettingsHub, admin, appAgentEnabled = false))
     }
 
@@ -52,7 +55,6 @@ class RoutePermissionTest {
         assertNull(checkRoutePermission(AppRoute.Sites, permissions))
         assertNull(checkRoutePermission(AppRoute.Workflows, permissions))
         assertNotNull(checkRoutePermission(AppRoute.Users, permissions))
-        assertNotNull(checkRoutePermission(AppRoute.SystemSettings, permissions))
     }
 
     /** 缺少 manage 的普通账号仍被拦截，超级管理员维持既有全权限。 */
@@ -84,7 +86,6 @@ class RoutePermissionTest {
             AppRoute.Files(),
             AppRoute.History(),
             AppRoute.SettingsHub,
-            AppRoute.SystemSettings,
             AppRoute.GlobalSearch("dune"),
         )
 

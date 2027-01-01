@@ -53,9 +53,9 @@ public struct GlobalUserPolicy: Equatable, Sendable {
     isAppAgentEnabled && isAgentEnabled && !isAgentEntryHidden
   }
 
-  /// APP 关闭助手时管理员也不能进入设置；开启时保留管理员配置服务端助手的能力。
-  public func canShowAssistantSettings(isAdministrator: Bool) -> Bool {
-    isAppAgentEnabled && (isAdministrator || canShowFloatingAssistant)
+  /// 仅当 APP 开启助手且服务端允许显示悬浮入口时，在设置中展示入口形象显示开关。
+  public func canShowAssistantSettings(isAdministrator _: Bool = false) -> Bool {
+    canShowFloatingAssistant
   }
 
   /// 资源功能关闭时排除站点及下载器检查，使用稳定模块 ID 避免依赖界面语言。

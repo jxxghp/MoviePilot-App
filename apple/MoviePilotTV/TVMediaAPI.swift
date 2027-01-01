@@ -454,14 +454,14 @@ final class TVMediaAPI {
     return dtos.map { $0.toCard(fallbackServer: server) }
   }
 
-  /// 获取账号的继续观看队列。
+  /// 获取账号的继续观看队列（仅保留影视条目，排除音乐与音频）。
   func fetchPlaying(server: String) async throws -> [TVMediaCard] {
     let dtos = try await requestDecoded(
       [TVMediaServerHomeItemDTO].self,
       path: ["mediaserver", "playing"],
       query: [URLQueryItem(name: "server", value: server)]
     )
-    return dtos.map { $0.toCard(fallbackServer: server) }
+    return dtos.filter { !$0.isMusicItem }.map { $0.toCard(fallbackServer: server) }
   }
 
   /// 读取当前成员的收藏列表。

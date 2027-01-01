@@ -71,6 +71,11 @@
       "zh-Hant": "%@ 海報",
       "en": "%@ poster"
     },
+    "%@文件预览": {
+      "zh-Hans": "%@文件预览",
+      "zh-Hant": "%@檔案預覽",
+      "en": "%@ file preview"
+    },
     "%@，%@": {
       "zh-Hans": "%@，%@",
       "zh-Hant": "%@，%@",
@@ -95,6 +100,11 @@
       "zh-Hans": "%d 个",
       "zh-Hant": "%d 個",
       "en": "%d configured"
+    },
+    "%d 个任务": {
+      "zh-Hans": "%d 个任务",
+      "zh-Hant": "%d 個任務",
+      "en": "%d active"
     },
     "%d 个已启用": {
       "zh-Hans": "%d 个已启用",
@@ -121,6 +131,16 @@
       "zh-Hant": "%d 待審核",
       "en": "%d pending"
     },
+    "%d 枚勋章": {
+      "zh-Hans": "%d 枚勋章",
+      "zh-Hant": "%d 枚勳章",
+      "en": "%d medals"
+    },
+    "%d 站可用": {
+      "zh-Hans": "%d 站可用",
+      "zh-Hant": "%d 站可用",
+      "en": "%d sites"
+    },
     "%d 组映射": {
       "zh-Hans": "%d 组映射",
       "zh-Hant": "%d 組對應",
@@ -140,6 +160,11 @@
       "zh-Hans": "%d 项内容",
       "zh-Hant": "%d 項內容",
       "en": "%d items"
+    },
+    "%d 项服务": {
+      "zh-Hans": "%d 项服务",
+      "zh-Hant": "%d 項服務",
+      "en": "%d services"
     },
     "0 不限制": {
       "zh-Hans": "0 不限制",
@@ -170,6 +195,11 @@
       "zh-Hans": "4K 原盘",
       "zh-Hant": "4K 原碟",
       "en": "4K disc"
+    },
+    "4K 背景图": {
+      "zh-Hans": "4K 背景图",
+      "zh-Hant": "4K 背景圖",
+      "en": "4K backdrop"
     },
     "5分钟绑定码": {
       "zh-Hans": "5分钟绑定码",
@@ -206,6 +236,11 @@
       "zh-Hant": "Bangumi 動畫",
       "en": "Bangumi anime"
     },
+    "CPU %d%% · 内存 %d%%": {
+      "zh-Hans": "CPU %d%% · 内存 %d%%",
+      "zh-Hant": "CPU %d%% · 記憶體 %d%%",
+      "en": "CPU %d%% · RAM %d%%"
+    },
     "Cloudflare": {
       "zh-Hans": "Cloudflare",
       "zh-Hant": "Cloudflare",
@@ -220,6 +255,26 @@
       "zh-Hans": "Emby · Jellyfin · Plex 个人同步",
       "zh-Hant": "Emby · Jellyfin · Plex 個人同步",
       "en": "Emby · Jellyfin · Plex Personal Sync"
+    },
+    "Fanart 优先": {
+      "zh-Hans": "Fanart 优先",
+      "zh-Hant": "Fanart 優先",
+      "en": "Fanart first"
+    },
+    "Fanart 已关闭": {
+      "zh-Hans": "Fanart 已关闭",
+      "zh-Hant": "Fanart 已關閉",
+      "en": "Fanart off"
+    },
+    "Fanart 已关闭，保留来源偏好，仅使用可用的刮削源。": {
+      "zh-Hans": "Fanart 已关闭，保留来源偏好，仅使用可用的刮削源。",
+      "zh-Hant": "Fanart 已關閉，保留來源偏好，僅使用可用的刮削來源。",
+      "en": "Fanart is off. Preferences are kept and only available sources are used."
+    },
+    "Fanart图片域名": {
+      "zh-Hans": "Fanart图片域名",
+      "zh-Hant": "Fanart圖片網域",
+      "en": "Fanart image domain"
     },
     "GitHub 令牌": {
       "zh-Hans": "GitHub 令牌",
@@ -260,6 +315,11 @@
       "zh-Hans": "KB/s（0 表示不限速）",
       "zh-Hant": "KB/s（0 表示不限速）",
       "en": "KB/s (0 for unlimited)"
+    },
+    "Logo": {
+      "zh-Hans": "Logo",
+      "zh-Hant": "Logo",
+      "en": "Logo"
     },
     "MP 系统通知": {
       "zh-Hans": "MP 系统通知",
@@ -356,10 +416,20 @@
       "zh-Hant": "STRM 直連",
       "en": "STRM Direct"
     },
+    "Season 季号": {
+      "zh-Hans": "Season 季号",
+      "zh-Hant": "Season 季號",
+      "en": "Season No."
+    },
     "TMDB / 豆瓣 / Bangumi / MusicBrainz ID": {
       "zh-Hans": "TMDB / 豆瓣 / Bangumi / MusicBrainz ID",
       "zh-Hant": "TMDB / 豆瓣 / Bangumi / MusicBrainz ID",
       "en": "TMDB / Douban / Bangumi / MusicBrainz ID"
+    },
+    "TMDB 优先": {
+      "zh-Hans": "TMDB 优先",
+      "zh-Hant": "TMDB 優先",
+      "en": "TMDB first"
     },
     "TMDB 剧集": {
       "zh-Hans": "TMDB 剧集",
@@ -415,6 +485,11 @@
       "zh-Hans": "qBittorrent 分类",
       "zh-Hant": "qBittorrent 分類",
       "en": "qBittorrent category"
+    },
+    "season季号": {
+      "zh-Hans": "season季号",
+      "zh-Hant": "season季號",
+      "en": "seasonNo"
     },
     "• 已用 %@": {
       "zh-Hans": "• 已用 %@",
@@ -636,6 +711,11 @@
       "zh-Hant": "丹霞琥珀",
       "en": "Amber Glow"
     },
+    "为背景图和缩略图另存兼容别名": {
+      "zh-Hans": "为背景图和缩略图另存兼容别名",
+      "zh-Hant": "為背景圖和縮圖另存相容別名",
+      "en": "Save extra copies of backdrops and thumbnails under alternate names"
+    },
     "主导航": {
       "zh-Hans": "主导航",
       "zh-Hant": "主導航",
@@ -650,6 +730,26 @@
       "zh-Hans": "主机",
       "zh-Hant": "主機",
       "en": "Host"
+    },
+    "主机监控": {
+      "zh-Hans": "主机监控",
+      "zh-Hant": "主機監控",
+      "en": "Host Telemetry"
+    },
+    "主机监控与排障工具": {
+      "zh-Hans": "主机监控与排障工具",
+      "zh-Hant": "主機監控與排障工具",
+      "en": "Host monitor & diagnostics"
+    },
+    "主机遥测与排障工具": {
+      "zh-Hans": "主机遥测与排障工具",
+      "zh-Hant": "主機遙測與排障工具",
+      "en": "Telemetry & diagnostics"
+    },
+    "主海报": {
+      "zh-Hans": "主海报",
+      "zh-Hant": "主海報",
+      "en": "Poster"
     },
     "主页面始终展开；开启后仅二级页面向下浏览时折叠导航栏": {
       "zh-Hans": "主页面始终展开；开启后仅二级页面向下浏览时折叠导航栏",
@@ -680,6 +780,11 @@
       "zh-Hans": "仅 qBittorrent 支持",
       "zh-Hant": "僅 qBittorrent 支援",
       "en": "qBittorrent only"
+    },
+    "仅从电影和整剧的已有候选图中筛选，无匹配时按默认规则选图。": {
+      "zh-Hans": "仅从电影和整剧的已有候选图中筛选，无匹配时按默认规则选图。",
+      "zh-Hant": "僅從電影和整部影集的現有候選圖片中篩選，無符合項目時依預設規則選圖。",
+      "en": "Choose from existing movie and series candidates. Falls back to default if none match."
     },
     "仅删除历史记录": {
       "zh-Hans": "仅删除历史记录",
@@ -766,6 +871,31 @@
       "zh-Hant": "工作設定已儲存",
       "en": "Task settings saved"
     },
+    "优先 1080p": {
+      "zh-Hans": "优先 1080p",
+      "zh-Hant": "優先 1080p",
+      "en": "Prefer 1080p"
+    },
+    "优先 4K": {
+      "zh-Hans": "优先 4K",
+      "zh-Hant": "優先 4K",
+      "en": "Prefer 4K"
+    },
+    "优先下载影片原始语言的海报与背景图": {
+      "zh-Hans": "优先下载影片原始语言的海报与背景图",
+      "zh-Hant": "優先下載影片原始語言的海報與背景圖",
+      "en": "Prefer posters and backdrops in the title's original language"
+    },
+    "优先无文字背景图": {
+      "zh-Hans": "优先无文字背景图",
+      "zh-Hant": "優先無文字背景圖",
+      "en": "Prefer textless backdrops"
+    },
+    "优先高清": {
+      "zh-Hans": "优先高清",
+      "zh-Hant": "優先高畫質",
+      "en": "Prefer high resolution"
+    },
     "位成员": {
       "zh-Hans": "位成员",
       "zh-Hant": "位成員",
@@ -785,6 +915,11 @@
       "zh-Hans": "你的媒体世界，随时连接。",
       "zh-Hant": "你的媒體世界，隨時連接。",
       "en": "Your media world, always connected."
+    },
+    "使用 TMDB 原始语种图片": {
+      "zh-Hans": "使用 TMDB 原始语种图片",
+      "zh-Hant": "使用 TMDB 原始語種圖片",
+      "en": "Use original-language TMDB images"
     },
     "使用外部播放器打开": {
       "zh-Hans": "使用外部播放器打开",
@@ -855,6 +990,11 @@
       "zh-Hans": "保存偏移到服务端",
       "zh-Hant": "儲存偏移到伺服器",
       "en": "Save Offset to Server"
+    },
+    "保存刮削设置失败，请重试。": {
+      "zh-Hans": "保存刮削设置失败，请重试。",
+      "zh-Hant": "儲存刮削設定失敗，請重試。",
+      "en": "Could not save scraping settings. Please try again."
     },
     "保存密码": {
       "zh-Hans": "保存密码",
@@ -996,6 +1136,11 @@
       "zh-Hant": "全部工作",
       "en": "All tasks"
     },
+    "全部服务器": {
+      "zh-Hans": "全部服务器",
+      "zh-Hant": "全部伺服器",
+      "en": "All Servers"
+    },
     "全部类型": {
       "zh-Hans": "全部类型",
       "zh-Hant": "所有類型",
@@ -1041,6 +1186,11 @@
       "zh-Hant": "關閉",
       "en": "Close"
     },
+    "关闭后仅写入对应的季目录": {
+      "zh-Hans": "关闭后仅写入对应的季目录",
+      "zh-Hant": "關閉後僅寫入對應的季目錄",
+      "en": "When off, only save in the season folder"
+    },
     "关闭后密码只在本次运行内有效": {
       "zh-Hans": "关闭后密码只在本次运行内有效",
       "zh-Hant": "關閉後密碼只在本次執行期間有效",
@@ -1065,6 +1215,11 @@
       "zh-Hans": "兼容内核（VLCKit）",
       "zh-Hant": "相容核心（VLCKit）",
       "en": "Legacy (VLCKit)"
+    },
+    "内存": {
+      "zh-Hans": "内存",
+      "zh-Hant": "記憶體",
+      "en": "RAM"
     },
     "内存占用": {
       "zh-Hans": "内存占用",
@@ -1100,6 +1255,16 @@
       "zh-Hans": "冒险",
       "zh-Hant": "冒險",
       "en": "Adventure"
+    },
+    "写入图片兼容别名": {
+      "zh-Hans": "写入图片兼容别名",
+      "zh-Hant": "寫入圖片相容別名",
+      "en": "Save compatibility aliases"
+    },
+    "写入策略": {
+      "zh-Hans": "写入策略",
+      "zh-Hant": "寫入策略",
+      "en": "Write policy"
     },
     "凭据已失效": {
       "zh-Hans": "凭据已失效",
@@ -1411,10 +1576,25 @@
       "zh-Hant": "刮削中繼資料",
       "en": "Scrape metadata"
     },
+    "刮削内容": {
+      "zh-Hans": "刮削内容",
+      "zh-Hant": "刮削內容",
+      "en": "Content"
+    },
     "刮削失败": {
       "zh-Hans": "刮削失败",
       "zh-Hant": "刮削失敗",
       "en": "Couldn’t scrape metadata"
+    },
+    "刮削设置": {
+      "zh-Hans": "刮削设置",
+      "zh-Hant": "刮削設定",
+      "en": "Scraping settings"
+    },
+    "刮削设置已保存。": {
+      "zh-Hans": "刮削设置已保存。",
+      "zh-Hant": "刮削設定已儲存。",
+      "en": "Scraping settings saved."
     },
     "制作组": {
       "zh-Hans": "制作组",
@@ -1441,6 +1621,11 @@
       "zh-Hant": "重新整理中…",
       "en": "Refreshing…"
     },
+    "刷新并保留更改": {
+      "zh-Hans": "刷新并保留更改",
+      "zh-Hant": "重新整理並保留變更",
+      "en": "Refresh and keep changes"
+    },
     "刷新账号状态": {
       "zh-Hans": "刷新账号状态",
       "zh-Hant": "重新整理帳號狀態",
@@ -1451,15 +1636,35 @@
       "zh-Hant": "前進 10 秒",
       "en": "Forward 10 seconds"
     },
+    "剧名 (年份)": {
+      "zh-Hans": "剧名 (年份)",
+      "zh-Hant": "劇名 (年份)",
+      "en": "Series (Year)"
+    },
+    "剧名 - 季集号": {
+      "zh-Hans": "剧名 - 季集号",
+      "zh-Hant": "劇名 - 季集號",
+      "en": "Series - SeasonEpisode"
+    },
     "剧情": {
       "zh-Hans": "剧情",
       "zh-Hant": "劇情",
       "en": "Drama"
     },
+    "剧集": {
+      "zh-Hans": "剧集",
+      "zh-Hant": "影集",
+      "en": "Series"
+    },
     "剧集单集": {
       "zh-Hans": "剧集单集",
       "zh-Hant": "劇集單集",
       "en": "Episodes"
+    },
+    "剧集根目录": {
+      "zh-Hans": "剧集根目录",
+      "zh-Hant": "影集根目錄",
+      "en": "Series folder"
     },
     "剧集组 ID": {
       "zh-Hans": "剧集组 ID",
@@ -1475,6 +1680,11 @@
       "zh-Hans": "剧集识别参数（可选）",
       "zh-Hant": "劇集辨識參數（選填）",
       "en": "Episode recognition (optional)"
+    },
+    "剩 %@": {
+      "zh-Hans": "剩 %@",
+      "zh-Hant": "餘 %@",
+      "en": "%@ free"
     },
     "剩余 %@": {
       "zh-Hans": "剩余 %@",
@@ -1546,10 +1756,25 @@
       "zh-Hant": "單曲 (recording)",
       "en": "Recording"
     },
+    "单集": {
+      "zh-Hans": "单集",
+      "zh-Hant": "單集",
+      "en": "Episodes"
+    },
+    "单集剧照": {
+      "zh-Hans": "单集剧照",
+      "zh-Hant": "單集劇照",
+      "en": "Episode still"
+    },
     "历史": {
       "zh-Hans": "历史",
       "zh-Hant": "歷史",
       "en": "History"
+    },
+    "历史策略不一致": {
+      "zh-Hans": "历史策略不一致",
+      "zh-Hant": "歷史策略不一致",
+      "en": "Legacy policies differ"
     },
     "历史记录 #%d": {
       "zh-Hans": "历史记录 #%d",
@@ -1575,6 +1800,11 @@
       "zh-Hans": "去授权",
       "zh-Hant": "前往授權",
       "en": "Allow"
+    },
+    "去站点搜资源": {
+      "zh-Hans": "去站点搜资源",
+      "zh-Hant": "去站點搜資源",
+      "en": "Search Site Resources"
     },
     "发现": {
       "zh-Hans": "发现",
@@ -1610,6 +1840,11 @@
       "zh-Hans": "取消收藏",
       "zh-Hant": "取消收藏",
       "en": "Remove favorite"
+    },
+    "另存为 background 文件，不替换主背景图。": {
+      "zh-Hans": "另存为 background 文件，不替换主背景图。",
+      "zh-Hant": "另存為 background 檔案，不取代主背景圖。",
+      "en": "Save as background without replacing the main backdrop."
     },
     "只在点击“保存”后提交": {
       "zh-Hans": "只在点击“保存”后提交",
@@ -1761,6 +1996,11 @@
       "zh-Hant": "在背景執行",
       "en": "Run in background"
     },
+    "后台服务正常": {
+      "zh-Hans": "后台服务正常",
+      "zh-Hant": "背景服務正常",
+      "en": "Services healthy"
+    },
     "后台通知未开启（不影响前台弹窗），点此前往系统开启": {
       "zh-Hans": "后台通知未开启（不影响前台弹窗），点此前往系统开启",
       "zh-Hant": "背景通知已關閉。點一下前往系統設定開啟。",
@@ -1790,6 +2030,11 @@
       "zh-Hans": "启用",
       "zh-Hant": "啟用",
       "en": "Active"
+    },
+    "启用 Fanart 后可用": {
+      "zh-Hans": "启用 Fanart 后可用",
+      "zh-Hant": "啟用 Fanart 後可用",
+      "en": "Enable Fanart to use this option"
     },
     "启用后可在系统小组件中选择此服务。": {
       "zh-Hans": "启用后可在系统小组件中选择此服务。",
@@ -1821,6 +2066,21 @@
       "zh-Hant": "圖標加載中",
       "en": "Loading icon"
     },
+    "图片来源": {
+      "zh-Hans": "图片来源",
+      "zh-Hant": "圖片來源",
+      "en": "Image source"
+    },
+    "图片来源 · 写入策略 · 保存位置 · 命名": {
+      "zh-Hans": "图片来源 · 写入策略 · 保存位置 · 命名",
+      "zh-Hant": "圖片來源 · 寫入策略 · 儲存位置 · 命名",
+      "en": "Image sources · Write policies · Locations · File names"
+    },
+    "图片筛选偏好": {
+      "zh-Hans": "图片筛选偏好",
+      "zh-Hant": "圖片篩選偏好",
+      "en": "Image preferences"
+    },
     "在 App 中启用小组件，再长按选择服务和内容": {
       "zh-Hans": "在 App 中启用小组件，再长按选择服务和内容",
       "zh-Hant": "在 App 中啓用小組件，再長按選擇服務和內容",
@@ -1840,6 +2100,11 @@
       "zh-Hans": "在此继续",
       "zh-Hant": "在此繼續",
       "en": "Continue here"
+    },
+    "在站点资源中搜索": {
+      "zh-Hans": "在站点资源中搜索",
+      "zh-Hant": "在站點資源中搜尋",
+      "en": "Search in Site Resources"
     },
     "在线搜片指定": {
       "zh-Hans": "在线搜片指定",
@@ -2006,6 +2271,11 @@
       "zh-Hant": "外部播放器 URL 範本",
       "en": "External Player URL Template"
     },
+    "多存储浏览": {
+      "zh-Hans": "多存储浏览",
+      "zh-Hant": "多儲存空間瀏覽",
+      "en": "Browse storage"
+    },
     "多存储浏览与整理播放": {
       "zh-Hans": "多存储浏览与整理播放",
       "zh-Hant": "多儲存瀏覽與整理播放",
@@ -2161,6 +2431,11 @@
       "zh-Hant": "媒體伺服器進度同步與賬號綁定",
       "en": "Media Server Progress Sync & Account Binding"
     },
+    "媒体流转": {
+      "zh-Hans": "媒体流转",
+      "zh-Hant": "媒體流轉",
+      "en": "Media Pipeline"
+    },
     "媒体类型": {
       "zh-Hans": "媒体类型",
       "zh-Hant": "媒體類型",
@@ -2245,6 +2520,26 @@
       "zh-Hans": "存储选项加载失败，请关闭后重试。",
       "zh-Hant": "無法載入儲存選項，請關閉後重試。",
       "en": "Could not load storage options. Close and try again."
+    },
+    "季": {
+      "zh-Hans": "季",
+      "zh-Hant": "季",
+      "en": "Season"
+    },
+    "季图片同时写入剧集根目录": {
+      "zh-Hans": "季图片同时写入剧集根目录",
+      "zh-Hant": "季圖片同時寫入影集根目錄",
+      "en": "Copy season images to the series folder"
+    },
+    "季海报": {
+      "zh-Hans": "季海报",
+      "zh-Hant": "季海報",
+      "en": "Season poster"
+    },
+    "季目录": {
+      "zh-Hans": "季目录",
+      "zh-Hant": "季目錄",
+      "en": "Season folder"
     },
     "季集": {
       "zh-Hans": "季集",
@@ -2376,6 +2671,11 @@
       "zh-Hant": "將清空本機已快取的海報圖片與頁面快照，不會影響伺服器資料。",
       "en": "Clears cached posters and page snapshots on this device without affecting server data."
     },
+    "将电影、电视剧和季的图片来源全部设为「跟随模块」。保存设置后生效。": {
+      "zh-Hans": "将电影、电视剧和季的图片来源全部设为「跟随模块」。保存设置后生效。",
+      "zh-Hant": "將電影、電視劇和季的圖片來源全部設為「跟隨模組」。儲存設定後生效。",
+      "en": "Use module order for all movie, TV and season images. Takes effect when saved."
+    },
     "将移除此服务的本机登录信息和缓存。": {
       "zh-Hans": "将移除此服务的本机登录信息和缓存。",
       "zh-Hant": "將移除此服務的本機登入資訊與快取。",
@@ -2431,6 +2731,11 @@
       "zh-Hant": "尚未連線",
       "en": "Disconnected"
     },
+    "尚未连接媒体服务器": {
+      "zh-Hans": "尚未连接媒体服务器",
+      "zh-Hant": "尚未連線媒體伺服器",
+      "en": "No Media Server Connected"
+    },
     "尝试修改搜索关键词或下拉刷新。": {
       "zh-Hans": "尝试修改搜索关键词或下拉刷新。",
       "zh-Hant": "請更改搜尋關鍵字或下拉重新整理。",
@@ -2461,6 +2766,11 @@
       "zh-Hant": "展開完整路徑",
       "en": "Show full paths"
     },
+    "展开导航栏": {
+      "zh-Hans": "展开导航栏",
+      "zh-Hant": "展開導覽列",
+      "en": "Expand navigation"
+    },
     "工作台": {
       "zh-Hans": "工作台",
       "zh-Hant": "工作台",
@@ -2475,6 +2785,11 @@
       "zh-Hans": "工作流",
       "zh-Hant": "工作流程",
       "en": "Workflows"
+    },
+    "工具": {
+      "zh-Hans": "工具",
+      "zh-Hant": "工具",
+      "en": "Tools"
     },
     "已仅删除整理记录。": {
       "zh-Hans": "已仅删除整理记录。",
@@ -2926,6 +3241,11 @@
       "zh-Hant": "已重新命名為「%@」。",
       "en": "Renamed to “%@”."
     },
+    "常用偏好": {
+      "zh-Hans": "常用偏好",
+      "zh-Hant": "常用偏好",
+      "en": "Preferences"
+    },
     "常用入口": {
       "zh-Hans": "常用入口",
       "zh-Hant": "常用入口",
@@ -2934,6 +3254,11 @@
     "常用功能": {
       "zh-Hans": "常用功能",
       "zh-Hant": "常用功能",
+      "en": "Quick Tools"
+    },
+    "常用工具": {
+      "zh-Hans": "常用工具",
+      "zh-Hant": "常用工具",
       "en": "Quick Tools"
     },
     "常用计划": {
@@ -2976,10 +3301,20 @@
       "zh-Hant": "底部彈幕",
       "en": "Bottom Fixed"
     },
+    "开关显隐并调整主机监控模块展示顺序": {
+      "zh-Hans": "开关显隐并调整主机监控模块展示顺序",
+      "zh-Hant": "切換顯示狀態並調整主機監控模組順序",
+      "en": "Toggle visibility and reorder host monitoring modules"
+    },
     "开关显隐并调整发现页内置与插件推荐模块的展示顺序": {
       "zh-Hans": "开关显隐并调整发现页内置与插件推荐模块的展示顺序",
       "zh-Hant": "切換顯示並調整內建及外掛推薦模組順序",
       "en": "Show, hide, and reorder built-in and plugin modules"
+    },
+    "开关显隐并调整插件卡片展示顺序": {
+      "zh-Hans": "开关显隐并调整插件卡片展示顺序",
+      "zh-Hant": "開關顯示並調整外掛卡片展示順序",
+      "en": "Toggle visibility and reorder plugin cards"
     },
     "开关显隐并调整首页模块展示顺序": {
       "zh-Hans": "开关显隐并调整首页模块展示顺序",
@@ -3161,6 +3496,11 @@
       "zh-Hant": "當前服務",
       "en": "Current server"
     },
+    "当前服务版本不支持自定义图片来源、保存位置和命名，相关选项暂不可编辑。": {
+      "zh-Hans": "当前服务版本不支持自定义图片来源、保存位置和命名，相关选项暂不可编辑。",
+      "zh-Hant": "目前的服務版本不支援自訂圖片來源、儲存位置和命名，相關選項暫時無法編輯。",
+      "en": "This server version does not support custom image sources, save locations or filenames."
+    },
     "当前服务端暂未开启此平台的原生通行密钥支持。": {
       "zh-Hans": "当前服务端暂未开启此平台的原生通行密钥支持。",
       "zh-Hant": "目前伺服器暫未開啟此平台的原生通行密鑰支援。",
@@ -3196,6 +3536,11 @@
       "zh-Hant": "目前的資料夾是空的",
       "en": "This folder is empty"
     },
+    "当前空闲": {
+      "zh-Hans": "当前空闲",
+      "zh-Hant": "目前閒置",
+      "en": "Idle"
+    },
     "当前筛选：%@": {
       "zh-Hans": "当前筛选：%@",
       "zh-Hant": "目前篩選：%@",
@@ -3215,6 +3560,11 @@
       "zh-Hans": "当前网络不可用。若连接局域网服务，请检查系统设置中 MoviePilot 的本地网络权限。",
       "zh-Hant": "當前網路不可用。若連接局域網服務，請檢查系統設置中 MoviePilot 的本地網路權限。",
       "en": "The network is unavailable. For local servers, check MoviePilot's Local Network permission in Settings."
+    },
+    "当前规则下没有需要写入的文件": {
+      "zh-Hans": "当前规则下没有需要写入的文件",
+      "zh-Hant": "目前規則下沒有需要寫入的檔案",
+      "en": "No files to write with these rules"
     },
     "当前设备不支持业务推送": {
       "zh-Hans": "当前设备不支持业务推送",
@@ -3295,6 +3645,11 @@
       "zh-Hans": "影视",
       "zh-Hant": "影視",
       "en": "Movies & TV"
+    },
+    "影视刮削": {
+      "zh-Hans": "影视刮削",
+      "zh-Hant": "影視刮削",
+      "en": "Media scraping"
     },
     "影视资源": {
       "zh-Hans": "影视资源",
@@ -3411,6 +3766,11 @@
       "zh-Hant": "恢復預設",
       "en": "Restore defaults"
     },
+    "恢复默认图片来源": {
+      "zh-Hans": "恢复默认图片来源",
+      "zh-Hant": "恢復預設圖片來源",
+      "en": "Reset image sources"
+    },
     "悬浮助手已关闭": {
       "zh-Hans": "悬浮助手已关闭",
       "zh-Hant": "浮動助理已關閉",
@@ -3451,6 +3811,16 @@
       "zh-Hant": "已辨識的項目會保留。點按失敗項目左側的叉號可個別重試。",
       "en": "Successful matches are kept. Tap the cross beside a failed item to retry it."
     },
+    "成员与授权": {
+      "zh-Hans": "成员与授权",
+      "zh-Hant": "成員與授權",
+      "en": "Members & Auth"
+    },
+    "成员管理": {
+      "zh-Hans": "成员管理",
+      "zh-Hant": "成員管理",
+      "en": "Members"
+    },
     "我的": {
       "zh-Hans": "我的",
       "zh-Hant": "我的",
@@ -3465,6 +3835,11 @@
       "zh-Hans": "我的收藏",
       "zh-Hant": "我的收藏",
       "en": "My favorites"
+    },
+    "我的片库": {
+      "zh-Hans": "我的片库",
+      "zh-Hant": "我的片庫",
+      "en": "My Library"
     },
     "我的订阅": {
       "zh-Hans": "我的订阅",
@@ -3591,6 +3966,11 @@
       "zh-Hant": "拍照或錄影",
       "en": "Take Photo or Video"
     },
+    "择优": {
+      "zh-Hans": "择优",
+      "zh-Hant": "擇優",
+      "en": "Upgrade"
+    },
     "指定 PART": {
       "zh-Hans": "指定 PART",
       "zh-Hant": "指定 PART",
@@ -3686,6 +4066,11 @@
       "zh-Hant": "排序方式",
       "en": "Sort by"
     },
+    "排障工具": {
+      "zh-Hans": "排障工具",
+      "zh-Hant": "排障工具",
+      "en": "Diagnostic Tools"
+    },
     "探索": {
       "zh-Hans": "探索",
       "zh-Hant": "探索",
@@ -3735,6 +4120,11 @@
       "zh-Hans": "插件中心",
       "zh-Hant": "插件中心",
       "en": "Plugin Center"
+    },
+    "插件仪表盘": {
+      "zh-Hans": "插件仪表盘",
+      "zh-Hant": "外掛儀表板",
+      "en": "Plugin widgets"
     },
     "插件图标已加载": {
       "zh-Hans": "插件图标已加载",
@@ -3855,6 +4245,11 @@
       "zh-Hans": "播放列表 %@",
       "zh-Hant": "播放清單 %@",
       "en": "Playlist %@"
+    },
+    "播放器与字幕设置": {
+      "zh-Hans": "播放器与字幕设置",
+      "zh-Hant": "播放器與字幕設定",
+      "en": "Player & subtitle settings"
     },
     "播放失败：%@": {
       "zh-Hans": "播放失败：%@",
@@ -4091,10 +4486,20 @@
       "zh-Hant": "整理預覽（%d 項）",
       "en": "Organization preview (%d)"
     },
+    "文件保存": {
+      "zh-Hans": "文件保存",
+      "zh-Hant": "檔案儲存",
+      "en": "Saving files"
+    },
     "文件入口参数无效": {
       "zh-Hans": "文件入口参数无效",
       "zh-Hant": "檔案入口參數無效",
       "en": "Invalid file link"
+    },
+    "文件命名": {
+      "zh-Hans": "文件命名",
+      "zh-Hant": "檔案命名",
+      "en": "Filename"
     },
     "文件夹": {
       "zh-Hans": "文件夹",
@@ -4125,6 +4530,11 @@
       "zh-Hans": "文件管理 (%d)",
       "zh-Hant": "檔案管理 (%d)",
       "en": "File Manager (%d)"
+    },
+    "文件预览": {
+      "zh-Hans": "文件预览",
+      "zh-Hant": "檔案預覽",
+      "en": "File preview"
     },
     "文本字幕按列表顺序使用字体，缺字时回退到系统字体。": {
       "zh-Hans": "文本字幕按列表顺序使用字体，缺字时回退到系统字体。",
@@ -4376,6 +4786,16 @@
       "zh-Hant": "無法讀取工作設定，請確認下載器支援此功能，重新整理後再試。",
       "en": "Couldn’t load task settings. Check download client support, refresh, and try again."
     },
+    "无法读取刮削设置，请重试。": {
+      "zh-Hans": "无法读取刮削设置，请重试。",
+      "zh-Hant": "無法讀取刮削設定，請重試。",
+      "en": "Could not load scraping settings. Please try again."
+    },
+    "无法读取图片来源、保存位置和命名，相关选项暂不可编辑，请重试。": {
+      "zh-Hans": "无法读取图片来源、保存位置和命名，相关选项暂不可编辑，请重试。",
+      "zh-Hant": "無法讀取圖片來源、儲存位置和命名，相關選項暫時無法編輯，請重試。",
+      "en": "Could not load image sources, save locations or filenames. Please try again."
+    },
     "无法读取所选媒体文件，请检查文件权限或格式": {
       "zh-Hans": "无法读取所选媒体文件，请检查文件权限或格式",
       "zh-Hant": "無法讀取所選媒體檔案，請檢查存取權限或格式",
@@ -4611,6 +5031,11 @@
       "zh-Hant": "暫停工作",
       "en": "Pause task"
     },
+    "暂无下载任务": {
+      "zh-Hans": "暂无下载任务",
+      "zh-Hant": "暫無下載任務",
+      "en": "No active downloads"
+    },
     "暂无内容": {
       "zh-Hans": "暂无内容",
       "zh-Hant": "暫無內容",
@@ -4625,6 +5050,11 @@
       "zh-Hans": "暂无匹配的订阅分享",
       "zh-Hant": "暫無符合條件的訂閱分享",
       "en": "No matching community subscriptions"
+    },
+    "暂无可用媒体库": {
+      "zh-Hans": "暂无可用媒体库",
+      "zh-Hant": "暫無可用媒體庫",
+      "en": "No available libraries"
     },
     "暂无同名 LRC 歌词": {
       "zh-Hans": "暂无同名 LRC 歌词",
@@ -4656,6 +5086,11 @@
       "zh-Hant": "暫無收藏",
       "en": "No favorites yet"
     },
+    "暂无整理记录": {
+      "zh-Hans": "暂无整理记录",
+      "zh-Hant": "暫無整理紀錄",
+      "en": "No recent transfers"
+    },
     "暂无热门推荐": {
       "zh-Hans": "暂无热门推荐",
       "zh-Hant": "暫無熱門推薦",
@@ -4665,6 +5100,11 @@
       "zh-Hans": "暂无热门订阅数据",
       "zh-Hant": "暫無熱門訂閱資料",
       "en": "No popular subscriptions"
+    },
+    "暂无记录": {
+      "zh-Hans": "暂无记录",
+      "zh-Hant": "暫無記錄",
+      "en": "No records"
     },
     "暂时无法开启画中画，请等待视频开始播放后重试。": {
       "zh-Hans": "暂时无法开启画中画，请等待视频开始播放后重试。",
@@ -4831,6 +5271,11 @@
       "zh-Hant": "最小檔案大小 (MiB)",
       "en": "Minimum file size (MiB)"
     },
+    "最新 · %@": {
+      "zh-Hans": "最新 · %@",
+      "zh-Hant": "最新 · %@",
+      "en": "Latest · %@"
+    },
     "最新优先": {
       "zh-Hans": "最新优先",
       "zh-Hant": "最新優先",
@@ -4845,6 +5290,11 @@
       "zh-Hans": "最早优先",
       "zh-Hant": "最早優先",
       "en": "Oldest first"
+    },
+    "最近入库": {
+      "zh-Hans": "最近入库",
+      "zh-Hant": "最近入庫",
+      "en": "Recent Imports"
     },
     "月份": {
       "zh-Hans": "月份",
@@ -4880,6 +5330,11 @@
       "zh-Hans": "服务响应无法解析，请检查后端版本和地址。",
       "zh-Hant": "服務回應無法解析，請檢查後端版本及位址。",
       "en": "The service response could not be read. Check the backend version and address."
+    },
+    "服务器上的设置已更改。请刷新后核对并重新保存。": {
+      "zh-Hans": "服务器上的设置已更改。请刷新后核对并重新保存。",
+      "zh-Hant": "伺服器上的設定已變更。請重新整理後核對並再次儲存。",
+      "en": "Settings have changed on the server. Refresh and review before saving again."
     },
     "服务器更新": {
       "zh-Hans": "服务器更新",
@@ -5101,6 +5556,11 @@
       "zh-Hant": "本機",
       "en": "Local"
     },
+    "本地 SMB": {
+      "zh-Hans": "本地 SMB",
+      "zh-Hant": "本機 SMB",
+      "en": "Local SMB"
+    },
     "本地存储": {
       "zh-Hans": "本地存储",
       "zh-Hant": "本機儲存空間",
@@ -5155,6 +5615,11 @@
       "zh-Hans": "极简石墨",
       "zh-Hant": "極簡石墨",
       "en": "Graphite"
+    },
+    "查看全部": {
+      "zh-Hans": "查看全部",
+      "zh-Hant": "檢視全部",
+      "en": "See All"
     },
     "查看全部%@": {
       "zh-Hans": "查看全部%@",
@@ -5230,6 +5695,11 @@
       "zh-Hans": "核心配置",
       "zh-Hant": "核心設定",
       "en": "Core Settings"
+    },
+    "根据图片的语言标记判断。": {
+      "zh-Hans": "根据图片的语言标记判断。",
+      "zh-Hant": "依據圖片的語言標記判斷。",
+      "en": "Based on image language tags."
     },
     "根目录": {
       "zh-Hans": "根目录",
@@ -5601,6 +6071,11 @@
       "zh-Hant": "沒有需要儲存的變更",
       "en": "No changes to save"
     },
+    "沿用默认设置": {
+      "zh-Hans": "沿用默认设置",
+      "zh-Hant": "沿用預設設定",
+      "en": "Use default settings"
+    },
     "流畅光感": {
       "zh-Hans": "流畅光感",
       "zh-Hant": "流暢光感",
@@ -5631,10 +6106,25 @@
       "zh-Hant": "瀏覽與安裝社群擴充",
       "en": "Discover community extensions"
     },
+    "浏览存储": {
+      "zh-Hans": "浏览存储",
+      "zh-Hant": "瀏覽儲存",
+      "en": "Browse storage"
+    },
+    "浏览本地 SMB": {
+      "zh-Hans": "浏览本地 SMB",
+      "zh-Hant": "瀏覽本機 SMB",
+      "en": "Browse Local SMB"
+    },
     "海报": {
       "zh-Hans": "海报",
       "zh-Hant": "海報",
       "en": "Poster"
+    },
+    "海报分辨率": {
+      "zh-Hans": "海报分辨率",
+      "zh-Hant": "海報解析度",
+      "en": "Poster resolution"
     },
     "海报加载中": {
       "zh-Hans": "海报加载中",
@@ -5660,6 +6150,11 @@
       "zh-Hans": "消息通知",
       "zh-Hant": "訊息通知",
       "en": "Notifications"
+    },
+    "深浅色与强调色": {
+      "zh-Hans": "深浅色与强调色",
+      "zh-Hant": "深淺色與強調色",
+      "en": "Theme & accent color"
     },
     "深海极光": {
       "zh-Hans": "深海极光",
@@ -5881,6 +6376,16 @@
       "zh-Hant": "愛情",
       "en": "Romance"
     },
+    "片名 (年份)": {
+      "zh-Hans": "片名 (年份)",
+      "zh-Hant": "片名 (年份)",
+      "en": "Movie (Year)"
+    },
+    "片库": {
+      "zh-Hans": "片库",
+      "zh-Hant": "片庫",
+      "en": "Library"
+    },
     "犯罪": {
       "zh-Hans": "犯罪",
       "zh-Hant": "犯罪",
@@ -5915,6 +6420,11 @@
       "zh-Hans": "用兼容网页容器打开",
       "zh-Hant": "使用相容網頁容器開啟",
       "en": "Open in Legacy Web Container"
+    },
+    "用户与渠道授权": {
+      "zh-Hans": "用户与渠道授权",
+      "zh-Hant": "使用者與管道授權",
+      "en": "Users & channel auth"
     },
     "用户名": {
       "zh-Hans": "用户名",
@@ -6055,6 +6565,11 @@
       "zh-Hans": "登录状态已改变，请重新打开通知设置。",
       "zh-Hant": "登錄狀態已改變，請重新打開通知設置。",
       "en": "Your sign-in status changed. Reopen notification settings."
+    },
+    "监控": {
+      "zh-Hans": "监控",
+      "zh-Hant": "監控",
+      "en": "Monitor"
     },
     "目录": {
       "zh-Hans": "目录",
@@ -6266,6 +6781,11 @@
       "zh-Hant": "離線，點按以重試",
       "en": "Offline, tap to retry"
     },
+    "种子搜索筛选": {
+      "zh-Hans": "种子搜索筛选",
+      "zh-Hant": "種子搜尋篩選",
+      "en": "Multi-site search"
+    },
     "科幻": {
       "zh-Hans": "科幻",
       "zh-Hant": "科幻",
@@ -6310,6 +6830,11 @@
       "zh-Hans": "空值",
       "zh-Hant": "空值",
       "en": "Empty value"
+    },
+    "空闲": {
+      "zh-Hans": "空闲",
+      "zh-Hant": "空閒",
+      "en": "Idle"
     },
     "立即播放": {
       "zh-Hans": "立即播放",
@@ -6386,6 +6911,11 @@
       "zh-Hant": "管理 SMB",
       "en": "Manage SMB"
     },
+    "管理与扩展": {
+      "zh-Hans": "管理与扩展",
+      "zh-Hant": "管理與擴充",
+      "en": "Management & Extensions"
+    },
     "管理发现模块": {
       "zh-Hans": "管理发现模块",
       "zh-Hant": "管理發現模組",
@@ -6401,10 +6931,20 @@
       "zh-Hant": "管理員已建立，請登入。",
       "en": "Administrator created. Please sign in."
     },
+    "管理媒体服务器": {
+      "zh-Hans": "管理媒体服务器",
+      "zh-Hant": "管理媒體伺服器",
+      "en": "Manage Media Servers"
+    },
     "管理当前账号的登录密钥": {
       "zh-Hans": "管理当前账号的登录密钥",
       "zh-Hant": "管理目前帳號的登入密鑰",
       "en": "Manage sign-in keys for this account"
+    },
+    "管理片库模块": {
+      "zh-Hans": "管理片库模块",
+      "zh-Hant": "管理片庫模組",
+      "en": "Customize Library"
     },
     "类别": {
       "zh-Hans": "类别",
@@ -6436,6 +6976,11 @@
       "zh-Hant": "系統與擴充",
       "en": "System & Extensions"
     },
+    "系统与排障": {
+      "zh-Hans": "系统与排障",
+      "zh-Hant": "系統與排障",
+      "en": "System & Diagnostics"
+    },
     "系统原生": {
       "zh-Hans": "系统原生",
       "zh-Hant": "系統原生",
@@ -6465,6 +7010,16 @@
       "zh-Hans": "系统没有提供有效本地文件",
       "zh-Hant": "系統未提供有效的本機檔案",
       "en": "The system did not provide a valid local file"
+    },
+    "系统监控": {
+      "zh-Hans": "系统监控",
+      "zh-Hant": "系統監控",
+      "en": "System Monitor"
+    },
+    "系统监控与诊断": {
+      "zh-Hans": "系统监控与诊断",
+      "zh-Hant": "系統監控與診斷",
+      "en": "Monitor & Diagnostics"
     },
     "系统维护": {
       "zh-Hans": "系统维护",
@@ -6661,6 +7216,11 @@
       "zh-Hant": "肥皂劇",
       "en": "Soap"
     },
+    "背景图分辨率": {
+      "zh-Hans": "背景图分辨率",
+      "zh-Hant": "背景圖解析度",
+      "en": "Backdrop resolution"
+    },
     "脱口秀": {
       "zh-Hans": "脱口秀",
       "zh-Hant": "脫口秀",
@@ -6776,6 +7336,26 @@
       "zh-Hant": "自定義推薦",
       "en": "Customize recommendations"
     },
+    "自定义插件卡片": {
+      "zh-Hans": "自定义插件卡片",
+      "zh-Hant": "自訂外掛卡片",
+      "en": "Customize Plugin Cards"
+    },
+    "自定义片库模块": {
+      "zh-Hans": "自定义片库模块",
+      "zh-Hant": "自訂片庫模組",
+      "en": "Customize Library"
+    },
+    "自定义监控模块": {
+      "zh-Hans": "自定义监控模块",
+      "zh-Hant": "自訂監控模組",
+      "en": "Customize Monitor Modules"
+    },
+    "自定义监控组件": {
+      "zh-Hans": "自定义监控组件",
+      "zh-Hant": "自訂監控元件",
+      "en": "Customize Monitor"
+    },
     "自定义请求头令牌": {
       "zh-Hans": "自定义请求头令牌",
       "zh-Hant": "自訂標頭權杖",
@@ -6800,6 +7380,16 @@
       "zh-Hans": "自适应原画",
       "zh-Hant": "自適應原始畫質",
       "en": "Adaptive original quality"
+    },
+    "至少保留一个保存位置，停用此项可选择「跳过」": {
+      "zh-Hans": "至少保留一个保存位置，停用此项可选择「跳过」",
+      "zh-Hant": "至少保留一個儲存位置，停用此項可選擇「跳過」",
+      "en": "Keep at least one save location. Select Skip to disable."
+    },
+    "至少保留一个文件名，停用此项可选择「跳过」": {
+      "zh-Hans": "至少保留一个文件名，停用此项可选择「跳过」",
+      "zh-Hant": "至少保留一個檔名，停用此項可選擇「跳過」",
+      "en": "Keep at least one filename. Select Skip to disable."
     },
     "至：%@": {
       "zh-Hans": "至：%@",
@@ -6885,6 +7475,11 @@
       "zh-Hans": "视频/音频编码",
       "zh-Hant": "影片／音訊編碼",
       "en": "Video / audio codec"
+    },
+    "视频文件名": {
+      "zh-Hans": "视频文件名",
+      "zh-Hant": "影片檔名",
+      "en": "Video filename"
     },
     "视频画面": {
       "zh-Hans": "视频画面",
@@ -7146,6 +7741,11 @@
       "zh-Hant": "請求過於頻繁，請稍後再試。",
       "en": "Too many requests. Please try again later."
     },
+    "请确认已连接媒体服务器并完成片库同步，或下拉重试。": {
+      "zh-Hans": "请确认已连接媒体服务器并完成片库同步，或下拉重试。",
+      "zh-Hant": "請確認已連接媒體伺服器並完成片庫同步，或下拉重試。",
+      "en": "Ensure a media server is connected and synced, or pull to refresh."
+    },
     "请确认影片仍在媒体库中，并检查 MoviePilot 与网盘连接。": {
       "zh-Hans": "请确认影片仍在媒体库中，并检查 MoviePilot 与网盘连接。",
       "zh-Hant": "請確認影片仍在媒體庫中，並檢查 MoviePilot 與網盤連接。",
@@ -7291,10 +7891,20 @@
       "zh-Hant": "豆瓣電影",
       "en": "Douban movies"
     },
+    "账号与实例偏好": {
+      "zh-Hans": "账号与实例偏好",
+      "zh-Hant": "帳號與執行個體偏好",
+      "en": "Account & server preferences"
+    },
     "账号与服务": {
       "zh-Hans": "账号与服务",
       "zh-Hant": "帳號與服務",
       "en": "Account & Service"
+    },
+    "账号与渠道授权": {
+      "zh-Hans": "账号与渠道授权",
+      "zh-Hant": "帳號與管道授權",
+      "en": "Accounts & channel auth"
     },
     "账号与绑定": {
       "zh-Hans": "账号与绑定",
@@ -7331,6 +7941,11 @@
       "zh-Hant": "資源與整理",
       "en": "Resources & Organize"
     },
+    "资源整理": {
+      "zh-Hans": "资源整理",
+      "zh-Hant": "資源整理",
+      "en": "Media Pipeline"
+    },
     "起始目录": {
       "zh-Hans": "起始目录",
       "zh-Hant": "起始目錄",
@@ -7345,6 +7960,21 @@
       "zh-Hans": "超级管理员",
       "zh-Hant": "超級管理員",
       "en": "Administrator"
+    },
+    "跟随刮削源": {
+      "zh-Hans": "跟随刮削源",
+      "zh-Hant": "跟隨刮削來源",
+      "en": "Use scraper"
+    },
+    "跟随来源": {
+      "zh-Hans": "跟随来源",
+      "zh-Hant": "跟隨來源",
+      "en": "Use source"
+    },
+    "跟随模块": {
+      "zh-Hans": "跟随模块",
+      "zh-Hant": "跟隨模組",
+      "en": "Module order"
     },
     "跟随目录设置": {
       "zh-Hans": "跟随目录设置",
@@ -7441,6 +8071,21 @@
       "zh-Hant": "輸入資料夾名稱",
       "en": "Enter a folder name"
     },
+    "运营与扩展": {
+      "zh-Hans": "运营与扩展",
+      "zh-Hant": "維運與擴充",
+      "en": "Operations & Extensions"
+    },
+    "近 7 天 %d 项": {
+      "zh-Hans": "近 7 天 %d 项",
+      "zh-Hant": "近 7 天 %d 項",
+      "en": "%d in 7d"
+    },
+    "近期 %d 条": {
+      "zh-Hans": "近期 %d 条",
+      "zh-Hant": "近期 %d 筆",
+      "en": "%d recent"
+    },
     "近期入库": {
       "zh-Hans": "近期入库",
       "zh-Hant": "近期入庫",
@@ -7450,6 +8095,11 @@
       "zh-Hans": "近期剧集播出排期",
       "zh-Hant": "近期劇集播出排期",
       "en": "Weekly episode schedule"
+    },
+    "近期整理": {
+      "zh-Hans": "近期整理",
+      "zh-Hant": "近期整理",
+      "en": "Recent Transfers"
     },
     "返回": {
       "zh-Hans": "返回",
@@ -7556,6 +8206,11 @@
       "zh-Hant": "連線失敗",
       "en": "Connection failed"
     },
+    "连接媒体服务器或本地 SMB 即可随时浏览并播放私人片库。": {
+      "zh-Hans": "连接媒体服务器或本地 SMB 即可随时浏览并播放私人片库。",
+      "zh-Hant": "連線媒體伺服器或本機 SMB 即可隨時瀏覽並播放私人片庫。",
+      "en": "Connect a media server or local SMB share to browse and play your library."
+    },
     "连接已保存的服务": {
       "zh-Hans": "连接已保存的服务",
       "zh-Hant": "連接已儲存的服務",
@@ -7575,6 +8230,11 @@
       "zh-Hans": "连接服务",
       "zh-Hant": "連接服務",
       "en": "Connect to server"
+    },
+    "连接电视端": {
+      "zh-Hans": "连接电视端",
+      "zh-Hant": "連線電視端",
+      "en": "Pair TV"
     },
     "连接超时，请检查网络及服务状态后重试。": {
       "zh-Hans": "连接超时，请检查网络及服务状态后重试。",
@@ -7770,6 +8430,11 @@
       "zh-Hans": "通知与个性化",
       "zh-Hant": "通知與個人化",
       "en": "Notifications and Personalization"
+    },
+    "通知与入库记录": {
+      "zh-Hans": "通知与入库记录",
+      "zh-Hant": "通知與入庫紀錄",
+      "en": "Notifications & library events"
     },
     "通知与智能": {
       "zh-Hans": "通知与智能",
@@ -8091,6 +8756,11 @@
       "zh-Hant": "隱藏的模組不會在「發現」頁顯示，可隨時重新開啟。",
       "en": "You can turn hidden modules back on at any time."
     },
+    "隐藏的组件不会在系统监控中显示，可随时重新开启。": {
+      "zh-Hans": "隐藏的组件不会在系统监控中显示，可随时重新开启。",
+      "zh-Hant": "隱藏的元件不會顯示於系統監控中，可隨時重新開啟。",
+      "en": "Hidden modules will not appear in System Monitor and can be re-enabled anytime."
+    },
     "雅川青韵": {
       "zh-Hans": "雅川青韵",
       "zh-Hant": "雅川青韻",
@@ -8140,6 +8810,11 @@
       "zh-Hans": "音乐中心",
       "zh-Hant": "音樂中心",
       "en": "Music"
+    },
+    "音乐刮削": {
+      "zh-Hans": "音乐刮削",
+      "zh-Hant": "音樂刮削",
+      "en": "Music scraping"
     },
     "音乐实体类型": {
       "zh-Hans": "音乐实体类型",
@@ -8276,10 +8951,20 @@
       "zh-Hant": "預設選項",
       "en": "Presets"
     },
+    "额外保存 Fanart 4K 背景图": {
+      "zh-Hans": "额外保存 Fanart 4K 背景图",
+      "zh-Hant": "額外儲存 Fanart 4K 背景圖",
+      "en": "Save an extra Fanart 4K backdrop"
+    },
     "首次设置": {
       "zh-Hans": "首次设置",
       "zh-Hant": "首次設定",
       "en": "First-time Setup"
+    },
+    "首选来源缺图时，自动从其他已启用的来源补齐。": {
+      "zh-Hans": "首选来源缺图时，自动从其他已启用的来源补齐。",
+      "zh-Hant": "首選來源缺圖時，自動從其他已啟用的來源補齊。",
+      "en": "Other enabled sources supply images missing from the preferred source."
     },
     "验证并绑定": {
       "zh-Hans": "验证并绑定",
@@ -8345,6 +9030,16 @@
       "zh-Hans": "默认顺序",
       "zh-Hant": "預設順序",
       "en": "Default order"
+    },
+    "目录与存储": {
+      "zh-Hans": "目录与存储",
+      "zh-Hant": "目錄與儲存",
+      "en": "Directories & Storage"
+    },
+    "在主界面展示可自由拖拽的智能助手悬浮入口": {
+      "zh-Hans": "在主界面展示可自由拖拽的智能助手悬浮入口",
+      "zh-Hant": "在主介面顯示可自由拖曳的智慧助手懸浮入口",
+      "en": "Show the draggable floating AI assistant entry on main screens"
     }
   }
 }

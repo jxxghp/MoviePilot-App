@@ -130,11 +130,11 @@ class RemediationContractsTest {
     @Test
     fun mainTabEntriesAlignWithUnifiedFourTabOrder() {
         assertEquals(
-            listOf("发现", "订阅", "我的", "更多"),
+            listOf("发现", "片库", "订阅", "我的"),
             MainTab.entries.map { it.label },
         )
         assertEquals(
-            listOf("discover", "subscribe", "dashboard", "workspace"),
+            listOf("discover", "library", "subscribe", "dashboard"),
             MainTab.entries.map { it.id },
         )
         assertEquals(1, UserIdentity().level)

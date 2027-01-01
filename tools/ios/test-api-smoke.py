@@ -76,7 +76,7 @@ def main():
                              "testNativeMultipartSelectionAndAutomaticPlayback",
                              "testNativeLibraryWatchBadgesRefresh", "testNativeStorageInstancesAndLegacyDeepLink",
                              "testNativeFileManagerAndWorkflowFlows", "testNativeFileManagerUsesInstanceLanguage",
-                             "testNativeDirectoryClassificationReadback", "testNativeStorageDirectoryInstances", "testNativeScrapingPolicyReadback",
+                             "testNativeDirectoryClassificationReadback", "testNativeStorageDirectoryInstances",
                              "testNativeWorkflowCanvasEditSaveAndCommunityFork",
                              "testNativeWorkflowCommunitySearchPages",
                              "testNativeWorkflowBasicEditorRequiresDetailAndPreservesConflictDraft",

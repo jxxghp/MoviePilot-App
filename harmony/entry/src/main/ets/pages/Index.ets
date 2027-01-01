@@ -56,6 +56,7 @@ import {
 import { HarmonyServerConnectionPage, HarmonyLoginPage } from '@moviepilot/auth';
 import {
   HarmonyDiscoverPage,
+  HarmonyLibraryHomePage,
   HarmonyMediaServerLibraryPage,
   HarmonyExplorePage,
   HarmonyGlobalSearchPage
@@ -69,10 +70,10 @@ import {
 import { HarmonySubscriptionsPage } from '@moviepilot/subscribe';
 import { HarmonyResourceSearchPage, HarmonyDownloadsPage } from '@moviepilot/download';
 import { HarmonyBluRaySheet, HarmonyDeviceSmbSheet, HarmonyLibraryPage } from '@moviepilot/library';
-import { HarmonyDashboardPage, HarmonyDiagnosticsPage, HarmonyMoreHubPage } from '@moviepilot/dashboard';
+import { HarmonyDashboardPage, HarmonyDiagnosticsPage } from '@moviepilot/dashboard';
 import { HarmonyWorkflowCanvasPage, HarmonySitesPage } from '@moviepilot/automation';
 import { HarmonyAgentChatPage } from '@moviepilot/agent';
-import { HarmonySettingsHubPage, HarmonyPluginsPage } from '@moviepilot/settings';
+import { HarmonySettingsHubPage, HarmonyPluginsPage, HarmonyMembersAndAuthPage } from '@moviepilot/settings';
 import {
   HarmonyAgentPetManager,
   HarmonyAgentPetOverlayHost,
@@ -87,7 +88,7 @@ import {
 import EntryAbility from '../entryability/EntryAbility';
 import { HarmonyWidgetSyncService } from '../widget/HarmonyWidgetSyncService';
 
-const MAIN_TAB_ORDER: HarmonyMainTab[] = ['discover', 'subscribe', 'dashboard', 'more'];
+const MAIN_TAB_ORDER: HarmonyMainTab[] = ['discover', 'library', 'subscribe', 'dashboard'];
 const DIAGNOSTIC_SECTIONS: string[] = ['check', 'schedulers', 'logs', 'words', 'recognize', 'network'];
 
 /** 尚未显示的主 Tab 保留路由、转场标识和当前页面的入口参数。 */
@@ -111,7 +112,7 @@ interface HarmonyTabRouteState {
 /**
  * MoviePilot HarmonyOS NEXT / HarmonyOS 7 主入口页面：
  * - 启动时自动恢复 HUKS 安全凭据会话、已保存服务器与主题外观快照，401/令牌失效自动全局登出；
- * - 4 大主导航（发现 · 订阅 · 我的 · 更多）常驻挂载于隐藏标签栏的 `Tabs` 容器，搭配独立悬浮搜索圆钮，二级页面叠加于上方并保留滚动位置；
+ * - 4 大主导航（发现 · 片库 · 订阅 · 我的）常驻挂载于隐藏标签栏的 `Tabs` 容器，搭配独立悬浮搜索圆钮，二级页面叠加于上方并保留滚动位置；
  * - 联动 `HarmonyAudioSession` 迷你音乐条无缝续播、可拖拽紫色机器人吉祥物避让及深度链接分发。
  */
 @Entry
@@ -181,6 +182,7 @@ struct Index {
   @State private exploreSource: string = 'tmdb_movies';
   @State private activeLibraryId: string = '';
   @State private activeLibraryServer: string = '';
+  @State private membersAuthInitialTab: number = 0;
   @State private resourceSearchKeyword: string = '';
   @State private subscribeHistoryType: string = '电影';
   @State private selectedMedia: MpMediaItem | null = null;
@@ -538,6 +540,8 @@ struct Index {
       }
       if (kind === 'discover') {
         this.switchTab('discover', true);
+      } else if (kind === 'library' || kind === 'mediaLibrary') {
+        this.switchTab('library', true);
       } else if (kind === 'explore') {
         const src = String(obj['source'] ?? '');
         if (src.length > 0) {
@@ -550,8 +554,13 @@ struct Index {
         this.pushRoute('subscribe_square');
       } else if (kind === 'calendar') {
         this.pushRoute('calendar');
-      } else if (kind === 'dashboard') {
+      } else if (kind === 'dashboard' || kind === 'more' || kind === 'workspace') {
         this.switchTab('dashboard', true);
+      } else if (kind === 'systemMonitor' || kind === 'system_monitor') {
+        this.pushRoute('system_monitor');
+      } else if (kind === 'authorizations') {
+        this.membersAuthInitialTab = 1;
+        this.pushRoute('members_auth');
       } else if (kind === 'messages') {
         this.switchTab('dashboard', true);
         const nextRev = (AppStorage.get<number>('mp_open_messages_revision') ?? 0) + 1;
@@ -621,9 +630,8 @@ struct Index {
         this.pushRoute('users');
       } else if (kind === 'settings' || kind === 'systemSettings') {
         this.discardCurrentTabRoutes();
-        const advanced = kind === 'systemSettings';
-        AppStorage.setOrCreate('mp_open_settings_sheet', advanced && this.isSuperuser ? 'system' : '');
-        this.pushRoute(advanced ? 'systemSettings' : 'settings');
+        AppStorage.setOrCreate('mp_open_settings_sheet', '');
+        this.pushRoute('settings');
       } else if (kind === 'playDirect') {
         const directUrl = String(obj['direct_url'] ?? '').trim();
         if (directUrl.length > 0) {
@@ -699,6 +707,8 @@ struct Index {
     }
     const routeByKind: Map<string, string> = new Map<string, string>();
     routeByKind.set('agent', 'agent');
+    routeByKind.set('library', 'media_library');
+    routeByKind.set('mediaLibrary', 'media_library');
     routeByKind.set('explore', 'explore');
     routeByKind.set('subscriptions', 'subscriptions');
     routeByKind.set('subscribeCommunity', 'subscribe_square');
@@ -714,6 +724,8 @@ struct Index {
     routeByKind.set('pluginDetail', 'pluginDetail');
     routeByKind.set('users', 'users');
     routeByKind.set('authorizations', 'authorizations');
+    routeByKind.set('systemMonitor', 'system_monitor');
+    routeByKind.set('system_monitor', 'system_monitor');
     routeByKind.set('systemSettings', 'systemSettings');
     routeByKind.set('diagnostics', 'diag_check');
     routeByKind.set('mediaDetail', 'detail');
@@ -759,16 +771,19 @@ struct Index {
     return false;
   }
 
-  /** 订阅和媒体库共用第二个栈，避免同时在更多重复展示。 */
-  private libraryTab(): boolean {
-    return !this.canUsePermissionCategory('subscribe') && this.canUsePermissionCategory('library');
+  /** 发现、片库或站点资源任一可用时展示悬浮搜索圆钮。 */
+  private canUseSearchEntry(): boolean {
+    const canResourceSearch = this.resourceSearchEnable && this.canUsePermissionCategory('search') &&
+      this.permissionState.permissions?.features['search.resource'] !== false;
+    return this.canUsePermissionCategory('discovery') || this.canUsePermissionCategory('library') || canResourceSearch;
   }
 
-  /** 工作台空时保持原标签栈，直接展示同一个设置中心。 */
-  private settingsTab(): boolean {
-    return !(this.canUsePermissionCategory('admin') || this.canUsePermissionCategory('manage') ||
-      (this.resourceSearchEnable && this.canUsePermissionCategory('search') && this.permissionState.permissions?.features['search.resource'] !== false) ||
-      (this.canUsePermissionCategory('library') && this.canUsePermissionCategory('subscribe')));
+  /** 默认首页为发现；无发现权限时按片库、订阅、我的顺序自动回退。 */
+  private firstAllowedMainTab(): HarmonyMainTab {
+    if (this.canUsePermissionCategory('discovery')) { return 'discover'; }
+    if (this.canUsePermissionCategory('library')) { return 'library'; }
+    if (this.canUsePermissionCategory('subscribe')) { return 'subscribe'; }
+    return 'dashboard';
   }
 
   /** 根页面沿用设置页导航和退出、切换服务器回调。 */
@@ -798,13 +813,16 @@ struct Index {
   /** 权限解析完成后将默认发现页回退到仍可用的安全主 Tab。 */
   private normalizeNavigationForPermissions(): void {
     const discoveryAllowed = this.canUsePermissionCategory('discovery');
-    const subscribeAllowed = this.canUsePermissionCategory('subscribe') || this.libraryTab();
+    const libraryAllowed = this.canUsePermissionCategory('library');
+    const subscribeAllowed = this.canUsePermissionCategory('subscribe');
     if ((this.selectedTab === 'discover' && !discoveryAllowed) ||
+      (this.selectedTab === 'library' && !libraryAllowed) ||
       (this.selectedTab === 'subscribe' && !subscribeAllowed)) {
+      const fallbackTab = this.firstAllowedMainTab();
       this.discardCurrentTabRoutes();
-      this.selectedTab = 'dashboard';
-      this.restoreSavedTabRoutes('dashboard', false);
-      this.tabsController.changeIndex(MAIN_TAB_ORDER.indexOf('dashboard'));
+      this.selectedTab = fallbackTab;
+      this.restoreSavedTabRoutes(fallbackTab, false);
+      this.tabsController.changeIndex(MAIN_TAB_ORDER.indexOf(fallbackTab));
     }
     for (const route of this.routeStack) {
       const denied = harmonyRouteDeniedReason(this.permissionRouteName(route), this.permissionState,
@@ -1088,7 +1106,9 @@ struct Index {
 
   /** 切换时恢复目标 Tab 自己的二级栈，再点当前 Tab 保留返回一级页的入口。 */
   private switchTab(tab: HarmonyMainTab, reset: boolean = false): void {
-    const tabRoute = tab === 'discover' ? 'explore' : (tab === 'subscribe' ? (this.libraryTab() ? 'media_library' : 'subscriptions') : '');
+    const tabRoute = tab === 'discover'
+      ? 'explore'
+      : (tab === 'library' ? 'media_library' : (tab === 'subscribe' ? 'subscriptions' : ''));
     if (tabRoute.length > 0) {
       const denied = harmonyRouteDeniedReason(tabRoute, this.permissionState, this.resourceSearchEnable, this.musicEnabled);
       if (denied.length > 0) {
@@ -1532,14 +1552,33 @@ struct Index {
       }
 
       TabContent() {
-        if (this.libraryTab()) {
-          HarmonyMediaServerLibraryPage({
-            rootTab: true,
-            onIndexVisibilityChange: (visible: boolean) => { this.libraryIndexVisible = visible; },
+        if (this.canUsePermissionCategory('library')) {
+          HarmonyLibraryHomePage({
+            isSuperuser: this.isSuperuser,
             onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
-            onOpenPerson: (person: MpCastMember) => { this.selectedPerson = person; this.pushRoute('person'); }
+            onOpenLibrary: (libId: string, srv: string) => {
+              this.activeLibraryId = libId;
+              this.activeLibraryServer = srv;
+              this.pushRoute('media_library');
+            },
+            onOpenFavoritesAll: () => {
+              this.activeLibraryId = '';
+              this.activeLibraryServer = '';
+              this.pushRoute('media_library');
+            },
+            onOpenSettings: () => this.pushRoute('settings'),
+            onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req),
+            onNavScrollOffset: (y: number) => this.handleMainTabScrollOffset(y)
           })
-        } else if (this.canUsePermissionCategory('subscribe')) {
+        } else {
+          this.permissionBlockedTabBuilder(this.permissionState.status === 'error'
+            ? (this.permissionState.message ?? '当前用户权限读取失败，请稍后重试。')
+            : '当前账号无媒体库权限')
+        }
+      }
+
+      TabContent() {
+        if (this.canUsePermissionCategory('subscribe')) {
           HarmonySubscriptionsPage({
             showBack: false,
             canAdmin: this.canUsePermissionCategory('admin'),
@@ -1574,48 +1613,43 @@ struct Index {
 
       TabContent() {
         HarmonyDashboardPage({
+          presentationMode: 'mine',
           canLibrary: this.canUsePermissionCategory('library'),
+          canManage: this.canUsePermissionCategory('manage'),
           canHistory: harmonyPermissionAllows(this.permissionState, { category: 'manage', feature: 'manage.history' }),
           canDownload: harmonyPermissionAllows(this.permissionState, { category: 'manage', feature: 'manage.downloading' }),
+          canFiles: harmonyPermissionAllows(this.permissionState, { category: 'manage', feature: 'manage.files' }),
+          canWorkflows: harmonyPermissionAllows(this.permissionState, { category: 'manage', feature: 'manage.workflows' }),
+          canSearchResources: harmonyPermissionAllows(this.permissionState, { category: 'search', feature: 'search.resource' }),
           userName: this.userName,
           userAvatar: this.userAvatar,
           isSuperuser: this.isSuperuser,
           userLevel: this.userLevel,
           serverUrl: this.serverUrl,
-          onOpenShortcutRoute: (routeId: string) => this.pushRoute(routeId),
+          onOpenLibraryTab: () => this.switchTab('library', false),
+          onOpenShortcutRoute: (routeId: string) => {
+            if (routeId === 'resources') {
+              this.resourceSearchKeyword = '';
+              this.pushRoute('resources');
+            } else if (routeId === 'playback_settings' || routeId === 'playbackSettings') {
+              AppStorage.setOrCreate('mp_open_settings_sheet', 'playback');
+              this.pushRoute('settings');
+            } else if (routeId === 'appearance_settings' || routeId === 'appearance') {
+              AppStorage.setOrCreate('mp_open_settings_sheet', 'appearance');
+              this.pushRoute('settings');
+            } else if (routeId === 'members_auth') {
+              this.membersAuthInitialTab = 0;
+              this.pushRoute('members_auth');
+            } else if (routeId === 'authorizations') {
+              this.membersAuthInitialTab = 1;
+              this.pushRoute('members_auth');
+            } else {
+              this.pushRoute(routeId);
+            }
+          },
           onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
           onNavScrollOffset: (y: number) => this.handleMainTabScrollOffset(y)
         })
-      }
-
-      TabContent() {
-        if (this.settingsTab()) {
-          this.settingsPage(true)
-        } else {
-        HarmonyMoreHubPage({
-          serverUrl: this.serverUrl,
-          showLibrary: this.canUsePermissionCategory('library') && this.canUsePermissionCategory('subscribe'),
-          canSearch: harmonyPermissionAllows(this.permissionState, { category: 'search', feature: 'search.resource' }),
-          canManage: this.permissionState.status === 'resolved' && this.permissionState.permissions?.manage === true,
-          canAdmin: this.permissionState.status === 'resolved' && this.permissionState.permissions?.admin === true,
-          onSelectRoute: (routeId: string) => {
-            if (routeId === 'media_library') {
-              this.activeLibraryId = '';
-              this.activeLibraryServer = '';
-            }
-            if (routeId === 'resources') {
-              this.resourceSearchKeyword = '';
-            }
-            if (routeId === 'users') {
-              AppStorage.setOrCreate('mp_open_settings_sheet', 'users');
-            } else if (routeId === 'authorizations') {
-              AppStorage.setOrCreate('mp_open_settings_sheet', 'authorizations');
-            }
-            this.pushRoute(routeId);
-          },
-          onNavScrollOffset: (y: number) => this.handleMainTabScrollOffset(y)
-        })
-        }
       }
     }
     .barHeight(0)
@@ -1647,13 +1681,18 @@ struct Index {
     Stack() {
       if (this.shouldKeepGlobalSearchMounted()) {
         HarmonyGlobalSearchPage({
+          canSearchResources: this.resourceSearchEnable && harmonyPermissionAllows(this.permissionState, { category: 'search', feature: 'search.resource' }),
           onBack: () => this.popRoute(),
           onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
           onOpenPerson: (person: MpCastMember) => {
             this.selectedPerson = person;
             this.pushRoute('person');
           },
-          onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
+          onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req),
+          onOpenResourceSearch: (kw: string) => {
+            this.resourceSearchKeyword = kw;
+            this.pushRoute('resources');
+          }
         })
           .width('100%')
           .height('100%')
@@ -1870,6 +1909,35 @@ struct Index {
         if (this.resourceSearchEnable) {
           HarmonySitesPage({ onBack: () => this.popRoute() })
         }
+      } else if (this.currentRoute() === 'system_monitor') {
+        HarmonyDashboardPage({
+          presentationMode: 'system_monitor',
+          canLibrary: this.canUsePermissionCategory('library'),
+          canManage: this.canUsePermissionCategory('manage'),
+          canHistory: harmonyPermissionAllows(this.permissionState, { category: 'manage', feature: 'manage.history' }),
+          canDownload: harmonyPermissionAllows(this.permissionState, { category: 'manage', feature: 'manage.downloading' }),
+          canFiles: harmonyPermissionAllows(this.permissionState, { category: 'manage', feature: 'manage.files' }),
+          canWorkflows: harmonyPermissionAllows(this.permissionState, { category: 'manage', feature: 'manage.workflows' }),
+          canSearchResources: harmonyPermissionAllows(this.permissionState, { category: 'search', feature: 'search.resource' }),
+          userName: this.userName,
+          userAvatar: this.userAvatar,
+          isSuperuser: this.isSuperuser,
+          userLevel: this.userLevel,
+          serverUrl: this.serverUrl,
+          onBack: () => this.popRoute(),
+          onOpenShortcutRoute: (routeId: string) => this.pushRoute(routeId),
+          onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it)
+        })
+      } else if (this.currentRoute() === 'members_auth') {
+        HarmonyMembersAndAuthPage({
+          isSuperuser: this.isSuperuser,
+          initialTab: this.membersAuthInitialTab,
+          onBack: () => this.popRoute(),
+          onOpenUserManagerSheet: () => {
+            AppStorage.setOrCreate('mp_open_settings_sheet', 'users');
+            this.pushRoute('users');
+          }
+        })
       } else if (this.currentRoute().startsWith('diag_') || this.currentRoute() === 'diagnostics') {
         HarmonyDiagnosticsPage({
           initialSection: this.diagSectionFromRoute(this.currentRoute()),
@@ -1958,7 +2026,6 @@ struct Index {
         HarmonyServerConnectionPage({
           savedServers: this.savedServers,
           canGoBack: this.serverSwitchReturnStage.length > 0,
-          onOpenDeviceSmb: () => { this.showDeviceSmb = true; },
           onBack: () => this.restoreFromServerSwitch(),
           onConnectSuccess: (url: string, selfSigned: boolean) => {
             const existing = this.savedServers.find((s: SavedServerEntry) => s.url === url);
@@ -1989,7 +2056,6 @@ struct Index {
       } else if (this.authStage === 'login') {
         HarmonyLoginPage({
           serverUrl: this.serverUrl,
-          onOpenDeviceSmb: () => { this.showDeviceSmb = true; },
           onSwitchServer: () => {
             this.serverSwitchReturnStage = 'login';
             this.authStage = 'connect';
@@ -2007,10 +2073,9 @@ struct Index {
               userInitial: this.userName.substring(0, 1).toUpperCase(),
               userAvatar: this.safeNavAvatarUrl(),
               canDiscover: this.canUsePermissionCategory('discovery'),
+              canLibrary: this.canUsePermissionCategory('library'),
               canSubscribe: this.canUsePermissionCategory('subscribe'),
-              libraryTab: this.libraryTab(),
-              settingsTab: this.settingsTab(),
-              canSearch: this.canUsePermissionCategory('search'),
+              canSearch: this.canUseSearchEntry(),
               onTabClick: (tab: HarmonyMainTab) => this.switchTab(tab),
               onSearchClick: () => this.pushRoute('search')
             })
@@ -2045,10 +2110,9 @@ struct Index {
                   userInitial: this.userName.substring(0, 1).toUpperCase(),
                   userAvatar: this.safeNavAvatarUrl(),
                   canDiscover: this.canUsePermissionCategory('discovery'),
+                  canLibrary: this.canUsePermissionCategory('library'),
                   canSubscribe: this.canUsePermissionCategory('subscribe'),
-                  libraryTab: this.libraryTab(),
-                  settingsTab: this.settingsTab(),
-                  canSearch: this.canUsePermissionCategory('search'),
+                  canSearch: this.canUseSearchEntry(),
                   onTabClick: (tab: HarmonyMainTab) => this.switchTab(tab),
                   onExpandClick: () => this.resetBottomNavCollapse(true),
                   onSearchClick: () => {

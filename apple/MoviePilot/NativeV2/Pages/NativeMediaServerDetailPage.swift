@@ -235,77 +235,23 @@ struct NativeMediaServerDetailPage: View {
         ScrollView {
           VStack(alignment: .leading, spacing: 0) {
             if let detail {
-              heroHeaderOverlay(
-                detail,
-                height: heroHeight,
-                margin: margin,
-                isWide: isWide,
-                isCompactLandscape: isCompactLandscape
+              AnyView(
+                heroHeaderOverlay(
+                  detail,
+                  height: heroHeight,
+                  margin: margin,
+                  isWide: isWide,
+                  isCompactLandscape: isCompactLandscape
+                )
               )
               .frame(maxWidth: 1020, alignment: .center)
               .frame(maxWidth: .infinity)
 
               VStack(alignment: .leading, spacing: isCompactLandscape ? 16 : 22) {
-                if let feedbackMessage {
-                  feedbackBanner(feedbackMessage.text, isError: feedbackMessage.isError)
-                }
-
-                if detail.kind == .season
-                  || (detail.kind == .episode && resolvedSeriesTitle(detail) == nil)
-                {
-                  hierarchyBreadcrumb(detail)
-                }
-
-                actionBar(detail, isCompactLandscape: isCompactLandscape)
-
-                if detail.kind != .musicAlbum, let source = activeMediaSource {
-                  prePlayTrackSelectorCard(sources: activeMediaSources, source: source)
-                }
-
-                if let partDetail, !MediaServerMultipart.playableParts(partDetail.parts).isEmpty {
-                  partSelector(partDetail)
-                }
-
-                synopsisSection(detail)
-
-                if detail.kind == .boxSet, !collectionItems.isEmpty {
-                  collectionItemsSection(detail, containerWidth: viewportWidth)
-                }
-
-                if detail.kind == .series, !seasons.isEmpty {
-                  seasonsSection(detail)
-                }
-
-                if detail.kind == .musicAlbum, !episodes.isEmpty || isLoadingTracks {
-                  episodesSection(detail, isWide: isWide)
-                } else if detail.kind == .series || detail.kind == .season,
-                  !episodes.isEmpty
-                {
-                  episodesSection(detail, isWide: isWide)
-                }
-
-                if detail.kind == .episode, !episodes.isEmpty {
-                  adjacentEpisodesStrip(detail)
-                }
-
-                if !detail.people.isEmpty {
-                  castSection(detail.people)
-                }
-
-                if !similarItems.isEmpty {
-                  similarWorksSection(detail)
-                }
-
-                let links = resolvedExternalLinks(detail)
-                if !links.isEmpty {
-                  externalLinksSection(links)
-                }
-
-                if let infoSource = displayInfoMediaSource, !infoSource.streams.isEmpty {
-                  mediaStreamsInfoSection(infoSource)
-                }
-
-                metadataCard(detail)
+                detailPrimaryContent(detail, isCompactLandscape: isCompactLandscape)
+                detailHierarchyContent(
+                  detail, viewportWidth: viewportWidth, isWide: isWide)
+                detailSecondaryContent(detail)
               }
               .frame(maxWidth: 1020, alignment: .leading)
               .padding(.horizontal, margin)
@@ -313,22 +259,24 @@ struct NativeMediaServerDetailPage: View {
               .padding(.bottom, 40)
               .frame(maxWidth: .infinity)
             } else if loadFailed {
-              failureCard
+              AnyView(failureCard)
                 .frame(maxWidth: 820)
                 .padding(.horizontal, margin)
                 .padding(.top, 110)
                 .frame(maxWidth: .infinity)
             } else {
-              NativeMediaServerDetailSkeletonView(
-                heroHeight: heroHeight,
-                viewportWidth: viewportWidth,
-                horizontalMargin: margin,
-                isWide: isWide,
-                isCompactLandscape: isCompactLandscape,
-                fallbackTitle: fallbackTitle,
-                fallbackItemType: fallbackItemType,
-                canSubscribe: canSubscribe,
-                canSearchResources: canSearchResources
+              AnyView(
+                NativeMediaServerDetailSkeletonView(
+                  heroHeight: heroHeight,
+                  viewportWidth: viewportWidth,
+                  horizontalMargin: margin,
+                  isWide: isWide,
+                  isCompactLandscape: isCompactLandscape,
+                  fallbackTitle: fallbackTitle,
+                  fallbackItemType: fallbackItemType,
+                  canSubscribe: canSubscribe,
+                  canSearchResources: canSearchResources
+                )
               )
               .transition(.opacity)
             }
@@ -549,6 +497,78 @@ struct NativeMediaServerDetailPage: View {
     } else {
       NativeHeroBackdropSkeletonView(width: width, height: backdropHeight)
     }
+  }
+
+  /// 拆分详情主体上半段并擦除泛型嵌套深度，避免 iOS 26 缩放转场构造视图元数据栈溢出。
+  private func detailPrimaryContent(
+    _ detail: MediaServerItemDetailDTO, isCompactLandscape: Bool
+  ) -> AnyView {
+    AnyView(
+      VStack(alignment: .leading, spacing: isCompactLandscape ? 16 : 22) {
+        if let feedbackMessage {
+          feedbackBanner(feedbackMessage.text, isError: feedbackMessage.isError)
+        }
+        if detail.kind == .season
+          || (detail.kind == .episode && resolvedSeriesTitle(detail) == nil)
+        {
+          hierarchyBreadcrumb(detail)
+        }
+        actionBar(detail, isCompactLandscape: isCompactLandscape)
+        if detail.kind != .musicAlbum, let source = activeMediaSource {
+          prePlayTrackSelectorCard(sources: activeMediaSources, source: source)
+        }
+        if let partDetail, !MediaServerMultipart.playableParts(partDetail.parts).isEmpty {
+          partSelector(partDetail)
+        }
+        synopsisSection(detail)
+      }
+    )
+  }
+
+  /// 拆分合集、季、集与专辑曲目列表段，限制单次类型元数据的递归深度。
+  private func detailHierarchyContent(
+    _ detail: MediaServerItemDetailDTO, viewportWidth: CGFloat, isWide: Bool
+  ) -> AnyView {
+    AnyView(
+      VStack(alignment: .leading, spacing: 22) {
+        if detail.kind == .boxSet, !collectionItems.isEmpty {
+          collectionItemsSection(detail, containerWidth: viewportWidth)
+        }
+        if detail.kind == .series, !seasons.isEmpty {
+          seasonsSection(detail)
+        }
+        if detail.kind == .musicAlbum, !episodes.isEmpty || isLoadingTracks {
+          episodesSection(detail, isWide: isWide)
+        } else if detail.kind == .series || detail.kind == .season, !episodes.isEmpty {
+          episodesSection(detail, isWide: isWide)
+        }
+        if detail.kind == .episode, !episodes.isEmpty {
+          adjacentEpisodesStrip(detail)
+        }
+      }
+    )
+  }
+
+  /// 拆分演职员、相似推荐、外链、媒体流与元数据信息段，进一步压平泛型签名深度。
+  private func detailSecondaryContent(_ detail: MediaServerItemDetailDTO) -> AnyView {
+    let links = resolvedExternalLinks(detail)
+    return AnyView(
+      VStack(alignment: .leading, spacing: 22) {
+        if !detail.people.isEmpty {
+          castSection(detail.people)
+        }
+        if !similarItems.isEmpty {
+          similarWorksSection(detail)
+        }
+        if !links.isEmpty {
+          externalLinksSection(links)
+        }
+        if let infoSource = displayInfoMediaSource, !infoSource.streams.isEmpty {
+          mediaStreamsInfoSection(infoSource)
+        }
+        metadataCard(detail)
+      }
+    )
   }
 
   /// 沉浸式海报背景：顶部叠加克制护读渐变确保状态栏与返回键清晰可读，竖屏手机优先竖版海报、宽屏/分集优先横版剧照，音乐条目采用柔焦氛围底图避免无封面时出现通用图片图标。

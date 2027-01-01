@@ -19,6 +19,7 @@ import {
   MpRecognizeMetaField,
   MpRecognizeResult,
   MpRuleTestResult,
+  MpSiteItem,
   MpRemoteImage,
   formatByteSize,
   formatSpeed
@@ -166,12 +167,44 @@ const WORD_CATEGORIES: WordCategoryDef[] = [
   }
 ];
 
+interface MinePipelineCardEntry {
+  id: string;
+  routeId: string;
+  title: string;
+  statusText: string;
+  statusDotHex: string;
+  symbolName: string;
+  tintHex: string;
+}
+
+interface MineOpRowEntry {
+  id: string;
+  routeId: string;
+  title: string;
+  subtitle: string;
+  symbolName: string;
+}
+
+interface SystemDiagToolItem {
+  routeId: string;
+  title: string;
+  symbolName: string;
+}
+
+const HARMONY_DIAG_TOOL_TILES: SystemDiagToolItem[] = [
+  { routeId: 'diag_check', title: '系统检查', symbolName: 'sys.symbol.checkmark_shield' },
+  { routeId: 'diag_logs', title: '实时日志', symbolName: 'sys.symbol.doc_text' },
+  { routeId: 'diag_words', title: '词表管理', symbolName: 'sys.symbol.bookmark' },
+  { routeId: 'diag_recognize', title: '识别规则', symbolName: 'sys.symbol.magnifyingglass' },
+  { routeId: 'diag_network', title: '网络测试', symbolName: 'sys.symbol.worldclock' },
+  { routeId: 'diag_schedulers', title: '定时服务', symbolName: 'sys.symbol.clock' }
+];
+
 /**
- * 鸿蒙「我的」主仪表盘：
- * - 顶部呈现用户头像、权限角色、社区勋章数与连接服务端信息卡片，右上角仅保留消息中心入口；
- * - 媒体库统计 4 宫格为「电影 / 剧集 / 剧集单集 / 音乐」+ 分类图标与本月 `+N` 角标；
- * - 消息中心支持交互式回复（`POST /api/v1/message/web`）；
- * - 3D 社区勋章弹窗支持等级徽标、解锁条件、佩戴勋章（`/medals/wear`）与刷新勋章（`/medals/refresh`）。
+ * 鸿蒙「我的」个人与媒体流转枢纽 / 独立「系统监控与诊断」页：
+ * - `mine` 模式：紧凑身份铭牌（勋章收进可点徽章）、片库摘要条、零缺口自适应「媒体流转」实时态卡片、
+ *   「运营与扩展」分组列表、管理员「系统与排障」实时入口与低权限「常用偏好」补位；
+ * - `system_monitor` 模式：6 项排障工具（手机 3×2 / 平板 6×1）与完整可编排主机监控仪表盘。
  */
 @Component
 export struct HarmonyDashboardPage {
@@ -183,16 +216,27 @@ export struct HarmonyDashboardPage {
   @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_LEFT_VP) safeLeftVp: number = 0;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_RIGHT_VP) safeRightVp: number = 0;
   @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) @Watch('onResourceSearchPolicyChanged') resourceSearchEnable: boolean = true;
   @StorageProp(MoviePilotRepository.KEY_APP_AGENT_ENABLE) appAgentEnabled: boolean = false;
   @StorageProp('mp_open_messages_revision') @Watch('onOpenMessagesRevisionChanged') openMessagesRevision: number = 0;
   private static lastConsumedMessagesRevision: number = 0;
+  @Prop presentationMode: string = 'mine'; // 'mine' | 'system_monitor'
   @Prop userName: string = 'admin';
   @Prop userAvatar: string = '';
   @Prop @Watch('onDashboardPermissionsChanged') isSuperuser: boolean = false;
   @Prop @Watch('onDashboardPermissionsChanged') canLibrary: boolean = false;
+  @Prop @Watch('onDashboardPermissionsChanged') canManage: boolean = false;
   @Prop @Watch('onDashboardPermissionsChanged') canHistory: boolean = false;
   @Prop @Watch('onDashboardPermissionsChanged') canDownload: boolean = false;
+  @Prop canFiles: boolean = false;
+  @Prop canWorkflows: boolean = false;
+  @Prop canSearchResources: boolean = false;
+  @State private activeSitesCount: number = 0;
+  @State private usersCount: number = 0;
+  @State private pendingAuthCount: number = 0;
+  private hubOverviewSeq: number = 0;
   @StorageProp(MoviePilotRepository.KEY_DASHBOARD_FOREGROUND) @Watch('syncRates') appForeground: boolean = false;
   @StorageProp(MoviePilotRepository.KEY_DASHBOARD_SESSION) @Watch('onLoginGenerationChanged') loginGeneration: number = -1;
   @State private rates: DownloaderReadings = new DownloaderReadings();
@@ -237,6 +281,8 @@ export struct HarmonyDashboardPage {
   @State private msgFeedback: string = '';
 
   private mainScroller: Scroller = new Scroller();
+  onBack: () => void = () => {};
+  onOpenLibraryTab: () => void = () => {};
   onOpenShortcutRoute: (routeId: string) => void = () => {};
   onOpenMedia: (item: MpMediaItem) => void = () => {};
   onNavScrollOffset: (offsetY: number) => void = () => {};
@@ -246,12 +292,36 @@ export struct HarmonyDashboardPage {
     this.dashboardMounted = true;
     this.onModulesRawChanged();
     this.refreshDashboard();
+    if (this.presentationMode === 'mine') {
+      this.loadHubOverview();
+    }
     if (this.openMessagesRevision > HarmonyDashboardPage.lastConsumedMessagesRevision) {
       HarmonyDashboardPage.lastConsumedMessagesRevision = this.openMessagesRevision;
       setTimeout(() => {
         this.presentMessagesFromSystemIntent();
       }, 40);
     }
+  }
+
+  /** 读取站点启用数、成员数与待审批数用于「运营与扩展」副标题展示。 */
+  private async loadHubOverview(): Promise<void> {
+    const repo = MoviePilotRepository.shared();
+    const owner = repo.settingsSessionGeneration();
+    const canSites = this.resourceSearchEnable && (this.isSuperuser || repo.canManageSites(owner));
+    if (!this.isSuperuser && !canSites) { return; }
+    const seq = ++this.hubOverviewSeq;
+    try {
+      const sitesTask = canSites ? repo.fetchSites(false, undefined, false, false).catch((): MpSiteItem[] | null => null) : Promise.resolve<MpSiteItem[] | null>(null);
+      const usersTask = this.isSuperuser ? repo.fetchUsers().catch(() => null) : Promise.resolve(null);
+      const authTask = this.isSuperuser ? repo.fetchAuthorizationSnapshot().catch(() => null) : Promise.resolve(null);
+      const sites = await sitesTask;
+      const users = await usersTask;
+      const authSnap = await authTask;
+      if (seq !== this.hubOverviewSeq || owner !== repo.settingsSessionGeneration()) { return; }
+      if (sites) { this.activeSitesCount = sites.filter((s: MpSiteItem) => s.isActive).length; }
+      if (users) { this.usersCount = users.length; }
+      if (authSnap) { this.pendingAuthCount = authSnap.members.filter((m) => m.status === 'pending').length; }
+    } catch { /* ignore */ }
   }
 
   /** 页面销毁时停止轮询并撤销在途回写。 */
@@ -330,15 +400,21 @@ export struct HarmonyDashboardPage {
       this.pluginCards = [];
       this.pluginRefreshFailed = false;
       this.onModulesRawChanged();
-    } else if (this.dashboardVisible) {
+    } else if (this.dashboardVisible && this.presentationMode === 'mine') {
       this.refreshPluginCards();
     }
   }
 
-  /** 判断指定仪表盘模块在当前策略下是否可见（隐藏下载器模块时保留持久化配置）。 */
+  /** 判断指定仪表盘模块在当前页面形态与策略下是否可见（隐藏模块时保留持久化配置）。 */
   private isDashboardModuleVisible(modId: string): boolean {
-    if (modId.startsWith('plugin_dashboard:')) {
-      return this.isSuperuser && this.pluginCards.some((card: DashboardPluginCard): boolean => card.id === modId);
+    if (this.presentationMode === 'mine') {
+      return modId.startsWith('plugin_dashboard:') && this.isSuperuser &&
+        this.pluginCards.some((card: DashboardPluginCard): boolean => card.id === modId);
+    }
+    if (modId.startsWith('plugin_dashboard:') ||
+      (this.presentationMode === 'system_monitor' &&
+        (modId === 'media_stats' || modId === 'recent' || modId === 'transfer_trend'))) {
+      return false;
     }
     if (modId === 'media_stats') { return this.canLibrary; }
     if (modId === 'recent' || modId === 'transfer_trend') { return this.canHistory; }
@@ -454,12 +530,18 @@ export struct HarmonyDashboardPage {
     this.flushModulesToDisk();
   }
 
-  /** 恢复内置模块与当前可用插件的默认顺序及显隐。 */
+  /** 仅重置当前视图负责的模块（我的主页面重置插件卡片，监控页重置主机监控模块），互不覆盖偏好。 */
   private resetDashboardModules(): void {
-    const plugins = this.pluginCards.map((card: DashboardPluginCard): CustomModulePref => ({
-      id: card.id, title: card.name, enabled: true
-    }));
-    this.persistModules(DEFAULT_DASHBOARD_MODULES.concat(plugins));
+    if (this.presentationMode === 'mine') {
+      const nonPlugins = this.modules.filter((m: CustomModulePref): boolean => !m.id.startsWith('plugin_dashboard:'));
+      const defaultPlugins = this.pluginCards.map((card: DashboardPluginCard): CustomModulePref => ({
+        id: card.id, title: card.name, enabled: true
+      }));
+      this.persistModules(nonPlugins.concat(defaultPlugins));
+    } else {
+      const preservedPlugins = this.modules.filter((m: CustomModulePref): boolean => m.id.startsWith('plugin_dashboard:'));
+      this.persistModules(DEFAULT_DASHBOARD_MODULES.concat(preservedPlugins));
+    }
   }
 
   /** 按模块 ID 在可见模块间上下移动，同时保留被策略隐藏模块的持久化位置与开关。 */
@@ -502,7 +584,7 @@ export struct HarmonyDashboardPage {
     const operation = ++this.dashboardRequest;
     this.loading = true;
     const repo = MoviePilotRepository.shared();
-    const pluginLoad = this.refreshPluginCards();
+    const pluginLoad = this.presentationMode === 'mine' ? this.refreshPluginCards() : Promise.resolve();
     try {
       const res = await Promise.all([
         repo.fetchDashboardStats(false),
@@ -791,10 +873,21 @@ export struct HarmonyDashboardPage {
                   .fontSize(11)
                   .fontWeight(FontWeight.Medium)
                   .fontColor('#E8C678')
+                SymbolGlyph($r('sys.symbol.chevron_forward'))
+                  .fontSize(12)
+                  .fontColor(['#E8C678'])
               }
-              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .padding({ left: 8, right: 7, top: 3, bottom: 3 })
               .borderRadius(10)
               .backgroundColor(HarmonyAppearanceStore.withAlpha('#E8C678', this.isDark ? '24' : '16'))
+              .onClick(() => {
+                const earned = this.community.medals.find((m: MpCommunityMedal) => m.earned) ?? this.community.medals[0];
+                if (earned) {
+                  this.selectedMedal = earned;
+                  this.medalFeedback = '';
+                  this.showMedalSheet = true;
+                }
+              })
             }
           }
 
@@ -824,7 +917,7 @@ export struct HarmonyDashboardPage {
   modulesSheetBuilder() {
     Column({ space: 12 }) {
       HarmonySheetHeader({
-        title: harmonyText(this.locale, this.getUIContext(), '编辑我的模块'),
+        title: harmonyText(this.locale, this.getUIContext(), this.presentationMode === 'mine' ? '自定义插件卡片' : '自定义监控模块'),
         cancelText: harmonyText(this.locale, this.getUIContext(), '完成'),
         actionText: harmonyText(this.locale, this.getUIContext(), '恢复默认'),
         onCancel: () => { this.showModulesSheet = false; },
@@ -1650,72 +1743,582 @@ export struct HarmonyDashboardPage {
     }
   }
 
-  /** 在仪表盘内展示插件内容，外框沿用现有卡片材质。 */
+  /** 在「我的」主页面展示插件卡片：分组标题与页面内其他功能组完全一致，无冗余角标。 */
   @Builder
   private pluginCardView(card: DashboardPluginCard) {
     if (card.showBorder) {
-      CinematicPanel({ panelPadding: 14, cornerRadius: 21 }) {
-        Column({ space: 10 }) {
-          Text(card.title || card.name).fontSize(16).fontWeight(FontWeight.Bold)
-            .fontColor(mpPrimaryText(this.isDark)).width('100%')
-          if (card.subtitle.length > 0) {
-            Text(card.subtitle).fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          }
-          NativePluginDataBlocksView({ blocks: card.blocks })
-        }.width('100%')
-      }
+      Column({ space: 8 }) {
+        Text(card.title || card.name)
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(mpSecondaryText(this.isDark))
+          .padding({ left: 6 })
+          .width('100%')
+        CinematicPanel({ panelPadding: 14, cornerRadius: 22 }) {
+          Column({ space: 8 }) {
+            if (card.subtitle.length > 0) {
+              Text(card.subtitle).fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+            }
+            NativePluginDataBlocksView({ blocks: card.blocks })
+          }.width('100%')
+        }
+      }.width('100%')
     } else {
       NativePluginDataBlocksView({ blocks: card.blocks })
     }
   }
 
-  /** 组合「我的」原生导航、刷新列表与模块编辑入口。 */
+  private t(key: string, ...args: (string | number)[]): string {
+    return harmonyText(this.locale, this.getUIContext(), key, ...args);
+  }
+
+  private contentWidthVp(): number {
+    return HarmonyAdaptiveLayout.contentWidthVp(
+      this.windowWidthVp,
+      this.safeLeftVp,
+      this.safeRightVp,
+      HarmonyAdaptiveLayout.shouldUseSideNavRail(this.windowWidthVp, this.windowHeightVp)
+    );
+  }
+
+  private minePipelineEntries(): MinePipelineCardEntry[] {
+    const items: MinePipelineCardEntry[] = [];
+    const neutralDot = this.isDark ? '#78FFFFFF' : '#783C3C43';
+    if (this.canDownload && this.resourceSearchEnable) {
+      const dl: number = this.rates.down ?? this.stats.downloadSpeed;
+      const ul: number = this.rates.up ?? this.stats.uploadSpeed;
+      const hasRate = dl > 0 || ul > 0;
+      const statusText = hasRate ? `↓ ${formatSpeed(dl)}` : this.t('空闲');
+      items.push({
+        id: 'downloads',
+        routeId: 'downloads',
+        title: this.t('下载管理'),
+        statusText,
+        statusDotHex: hasRate ? '#34C759' : neutralDot,
+        symbolName: 'sys.symbol.arrow_down_circle',
+        tintHex: '#38BDF8'
+      });
+    }
+    if (this.canHistory) {
+      let sum = 0;
+      for (let i = 0; i < this.stats.transferCounts.length; i++) { sum += this.stats.transferCounts[i]; }
+      const statusText = sum > 0 ? this.t('近 7 天 %d 项', sum) : this.t('暂无记录');
+      items.push({
+        id: 'history',
+        routeId: 'history',
+        title: this.t('整理历史'),
+        statusText,
+        statusDotHex: sum > 0 ? '#34C759' : neutralDot,
+        symbolName: 'sys.symbol.clock',
+        tintHex: '#34D399'
+      });
+    }
+    if (this.canFiles || this.canManage) {
+      const hasStorage = this.stats.storageTotalBytes > 0;
+      const pct = hasStorage
+        ? Math.min(100, Math.max(0, Math.round((this.stats.storageUsedBytes / this.stats.storageTotalBytes) * 100)))
+        : -1;
+      const freeText = hasStorage
+        ? formatByteSize(Math.max(0, this.stats.storageTotalBytes - this.stats.storageUsedBytes))
+        : '';
+      const statusText = hasStorage ? this.t('剩 %@', freeText) : this.t('浏览存储');
+      const statusDotHex = !hasStorage ? neutralDot : (pct >= 90 ? '#FF9F0A' : '#34C759');
+      items.push({
+        id: 'files',
+        routeId: 'files',
+        title: this.t('文件管理'),
+        statusText,
+        statusDotHex,
+        symbolName: 'sys.symbol.folder_fill',
+        tintHex: '#F59E0B'
+      });
+    }
+    if (this.canSearchResources && this.resourceSearchEnable) {
+      const hasSites = this.activeSitesCount > 0;
+      const statusText = hasSites ? this.t('%d 站可用', this.activeSitesCount) : this.t('多站检索');
+      items.push({
+        id: 'resources',
+        routeId: 'resources',
+        title: this.t('站点资源'),
+        statusText,
+        statusDotHex: hasSites ? '#34C759' : neutralDot,
+        symbolName: 'sys.symbol.magnifyingglass',
+        tintHex: '#A855F7'
+      });
+    }
+    return items;
+  }
+
+  private mineOperationEntries(): MineOpRowEntry[] {
+    const items: MineOpRowEntry[] = [];
+    const repo = MoviePilotRepository.shared();
+    const canSites = this.resourceSearchEnable && (this.isSuperuser || repo.canManageSites(repo.settingsSessionGeneration()));
+    if (canSites) {
+      const sub = this.activeSitesCount > 0 ? this.t('%d 启用', this.activeSitesCount) : this.t('索引与流量');
+      items.push({ id: 'sites', routeId: 'sites', title: this.t('站点管理'), subtitle: sub, symbolName: 'sys.symbol.worldclock' });
+    }
+    if (this.isSuperuser) {
+      items.push({ id: 'plugins', routeId: 'plugins', title: this.t('插件中心'), subtitle: this.t('已安装 · 市场'), symbolName: 'sys.symbol.puzzle' });
+    }
+    if (this.canWorkflows || this.canManage) {
+      items.push({ id: 'workflows', routeId: 'workflows', title: this.t('工作流'), subtitle: this.t('节点自动化'), symbolName: 'sys.symbol.share' });
+    }
+    if (this.isSuperuser) {
+      const sub = this.pendingAuthCount > 0
+        ? this.t('%d 待审批', this.pendingAuthCount)
+        : (this.usersCount > 0 ? this.t('%d 位成员', this.usersCount) : this.t('账号与渠道授权'));
+      items.push({ id: 'members', routeId: 'members_auth', title: this.t('成员与授权'), subtitle: sub, symbolName: 'sys.symbol.person_2' });
+    }
+    return items;
+  }
+
+  private mineMonitorSummarySubtitle(): string {
+    const parts: string[] = [];
+    if (this.stats.memoryPercent > 0) {
+      parts.push(`${this.t('内存')} ${Math.round(this.stats.memoryPercent)}%`);
+    }
+    const svcCount = this.schedulers.length > 0 ? this.schedulers.length : this.stats.scheduleCount;
+    if (svcCount > 0) {
+      parts.push(this.t('%d 项服务', svcCount));
+    }
+    return parts.length > 0 ? parts.join(' · ') : this.t('主机监控与排障工具');
+  }
+
+  private canSplitMineOpsAndMonitor(): boolean {
+    return HarmonyAdaptiveLayout.isWideTwoPane(this.contentWidthVp(), this.windowHeightVp) &&
+      this.mineOperationEntries().length > 0 &&
+      this.isSuperuser;
+  }
+
+  @Builder
+  private mineLibrarySummaryStripBuilder() {
+    if (this.canLibrary) {
+      Column() {
+        CinematicPanel({ panelPadding: 14, cornerRadius: 22, interactive: true }) {
+          Row() {
+            Column({ space: 2 }) {
+              Text(this.formatCount(this.stats.movieCount)).fontSize(16).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+              Text(this.t('电影')).fontSize(11).fontWeight(FontWeight.Medium).fontColor('#FF9500')
+            }.layoutWeight(1)
+
+            Column().width(0.7).height(26).backgroundColor(HarmonyThemeColors.divider(this.isDark))
+
+            Column({ space: 2 }) {
+              Text(this.formatCount(this.stats.tvCount)).fontSize(16).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+              Text(this.t('剧集')).fontSize(11).fontWeight(FontWeight.Medium).fontColor('#317AF7')
+            }.layoutWeight(1)
+
+            Column().width(0.7).height(26).backgroundColor(HarmonyThemeColors.divider(this.isDark))
+
+            Column({ space: 2 }) {
+              Text(this.formatCount(this.stats.episodeCount)).fontSize(16).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+              Text(this.t('单集')).fontSize(11).fontWeight(FontWeight.Medium).fontColor('#32ADE6')
+            }.layoutWeight(1)
+
+            if (this.musicEnabled) {
+              Column().width(0.7).height(26).backgroundColor(HarmonyThemeColors.divider(this.isDark))
+              Column({ space: 2 }) {
+                Text(this.formatCount(this.stats.musicCount)).fontSize(16).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+                Text(this.t('音乐')).fontSize(11).fontWeight(FontWeight.Medium).fontColor('#FF2D55')
+              }.layoutWeight(1)
+            }
+
+            SymbolGlyph($r('sys.symbol.chevron_forward'))
+              .fontSize(14)
+              .fontColor([mpMutedText(this.isDark)])
+              .margin({ left: 4 })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+        }
+      }
+      .width('100%')
+      .onClick(() => this.onOpenLibraryTab())
+    }
+  }
+
+  /** 紧凑横版 Bento 状态卡片：无冗余框体与右箭头，成形图标配粗标题与圆点单行状态。 */
+  @Builder
+  private minePipelineHorizontalCardBuilder(entry: MinePipelineCardEntry) {
+    Column() {
+      CinematicPanel({ panelPadding: 14, cornerRadius: 20, interactive: true }) {
+        Row({ space: 12 }) {
+          SymbolGlyph($r(entry.symbolName))
+            .fontSize(26)
+            .fontColor([entry.tintHex])
+
+          Column({ space: 4 }) {
+            Text(entry.title)
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(mpPrimaryText(this.isDark))
+              .maxLines(1)
+            Row({ space: 6 }) {
+              Circle()
+                .width(8)
+                .height(8)
+                .fill(entry.statusDotHex)
+              Text(entry.statusText)
+                .fontSize(12)
+                .fontColor(mpSecondaryText(this.isDark))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(VerticalAlign.Center)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+        }
+        .width('100%')
+        .constraintSize({ minHeight: 44 })
+        .alignItems(VerticalAlign.Center)
+      }
+    }
+    .width('100%')
+    .onClick(() => this.onOpenShortcutRoute(entry.routeId))
+  }
+
+  /** 紧凑精炼的 Bento 状态磁贴：左上成形图标 + 紧凑间距 + 左下粗标题与圆点单行状态。 */
+  @Builder
+  private minePipelineCompactCardBuilder(entry: MinePipelineCardEntry) {
+    Column() {
+      CinematicPanel({ panelPadding: 14, cornerRadius: 20, interactive: true }) {
+        Column({ space: 10 }) {
+          SymbolGlyph($r(entry.symbolName))
+            .fontSize(26)
+            .fontColor([entry.tintHex])
+          Column({ space: 4 }) {
+            Text(entry.title)
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(mpPrimaryText(this.isDark))
+              .maxLines(1)
+            Row({ space: 6 }) {
+              Circle()
+                .width(8)
+                .height(8)
+                .fill(entry.statusDotHex)
+              Text(entry.statusText)
+                .fontSize(12)
+                .fontColor(mpSecondaryText(this.isDark))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(VerticalAlign.Center)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .width('100%')
+        }
+        .width('100%')
+        .constraintSize({ minHeight: 74 })
+        .alignItems(HorizontalAlign.Start)
+      }
+    }
+    .layoutWeight(1)
+    .onClick(() => this.onOpenShortcutRoute(entry.routeId))
+  }
+
+  @Builder
+  private minePipelineSectionBuilder() {
+    if (this.minePipelineEntries().length > 0) {
+      Column({ space: 8 }) {
+        Text(this.t('资源整理'))
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(mpSecondaryText(this.isDark))
+          .padding({ left: 6 })
+          .width('100%')
+
+        if (this.minePipelineEntries().length === 1) {
+          this.minePipelineHorizontalCardBuilder(this.minePipelineEntries()[0])
+        } else if (this.minePipelineEntries().length === 2) {
+          Row({ space: 10 }) {
+            this.minePipelineCompactCardBuilder(this.minePipelineEntries()[0])
+            this.minePipelineCompactCardBuilder(this.minePipelineEntries()[1])
+          }.width('100%')
+        } else if (this.minePipelineEntries().length === 3) {
+          if (this.contentWidthVp() >= 660) {
+            Row({ space: 10 }) {
+              this.minePipelineCompactCardBuilder(this.minePipelineEntries()[0])
+              this.minePipelineCompactCardBuilder(this.minePipelineEntries()[1])
+              this.minePipelineCompactCardBuilder(this.minePipelineEntries()[2])
+            }.width('100%')
+          } else {
+            Column({ space: 10 }) {
+              this.minePipelineHorizontalCardBuilder(this.minePipelineEntries()[0])
+              Row({ space: 10 }) {
+                this.minePipelineCompactCardBuilder(this.minePipelineEntries()[1])
+                this.minePipelineCompactCardBuilder(this.minePipelineEntries()[2])
+              }.width('100%')
+            }.width('100%')
+          }
+        } else {
+          if (this.contentWidthVp() >= 820) {
+            Row({ space: 10 }) {
+              this.minePipelineCompactCardBuilder(this.minePipelineEntries()[0])
+              this.minePipelineCompactCardBuilder(this.minePipelineEntries()[1])
+              this.minePipelineCompactCardBuilder(this.minePipelineEntries()[2])
+              this.minePipelineCompactCardBuilder(this.minePipelineEntries()[3])
+            }.width('100%')
+          } else {
+            Column({ space: 10 }) {
+              Row({ space: 10 }) {
+                this.minePipelineCompactCardBuilder(this.minePipelineEntries()[0])
+                this.minePipelineCompactCardBuilder(this.minePipelineEntries()[1])
+              }.width('100%')
+              Row({ space: 10 }) {
+                this.minePipelineCompactCardBuilder(this.minePipelineEntries()[2])
+                this.minePipelineCompactCardBuilder(this.minePipelineEntries()[3])
+              }.width('100%')
+            }.width('100%')
+          }
+        }
+      }.width('100%')
+    }
+  }
+
+  @Builder
+  private mineOperationGroupBuilder(title: string, entries: MineOpRowEntry[]) {
+    if (entries.length > 0) {
+      Column({ space: 8 }) {
+        Text(title)
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(mpSecondaryText(this.isDark))
+          .padding({ left: 6 })
+          .width('100%')
+
+        CinematicPanel({ panelPadding: 0, cornerRadius: 22 }) {
+          Column() {
+            ForEach(entries, (item: MineOpRowEntry, idx: number) => {
+              if (idx > 0) {
+                HarmonyFormDivider({ indent: 52 })
+              }
+              Row({ space: 14 }) {
+                SymbolGlyph($r(item.symbolName))
+                  .fontSize(19)
+                  .fontColor([mpPrimaryText(this.isDark)])
+                  .width(22)
+                Text(item.title)
+                  .fontSize(15)
+                  .fontColor(mpPrimaryText(this.isDark))
+                  .maxLines(1)
+                  .layoutWeight(1)
+                if (item.subtitle.length > 0) {
+                  Text(item.subtitle)
+                    .fontSize(13)
+                    .fontColor(mpSecondaryText(this.isDark))
+                    .maxLines(1)
+                }
+                SymbolGlyph($r('sys.symbol.chevron_forward'))
+                  .fontSize(13)
+                  .fontColor([mpMutedText(this.isDark)])
+              }
+              .width('100%')
+              .height(54)
+              .padding({ left: 16, right: 16 })
+              .alignItems(VerticalAlign.Center)
+              .onClick(() => {
+                if (item.routeId === '__messages__') {
+                  this.openMessagesSheet();
+                } else {
+                  this.onOpenShortcutRoute(item.routeId);
+                }
+              })
+            }, (item: MineOpRowEntry) => `mop_${item.id}_${item.subtitle}`)
+          }.width('100%')
+        }
+      }.width('100%')
+    }
+  }
+
+  @Builder
+  private mineSystemMonitorCardBuilder() {
+    Column({ space: 8 }) {
+      Text(this.t('系统监控'))
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(mpSecondaryText(this.isDark))
+        .padding({ left: 6 })
+        .width('100%')
+
+      Column() {
+        CinematicPanel({ panelPadding: 16, cornerRadius: 22, interactive: true }) {
+          Row({ space: 12 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.checkmark_shield')).fontSize(20).fontColor([this.accentHex])
+            }
+            .width(40)
+            .height(40)
+            .borderRadius(12)
+            .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '2E' : '1E'))
+
+            Column({ space: 2 }) {
+              Text(this.t('系统监控与诊断')).fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).maxLines(1)
+              Text(this.mineMonitorSummarySubtitle()).fontSize(12).fontColor(mpSecondaryText(this.isDark)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(14).fontColor([mpMutedText(this.isDark)])
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+        }
+      }
+      .width('100%')
+      .onClick(() => this.onOpenShortcutRoute('system_monitor'))
+    }.width('100%')
+  }
+
+  /** 组合「我的」精简枢纽或独立「系统监控与诊断」页面。 */
   build() {
     Column() {
-      HarmonyPageHeader({
-        contentMaxWidth: HarmonyAdaptiveLayout.DASHBOARD_MAX_WIDTH_VP,
-        title: harmonyText(this.locale, this.getUIContext(), '我的'),
-        primarySymbol: 'sys.symbol.bell',
-        primaryAccessibility: harmonyText(this.locale, this.getUIContext(), '消息中心'),
-        onPrimaryClick: () => { this.openMessagesSheet(); }
-      })
+      if (this.presentationMode === 'mine') {
+        HarmonyPageHeader({
+          contentMaxWidth: HarmonyAdaptiveLayout.DASHBOARD_MAX_WIDTH_VP,
+          title: this.t('我的'),
+          secondarySymbol: 'sys.symbol.bell',
+          secondaryAccessibility: this.t('消息中心'),
+          onSecondaryClick: () => { this.openMessagesSheet(); },
+          primarySymbol: 'sys.symbol.gearshape',
+          primaryAccessibility: this.t('设置'),
+          onPrimaryClick: () => { this.onOpenShortcutRoute('settings'); }
+        })
+      } else {
+        HarmonyPageHeader({
+          contentMaxWidth: HarmonyAdaptiveLayout.DASHBOARD_MAX_WIDTH_VP,
+          title: this.t('系统监控与诊断'),
+          leadingPrimarySymbol: 'sys.symbol.chevron_backward',
+          leadingPrimaryAccessibility: this.t('返回'),
+          onLeadingPrimaryClick: () => { this.onBack(); }
+        })
+      }
 
       Refresh({ refreshing: $$this.refreshing }) {
         Scroll(this.mainScroller) {
           Column() {
             Column({ space: 18 }) {
-              if (this.loading && !this.hasLoadedOnce) {
-                HarmonyBentoDashboardSkeleton()
-              } else {
+              if (this.presentationMode === 'mine') {
                 this.userProfileCardBuilder()
+                this.mineLibrarySummaryStripBuilder()
+                this.minePipelineSectionBuilder()
 
-                ForEach(this.visibleDashboardModules(), (mod: CustomModulePref) => {
-                  if (mod.enabled) {
-                    if (mod.id.startsWith('plugin_dashboard:')) {
-                      ForEach(this.pluginCards.filter((card: DashboardPluginCard): boolean => card.id === mod.id),
-                        (card: DashboardPluginCard) => { this.pluginCardView(card) },
-                        (card: DashboardPluginCard) => card.id)
-                    } else {
-                      this.renderDashboardModule(mod.id)
-                    }
+                if (this.canSplitMineOpsAndMonitor()) {
+                  Row({ space: 16 }) {
+                    Column() {
+                      this.mineOperationGroupBuilder(this.t('管理与扩展'), this.mineOperationEntries())
+                    }.layoutWeight(1)
+                    Column() {
+                      this.mineSystemMonitorCardBuilder()
+                    }.layoutWeight(1)
                   }
-                }, (mod: CustomModulePref) => {
-                  // 保留排序身份，同时让 ArkUI 在插件内容刷新后重新挂载该卡片。
-                  const revision = mod.id.startsWith('plugin_dashboard:') ? this.pluginContentRevision : 0;
-                  return `dm_${mod.id}_${mod.enabled}_${this.resourceSearchEnable}_${revision}`;
-                })
+                  .width('100%')
+                  .alignItems(VerticalAlign.Top)
+                } else {
+                  this.mineOperationGroupBuilder(this.t('管理与扩展'), this.mineOperationEntries())
+                  if (this.isSuperuser) {
+                    this.mineSystemMonitorCardBuilder()
+                  }
+                }
+
+                // 插件自动注册的仪表板组件统一呈现于「我的」主页面，不在监控子页重复加载或渲染。
+                ForEach(
+                  this.visibleDashboardModules().filter((m: CustomModulePref) => m.enabled && m.id.startsWith('plugin_dashboard:')),
+                  (mod: CustomModulePref) => {
+                    ForEach(this.pluginCards.filter((card: DashboardPluginCard): boolean => card.id === mod.id),
+                      (card: DashboardPluginCard) => { this.pluginCardView(card) },
+                      (card: DashboardPluginCard) => card.id)
+                  },
+                  (mod: CustomModulePref) => `mine_pm_${mod.id}_${this.pluginContentRevision}`
+                )
 
                 if (this.pluginRefreshFailed) {
-                  Button(harmonyText(this.locale, this.getUIContext(), '重试加载插件卡片'))
+                  Button(this.t('重试加载插件卡片'))
                     .buttonStyle(ButtonStyleMode.TEXTUAL)
                     .onClick(() => { this.refreshPluginCards(); })
                 }
+
+                // 只要存在已注册的插件仪表盘卡片，即在「我的」底部保留显隐与排序入口，隐藏全部后仍可重新开启。
+                if (this.isSuperuser && this.pluginCards.length > 0) {
+                  Row({ space: 8 }) {
+                    SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
+                      .fontSize(16)
+                      .fontColor([mpPrimaryText(this.isDark)])
+                    Text(this.t('自定义插件卡片'))
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(mpPrimaryText(this.isDark))
+                  }
+                  .height(42)
+                  .padding({ left: 20, right: 20 })
+                  .borderRadius(21)
+                  .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                  .border({ width: 0.6, color: HarmonyThemeColors.borderSubtle(this.isDark), radius: 21 })
+                  .onClick(() => { this.showModulesSheet = true; })
+                }
+              } else if (this.loading && !this.hasLoadedOnce) {
+                HarmonyBentoDashboardSkeleton()
+              } else {
+                // 系统监控与诊断模式：1. 6 项常用工具（手机 3×2 / 平板 6×1）
+                Column({ space: 10 }) {
+                  Text(this.t('常用工具'))
+                    .fontSize(18)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(mpPrimaryText(this.isDark))
+                    .width('100%')
+
+                  Grid() {
+                    ForEach(HARMONY_DIAG_TOOL_TILES, (tool: SystemDiagToolItem) => {
+                      GridItem() {
+                        Column() {
+                          CinematicPanel({ panelPadding: 12, cornerRadius: 20, interactive: true }) {
+                            Column({ space: 8 }) {
+                              SymbolGlyph($r(tool.symbolName))
+                                .fontSize(22)
+                                .fontColor([mpPrimaryText(this.isDark)])
+                              Text(this.t(tool.title))
+                                .fontSize(12)
+                                .fontWeight(FontWeight.Medium)
+                                .fontColor(mpPrimaryText(this.isDark))
+                                .maxLines(1)
+                                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                            }
+                            .width('100%')
+                            .height(58)
+                            .justifyContent(FlexAlign.Center)
+                            .alignItems(HorizontalAlign.Center)
+                          }
+                        }
+                        .width('100%')
+                        .onClick(() => this.onOpenShortcutRoute(tool.routeId))
+                      }
+                    }, (tool: SystemDiagToolItem) => tool.routeId)
+                  }
+                  .columnsTemplate(this.contentWidthVp() >= 720 ? '1fr 1fr 1fr 1fr 1fr 1fr' : '1fr 1fr 1fr')
+                  .columnsGap(10)
+                  .rowsGap(10)
+                  .width('100%')
+                }.width('100%')
+
+                // 2. 可编排主机监控仪表盘模块（不含媒体库统计、最近入库、整理趋势与插件仪表板）
+                ForEach(
+                  this.visibleDashboardModules().filter((m: CustomModulePref) =>
+                    m.id !== 'media_stats' && m.id !== 'recent' && m.id !== 'transfer_trend' && !m.id.startsWith('plugin_dashboard:')
+                  ),
+                  (mod: CustomModulePref) => {
+                    if (mod.enabled) {
+                      this.renderDashboardModule(mod.id)
+                    }
+                  },
+                  (mod: CustomModulePref) => `dm_${mod.id}_${mod.enabled}_${this.resourceSearchEnable}`
+                )
 
                 Row({ space: 8 }) {
                   SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
                     .fontSize(16)
                     .fontColor([mpPrimaryText(this.isDark)])
-                  Text(harmonyText(this.locale, this.getUIContext(), '自定义我的模块'))
+                  Text(this.t('自定义监控模块'))
                     .fontSize(14)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(mpPrimaryText(this.isDark))
@@ -1742,7 +2345,12 @@ export struct HarmonyDashboardPage {
           this.onNavScrollOffset(off ? off.yOffset : 0);
         })
       }
-      .onRefreshing(() => { this.refreshDashboard(); })
+      .onRefreshing(() => {
+        this.refreshDashboard();
+        if (this.presentationMode === 'mine') {
+          this.loadHubOverview();
+        }
+      })
       .layoutWeight(1)
 
       Blank().width(0).height(0).bindSheet($$this.showMessagesSheet, this.messagesSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {

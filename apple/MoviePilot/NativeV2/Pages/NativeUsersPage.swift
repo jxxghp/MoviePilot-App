@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor
 struct NativeUsersPage: View {
   let session: NativeSession
+  var showsNavigationTitle: Bool = true
 
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @State private var users: [NativeUserRecord] = []
@@ -83,7 +84,9 @@ struct NativeUsersPage: View {
       .modifier(NativeSoftTopScrollEdge())
       .accessibilityIdentifier("native-users-scroll")
     }
-    .navigationTitle(users.isEmpty ? "用户管理" : "用户管理 (\(users.count))")
+    .navigationTitle(
+      showsNavigationTitle ? (users.isEmpty ? "用户管理" : "用户管理 (\(users.count))") : ""
+    )
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .searchable(text: $searchText, prompt: "按用户名或邮箱筛选")

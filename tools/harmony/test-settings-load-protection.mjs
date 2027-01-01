@@ -34,7 +34,7 @@ vm.runInNewContext(compile(fs.readFileSync(path.join(root,
   'harmony/commons/core_rust_bridge/src/main/ets/api/UserFormOptions.ets'), 'utf8')), { exports: userOptions })
 
 const systemTypes = {}
-for (const name of ['SystemField', 'SystemForm', 'SystemPolicy', 'ScrapingField', 'ScrapingForm', 'ScrapingPolicy', 'LlmProviderSettings', 'PluginSourceBinding']) {
+for (const name of ['PluginSourceBinding']) {
   const source = fs.readFileSync(path.join(root, 'harmony/commons/core_rust_bridge/src/main/ets/api', name + '.ets'), 'utf8')
   vm.runInNewContext(compile(source), { exports: systemTypes, require: () => systemTypes })
 }
@@ -42,7 +42,7 @@ for (const name of ['SystemField', 'SystemForm', 'SystemPolicy', 'ScrapingField'
 /** 提供合成传输回执，读取/解析/写入保护执行真实仓库实现。 */
 function repository() {
   const exports = {}
-  vm.runInNewContext(compiledRepo, { exports, require: module => module === '@kit.ArkTS' ? { JSON: { parse: JSON.parse, stringify: JSON.stringify, BigIntMode: { PARSE_AS_BIGINT: 1 } } } : module === './UserFormOptions' ? userOptions : ['./SystemPolicy', './ScrapingPolicy', './LlmProviderSettings', './PluginSourceBinding'].includes(module) ? systemTypes : {} })
+  vm.runInNewContext(compiledRepo, { exports, require: module => module === '@kit.ArkTS' ? { JSON: { parse: JSON.parse, stringify: JSON.stringify, BigIntMode: { PARSE_AS_BIGINT: 1 } } } : module === './UserFormOptions' ? userOptions : module === './PluginSourceBinding' ? systemTypes : {} })
   const repo = Object.create(exports.MoviePilotRepository.prototype)
   repo.resolveImageUrl = value => value ?? ''
   const values = {
@@ -79,10 +79,7 @@ function method(name) {
 const pageMethods = ['userEditorOriginal', 'userEditorOriginalSettings', 'userEditorOriginalFeature', 'userEditorProfileFields',
   'openUserEditor', 'canSubmitUserForm', 'saveUserForm', 'setUserFeatures', 'visibleUserFeatures', 'selectUserCategory',
   'userCategoryEnabled', 'setUserCategory', 'openSubscribeSearchSettings', 'selectedRuleGroups', 'toggleRuleGroup', 'subscriptionEnvironment', 'subscriptionValues', 'pendingSubscriptionKeys', 'saveSubscribeSearchSettings',
-  'openMediaSourcesSettings', 'saveMediaSourcesSettings', 'loadScrapingSettings', 'closeScrapingSheet', 'scrapingRows', 'scrapingGroups',
-  'setScrapingValue', 'scrapingChanged', 'saveScrapingSettings',
-  'canOpenAssistantSettings', 'onAppAgentPolicyChanged', 'openSystemEnvSheet', 'openAssistantSettingsSheet', 'openScopedSystemEnvSheet', 'isSystemGroupInScope',
-  'setSystemValue', 'systemRows', 'systemGroups', 'systemChanged', 'closeSystemEnvSheet', 'saveSystemEnvSettings', 'openDefaultSubscribeRuleEditor',
+  'openMediaSourcesSettings', 'saveMediaSourcesSettings', 'canShowFloatingAssistantToggle', 'openDefaultSubscribeRuleEditor',
   'openDanmakuAdminSheet', 'applyDanmakuConfigToForm', 'buildDanmakuConfigPayload', 'clearDanmakuCacheNow', 'saveNotifChannel', 'executeDeleteItem']
 const compiledPage = compile(`exports.Page = class { ${pageMethods.map(method).join('\n')} }`)
 
@@ -97,8 +94,7 @@ function page(repo) {
   return Object.assign(new exports.Page(), {
     userEditorRevision: 0, userName: "admin", musicEnabled: true, resourceSearchEnable: true, subRulesLoadSeq: 0, savingSubSearch: false, loadingSubRules: false, subRulesLoaded: false,
     mediaSourcesLoadSeq: 0, savingMediaSources: false, loadingMediaSources: false, mediaSourcesLoaded: false,
-    scrapingLoadSeq: 0, scrapingLoading: false, scrapingPolicy: null, scrapingSaving: false, showDirectoriesSheet: true,
-    appAgentEnabled: true, isSuperuser: repo.isSuperuser, sysEnvLoadSeq: 0, sysEnvLoading: false, sysEnvLoaded: false, sysEnvSaving: false,
+    showDirectoriesSheet: true, appAgentEnabled: true, agentFloatingAvailable: true, isSuperuser: repo.isSuperuser,
     dmLoadSeq: 0, dmLoaded: false, dmLoading: false, dmBusy: false, defaultRuleLoadSeq: 0,
     notice: '', searchSource: 'old-draft', subscribeMode: 'old-mode', searchSourcesList: ['old-draft'],
     loadSettingsSummary: async () => {},
@@ -113,7 +109,7 @@ test('严格标量/站点/映射读取区分未知与明确未设置值，错误
   const { repo } = repository()
   const readers = [() => repo.fetchSystemSettingString('SEARCH_SOURCE', 'themoviedb'),
     () => repo.fetchSystemSettingBool('MEDIASERVER_SYNC', true), () => repo.fetchSystemSettingNumberArray('RssSites'),
-    () => repo.readScrapingPolicy(repo.settingsSessionGeneration())]
+  ]
   for (const failed of failures) {
     repo.get = async () => failed
     for (const read of readers) await assert.rejects(read)
@@ -130,7 +126,6 @@ test('严格标量/站点/映射读取区分未知与明确未设置值，错误
   assert.equal(await readers[0](), 'themoviedb')
   assert.equal(await readers[1](), true)
   assert.equal((await readers[2]()).length, 0)
-  assert.equal((await readers[3]()).initial.music_lyrics, 'upgrade')
 })
 
 test('订阅规则只接受明确成功封套，成功读取才允许保持已有选择保存', async () => {
@@ -372,192 +367,6 @@ test('媒体源全部成功才完成，读取失败与保存异常均保留草�
   assert.equal(view.showMediaSourcesSheet, false)
 })
 
-test('刮削读取失败不写，旧布尔值和覆盖别名正确展示，失败保留草稿，回读确认后禁止重复保存', async () => {
-  const { repo, writes, values } = repository()
-  const view = page(repo)
-  const get = repo.get
-  repo.get = async () => ({ status: 503, body: '{}' })
-  await view.loadScrapingSettings()
-  await view.saveScrapingSettings()
-  assert.equal(writes.length, 0)
-  repo.get = get
-  Object.assign(values.ScrapingSwitchs, { movie_disc: 'always', tv_nfo: false })
-  await view.loadScrapingSettings()
-  assert.equal(view.showDirectoriesSheet, false)
-  assert.equal(view.showScrapingSheet, true)
-  assert.equal(view.scrapingChanged(), false)
-  assert.equal(view.scrapingDraft.movie_disc, 'overwrite')
-  assert.equal(view.scrapingDraft.tv_nfo, 'skip')
-  assert.equal(view.scrapingDraft.movie_nfo, 'missingOnly')
-  assert.equal(view.scrapingDraft.music_lyrics, 'upgrade')
-  const rows = view.scrapingGroups().flatMap(name => view.scrapingRows(name))
-  assert.equal(rows.length, 28)
-  assert.deepEqual(Array.from(rows.filter(row => row.options.includes('upgrade')), row => row.key), ['music_lyrics'])
-  view.setScrapingValue(rows[0], 'upgrade')
-  assert.equal(view.scrapingChanged(), false)
-  view.setScrapingValue(rows[0], 'skip')
-  values.ScrapingSwitchs = { ...values.ScrapingSwitchs, tv_poster: 'overwrite' }
-  await view.saveScrapingSettings()
-  assert.deepEqual(writes[0].value, { ...values.ScrapingSwitchs, movie_nfo: 'skip' })
-  assert.match(view.scrapingNotice, /失败/)
-  assert.equal(view.scrapingDraft.movie_nfo, 'skip')
-  repo.postJson = async () => ({ status: 200, body: '{"success":false}' })
-  await view.saveScrapingSettings()
-  assert.match(view.scrapingNotice, /失败/)
-  repo.postJson = async (parts, body) => {
-    assert.deepEqual(Array.from(parts), ['system', 'setting', 'ScrapingSwitchs'])
-    values.ScrapingSwitchs = JSON.parse(body)
-    writes.push(values.ScrapingSwitchs)
-    return response(null)
-  }
-  await view.saveScrapingSettings()
-  assert.equal(view.scrapingChanged(), false)
-  assert.match(view.scrapingNotice, /已保存/)
-  await view.saveScrapingSettings()
-  assert.equal(writes.length, 2)
-})
-
-test('刮削拒绝非法策略、并发冲突与换号，隐藏音乐后排除草稿，下滑关闭后忽略迟到结果', async () => {
-  const { repo, values, writes } = repository()
-  const view = page(repo)
-  for (const wrong of [null, 1, 'true', 'upgrade', 'unknown']) {
-    values.ScrapingSwitchs = { movie_nfo: wrong }
-    await view.loadScrapingSettings()
-    assert.equal(view.scrapingPolicy, null)
-  }
-  values.ScrapingSwitchs = { movie_nfo: true }
-  await view.loadScrapingSettings()
-  const policy = view.scrapingPolicy
-  view.setScrapingValue(view.scrapingRows('音乐').at(-1), 'skip')
-  view.musicEnabled = false
-  assert.equal(view.scrapingRows('音乐').length, 0)
-  assert.equal(view.scrapingGroups().length, 4)
-  assert.equal(view.scrapingChanged(), false)
-  assert.equal(policy.update(view.scrapingDraft, policy, false), null)
-  view.setScrapingValue(view.scrapingRows('电影')[0], 'skip')
-  values.ScrapingSwitchs = { movie_nfo: 'overwrite' }
-  await view.saveScrapingSettings()
-  assert.match(view.scrapingNotice, /失败/)
-  values.ScrapingSwitchs = { movie_nfo: true }
-  repo.nativePasskeySessionGeneration++
-  await view.saveScrapingSettings()
-  assert.equal(writes.length, 0)
-  const loading = view.loadScrapingSettings()
-  view.closeScrapingSheet()
-  await loading
-  assert.equal(view.scrapingPolicy, null)
-  assert.equal(view.showScrapingSheet, false)
-  repo.isSuperuser = false
-  await view.loadScrapingSettings()
-  assert.equal(view.showScrapingSheet, false)
-})
-
-test('高级设置未知不可写，成功快照仅保存修改字段，不把缺项或null展示默认写回', async () => {
-  const { repo, writes } = repository()
-  const view = page(repo)
-  const get = repo.get
-  repo.get = async () => ({ status: 500, body: '{}' })
-  await view.openSystemEnvSheet()
-  await view.saveSystemEnvSettings()
-  assert.equal(view.sysEnvLoaded, false)
-  assert.equal(writes.length, 0)
-  repo.get = get
-  await view.openSystemEnvSheet()
-  await view.saveSystemEnvSettings()
-  assert.equal(writes.length, 0)
-  await view.openSystemEnvSheet()
-  view.setSystemValue('DEBUG', 'true')
-  view.setSystemValue('GITHUB_PROXY', 'not-provided-by-server')
-  await view.saveSystemEnvSettings()
-  assert.deepEqual(writes[0], { key: 'env', value: { DEBUG: true } })
-  for (const data of [{}, { VERSION: '3', DEBUG: {} }, { VERSION: '3', TRANSFER_THREADS: [] }]) {
-    repo.get = async () => response(data)
-    await assert.rejects(() => repo.fetchSystemEnv())
-  }
-})
-
-test('智能助手设置独立读写模型组，非管理员仅在允许悬浮入口时打开', async () => {
-  const { repo, writes, env } = repository()
-  Object.assign(env, { AI_AGENT_ENABLE: true, LLM_MODEL: 'synthetic' })
-  const send = repo.postJson
-  repo.postJson = async (segments, body) => {
-    Object.assign(env, JSON.parse(body))
-    return send(segments, body)
-  }
-  const view = page(repo)
-  await view.openSystemEnvSheet()
-  assert.equal(view.systemRows('智能助手').length, 0)
-  assert.equal(view.systemRows('模型与音频').length, 0)
-  view.setSystemValue('LLM_MODEL', 'outside-scope')
-  assert.equal(view.sysDraft.LLM_MODEL, 'synthetic')
-  view.closeSystemEnvSheet()
-
-  await view.openAssistantSettingsSheet()
-  assert.deepEqual(Array.from(view.systemGroups()), ['智能助手', '模型与音频'])
-  view.setSystemValue('LLM_MODEL', 'updated-model')
-  view.setSystemValue('DEBUG', 'true')
-  await view.saveSystemEnvSettings()
-  assert.deepEqual(writes, [{ key: 'env', value: { LLM_MODEL: 'updated-model' } }])
-
-  repo.isSuperuser = false
-  view.isSuperuser = false
-  let reads = 0
-  const get = repo.get
-  repo.get = async segments => {
-    reads++
-    return get(segments)
-  }
-  await view.openAssistantSettingsSheet()
-  assert.equal(view.showSystemEnvSheet, false)
-  view.agentFloatingAvailable = true
-  await view.openAssistantSettingsSheet()
-  assert.equal(view.showSystemEnvSheet, true)
-  assert.equal(view.sysEnvLoaded, false)
-  assert.equal(view.sysPolicy, null)
-  assert.equal(reads, 0)
-})
-
-test('APP_AGENT_ENABLE 关闭后管理与普通账号均不可打开助手，关闭在途配置不影响高级设置', async () => {
-  const { repo, writes } = repository()
-  const view = page(repo)
-  const original = repo.readSystemPolicy.bind(repo)
-  let reads = 0
-  repo.readSystemPolicy = async owner => { reads++; return original(owner) }
-  view.appAgentEnabled = false
-  view.agentFloatingAvailable = true
-  for (const admin of [false, true]) {
-    view.isSuperuser = repo.isSuperuser = admin
-    assert.equal(view.canOpenAssistantSettings(), false)
-    await view.openAssistantSettingsSheet()
-    await view.openScopedSystemEnvSheet('assistant')
-    assert.ok(!view.showSystemEnvSheet)
-  }
-  assert.equal(reads, 0)
-  await view.openSystemEnvSheet()
-  view.onAppAgentPolicyChanged()
-  assert.equal(view.showSystemEnvSheet, true)
-  assert.equal(view.sysEnvLoaded, true)
-  view.closeSystemEnvSheet()
-  view.appAgentEnabled = true
-  view.agentFloatingAvailable = false
-  assert.equal(view.canOpenAssistantSettings(), true)
-  const result = await original(repo.settingsSessionGeneration())
-  let resolvePolicy
-  repo.readSystemPolicy = () => new Promise(resolve => { resolvePolicy = resolve })
-  const pending = view.openAssistantSettingsSheet()
-  view.showLlmAuthSheet = view.showAgentMcpSheet = view.showLlmModelPicker = true
-  view.appAgentEnabled = false
-  view.onAppAgentPolicyChanged()
-  resolvePolicy(result)
-  await pending
-  await view.saveSystemEnvSettings()
-  assert.equal(view.showSystemEnvSheet || view.showLlmAuthSheet || view.showAgentMcpSheet || view.showLlmModelPicker, false)
-  assert.equal(view.sysPolicy, null)
-  assert.equal(view.sysEnvLoaded, false)
-  assert.deepEqual(Object.keys(view.sysDraft), [])
-  assert.equal(writes.length, 0)
-})
-
 test('默认规则读取失败不创建编辑器；成功规则的未知字段保存时保留', async () => {
   const { repo, writes } = repository()
   const view = page(repo)
@@ -618,8 +427,6 @@ test('写入业务失败及非法成功页不报告成功，通知保存失败�
     repo.postJson = async () => failure
     assert.equal(await repo.saveSystemSettingScalar('SEARCH_SOURCE', '"douban"'), false)
     assert.equal(await repo.saveSystemSettingNumberArray('RssSites', []), false)
-    const original = await repo.readScrapingPolicy(repo.settingsSessionGeneration())
-    await assert.rejects(() => repo.saveScrapingPolicy(original, { ...original.initial, movie_nfo: 'skip' }))
     assert.equal(await repo.saveSystemEnv({}), false)
   }
   for (const malformed of [{}, { success: false }, { success: 'true' }, { success: 1 }, { success: null }]) {
@@ -627,8 +434,6 @@ test('写入业务失败及非法成功页不报告成功，通知保存失败�
     repo.postJson = async () => ({ status: 200, body: JSON.stringify(malformed) })
     assert.equal(await repo.saveSystemSettingScalar('SEARCH_SOURCE', '"douban"'), false)
     assert.equal(await repo.saveSystemSettingNumberArray('RssSites', []), false)
-    const original = await repo.readScrapingPolicy(repo.settingsSessionGeneration())
-    await assert.rejects(() => repo.saveScrapingPolicy(original, { ...original.initial, movie_nfo: 'skip' }))
     assert.equal(await repo.saveSystemEnv({}), false)
     assert.equal(writes.length, 0)
   }
@@ -1016,13 +821,6 @@ test('资源功能关闭时管理权限批量选择不更改站点与下载，�
   assert.equal(editor.userEditorFeatures['manage.site'], true)
   assert.equal(editor.userEditorFeatures['manage.workflow'], false)
   assert.deepEqual(Array.from(editor.visibleUserFeatures('search')), [])
-  const env = { VERSION: '3', DEBUG: false, MUSIC_ENABLE: true, MUSIC_SITE_ACCESS_ENABLE: true,
-    MODULE_ENABLE: { IndexerModule: true, RedisModule: true, SubtitleModule: true } }
-  const modules = Object.keys(env.MODULE_ENABLE).map(id => ({ id, name: id, enabled: true }))
-  const policy = new systemTypes.SystemPolicy(1, env, modules)
-  const draft = { ...policy.initial, 'module:IndexerModule': 'false', 'module:RedisModule': 'false', MUSIC_SITE_ACCESS_ENABLE: 'false' }
-  const changed = JSON.parse(JSON.stringify(policy.patch(draft, policy, false)))
-  assert.deepEqual(changed, { MODULE_ENABLE: { IndexerModule: true, RedisModule: false, SubtitleModule: true } })
 })
 
 test('用户编辑只改邮箱不物化缺省权限，明确清空渠道和批量选择保留隐藏项及插件权限', async () => {
@@ -1104,62 +902,8 @@ test('用户列表拒绝重复或不完整身份，迟到的保存失败不能�
   assert.equal(editor.showUserEditorSheet, true)
 })
 
-test('高级设置保留未知模块，兼容旧更新开关并在部分成功后只重试失败项', async () => {
-  const { repo, env, writes } = repository()
-  const view = page(repo)
-  Object.assign(env, { MODULE_ENABLE: { legacy: false }, DB_TYPE: 'postgresql', DB_WAL_ENABLE: false,
-    MOVIEPILOT_AUTO_UPDATE: true, GITHUB_TOKEN: null, SECURITY_IMAGE_DOMAINS: [], LOG_BACKUP_COUNT: 3 })
-  const modules = [{ id: 'demo', name: '演示', enabled: true }]
-  repo.get = async path => response(path.at(-1) === 'env' ? env : { modules })
-  repo.postJson = async (path, body) => {
-    writes.push(JSON.parse(body))
-    env.DEBUG = true
-    if (writes.length > 1) {
-      env.MODULE_ENABLE = writes.at(-1).MODULE_ENABLE
-      modules[0].enabled = false
-    }
-    return response(null)
-  }
-  await view.openSystemEnvSheet()
-  assert.equal(view.sysDraft.MOVIEPILOT_AUTO_UPDATE, 'true')
-  assert.equal(view.sysDraft.GITHUB_TOKEN, undefined)
-  const group = view.sysPolicy.fields.find(row => row.key === 'DB_WAL_ENABLE').group
-  assert.equal(view.systemRows(group).some(row => row.key === 'DB_WAL_ENABLE'), false)
-  assert.ok(view.systemGroups().includes('内置模块'))
-  view.setSystemValue('DEBUG', 'true')
-  view.setSystemValue('module:demo', 'false')
-  view.setSystemValue('SECURITY_IMAGE_DOMAINS', 'a,,b')
-  await view.saveSystemEnvSettings()
-  assert.equal(writes.length, 0)
-  view.setSystemValue('SECURITY_IMAGE_DOMAINS', '')
-  await view.saveSystemEnvSettings()
-  assert.equal(view.showSystemEnvSheet, true)
-  assert.deepEqual(writes[0], { DEBUG: true, MODULE_ENABLE: { demo: false, legacy: false } })
-  await view.saveSystemEnvSettings()
-  assert.deepEqual(writes[1], { MODULE_ENABLE: { demo: false, legacy: false } })
-  assert.equal(view.showSystemEnvSheet, false)
-  assert.equal(view.sysPolicy, null)
-  env.MOVIEPILOT_AUTO_UPDATE = 'release'
-  await view.openSystemEnvSheet()
-  assert.equal(view.sysDraft.MOVIEPILOT_AUTO_UPDATE, 'true')
-  view.setSystemValue('LOG_BACKUP_COUNT', '5')
-  env.LOG_BACKUP_COUNT = 4
-  await view.saveSystemEnvSettings()
-  assert.equal(writes.length, 2)
-  env.LOG_BACKUP_COUNT = 3
-  repo.nativePasskeySessionGeneration++
-  await view.saveSystemEnvSettings()
-  assert.equal(writes.length, 2)
-  modules.push(modules[0])
-  await view.openSystemEnvSheet()
-  assert.equal(view.sysEnvLoaded, false)
-  repo.isSuperuser = false
-  await assert.rejects(() => repo.readSystemPolicy(repo.settingsSessionGeneration()))
-})
-
-test('设置首页按方案 B 聚焦五组（媒体链路 / 消息通知 / 通用偏好 / 系统维护 / 账号安全），且枚举与非长文本字段统一右对齐布局', () => {
-  assert.match(pageSource, /媒体链路[\s\S]*?title:\s*this\.settingsText\('整理与目录'\)[\s\S]*?消息通知[\s\S]*?通用偏好[\s\S]*?title:\s*this\.settingsText\('播放偏好'\)[\s\S]*?title:\s*this\.settingsText\('智能助手'\)[\s\S]*?系统维护[\s\S]*?title:\s*this\.settingsText\('高级设置'\)[\s\S]*?账号安全/)
-  assert.match(pageSource, /isSystemMultilineField\(row\)/)
-  assert.match(pageSource, /HarmonyFormValueRow\(\{[\s\S]*?value:\s*this\.systemOptionLabel\(row\),[\s\S]*?isPicker:\s*true[\s\S]*?bindMenu\(this\.systemOptionMenuBuilder\(row\)\)/)
-  assert.match(pageSource, /HarmonyFormMultilineRow\(\{[\s\S]*?label:\s*row\.title/)
+test('设置首页按方案 B 聚焦五组（媒体链路 / 消息通知 / 通用偏好 / 系统维护 / 账号安全），已移除高级设置与刮削设置并保留悬浮智能助手入口开关', () => {
+  assert.match(pageSource, /媒体链路[\s\S]*?title:\s*this\.settingsText\('整理与目录'\)[\s\S]*?消息通知[\s\S]*?通用偏好[\s\S]*?title:\s*this\.settingsText\('播放偏好'\)[\s\S]*?this\.settingsText\('悬浮智能助手'\)[\s\S]*?系统维护[\s\S]*?账号安全/)
+  assert.doesNotMatch(pageSource, /title:\s*this\.settingsText\('高级设置'\)/)
+  assert.doesNotMatch(pageSource, /刮削设置/)
 })

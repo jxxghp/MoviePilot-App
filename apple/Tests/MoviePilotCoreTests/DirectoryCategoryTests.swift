@@ -17,7 +17,7 @@ struct DirectoryCategoryTests {
     #expect(one.resolve(type: "电影", id: "", path: "院线") == nil)
     #expect(one.resolve(type: "电影", id: "movie.a", path: "华语/院线") == nil)
     #expect(one.resolve(type: "电视剧", id: "Movie.A", path: "") == nil)
-    #expect(throws: SystemPolicy.Failure.invalid) { try catalog(row + "," + row) }
+    #expect(throws: DirectoryCatalogError.invalid) { try catalog(row + "," + row) }
     let two = try catalog(row + "," + row.replacingOccurrences(of: "Movie.A", with: "Movie.B"))
     #expect(two.resolve(type: "电影", id: "", path: "华语/院线") == nil)
     let disabled = try catalog(row.replacingOccurrences(of: "true", with: "false"))
@@ -58,7 +58,7 @@ struct DirectoryCategoryTests {
     #expect(try source.options(to: target, sameInstance: false).map(\.0) == ["", "copy"])
     #expect(
       try source.options(to: source, sameInstance: true).map(\.0) == ["", "copy", "link", "move"])
-    #expect(throws: SystemPolicy.Failure.invalid) {
+    #expect(throws: DirectoryCatalogError.invalid) {
       try source.options(to: modes(#"{"transtype":{"copy":" "}}"#), sameInstance: false)
     }
   }

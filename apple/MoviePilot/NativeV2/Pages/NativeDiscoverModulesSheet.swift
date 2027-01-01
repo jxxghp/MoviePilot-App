@@ -25,18 +25,14 @@ struct NativeDiscoverModuleID: RawRepresentable, Hashable, Codable, Identifiable
   static let mediaLibrary = NativeDiscoverModuleID(rawValue: "mediaLibrary")
   static let categories = NativeDiscoverModuleID(rawValue: "categories")
 
-  /// 内置 11 大默认模块顺序。
+  /// 仅保留公网媒体发现模块；媒体服务器相关区块（继续观看 / 媒体库 / 最新入库 / 我的收藏）已迁至独立「片库」标签。
   static let allCases: [NativeDiscoverModuleID] = [
-    .continueWatching,
     .movies,
     .television,
     .trending,
     .doubanMusic,
     .doubanShowing,
     .doubanTop250,
-    .latest,
-    .favorites,
-    .mediaLibrary,
     .categories,
   ]
 
@@ -155,22 +151,25 @@ struct NativeDiscoverModuleItem: Identifiable, Codable, Equatable, Sendable {
     }
   }
 
-  /// 合并服务端保存的配置与内置默认模块。
+  /// 已迁至独立「片库」标签的遗留发现模块标识，恢复旧配置时自动剔除。
+  private static let movedToLibraryIDs: Set<NativeDiscoverModuleID> = [
+    .continueWatching,
+    .mediaLibrary,
+    .latest,
+    .favorites,
+  ]
+
+  /// 合并服务端保存的配置与内置默认模块，自动剔除已迁往「片库」的旧模块。
   static func normalized(_ raw: [NativeDiscoverModuleItem]?) -> [NativeDiscoverModuleItem] {
     guard let raw, !raw.isEmpty else { return defaults }
     var seen: Set<NativeDiscoverModuleID> = []
     var result: [NativeDiscoverModuleItem] = []
-    for item in raw where seen.insert(item.id).inserted {
+    for item in raw
+    where !movedToLibraryIDs.contains(item.id) && seen.insert(item.id).inserted {
       result.append(item)
     }
     for fallback in defaults where seen.insert(fallback.id).inserted {
-      if fallback.id == .categories,
-        let mediaIdx = result.firstIndex(where: { $0.id == .mediaLibrary })
-      {
-        result.insert(fallback, at: mediaIdx + 1)
-      } else {
-        result.append(fallback)
-      }
+      result.append(fallback)
     }
     return result
   }

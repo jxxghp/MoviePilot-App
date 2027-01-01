@@ -93,7 +93,7 @@ function extractIndexMethod(name) {
 
 const compiledIndexMethods = ts.transpileModule(
   `export class IndexHarness { ${[
-    'applyDeepLinkJson', 'deepLinkDeniedReason', 'canUsePermissionCategory', 'libraryTab', 'settingsTab', 'permissionRouteName',
+    'applyDeepLinkJson', 'deepLinkDeniedReason', 'canUsePermissionCategory', 'canUseSearchEntry', 'firstAllowedMainTab', 'permissionRouteName',
     'normalizeNavigationForPermissions', 'pushRoute', 'switchTab', 'popRoute', 'snapshotTabRoutes',
     'restoreTabRoutes', 'deniedSavedRoute', 'clearSessionNavigation', 'rememberFileLocation', 'currentRoute',
     'discardCurrentTabRoutes', 'restoreSavedTabRoutes',
@@ -113,7 +113,7 @@ test('切换主 Tab 保持各自的二级路由和返回顺序', () => {
       resetActiveInteraction: () => {}, bindPendingToRoute: () => {},
       releaseRoute: key => released.push(key), clear: () => released.push('all'),
     },
-    MAIN_TAB_ORDER: ['discover', 'subscribe', 'dashboard', 'more'],
+    MAIN_TAB_ORDER: ['discover', 'library', 'subscribe', 'dashboard'],
   })
   const seenTabs = []
   const page = Object.assign(new indexExports.IndexHarness(), {
@@ -140,7 +140,7 @@ test('切换主 Tab 保持各自的二级路由和返回顺序', () => {
   assert.deepEqual(released, ['detail-key'])
   page.switchTab('subscribe')
   assert.deepEqual(Array.from(page.routeStack), ['calendar'])
-  assert.deepEqual(seenTabs, [1, 0, 1])
+  assert.deepEqual(seenTabs, [2, 0, 2])
   page.applyDeepLinkJson(JSON.stringify({ kind: 'dashboard' }))
   assert.equal(page.selectedTab, 'dashboard')
   assert.deepEqual(Array.from(page.routeStack), [])
@@ -162,10 +162,10 @@ test('恢复文件目录时保留实例和目录标识，权限撤回会丢弃�
     HarmonyMediaZoomStore: {
       resetActiveInteraction: () => {}, releaseRoute: key => released.push(key),
     },
-    MAIN_TAB_ORDER: ['discover', 'subscribe', 'dashboard', 'more'],
+    MAIN_TAB_ORDER: ['discover', 'library', 'subscribe', 'dashboard'],
   })
   const page = Object.assign(new indexExports.IndexHarness(), {
-    selectedTab: 'more',
+    selectedTab: 'dashboard',
     tabRouteStates: new Map(),
     permissionState: resolved({ manage: true }),
     resourceSearchEnable: true,
@@ -184,14 +184,14 @@ test('恢复文件目录时保留实例和目录标识，权限撤回会丢弃�
   page.rememberFileLocation(request, '115:account-b', '/shows/series/', folders)
   page.switchTab('discover')
   page.rememberFileLocation(request, 'local', '/stale/', [])
-  page.switchTab('more')
+  page.switchTab('dashboard')
   const restored = JSON.parse(page.fileOpenRequest)
   assert.equal(restored.storage, '115:account-b')
   assert.equal(restored.path, '/shows/series/')
   assert.deepEqual(restored.directories, folders)
   page.switchTab('discover')
   page.permissionState = resolved({ manage: false })
-  page.switchTab('more')
+  page.switchTab('dashboard')
   assert.deepEqual(Array.from(page.routeStack), [])
   assert.equal(page.fileOpenRequest, '')
   assert.deepEqual(released, ['zoom_1'])
@@ -276,7 +276,7 @@ test('被拒绝的实际深链不修改路由、文件打开请求或插件待�
   assert.equal(notices.length, 2)
 })
 
-test('管理员系统设置与用户深链保留受 admin 门禁的路由身份供后续权限重验', () => {
+test('管理员用户深链保留受 admin 门禁的路由身份供后续权限重验，旧 systemSettings 深链安全回落至设置首页', () => {
   const indexExports = {}
   const settingsRequests = []
   vm.runInNewContext(compiledIndexMethods.outputText, {
@@ -297,16 +297,15 @@ test('管理员系统设置与用户深链保留受 admin 门禁的路由身份�
     showPermissionToast: () => {},
   })
   page.applyDeepLinkJson(JSON.stringify({ kind: 'systemSettings' }))
-  assert.deepEqual(Array.from(page.routeStack), ['systemSettings'])
+  assert.deepEqual(Array.from(page.routeStack), ['settings'])
   assert.equal(page.routeZoomKeys.length, page.routeStack.length)
   page.applyDeepLinkJson(JSON.stringify({ kind: 'users' }))
   assert.deepEqual(Array.from(page.routeStack), ['users'])
-  const expected = [['mp_open_settings_sheet', 'system'], ['mp_open_settings_sheet', 'users']]
+  const expected = [['mp_open_settings_sheet', ''], ['mp_open_settings_sheet', 'users']]
   assert.deepEqual(settingsRequests, expected)
   page.permissionState = resolved({ manage: true })
   page.isSuperuser = false
-  page.applyDeepLinkJson(JSON.stringify({ kind: 'systemSettings' }))
-  page.applyDeepLinkJson(JSON.stringify({ kind: 'settings', sub: 'system' }))
+  page.applyDeepLinkJson(JSON.stringify({ kind: 'users' }))
   assert.deepEqual(settingsRequests, expected)
   assert.deepEqual(Array.from(page.routeStack), ['users'])
 })

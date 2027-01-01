@@ -42,6 +42,24 @@ final class NativeDiscoveryTests: XCTestCase {
     }
   }
 
+  /// 音乐、音频或 Navidrome 播放条目不得进入发现页「继续观看」栏目。
+  func testContinueWatchingExcludesMusicItems() throws {
+    let musicPayloads = [
+      #"{"item_id":"t1","title":"晴天","type":"音乐","item_type":"Audio","percent":40}"#,
+      #"{"item_id":"a1","title":"叶惠美","item_type":"MusicAlbum","percent":20}"#,
+      #"{"item_id":"n1","title":"七里香","server_type":"navidrome","percent":50}"#,
+    ]
+    for json in musicPayloads {
+      let row = try JSONDecoder().decode(NativeMediaServerPlayItem.self, from: Data(json.utf8))
+      XCTAssertNil(row.continueWatching(on: "MoviePilot Local"))
+    }
+    let movieJSON = #"{"item_id":"m1","title":"星际穿越","type":"电影","item_type":"Movie","percent":35}"#
+    let movieRow = try JSONDecoder().decode(
+      NativeMediaServerPlayItem.self, from: Data(movieJSON.utf8))
+    let card = try XCTUnwrap(movieRow.continueWatching(on: "MoviePilot Local"))
+    XCTAssertEqual(card.media.title, "星际穿越")
+  }
+
   /// 横栏已请求前两页后，完整网格应从第三页开始，重复整页不会无限重试。
   func testGridContinuesFromLoadedRail() {
     let rows = (1...60).map { NativeDiscoverMedia(id: String($0), title: "影片 \($0)") }

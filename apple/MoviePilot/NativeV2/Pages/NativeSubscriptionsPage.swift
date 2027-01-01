@@ -1011,23 +1011,7 @@ struct NativeSubscriptionsPage: View {
                 .disabled(index + 1 >= totalVisible || isSavingOrder)
               }
             } else {
-              HStack(spacing: 2) {
-                stateBadge(item)
-                Menu {
-                  cardMenuActions(for: item)
-                } label: {
-                  Image(systemName: "ellipsis.circle")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.white.opacity(0.88))
-                    .shadow(color: .black.opacity(0.50), radius: 2, y: 1)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .padding(.vertical, -10)
-                .padding(.trailing, -10)
-                .accessibilityLabel("更多订阅操作")
-                .accessibilityIdentifier("native-subscribe-more-\(item.id)")
-              }
+              stateBadge(item)
             }
           }
 

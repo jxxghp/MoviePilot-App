@@ -398,10 +398,11 @@ export struct HarmonyMediaDetailPage {
       if (num === epNum) { qIdx = queue.length; }
       const hitEp = this.tmdbEpisodes.find((e: MpTmdbEpisodeItem) => e.episodeNumber === num);
       const code = `S${String(seasonNum).padStart(2, '0')}E${String(num).padStart(2, '0')}`;
+      const displayServer = this.displayServerName(cur.serverName);
       queue.push({
         itemId: qid,
         title: hitEp ? `${cur.title} · ${code} · ${hitEp.title}` : `${cur.title} · ${code}`,
-        subtitle: cur.serverName,
+        subtitle: displayServer,
         server: cur.serverName,
         artworkUrl: (hitEp && hitEp.stillUrl.length > 0) ? hitEp.stillUrl : (cur.posterUrl || cur.backdropUrl),
         trackNumber: num
@@ -414,7 +415,7 @@ export struct HarmonyMediaDetailPage {
         this.onPlayMedia(buildPlaybackRequestFromStreamInfo(
           manifest,
           `${cur.title} · ${code} · ${epTitle}`,
-          cur.serverName || cur.year,
+          this.displayServerName(cur.serverName) || cur.year,
           {
             queue: queue.length > 1 ? queue : undefined,
             queueIndex: queue.length > 1 ? qIdx : undefined,
@@ -538,6 +539,11 @@ export struct HarmonyMediaDetailPage {
       this.statusMsg = '取消订阅请求异常';
     }
     this.mutatingSubscribe = false;
+  }
+
+  /** 将内置本地媒体库保留标识统一展示为「本地」，保留原始服务名供接口请求使用。 */
+  private displayServerName(server: string): string {
+    return server === 'MoviePilot Local' ? '本地' : server;
   }
 
   private sourceDisplayLabel(src: string): string {
@@ -980,7 +986,9 @@ export struct HarmonyMediaDetailPage {
                       SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
                         .fontSize(12)
                         .fontColor(['#5CE08A'])
-                      Text('已入库')
+                      Text(this.activeMedia().serverName.length > 0
+                        ? `已在 ${this.displayServerName(this.activeMedia().serverName)} 入库`
+                        : '已入库')
                         .fontSize(11)
                         .fontWeight(FontWeight.Medium)
                         .fontColor('#5CE08A')
@@ -1006,7 +1014,9 @@ export struct HarmonyMediaDetailPage {
               Button() {
                 Row({ space: 6 }) {
                   SymbolGlyph($r('sys.symbol.play_fill')).fontSize(16).fontColor([Color.White])
-                  Text('立即播放').fontSize(15).fontWeight(FontWeight.Bold).fontColor(Color.White)
+                  Text(this.activeMedia().serverName.length > 0
+                    ? `立即播放 · ${this.displayServerName(this.activeMedia().serverName)}`
+                    : '立即播放').fontSize(15).fontWeight(FontWeight.Bold).fontColor(Color.White)
                 }
               }
               .width('100%')

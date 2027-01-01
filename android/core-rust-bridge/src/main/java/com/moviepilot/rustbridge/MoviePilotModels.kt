@@ -918,9 +918,9 @@ data class AgentGlobalPolicyDto(
     /** 仅当后端启用了 Agent 且未隐藏全局悬浮入口时，才允许展示悬浮智能助手与形象开关。 */
     val canShowFloatingAssistant: Boolean get() = appAgentEnabled && enabled && !hideEntry
 
-    /** APP 关闭助手时管理员也不能配置；开启时保留既有管理权限规则。 */
-    fun canShowAssistantSettings(isAdmin: Boolean): Boolean =
-        appAgentEnabled && (isAdmin || canShowFloatingAssistant)
+    /** 仅当后端允许展示悬浮助手入口时在设置中提供入口形象显示开关。 */
+    fun canShowAssistantSettings(isAdmin: Boolean = false): Boolean =
+        canShowFloatingAssistant
 }
 
 /** 按稳定模块标识和目录类型识别站点及下载器检查，避免依赖本地化名称。 */

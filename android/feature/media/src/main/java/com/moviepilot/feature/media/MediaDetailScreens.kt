@@ -704,7 +704,7 @@ fun MediaDetailScreen(
                                             url = manifest.contentUrl,
                                             title = playTitleOverride ?: manifest.title.ifBlank { detail.title },
                                             subtitle = listOfNotNull(
-                                                manifest.server.ifBlank { targetSrv },
+                                                manifest.server.ifBlank { targetSrv }?.let { if (it == "MoviePilot Local") "本地" else it },
                                                 detail.year.ifBlank { null },
                                                 detail.type.ifBlank { null },
                                             ).joinToString(" · "),
@@ -842,10 +842,13 @@ fun MediaDetailScreen(
                                         shape = CircleShape,
                                         modifier = Modifier.weight(1f).height(actionBtnHeight),
                                     ) {
+                                        val displayServer = if (libraryStatus.server == "MoviePilot Local") "本地" else libraryStatus.server
                                         if (libraryStatus.server.isNotBlank()) {
                                             NativeEntityLogo(
                                                 kind = "mediaserver",
-                                                value = libraryStatus.serverType.ifBlank { libraryStatus.server },
+                                                value = libraryStatus.serverType.ifBlank {
+                                                    if (libraryStatus.server == "MoviePilot Local") "local" else libraryStatus.server
+                                                },
                                                 size = 17.dp,
                                                 cornerRadius = 5.dp,
                                             )
@@ -855,7 +858,7 @@ fun MediaDetailScreen(
                                             Spacer(Modifier.width(6.dp))
                                         }
                                         Text(
-                                            text = if (libraryStatus.server.isNotBlank()) "立即播放 · ${libraryStatus.server}" else "立即播放",
+                                            text = if (displayServer.isNotBlank()) "立即播放 · $displayServer" else "立即播放",
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = if (isCompactLandscape) 14.sp else 15.sp,
                                             maxLines = 1,
@@ -872,10 +875,13 @@ fun MediaDetailScreen(
                                     shape = CircleShape,
                                     modifier = Modifier.fillMaxWidth().height(46.dp),
                                 ) {
+                                    val displayServer = if (libraryStatus.server == "MoviePilot Local") "本地" else libraryStatus.server
                                     if (libraryStatus.server.isNotBlank()) {
                                         NativeEntityLogo(
                                             kind = "mediaserver",
-                                            value = libraryStatus.serverType.ifBlank { libraryStatus.server },
+                                            value = libraryStatus.serverType.ifBlank {
+                                                if (libraryStatus.server == "MoviePilot Local") "local" else libraryStatus.server
+                                            },
                                             size = 18.dp,
                                             cornerRadius = 5.dp,
                                         )
@@ -885,7 +891,7 @@ fun MediaDetailScreen(
                                         Spacer(Modifier.width(6.dp))
                                     }
                                     Text(
-                                        text = if (libraryStatus.server.isNotBlank()) "立即播放 · ${libraryStatus.server}" else "立即播放",
+                                        text = if (displayServer.isNotBlank()) "立即播放 · $displayServer" else "立即播放",
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                 }

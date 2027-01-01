@@ -221,13 +221,11 @@ fun SettingsHubScreen(
     onBack: (() -> Unit)? = null,
     onOpenSubscribeSearch: () -> Unit,
     onOpenMediaSources: () -> Unit,
-    onOpenSystemSettings: () -> Unit,
     onOpenDownloaders: () -> Unit,
     onOpenMediaServers: () -> Unit,
     onOpenDirectories: () -> Unit,
     onOpenPlayback: () -> Unit,
     onOpenNotifications: () -> Unit,
-    onOpenAssistantSettings: () -> Unit,
     canShowFloatingAssistant: Boolean,
     onOpenAppearance: () -> Unit,
     onOpenServerUpdate: () -> Unit = {},
@@ -440,7 +438,7 @@ fun SettingsHubScreen(
                                     }
                                     SettingsRow(Icons.Outlined.Dns, strings.text("媒体服务器"), strings.text("%d 个", mediaServersCount), onOpenMediaServers, isLoadingValue = showInlineShimmer)
                                     NativeSettingsDivider()
-                                    SettingsRow(Icons.Outlined.Folder, strings.text("整理与目录"), strings.text("目录映射与刮削"), onOpenDirectories)
+                                    SettingsRow(Icons.Outlined.Folder, strings.text("整理与目录"), strings.text("目录与存储"), onOpenDirectories)
                                 }
                             }
                             Text(
@@ -573,19 +571,14 @@ fun SettingsHubScreen(
                                 if (permissions?.library == true) SettingsRow(Icons.Outlined.PlayCircle, strings.text("播放偏好"), playbackPrefs.summaryText(strings), onOpenPlayback)
                                 NativeSettingsDivider()
                                 SettingsRow(Icons.Outlined.Palette, strings.text("外观与主题"), appearance.summaryText(strings), onOpenAppearance)
-                                if (permissions?.agent == true && appAgentEnabled && (isAdmin || canShowFloatingAssistant)) {
+                                if (permissions?.agent == true && appAgentEnabled && canShowFloatingAssistant) {
                                     NativeSettingsDivider()
-                                    SettingsRow(
+                                    NativeSettingsToggleRow(
                                         icon = Icons.Outlined.SmartToy,
-                                        title = strings.text("智能助手"),
-                                        value = if (isAdmin) {
-                                            strings.text("悬浮开关、模型与音频")
-                                        } else if (appearance.showAgentMascot) {
-                                            strings.text("悬浮助手已开启")
-                                        } else {
-                                            strings.text("悬浮助手已关闭")
-                                        },
-                                        onClick = onOpenAssistantSettings,
+                                        title = strings.text("悬浮智能助手"),
+                                        subtitle = strings.text("在主界面展示可自由拖拽的智能助手悬浮入口"),
+                                        checked = appearance.showAgentMascot,
+                                        onCheckedChange = { appearance.updateShowAgentMascot(it) },
                                     )
                                 }
                                 NativeSettingsDivider()
@@ -602,8 +595,6 @@ fun SettingsHubScreen(
                         CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
                             Column {
                                 if (isAdmin) {
-                                    SettingsRow(Icons.Outlined.Settings, strings.text("高级设置"), strings.text("网络、更新与系统参数"), onOpenSystemSettings)
-                                    NativeSettingsDivider()
                                     SettingsRow(Icons.Rounded.Refresh, strings.text("服务器更新"), serverUpdateSummary, onOpenServerUpdate)
                                     NativeSettingsDivider()
                                 }

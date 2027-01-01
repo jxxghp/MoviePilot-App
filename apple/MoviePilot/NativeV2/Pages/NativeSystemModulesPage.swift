@@ -4,17 +4,16 @@ import MoviePilotCore
 import MoviePilotSession
 import SwiftUI
 
-/// 原生系统专项设置页：覆盖目录存储、下载器与媒体服务器、通知渠道、过滤规则与识别词、刮削策略保存及网络连通性诊断，仅展示脱敏配置。
+/// 原生系统专项设置页：覆盖目录存储、下载器与媒体服务器、通知渠道、过滤规则与识别词及网络连通性诊断，仅展示脱敏配置。
 @MainActor
 struct NativeSystemModulesPage: View {
-  /// 八类设置对应的原生专项分区。
+  /// 六类设置对应的原生专项分区。
   enum Domain: String, CaseIterable, Identifiable {
     case siteScope = "站点范围"
     case directories = "目录与存储"
     case services = "下载与媒体服务"
     case notifications = "通知渠道"
     case rules = "规则与识别词"
-    case scraping = "刮削策略"
     case nettest = "网络诊断"
 
     /// 稳定分区标识。
@@ -28,7 +27,6 @@ struct NativeSystemModulesPage: View {
       case .services: "server.rack"
       case .notifications: "bell.badge"
       case .rules: "line.3.horizontal.decrease.circle"
-      case .scraping: "text.below.photo"
       case .nettest: "network"
       }
     }
@@ -85,9 +83,6 @@ struct NativeSystemModulesPage: View {
   @State private var channelSettings = ChannelSettingsSnapshot()
   @State private var ruleGroups: [NativeFilterRuleGroup] = []
   @State private var customIdentifiers: [String] = []
-  @State private var scrapingPolicy: ScrapingPolicy?
-  @State private var scrapingDraft: [String: String] = [:]
-  @State private var isSavingScraping = false
   @State private var netTargets: [NativeNetTestTarget] = []
   @State private var netResults: [String: NativeNetTestResult] = [:]
   @State private var testingTargetID: String?
@@ -346,18 +341,6 @@ struct NativeSystemModulesPage: View {
             }
             .disabled(!isSiteScopeDirty || isSavingSiteScope)
             .accessibilityIdentifier("native-sysmod-sitescope-save")
-          } else if domain == .scraping {
-            Button {
-              Task { await saveScrapingSwitches() }
-            } label: {
-              if isSavingScraping {
-                ProgressView().controlSize(.small).tint(.primary)
-              } else {
-                Text("保存").fontWeight(.semibold)
-              }
-            }
-            .disabled(!scrapingChanged || isSavingScraping || isLoading || loadFailed)
-            .accessibilityIdentifier("native-sysmod-scraping-save")
           } else if domain == .nettest {
             Button {
               let generation = loadGeneration
@@ -457,8 +440,6 @@ struct NativeSystemModulesPage: View {
         notificationsContent
       case .rules:
         rulesContent
-      case .scraping:
-        scrapingContent
       case .nettest:
         nettestContent
       }
@@ -617,25 +598,6 @@ struct NativeSystemModulesPage: View {
         .nativeSkeletonShimmer()
       }
 
-    case .scraping:
-      VStack(alignment: .leading, spacing: 12) {
-        sectionHeader("刮削策略", count: scrapingFields.count)
-        CinematicPanel(padding: 14) {
-          VStack(spacing: 12) {
-            ForEach(0..<min(max(scrapingFields.count, 6), 8), id: \.self) { idx in
-              if idx > 0 { Divider().overlay(.primary.opacity(0.08)) }
-              HStack {
-                NativeSkeletonBlock(
-                  width: idx.isMultiple(of: 2) ? 148 : 124, height: 15, cornerRadius: 5)
-                Spacer()
-                NativeSkeletonBlock(width: 48, height: 28, cornerRadius: 14)
-              }
-            }
-          }
-        }
-        .nativeSkeletonShimmer()
-      }
-
     case .nettest:
       VStack(alignment: .leading, spacing: 12) {
         sectionHeader("网络连通性测试", count: 0)
@@ -761,35 +723,9 @@ struct NativeSystemModulesPage: View {
     }
   }
 
-  /// 目录相关设置入口采用统一的原生导航行。
-  private func directoryAction(_ title: String, symbol: String, subtitle: String) -> some View {
-    HStack(spacing: 14) {
-      Image(systemName: symbol).font(.system(size: 18, weight: .medium)).frame(width: 24)
-      VStack(alignment: .leading, spacing: 3) {
-        Text(title).font(.body.weight(.medium))
-        Text(subtitle).font(.caption).foregroundStyle(.secondary)
-      }
-      Spacer()
-      Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(
-        .secondary)
-    }.padding(.horizontal, 16).padding(.vertical, 14).frame(minHeight: 58).contentShape(Rectangle())
-  }
-
-  /// 目录与存储配置视图（支持新增、编辑、优先级调整、删除整理目录，以及跳转刮削策略）。
+  /// 目录与存储配置视图（支持新增、编辑、优先级调整与删除整理目录）。
   private var directoriesContent: some View {
     VStack(alignment: .leading, spacing: 18) {
-      CinematicPanel(padding: 0) {
-        VStack(spacing: 0) {
-          NavigationLink {
-            NativeSystemModulesPage(session: session, initialDomain: .scraping)
-          } label: {
-            directoryAction(
-              "刮削策略", symbol: "text.below.photo",
-              subtitle: policyStore.isMusicEnabled ? "元数据、图片和歌词" : "元数据与图片")
-          }.accessibilityIdentifier("native-directory-scraping")
-        }.buttonStyle(.plain)
-      }
-
       sectionHeader("下载与媒体库整理目录", count: directories.count)
       if directories.isEmpty {
         emptyCard("暂无目录映射配置，点击右上角「+」新增整理目录。")
@@ -1258,59 +1194,6 @@ struct NativeSystemModulesPage: View {
     }
   }
 
-  /// 音乐功能关闭后不展示或提交音乐相关字段。
-  private var scrapingFields: [ScrapingField] {
-    ScrapingForm.fields.filter { $0.visible(music: policyStore.isMusicEnabled) }
-  }
-
-  /// 仅可见的实际改动允许保存。
-  private var scrapingChanged: Bool {
-    guard let scrapingPolicy else { return false }
-    return scrapingFields.contains { scrapingDraft[$0.key] != scrapingPolicy.initial[$0.key] }
-  }
-
-  /// 按媒体分组，使用与系统表单一致的原生单选菜单。
-  private var scrapingContent: some View {
-    let groups = Dictionary(grouping: scrapingFields, by: \.group)
-    let names = scrapingFields.filter { $0.key.hasSuffix("_nfo") }.map(\.group)
-    return VStack(alignment: .leading, spacing: 16) {
-      ForEach(names, id: \.self) { name in
-        let fields = groups[name] ?? []
-        sectionHeader(name, count: fields.count)
-        CinematicPanel(padding: 14) {
-          VStack(spacing: 0) {
-            ForEach(fields, id: \.key) { field in
-              if field.key != fields.first?.key { Divider() }
-              HStack {
-                Text(field.title).font(.subheadline)
-                Spacer(minLength: 8)
-                Picker(
-                  field.title,
-                  selection: Binding(
-                    get: { scrapingDraft[field.key] ?? field.initial },
-                    set: {
-                      scrapingDraft[field.key] = $0
-                      feedback = nil
-                    }
-                  )
-                ) {
-                  ForEach(field.options.indices, id: \.self) { i in
-                    Text(field.labels[i]).tag(field.options[i])
-                  }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("native-sysmod-scrape-\(field.key)")
-              }
-              .frame(minHeight: 44)
-            }
-          }
-        }
-      }
-    }
-    .disabled(isSavingScraping)
-  }
-
   /// 网络连通性诊断视图（`GET /api/v1/system/nettest/targets` + 单目标测速）。
   private var nettestContent: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -1420,7 +1303,6 @@ struct NativeSystemModulesPage: View {
   /// 按进入时捕获的分区读取数据；仅当前请求可提交结果、错误与结束状态。
   private func load() async {
     guard !Task.isCancelled else { return }
-    if domain == .scraping && (isSavingScraping || scrapingChanged) { return }
     if domain == .directories
       && (savingDirectories || editingDirectoryIndex != nil || showsDirectoryCreate)
     {
@@ -1501,12 +1383,6 @@ struct NativeSystemModulesPage: View {
         guard isCurrentLoad(for: requestedDomain, generation: generation) else { return }
         ruleGroups = loadedGroups ?? []
         customIdentifiers = loadedIdentifiers ?? []
-      case .scraping:
-        let policy = try await readScrapingPolicy()
-        try Task.checkCancellation()
-        guard isCurrentLoad(for: requestedDomain, generation: generation) else { return }
-        scrapingPolicy = policy
-        scrapingDraft = policy.initial
       case .nettest:
         let endpoint = try APIEndpoint(path: ["system", "nettest", "targets"])
         let loadedTargets = try await session.request(
@@ -1868,14 +1744,14 @@ struct NativeSystemModulesPage: View {
       var current: [DirectoryRow] = try await readSetting("Directories") ?? []
       guard isCurrentLoad(for: .directories, generation: generation) else { return false }
       if !DirectoryWrite.confirmed(next, by: current) {
-        guard current == baseline else { throw SystemPolicy.Failure.conflict }
+        guard current == baseline else { throw DirectoryCatalogError.invalid }
         let ep = try APIEndpoint(
           path: ["system", "setting", "Directories"], method: .post,
           body: JSONEncoder().encode(next))
         try await session.perform(ep, requiring: PermissionRequirement(category: .admin))
         current = try await readSetting("Directories") ?? []
         guard DirectoryWrite.confirmed(next, by: current) else {
-          throw SystemPolicy.Failure.invalid
+          throw DirectoryCatalogError.invalid
         }
       }
       guard isCurrentLoad(for: .directories, generation: generation) else { return false }
@@ -1888,50 +1764,6 @@ struct NativeSystemModulesPage: View {
       feedbackIsError = true
       feedback = "未能确认整理目录，请刷新后核对。"
       return false
-    }
-  }
-
-  /// 只在明确未配置时使用服务端默认策略。
-  private func readScrapingPolicy() async throws -> ScrapingPolicy {
-    let raw: [String: JSONValue]? = try await readSetting("ScrapingSwitchs")
-    return try ScrapingPolicy(raw ?? [:])
-  }
-
-  /// 写前补入其它客户端的新值，写后重新确认。回读失败保留草稿供重试。
-  private func saveScrapingSwitches() async {
-    guard loadedDomain == .scraping, !isLoading, !loadFailed, !isSavingScraping,
-      scrapingChanged, let policy = scrapingPolicy
-    else { return }
-    let generation = loadGeneration
-    let draft = scrapingDraft
-    isSavingScraping = true
-    feedback = nil
-    defer { isSavingScraping = false }
-    do {
-      var saved = try await readScrapingPolicy()
-      guard isCurrentLoad(for: .scraping, generation: generation), !Task.isCancelled else { return }
-      let music = policyStore.isMusicEnabled
-      if let update = try policy.update(draft, latest: saved, music: music) {
-        let endpoint = try APIEndpoint(
-          path: ["system", "setting", "ScrapingSwitchs"], method: .post,
-          body: JSONEncoder().encode(update))
-        try await session.perform(endpoint, requiring: PermissionRequirement(category: .admin))
-        saved = try await readScrapingPolicy()
-        guard try policy.update(draft, latest: saved, music: music) == nil else {
-          throw ScrapingPolicy.Failure.invalid
-        }
-      }
-      guard isCurrentLoad(for: .scraping, generation: generation), !Task.isCancelled else { return }
-      scrapingPolicy = saved
-      scrapingDraft = saved.initial
-      feedbackIsError = false
-      feedback = "刮削策略已保存。"
-    } catch {
-      guard isCurrentLoad(for: .scraping, generation: generation), !Task.isCancelled else { return }
-      feedbackIsError = true
-      feedback =
-        error as? ScrapingPolicy.Failure == .conflict
-        ? "同一策略已被修改，请重新进入后核对。" : "未能确认刮削策略，请重试。"
     }
   }
 
@@ -2240,7 +2072,7 @@ private struct NativeDirectoryEditorSheet: View {
   private func transferCatalog(_ target: String) async throws -> DirectoryTransfers {
     let envelope = try await NativeStorageManageAPI.manage(
       target: target, action: "support_transtype", as: DirectoryTransfers.self, session: session)
-    guard envelope.success, let result = envelope.data else { throw SystemPolicy.Failure.invalid }
+    guard envelope.success, let result = envelope.data else { throw DirectoryCatalogError.invalid }
     return result
   }
 

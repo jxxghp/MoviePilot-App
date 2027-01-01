@@ -242,3 +242,32 @@ test('本地和 Emby 音乐专辑曲目分页读取 browse 并按碟片曲序稳
   assert.deepEqual(Array.from(navTracks, t => t.itemId), ['nav1', 'nav2'])
   assert.equal(calls[0][0], 'mediaserver/season-episodes')
 })
+
+test('继续观看：排除音乐、音频及 Navidrome 条目，仅保留影视续播记录', async () => {
+  const { repo } = harness()
+  const RepoClass = repo.constructor
+  assert.equal(RepoClass.isMusicContinueWatchingItem('音乐', 'Audio', 'local'), true)
+  assert.equal(RepoClass.isMusicContinueWatchingItem('', 'MusicAlbum', 'local'), true)
+  assert.equal(RepoClass.isMusicContinueWatchingItem('', '', 'navidrome'), true)
+  assert.equal(RepoClass.isMusicContinueWatchingItem('电影', 'Movie', 'local'), false)
+
+  repo.get = async (parts, query) => {
+    if (parts.join('/') === 'mediaserver/playing') {
+      if (query.server === 'Navidrome') {
+        return response([
+          { id: 'n1', title: '七里香', type: '音乐', server_type: 'navidrome', percent: 50 },
+        ])
+      }
+      return response([
+        { id: 'm1', title: '星际穿越', type: '电影', item_type: 'Movie', percent: 30 },
+        { id: 'a1', title: '床边故事', type: '音乐', item_type: 'Audio', percent: 45 },
+        { id: 'al1', title: '叶惠美', item_type: 'MusicAlbum', percent: 20 },
+        { id: 'e1', title: '三体', type: '电视剧', item_type: 'Episode', percent: 60 },
+      ])
+    }
+    throw new Error('Unexpected GET ' + parts.join('/'))
+  }
+
+  const items = await repo.fetchContinueWatching(['MoviePilot Local', 'Navidrome'])
+  assert.deepEqual(Array.from(items, item => item.id), ['m1', 'e1'])
+})

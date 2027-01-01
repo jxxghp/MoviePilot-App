@@ -346,52 +346,8 @@ export { userChannels, userCategories, userFeatures } from './src/main/ets/api/U
 export { SiteDraft, SiteEditor } from './src/main/ets/api/SiteEditor';
 export { DownloadClient, DownloadTarget, DownloadTaskSettings, DownloadSourcePlan, editableDownload }
   from './src/main/ets/api/DownloadTaskSettings';
-export { ScrapingPolicy } from './src/main/ets/api/ScrapingPolicy';
-export { ScrapingField } from './src/main/ets/api/ScrapingField';
-export { scrapingFields } from './src/main/ets/api/ScrapingForm';
-export { SystemPolicy } from './src/main/ets/api/SystemPolicy';
-export { SystemField } from './src/main/ets/api/SystemField';
 export { SitePolicy } from './src/main/ets/api/SitePolicy';
 export { siteFields } from './src/main/ets/api/SiteFormOptions';
-export {
-  LlmAuthStatus,
-  LlmProviderAuthMethod,
-  LlmProviderUrlPreset,
-  LlmProviderInfo,
-  LlmServerToolCapability,
-  LlmModelInfo,
-  LlmModelCatalogData,
-  LlmProviderAuthSession,
-  LlmTestResult,
-  LlmSettingsSnapshot,
-  AgentMcpServerConfig,
-  AgentMcpToolInfo,
-  AgentMcpTestResult,
-  parseLlmAuthStatus,
-  parseLlmProviders,
-  parseLlmModelCatalog,
-  parseLlmAuthSession,
-  mergeLlmAuthSession,
-  llmAuthPollAction,
-  validatedLlmAuthUrl,
-  llmAuthTargetUrl,
-  parseLlmTestResult,
-  modelSupportsBuiltinWebSearch,
-  showsLlmApiProtocolField,
-  canRefreshLlmModels,
-  matchingLlmPresetId,
-  buildLlmSnapshot,
-  canTestLlmSnapshot,
-  llmSnapshotKey,
-  llmTestParams,
-  createAgentMcpServerId,
-  createDefaultAgentMcpServer,
-  parseAgentMcpServers,
-  serializeAgentMcpServer,
-  parseAgentMcpTestResult,
-  mcpDictToLines,
-  mcpLinesToDict
-} from './src/main/ets/api/LlmProviderSettings';
 export {
   PluginSourceIdentity,
   PluginSourceCandidate,

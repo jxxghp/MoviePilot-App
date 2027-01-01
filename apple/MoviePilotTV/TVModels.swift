@@ -177,6 +177,20 @@ struct TVMediaServerHomeItemDTO: Decodable, Sendable {
     case tmdbID = "tmdbid"
   }
 
+  /// 判断条目是否属于音乐或音频内容（继续观看栏目仅展示影视条目）。
+  var isMusicItem: Bool {
+    let musicTypes: Set<String> = [
+      "音乐", "音频", "music", "audio", "musicalbum", "musicartist", "track",
+    ]
+    let candidates = [type, itemType].compactMap {
+      $0?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+    if candidates.contains(where: { musicTypes.contains($0) }) {
+      return true
+    }
+    return serverType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "navidrome"
+  }
+
   /// 优先使用标准收藏字段和响应中的来源，兼容旧响应。
   func toCard(fallbackServer: String?) -> TVMediaCard {
     let resolvedID =

@@ -189,7 +189,7 @@ test('源码接线约束：设置页开关、根壳悬浮宿主与聊天页形�
   const indexSrc = fs.readFileSync(path.join(root, 'harmony/entry/src/main/ets/pages/Index.ets'), 'utf8')
   const chatSrc = fs.readFileSync(path.join(root, 'harmony/features/agent/src/main/ets/AgentChatPage.ets'), 'utf8')
 
-  assert.match(settingsSrc, /if \(this\.agentFloatingAvailable\) \{[\s\S]*?显示悬浮智能助手/)
+  assert.match(settingsSrc, /if \(this\.canShowFloatingAssistantToggle\(\)\) \{[\s\S]*?悬浮智能助手/)
   assert.match(settingsSrc, /if \(!this\.agentFloatingAvailable\) \{ return; \}/)
   assert.match(indexSrc, /if \(this\.appAgentEnabled && this\.agentFloatingAvailable && this\.showAiMascot\)/)
   assert.match(indexSrc, /if \(this\.authStage === 'main' && this\.appAgentEnabled && this\.agentFloatingAvailable\)[\s\S]*?bindSheet\(\$\$this\.showAgentPetPicker,\s*this\.agentPetPickerSheetBuilder\(\)/)

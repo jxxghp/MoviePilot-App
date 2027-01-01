@@ -146,7 +146,7 @@ test('HarmonyOS codebase enforces clean ImmersiveMaterial pipeline across module
       );
     }
   }
-  assert.ok(bindSheetCount >= 95, `Expected >= 95 adapted bindSheet calls, found ${bindSheetCount}`);
+  assert.ok(bindSheetCount >= 80, `Expected >= 80 adapted bindSheet calls, found ${bindSheetCount}`);
 
   // SettingsPages exposes immersive light toggle and has no deprecated global AlertDialog.show
   const settingsSrc = fs.readFileSync(

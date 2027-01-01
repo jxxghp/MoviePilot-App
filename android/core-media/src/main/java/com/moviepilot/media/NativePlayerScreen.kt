@@ -5263,18 +5263,6 @@ private fun VideoTopBarOverlay(
                             ui.bumpInteraction()
                         }
                     }
-                    VideoMoreItem("复制脱敏诊断", Icons.Outlined.Info) {
-                        val copied = runCatching {
-                            val data = session.mpvEngineHolder?.readInfoProperties(PlaybackDiagnostics.keys).orEmpty()
-                            val report = PlaybackDiagnostics.report(Build.VERSION.SDK_INT, session.currentRouteKind,
-                                session.playbackLoadFailed, data)
-                            val clipboard = requireNotNull(controller.context.getSystemService(android.content.ClipboardManager::class.java))
-                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("MoviePilot", report))
-                        }.isSuccess
-                        ui.hudMessage = if (copied) "已复制播放诊断，不含地址和账号" else "系统剪贴板不可用"
-                        ui.showTopMoreMenu = false
-                        ui.bumpInteraction()
-                    }
                     if (controller.playbackPrefs.infoMenuEnabled) {
                         VideoMoreItem("播放信息", Icons.Outlined.Info) {
                             ui.showTopMoreMenu = false; ui.showPlaybackInfo = true; ui.bumpInteraction()
@@ -5323,10 +5311,14 @@ private fun VideoOutputMenu(controller: PlayerRuntimeController, onBack: () -> U
     val engine = session.mpvEngineHolder
     var delayMs by remember(engine) { mutableIntStateOf(engine?.audioDelayMs ?: 0) }
     var pickingSub by remember(engine) { mutableStateOf(false) }
-    DropdownMenuItem(text = { Text("返回") }, onClick = {
-        if (pickingSub) pickingSub = false else onBack()
-        ui.bumpInteraction()
-    })
+    DropdownMenuItem(
+        text = { Text("返回") },
+        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, modifier = Modifier.size(18.dp)) },
+        onClick = {
+            if (pickingSub) pickingSub = false else onBack()
+            ui.bumpInteraction()
+        },
+    )
     if (pickingSub) {
         val secondary = engine?.secondarySubtitle
         DropdownMenuItem(text = { Text(if (secondary == null) "✓ 关闭第二字幕" else "关闭第二字幕") }, onClick = {
@@ -5360,6 +5352,7 @@ private fun VideoOutputMenu(controller: PlayerRuntimeController, onBack: () -> U
             val activeName = if (engine?.engineName == "exo") "ExoPlayer（硬件直出）" else "MPV（全能特效）"
             Text("播放内核 · $activeName")
         },
+        leadingIcon = { Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(18.dp)) },
         onClick = {
             val next = if (engine?.engineName == "exo") "mpv" else "exo"
             prefs.updatePlayerEngine(next)
@@ -5373,38 +5366,54 @@ private fun VideoOutputMenu(controller: PlayerRuntimeController, onBack: () -> U
         },
     )
     if (Build.VERSION.SDK_INT >= 30) {
-        DropdownMenuItem(text = { Text("匹配片源帧率 · " + if (prefs.matchFrameRate) "开" else "关") }, onClick = {
-            prefs.updateMatchFrameRate(!prefs.matchFrameRate)
-            engine?.refreshOutput()
-            ui.bumpInteraction()
-        })
+        DropdownMenuItem(
+            text = { Text("匹配片源帧率 · " + if (prefs.matchFrameRate) "开" else "关") },
+            leadingIcon = { Icon(Icons.Rounded.Speed, null, modifier = Modifier.size(18.dp)) },
+            onClick = {
+                prefs.updateMatchFrameRate(!prefs.matchFrameRate)
+                engine?.refreshOutput()
+                ui.bumpInteraction()
+            },
+        )
     }
-    DropdownMenuItem(text = { Text("HDMI 直通 · " + if (prefs.hdmiPassthrough) "自动" else "关") }, onClick = {
-        prefs.updateHdmiPassthrough(!prefs.hdmiPassthrough)
-        if (engine?.engineName == "exo") {
-            session.engineResumeMs = controller.activeCurrentPositionMs()
-            session.invalidatePlaybackInfo()
-            ui.hudMessage = "HDMI 直通已更新，下次起播或切换内核生效"
-        } else {
-            engine?.refreshOutput()
-        }
-        ui.bumpInteraction()
-    })
+    DropdownMenuItem(
+        text = { Text("HDMI 直通 · " + if (prefs.hdmiPassthrough) "自动" else "关") },
+        leadingIcon = { Icon(Icons.Rounded.GraphicEq, null, modifier = Modifier.size(18.dp)) },
+        onClick = {
+            prefs.updateHdmiPassthrough(!prefs.hdmiPassthrough)
+            if (engine?.engineName == "exo") {
+                session.engineResumeMs = controller.activeCurrentPositionMs()
+                session.invalidatePlaybackInfo()
+                ui.hudMessage = "HDMI 直通已更新，下次起播或切换内核生效"
+            } else {
+                engine?.refreshOutput()
+            }
+            ui.bumpInteraction()
+        },
+    )
     if (prefs.hdmiPassthrough) {
         DropdownMenuItem(text = { Text("倍速、夜间模式或不兼容时使用 PCM", fontSize = 12.sp) }, enabled = false, onClick = {})
     }
     if (engine?.supportsAudioDelay != false) {
-        DropdownMenuItem(text = { Text("音频延迟 · $delayMs ms（点按重置）") }, onClick = {
-            delayMs = 0
-            engine?.setAudioOffset(delayMs)
-            ui.bumpInteraction()
-        })
-        listOf(-50, 50).forEach { delta ->
-            DropdownMenuItem(text = { Text(if (delta > 0) "声音延后 50 ms" else "声音提前 50 ms") }, onClick = {
-                delayMs = (delayMs + delta).coerceIn(-5000, 5000)
+        DropdownMenuItem(
+            text = { Text("音频延迟 · $delayMs ms（点按重置）") },
+            leadingIcon = { Icon(Icons.Rounded.GraphicEq, null, modifier = Modifier.size(18.dp)) },
+            onClick = {
+                delayMs = 0
                 engine?.setAudioOffset(delayMs)
                 ui.bumpInteraction()
-            })
+            },
+        )
+        listOf(-50, 50).forEach { delta ->
+            DropdownMenuItem(
+                text = { Text(if (delta > 0) "声音延后 50 ms" else "声音提前 50 ms") },
+                leadingIcon = { Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    delayMs = (delayMs + delta).coerceIn(-5000, 5000)
+                    engine?.setAudioOffset(delayMs)
+                    ui.bumpInteraction()
+                },
+            )
         }
     } else {
         DropdownMenuItem(
@@ -5417,10 +5426,14 @@ private fun VideoOutputMenu(controller: PlayerRuntimeController, onBack: () -> U
         session.mpvSubtitleTracks.size > 1 &&
         session.mpvSubtitleTracks.any { it.isSelected }
     ) {
-        DropdownMenuItem(text = { Text("选择第二字幕") }, onClick = {
-            pickingSub = true
-            ui.bumpInteraction()
-        })
+        DropdownMenuItem(
+            text = { Text("选择第二字幕") },
+            leadingIcon = { Icon(Icons.Rounded.ClosedCaption, null, modifier = Modifier.size(18.dp)) },
+            onClick = {
+                pickingSub = true
+                ui.bumpInteraction()
+            },
+        )
     }
 }
 
@@ -7009,23 +7022,6 @@ private fun VideoMoreRightDrawer(
                             }
                         }
                     }
-                    item(key = "diag") {
-                        DrawerActionRow("复制脱敏诊断", Icons.Outlined.Info) {
-                            val copied = runCatching {
-                                val data = session.mpvEngineHolder?.readInfoProperties(PlaybackDiagnostics.keys).orEmpty()
-                                val report = PlaybackDiagnostics.report(
-                                    Build.VERSION.SDK_INT,
-                                    session.currentRouteKind,
-                                    session.playbackLoadFailed,
-                                    data,
-                                )
-                                val clipboard = requireNotNull(controller.context.getSystemService(android.content.ClipboardManager::class.java))
-                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("MoviePilot", report))
-                            }.isSuccess
-                            ui.hudMessage = if (copied) "已复制播放诊断，不含地址和账号" else "系统剪贴板不可用"
-                            onDismiss()
-                        }
-                    }
                     if (routeSummary != null) {
                         item(key = "route_hint") {
                             Text(
@@ -7065,7 +7061,7 @@ private fun VideoMoreRightDrawer(
                     }
                     if (Build.VERSION.SDK_INT >= 30) {
                         item(key = "match_fps") {
-                            DrawerActionRow("匹配片源帧率", trailingText = if (prefs.matchFrameRate) "开" else "关") {
+                            DrawerActionRow("匹配片源帧率", Icons.Rounded.Speed, trailingText = if (prefs.matchFrameRate) "开" else "关") {
                                 prefs.updateMatchFrameRate(!prefs.matchFrameRate)
                                 engine?.refreshOutput()
                                 ui.bumpInteraction()
@@ -7073,7 +7069,7 @@ private fun VideoMoreRightDrawer(
                         }
                     }
                     item(key = "hdmi") {
-                        DrawerActionRow("HDMI 直通", trailingText = if (prefs.hdmiPassthrough) "自动" else "关") {
+                        DrawerActionRow("HDMI 直通", Icons.Rounded.GraphicEq, trailingText = if (prefs.hdmiPassthrough) "自动" else "关") {
                             prefs.updateHdmiPassthrough(!prefs.hdmiPassthrough)
                             if (engine?.engineName == "exo") {
                                 ui.hudMessage = "HDMI 直通已更新，下次起播或切换内核生效"
@@ -7085,21 +7081,21 @@ private fun VideoMoreRightDrawer(
                     }
                     if (engine?.supportsAudioDelay != false) {
                         item(key = "delay_reset") {
-                            DrawerActionRow("音频延迟（按确定归零）", trailingText = "$delayMs ms") {
+                            DrawerActionRow("音频延迟（按确定归零）", Icons.Rounded.GraphicEq, trailingText = "$delayMs ms") {
                                 delayMs = 0
                                 engine?.setAudioOffset(delayMs)
                                 ui.bumpInteraction()
                             }
                         }
                         item(key = "delay_minus") {
-                            DrawerActionRow("声音提前 50 ms") {
+                            DrawerActionRow("声音提前 50 ms", Icons.Rounded.Tune) {
                                 delayMs = (delayMs - 50).coerceIn(-5000, 5000)
                                 engine?.setAudioOffset(delayMs)
                                 ui.bumpInteraction()
                             }
                         }
                         item(key = "delay_plus") {
-                            DrawerActionRow("声音延后 50 ms") {
+                            DrawerActionRow("声音延后 50 ms", Icons.Rounded.Tune) {
                                 delayMs = (delayMs + 50).coerceIn(-5000, 5000)
                                 engine?.setAudioOffset(delayMs)
                                 ui.bumpInteraction()

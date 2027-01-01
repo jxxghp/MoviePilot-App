@@ -17,6 +17,11 @@ public struct DirectoryCategory: Decodable, Identifiable, Sendable {
   }
 }
 
+/// 目录分类策略与整理方式校验失败错误。
+public enum DirectoryCatalogError: Error, Equatable, Sendable {
+  case invalid
+}
+
 /// 分类目录必须完整有效，避免缺失记录造成错误的唯一匹配。
 public struct DirectoryCatalog: Decodable, Sendable {
   public let categories: [DirectoryCategory]
@@ -39,7 +44,7 @@ public struct DirectoryCatalog: Decodable, Sendable {
             !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
           }
       })
-    else { throw SystemPolicy.Failure.invalid }
+    else { throw DirectoryCatalogError.invalid }
     categories = rows
   }
 
@@ -136,7 +141,7 @@ public struct DirectoryTransfers: Decodable, Sendable {
           !$0.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         })
-      else { throw SystemPolicy.Failure.invalid }
+      else { throw DirectoryCatalogError.invalid }
     }
     let keys = transtype.keys.filter {
       target.transtype[$0] != nil

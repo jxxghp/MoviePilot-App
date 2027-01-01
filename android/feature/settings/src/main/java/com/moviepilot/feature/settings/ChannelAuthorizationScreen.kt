@@ -109,6 +109,9 @@ fun ChannelAuthorizationScreen(
     repository: MoviePilotRepository,
     isAdmin: Boolean = true,
     onBack: () -> Unit,
+    embedded: Boolean = false,
+    addTrigger: Int = 0,
+    batchToggleTrigger: Int = 0,
 ) {
     val colors = LocalMoviePilotColors.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
@@ -193,28 +196,18 @@ fun ChannelAuthorizationScreen(
     val approvedCount = remember(records) { records.count { it.status == "approved" } }
     val inactiveCount = remember(records) { records.count { it.status == "disabled" || it.status == "rejected" } }
 
-    ExpressiveTintedScaffold(
-        title = "渠道授权",
-        subtitle = "机器人 5 分钟绑定码与授权审批",
-        onBack = onBack,
-        actions = {
-            if (isAdmin) {
-                ExpressiveHeaderActionButton(
-                    icon = Icons.Rounded.Checklist,
-                    contentDescription = if (selectionMode) "退出批量选择" else "批量管理",
-                    onClick = {
-                        selectionMode = !selectionMode
-                        if (!selectionMode) selectedIds = emptySet()
-                    },
-                )
-                ExpressiveHeaderActionButton(
-                    icon = Icons.Rounded.Add,
-                    contentDescription = "直接添加渠道授权",
-                    onClick = { showCreateSheet = true },
-                )
-            }
-        },
-    ) {
+    LaunchedEffect(addTrigger) {
+        if (addTrigger > 0 && isAdmin) showCreateSheet = true
+    }
+    LaunchedEffect(batchToggleTrigger) {
+        if (batchToggleTrigger > 0 && isAdmin) {
+            selectionMode = !selectionMode
+            if (!selectionMode) selectedIds = emptySet()
+        }
+    }
+
+    @Composable
+    fun AuthBody() {
         PullToRefreshBox(
             isRefreshing = isLoadingRecords && records.isNotEmpty(),
             onRefresh = { scope.launch { reloadRecords() } },
@@ -599,6 +592,35 @@ fun ChannelAuthorizationScreen(
                 }
             }
         }
+        }
+    }
+
+    if (embedded) {
+        AuthBody()
+    } else {
+        ExpressiveTintedScaffold(
+            title = "渠道授权",
+            subtitle = "机器人 5 分钟绑定码与授权审批",
+            onBack = onBack,
+            actions = {
+                if (isAdmin) {
+                    ExpressiveHeaderActionButton(
+                        icon = Icons.Rounded.Checklist,
+                        contentDescription = if (selectionMode) "退出批量选择" else "批量管理",
+                        onClick = {
+                            selectionMode = !selectionMode
+                            if (!selectionMode) selectedIds = emptySet()
+                        },
+                    )
+                    ExpressiveHeaderActionButton(
+                        icon = Icons.Rounded.Add,
+                        contentDescription = "直接添加渠道授权",
+                        onClick = { showCreateSheet = true },
+                    )
+                }
+            },
+        ) {
+            AuthBody()
         }
     }
 

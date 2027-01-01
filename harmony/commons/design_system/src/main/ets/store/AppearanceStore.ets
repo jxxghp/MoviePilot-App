@@ -114,16 +114,12 @@ export interface ExtraDiscoverRecommendMeta {
 }
 
 export const DEFAULT_DISCOVER_MODULES: CustomModulePref[] = [
-  { id: 'continue', title: '继续观看', enabled: true },
   { id: 'movies', title: '热门电影', enabled: true },
   { id: 'tvs', title: '热门剧集', enabled: true },
   { id: 'trending', title: '本周趋势', enabled: true },
   { id: 'douban_music', title: '热门音乐', enabled: true },
   { id: 'douban_showing', title: '豆瓣热映', enabled: false },
   { id: 'douban_top250', title: '豆瓣 Top250', enabled: false },
-  { id: 'latest', title: '最新入库', enabled: true },
-  { id: 'favorites', title: '我的收藏', enabled: true },
-  { id: 'libraries', title: '我的媒体库', enabled: true },
   { id: 'categories', title: '分类浏览', enabled: true }
 ];
 

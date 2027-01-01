@@ -1,5 +1,6 @@
 export {
   HarmonyDiscoverPage,
+  HarmonyLibraryHomePage,
   HarmonyMediaServerLibraryPage,
   HarmonyExplorePage,
   HarmonyGlobalSearchPage

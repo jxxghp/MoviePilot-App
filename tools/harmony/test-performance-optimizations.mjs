@@ -370,8 +370,7 @@ test('MoviePilotRepository：并发水合、策略合并、媒体服务器缓存
   const calls = []
   const gates = new Map()
   const pureImports = new Set([
-    './ScrapingField', './ScrapingForm', './ScrapingPolicy', './SystemPolicy', './SystemField', './SystemForm',
-    './LlmProviderSettings', './PluginSourceBinding', './SitePolicy', './SiteFormOptions', './SiteEditor',
+    './PluginSourceBinding', './SitePolicy', './SiteFormOptions', './SiteEditor',
     './DownloadTaskSettings', './UserFormOptions', './AgentConversationModel', './AgentConversationAdapter',
     './AgentConversationCallbacks', './AgentConversationController', './AgentHistoryProtocol',
     './AgentHistoryRecovery', './ResourceSearchStream', './HarmonyPermissions',

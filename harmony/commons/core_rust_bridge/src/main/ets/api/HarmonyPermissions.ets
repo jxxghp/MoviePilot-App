@@ -167,7 +167,6 @@ export function harmonyRouteRequirement(route: string): HarmonyPermissionRequire
     case 'playbackSettings':
       return { category: 'library' };
     case 'agent':
-    case 'assistantSettings':
       return { category: 'agent' };
     case 'calendar':
       return { category: 'subscribe', feature: 'subscribe.calendar' };
@@ -184,6 +183,9 @@ export function harmonyRouteRequirement(route: string): HarmonyPermissionRequire
     case 'history':
       return { category: 'manage' };
     case 'users':
+    case 'authorizations':
+    case 'members_auth':
+    case 'system_monitor':
     case 'plugins':
     case 'pluginDetail':
     case 'systemSettings':
@@ -213,6 +215,19 @@ export function harmonyRouteDeniedReason(
   }
   if (!resourceSearchEnabled && (route === 'resources' || route === 'sites' || route === 'downloads')) {
     return '当前服务器已关闭 APP 资源搜索功能';
+  }
+  if (route === 'search') {
+    if (state.status !== 'resolved' || !state.permissions) {
+      return '当前用户权限尚未完成验证，请稍后重试';
+    }
+    const canSearchResources = resourceSearchEnabled &&
+      harmonyPermissionAllows(state, { category: 'search', feature: 'search.resource' });
+    if (harmonyPermissionAllows(state, { category: 'discovery' }) ||
+      harmonyPermissionAllows(state, { category: 'library' }) ||
+      canSearchResources) {
+      return '';
+    }
+    return '当前账号无搜索权限';
   }
   const requirement = harmonyRouteRequirement(route);
   if (!requirement) {

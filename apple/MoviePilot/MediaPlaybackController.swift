@@ -2768,15 +2768,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           self?.showPlaybackInfo(splash: false)
         })
     }
-    elements.append(
-      UIAction(title: "复制脱敏播放诊断", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
-        guard let self, let engine = self.engine else { return }
-        let report = engine.diagnostics(route: self.activeRoute?.kind)
-        UIPasteboard.general.setItems(
-          [["public.utf8-plain-text": report]],
-          options: [.localOnly: true, .expirationDate: Date(timeIntervalSinceNow: 600)])
-        self.presentSeekHud("已复制诊断数据", holdMilliseconds: 1200)
-      })
     elements.append(makeSyncMenu(audio: false))
     #if !AETHER_ENGINE_LEGACY
       elements.append(makeSyncMenu(audio: true))
@@ -2794,7 +2785,13 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
               [weak engine] _ in engine?.selectSecondary(track.id)
             })
         }
-        if second.count > 1 { elements.append(UIMenu(title: "第二字幕", children: second)) }
+        if second.count > 1 {
+          elements.append(
+            UIMenu(
+              title: "第二字幕",
+              image: UIImage(systemName: "captions.bubble.fill"),
+              children: second))
+        }
       }
     #endif
     if let engine, engine.discTitles.count > 1 {
@@ -2809,7 +2806,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           self.selectDiscTitle(title.id)
         }
       }
-      elements.append(UIMenu(title: "原盘标题", children: choices))
+      elements.append(
+        UIMenu(title: "原盘标题", image: UIImage(systemName: "opticaldisc"), children: choices))
     }
     elements.append(speedMenu)
     elements.append(contentsOf: [subtitleElement, audioElement])
@@ -3757,7 +3755,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     showControls()
   }
 
-  /// 统一字幕和音频的增量校准方式，数值保留在当前播放会话中。
+  /// 统一字幕和音频的增量校准方式，数值保留在当前播放会话中，并配齐与同级菜单一致的系统图标。
   private func makeSyncMenu(audio: Bool) -> UIMenu {
     let label = audio ? "音频延迟" : "字幕延迟"
     let offset = audio ? engine?.audioDelayMs ?? 0 : engine?.subtitleDelayMs ?? 0
@@ -3769,7 +3767,11 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         self.presentSeekHud("\(label) \(value) ms", holdMilliseconds: 1100)
       }
     }
-    return UIMenu(title: "\(label) · \(offset) ms", children: choices)
+    let symbolName = audio ? "speaker.wave.2" : "captions.bubble"
+    return UIMenu(
+      title: "\(label) · \(offset) ms",
+      image: UIImage(systemName: symbolName),
+      children: choices)
   }
 
   /// 当前视频有效章节（按起始时间升序）。

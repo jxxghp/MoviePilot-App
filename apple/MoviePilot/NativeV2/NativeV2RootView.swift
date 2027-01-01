@@ -19,7 +19,6 @@ struct NativeV2RootView: View {
   @State private var pendingForget: SavedInstance?
   @State private var showsAPIKey = false
   @State private var showsPassword = false
-  @State private var showsDeviceSmb = false
   @State private var hasCompletedInitialBoot = false
   @FocusState private var focused: Field?
   @Environment(\.scenePhase) private var scenePhase
@@ -127,22 +126,6 @@ struct NativeV2RootView: View {
                       }
                     }
                     authentication
-                    CinematicFormSection {
-                      Button {
-                        showsDeviceSmb = true
-                      } label: {
-                        CinematicFormRow(symbol: "externaldrive.connected.to.line.below") {
-                          Text(L10n.text("设备 SMB"))
-                          Spacer(minLength: 6)
-                          Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        }
-                        .contentShape(Rectangle())
-                      }
-                      .tint(.primary)
-                      .accessibilityIdentifier("native-v2-device-smb")
-                    }
                   }
                   .scrollContentBackground(.hidden)
                   .scrollDismissesKeyboard(.interactively)
@@ -203,7 +186,6 @@ struct NativeV2RootView: View {
     }
     .environment(\.locale, Locale(identifier: model.language.rawValue))
     .nativeAppearanceRoot()
-    .sheet(isPresented: $showsDeviceSmb) { NativeDeviceSmbPage() }
     .onChange(of: routeHub.pendingTarget) { target in
       guard target != nil else { return }
       if authenticated {
@@ -428,19 +410,6 @@ struct NativeV2RootView: View {
           .listRowSeparator(.hidden)
           .disabled(model.busy)
         }
-
-        if !model.saved.isEmpty {
-          Section {
-            HStack {
-              Spacer(minLength: 0)
-              loginDeviceSmbPill
-              Spacer(minLength: 0)
-            }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 20, trailing: 20))
-          }
-        }
       }
       .listStyle(.plain)
       .scrollContentBackground(.hidden)
@@ -449,17 +418,6 @@ struct NativeV2RootView: View {
       .environment(\.defaultMinListHeaderHeight, 1)
       .frame(maxWidth: 480)
       .frame(maxWidth: .infinity)
-      .safeAreaInset(edge: .bottom, spacing: 0) {
-        if model.saved.isEmpty && focused == nil {
-          HStack {
-            Spacer(minLength: 0)
-            loginDeviceSmbPill
-            Spacer(minLength: 0)
-          }
-          .padding(.top, 8)
-          .padding(.bottom, 16)
-        }
-      }
       .onChange(of: authenticated) { _ in
         if showingEntryForm { scroll.scrollTo("native-v2-top", anchor: .top) }
       }
@@ -1075,37 +1033,6 @@ struct NativeV2RootView: View {
             .strokeBorder(NativeTheme.chipBorder, lineWidth: 0.7)
         }
     }
-  }
-
-  /// 底部轻量设备 SMB 入口胶囊：保持中性低饱和材质，不与登录认证按钮抢视觉重心。
-  private var loginDeviceSmbPill: some View {
-    Button {
-      showsDeviceSmb = true
-    } label: {
-      HStack(spacing: 6) {
-        Image(systemName: "externaldrive.connected.to.line.below")
-          .font(.footnote.weight(.medium))
-          .foregroundStyle(.secondary)
-        Text(L10n.text("设备 SMB"))
-          .font(.footnote.weight(.medium))
-          .foregroundStyle(.secondary)
-        Image(systemName: "chevron.right")
-          .font(.caption2.weight(.semibold))
-          .foregroundStyle(.tertiary)
-      }
-      .padding(.horizontal, 16)
-      .frame(minHeight: 44)
-      .background {
-        Capsule()
-          .fill(NativeTheme.chipFill)
-          .overlay {
-            Capsule().strokeBorder(NativeTheme.chipBorder, lineWidth: 0.6)
-          }
-      }
-      .contentShape(Capsule())
-    }
-    .buttonStyle(.plain)
-    .accessibilityIdentifier("native-v2-device-smb")
   }
 
   /// 登录页密码输入行：保留明文切换与舒适的 56pt 行高，避免表单显得拥挤。

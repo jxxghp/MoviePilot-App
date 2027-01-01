@@ -1,7 +1,4 @@
 import { systemDateTime } from '@kit.BasicServicesKit';
-import { ScrapingPolicy } from './ScrapingPolicy';
-import { SystemPolicy } from './SystemPolicy';
-import { SystemField } from './SystemField';
 import {
   PluginSourceInstallOutcome,
   PluginSourceOptions,
@@ -10,25 +7,6 @@ import {
   parsePluginSourceOptionsResponse,
   safePluginSourceUrl
 } from './PluginSourceBinding';
-import {
-  AgentMcpServerConfig,
-  AgentMcpTestResult,
-  llmAuthPollAction,
-  LlmModelCatalogData,
-  LlmProviderAuthSession,
-  LlmProviderInfo,
-  LlmSettingsSnapshot,
-  llmTestParams,
-  LlmTestResult,
-  mergeLlmAuthSession,
-  parseAgentMcpServers,
-  parseAgentMcpTestResult,
-  parseLlmAuthSession,
-  parseLlmModelCatalog,
-  parseLlmProviders,
-  parseLlmTestResult,
-  serializeAgentMcpServer
-} from './LlmProviderSettings';
 import { SitePolicy } from './SitePolicy';
 import { userChannels, userCategories, userFeatures } from './UserFormOptions';
 import { NativePasskeyAuthenticator } from './NativePasskeyAuthenticator';
@@ -2967,6 +2945,16 @@ export class MoviePilotRepository {
     return MoviePilotRepository.isMusicEnabled() || !['音乐', '音频', 'music', 'audio', 'musicalbum'].includes(type.trim().toLowerCase());
   }
 
+  /** 判断继续观看条目是否属于音乐或音频内容（继续观看栏目仅展示影视条目）。 */
+  static isMusicContinueWatchingItem(type: string, itemType: string = '', serverType: string = ''): boolean {
+    const musicTypes: string[] = ['音乐', '音频', 'music', 'audio', 'musicalbum', 'musicartist', 'track'];
+    if (musicTypes.includes((type ?? '').trim().toLowerCase()) ||
+      musicTypes.includes((itemType ?? '').trim().toLowerCase())) {
+      return true;
+    }
+    return (serverType ?? '').trim().toLowerCase() === 'navidrome';
+  }
+
   /** 纯音乐来源受开关约束，豆瓣等影视混合来源保留。 */
   static allowsMediaSource(source: string): boolean {
     return MoviePilotRepository.isMusicEnabled() || !['musicbrainz', 'theaudiodb', 'doubanmusic', 'douban_music', 'listenbrainz'].includes(source.trim().toLowerCase());
@@ -4467,6 +4455,12 @@ export class MoviePilotRepository {
     return Array.from((await this.mediaServerClientTypes()).keys());
   }
 
+  /** 读取当前会话已缓存的媒体服务器类型（本地媒体库固定返回 `local`）。 */
+  cachedMediaServerType(serverName: string): string {
+    if (serverName === 'MoviePilot Local') { return 'local'; }
+    return this.cachedMediaServers.get(serverName) ?? serverName;
+  }
+
   /** 从所有已登录账号可用的接口读取服务器类型，并按当前会话缓存。 */
   private async mediaServerClientTypes(): Promise<Map<string, string>> {
     const cached = this.cachedMediaServers;
@@ -4556,8 +4550,17 @@ export class MoviePilotRepository {
       const arr = unwrapArray(parseJsonSafe(resp.body));
       const items: MpMediaItem[] = [];
       for (let i = 0; i < arr.length; i++) {
+        const rec = asRec(arr[i]);
+        const itemServerType = (rec ? strVal(rec, 'server_type') : '') || (this.cachedMediaServers.get(serverName) ?? '');
+        if (rec && MoviePilotRepository.isMusicContinueWatchingItem(
+          strVal(rec, 'type') || strVal(rec, 'media_type'),
+          strVal(rec, 'item_type'),
+          itemServerType,
+        )) {
+          continue;
+        }
         const it = this.parseMediaItem(arr[i], 'mediaserver');
-        if (it) {
+        if (it && !MoviePilotRepository.isMusicContinueWatchingItem(it.type, it.serverItemType ?? '', itemServerType)) {
           it.inLibrary = true;
           if (!it.serverName) { it.serverName = serverName; }
           if (!it.serverItemId && it.id.length > 0) { it.serverItemId = it.id; }
@@ -8729,9 +8732,15 @@ export class MoviePilotRepository {
     return lines.slice(0, Math.max(1, limit)).reverse();
   }
 
+  private static readonly RESOURCE_MODULE_IDS: string[] = [
+    'indexermodule', 'subtitlemodule', 'filtermodule',
+    'qbittorrentmodule', 'rtorrentmodule', 'transmissionmodule'
+  ];
+
   /** 按后端稳定 ID 排除站点索引、站点字幕、资源过滤和下载器，避免依赖本地化名称。 */
   static allowsHealthModule(moduleId: string): boolean {
-    return MoviePilotRepository.isResourceSearchEnabled() || !SystemField.isResourceModule(moduleId);
+    return MoviePilotRepository.isResourceSearchEnabled() ||
+      !MoviePilotRepository.RESOURCE_MODULE_IDS.includes(moduleId.trim().toLowerCase());
   }
 
   /** 拉取后端系统健康检查模块清单（`GET /api/v1/system/modulelist`）。 */
@@ -12807,30 +12816,6 @@ export class MoviePilotRepository {
     return this.saveRawSettingArray('Notifications', next);
   }
 
-  /** 读取管理员刮削策略，不能把读取失败或账号切换当作默认配置。 */
-  async readScrapingPolicy(owner: number): Promise<ScrapingPolicy> {
-    if (!this.canConfigureSystem(owner)) { throw new Error('需要管理员权限'); }
-    const value = await this.fetchSystemSettingValue('ScrapingSwitchs');
-    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
-    return new ScrapingPolicy(owner, value);
-  }
-
-  /** 写前重新读取并合并，写后按同一份草稿核实生效结果。 */
-  async saveScrapingPolicy(policy: ScrapingPolicy, draft: Record<string, string>): Promise<ScrapingPolicy> {
-    const latest = await this.readScrapingPolicy(policy.owner);
-    if (!this.canConfigureSystem(policy.owner)) { throw new Error('会话已变化'); }
-    const music = MoviePilotRepository.isMusicEnabled();
-    const updated = policy.update(draft, latest, music);
-    if (updated === null) { return latest; }
-    const response = await this.postJson(['system', 'setting', 'ScrapingSwitchs'], JSON.stringify(updated));
-    if (!this.canConfigureSystem(policy.owner) || !this.settingsWriteSucceeded(response)) {
-      throw new Error('保存刮削策略失败');
-    }
-    const saved = await this.readScrapingPolicy(policy.owner);
-    if (policy.update(draft, saved, music) !== null) { throw new Error('刮削策略尚未生效'); }
-    return saved;
-  }
-
   /** 只读取音乐能力目录中的启用站点，失败时不为设置页提供空的可写基线。 */
   async fetchMusicSiteIds(): Promise<number[]> {
     const resp = await this.get(['site', 'media', 'music']);
@@ -12988,169 +12973,6 @@ export class MoviePilotRepository {
       login: typeof login === 'string' ? login : '',
       needsReauthorization: data['needs_reauthorization'] === true
     };
-  }
-
-  /** 按当前环境快照读取动态模块，旧版本不提供模块配置时跳过。 */
-  async readSystemPolicy(owner: number): Promise<SystemPolicy> {
-    if (!this.canConfigureSystem(owner)) { throw new Error('需要管理员权限'); }
-    const env = await this.fetchSystemEnv();
-    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
-    let catalog: Object[] = [];
-    if (env['MODULE_ENABLE'] !== undefined) {
-      const response = await this.get(['system', 'module-settings']);
-      const rows = this.requireSettingsObject(response, '模块读取失败')['modules'];
-      if (!this.canConfigureSystem(owner) || !Array.isArray(rows)) { throw new Error('无效模块配置'); }
-      catalog = rows as Object[];
-    }
-    return new SystemPolicy(owner, env, catalog);
-  }
-
-  /** 对照服务端最新设置，仅提交未生效差量，回读失败保留草稿。 */
-  async saveSystemPolicy(policy: SystemPolicy, draft: Record<string, string>): Promise<void> {
-    const latest = await this.readSystemPolicy(policy.owner);
-    const changes = policy.patch(draft, latest, MoviePilotRepository.isResourceSearchEnabled());
-    if (!this.canConfigureSystem(policy.owner)) { throw new Error('会话已变化'); }
-    if (!Object.keys(changes).length) { return; }
-    const reply = await this.postJson(['system', 'env'], JSON.stringify(changes));
-    if (!this.canConfigureSystem(policy.owner) || !this.settingsWriteSucceeded(reply)) { throw new Error('未能保存设置'); }
-    const saved = await this.readSystemPolicy(policy.owner);
-    if (Object.keys(policy.patch(draft, saved, MoviePilotRepository.isResourceSearchEnabled())).length) {
-      throw new Error('部分配置未生效');
-    }
-  }
-
-  /** 调用 `POST /api/v1/llm/manage`，透传服务端失败说明。 */
-  private async llmManageRequest(
-    owner: number,
-    target: string,
-    action: string,
-    params: Record<string, Object | null> = {}
-  ): Promise<Object | null> {
-    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
-    const body: Record<string, Object | null> = {};
-    body['target'] = target;
-    body['action'] = action;
-    body['params'] = params;
-    const resp = await this.postJson(['llm', 'manage'], JSON.stringify(body));
-    if (!this.canConfigureSystem(owner) || resp.status < 200 || resp.status >= 300) {
-      throw new Error(`操作失败（HTTP ${resp.status}）`);
-    }
-    const envelope = asRec(parseJsonSafe(resp.body));
-    if (!envelope || envelope['success'] !== true) {
-      const message = envelope && typeof envelope['message'] === 'string' ? envelope['message'] as string : '';
-      throw new Error(message || '操作失败');
-    }
-    return envelope['data'] ?? null;
-  }
-
-  /** 查询全部 LLM 提供商目录及当前授权状态。 */
-  async listLlmProviders(owner: number): Promise<LlmProviderInfo[]> {
-    const data = await this.llmManageRequest(owner, '', 'list_providers');
-    return parseLlmProviders(data);
-  }
-
-  /** 按当前草稿查询指定供应商的可用模型目录。 */
-  async listLlmModels(
-    owner: number,
-    providerId: string,
-    draft: Record<string, string>,
-    forceRefresh: boolean
-  ): Promise<LlmModelCatalogData> {
-    const params: Record<string, Object | null> = {};
-    params['force_refresh'] = forceRefresh;
-    params['use_proxy'] = draft['LLM_USE_PROXY'] === 'true';
-    const apiKey = (draft['LLM_API_KEY'] ?? '').trim();
-    const baseUrl = (draft['LLM_BASE_URL'] ?? '').trim();
-    const preset = (draft['LLM_BASE_URL_PRESET'] ?? '').trim();
-    const userAgent = (draft['LLM_USER_AGENT'] ?? '').trim();
-    if (apiKey.length > 0) { params['api_key'] = apiKey; }
-    if (baseUrl.length > 0) { params['base_url'] = baseUrl; }
-    if (preset.length > 0) { params['base_url_preset'] = preset; }
-    if (userAgent.length > 0) { params['user_agent'] = userAgent; }
-    const data = await this.llmManageRequest(owner, providerId, 'list_models', params);
-    return parseLlmModelCatalog(data);
-  }
-
-  /** 启动指定供应商的 OAuth / 设备码授权会话。 */
-  async startLlmAuth(owner: number, providerId: string, methodId: string): Promise<LlmProviderAuthSession> {
-    const params: Record<string, Object | null> = {};
-    params['method'] = methodId;
-    const data = await this.llmManageRequest(owner, providerId, 'start_auth', params);
-    return parseLlmAuthSession(data);
-  }
-
-  /** 查询或轮询授权会话进度；浏览器 OAuth 使用只读 `auth_status`。 */
-  async checkLlmAuth(
-    owner: number,
-    providerId: string,
-    session: LlmProviderAuthSession
-  ): Promise<LlmProviderAuthSession> {
-    const params: Record<string, Object | null> = {};
-    params['session_id'] = session.sessionId;
-    const data = await this.llmManageRequest(owner, providerId, llmAuthPollAction(session), params);
-    return mergeLlmAuthSession(session, parseLlmAuthSession(data));
-  }
-
-  /** 断开指定供应商的已保存 OAuth 授权。 */
-  async disconnectLlmAuth(owner: number, providerId: string): Promise<void> {
-    await this.llmManageRequest(owner, providerId, 'disconnect');
-  }
-
-  /** 使用当前冻结配置快照执行一次最小 LLM 可用性测试。 */
-  async testLlmConnection(owner: number, snapshot: LlmSettingsSnapshot): Promise<LlmTestResult> {
-    const data = await this.llmManageRequest(owner, snapshot.provider, 'test', llmTestParams(snapshot));
-    return parseLlmTestResult(data);
-  }
-
-  /** 读取已配置的外部 MCP 服务器列表。 */
-  async fetchAgentMcpServers(owner: number): Promise<AgentMcpServerConfig[]> {
-    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
-    const resp = await this.get(['message', 'agent', 'mcp', 'servers']);
-    if (!this.canConfigureSystem(owner) || resp.status < 200 || resp.status >= 300) {
-      throw new Error(`读取 MCP 服务器失败（HTTP ${resp.status}）`);
-    }
-    const envelope = asRec(parseJsonSafe(resp.body));
-    if (!envelope || envelope['success'] !== true) {
-      const msg = envelope && typeof envelope['message'] === 'string' ? envelope['message'] as string : '';
-      throw new Error(msg || '读取 MCP 服务器失败');
-    }
-    const dataObj = asRec(envelope['data']);
-    return parseAgentMcpServers(dataObj ? dataObj['servers'] : null);
-  }
-
-  /** 保存外部 MCP 服务器列表。 */
-  async saveAgentMcpServers(owner: number, servers: AgentMcpServerConfig[]): Promise<void> {
-    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
-    const list: Record<string, Object | null>[] = [];
-    for (let i = 0; i < servers.length; i++) { list.push(serializeAgentMcpServer(servers[i])); }
-    const body: Record<string, Object> = {};
-    body['servers'] = list;
-    const resp = await this.postJson(['message', 'agent', 'mcp', 'servers'], JSON.stringify(body));
-    if (!this.canConfigureSystem(owner) || resp.status < 200 || resp.status >= 300) {
-      throw new Error(`MCP 配置保存失败（HTTP ${resp.status}）`);
-    }
-    const envelope = asRec(parseJsonSafe(resp.body));
-    if (!envelope || envelope['success'] !== true) {
-      const msg = envelope && typeof envelope['message'] === 'string' ? envelope['message'] as string : '';
-      throw new Error(msg || 'MCP 配置保存失败');
-    }
-  }
-
-  /** 测试单个 MCP 服务器连接并返回发现的工具清单。 */
-  async testAgentMcpServer(owner: number, server: AgentMcpServerConfig): Promise<AgentMcpTestResult> {
-    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
-    const body: Record<string, Object> = {};
-    body['server'] = serializeAgentMcpServer(server);
-    const resp = await this.postJson(['message', 'agent', 'mcp', 'servers', 'test'], JSON.stringify(body));
-    if (!this.canConfigureSystem(owner) || resp.status < 200 || resp.status >= 300) {
-      throw new Error(`MCP 连接测试失败（HTTP ${resp.status}）`);
-    }
-    const envelope = asRec(parseJsonSafe(resp.body));
-    if (!envelope || envelope['success'] !== true) {
-      const msg = envelope && typeof envelope['message'] === 'string' ? envelope['message'] as string : '';
-      throw new Error(msg || 'MCP 连接测试失败');
-    }
-    return parseAgentMcpTestResult(envelope['data']);
   }
 
   /** 读取系统环境变量配置（`GET /api/v1/system/env`）。 */

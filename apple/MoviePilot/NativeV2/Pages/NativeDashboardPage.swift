@@ -134,20 +134,64 @@ final class NativeDashboardScheduleRefreshCoordinator: ObservableObject {
         downloader: cached.downloader, activeDownloads: cached.activeDownloads,
         cpuSamples: cached.cpuSamples, memory: cached.memory, networkSamples: cached.networkSamples,
         transferTrend: cached.transferTrend, schedules: latest, systemInfo: cached.systemInfo,
-        pluginWidgets: cached.pluginWidgets, communityProfile: cached.communityProfile),
+        pluginWidgets: cached.pluginWidgets, pluginWidgetsLoaded: cached.pluginWidgetsLoaded,
+        communityProfile: cached.communityProfile),
       for: "dashboard|overview.v3", session: session)
   }
 }
 
-/// 登录后的原生「我的」仪表盘：顶部固定呈现当前登录用户头像与身份概览卡片，右上角提供消息中心入口，完整呈现媒体库、存储、最近入库、下载器、CPU/内存/网络实时监控、7 天整理趋势、后台服务、系统信息与插件 JSON 动态卡片。
+/// 登录后的原生「我的」枢纽与「系统监控与诊断」二级页面：
+/// - `.mineHub` 模式聚合个人身份、精简片库概览、「媒体流转」状态即入口卡片、「运营与扩展」精简列表与「系统监控与诊断」摘要条，并按权限动态保持均衡布局；
+/// - `.systemMonitor` 模式提供完整的 6 项排障工具箱与全量主机遥测仪表盘（含组件自定义）。
 @MainActor
 struct NativeDashboardPage: View {
+  /// 展示形态：主标签「我的」枢纽，或二级「系统监控与诊断」工作台。
+  enum PresentationMode: Hashable {
+    case mineHub
+    case systemMonitor
+  }
+
+  /// 「媒体流转」单张极简 Bento 状态入口卡片描述（大图标 + 标题 + 状态圆点与单行摘要）。
+  private struct PipelineCardItem: Identifiable {
+    let id: String
+    let title: String
+    let statusText: String
+    let statusDot: Color
+    let symbol: String
+    let iconColors: [Color]
+    let destination: NativeWorkspaceDestination
+  }
+
+  /// 分组菜单行描述。
+  private struct HubRowItem: Identifiable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let symbol: String
+    let accentSubtitle: Bool
+    let action: () -> Void
+  }
+
+  /// 排障工具磁贴描述。
+  private struct DiagnosticTileItem: Identifiable {
+    let id: String
+    let title: String
+    let summary: String
+    let symbol: String
+    let tool: NativeDiagnosticsToolsPage.Tool
+  }
+
   let session: NativeSession
   let snapshot: NativeSessionSnapshot
   let currentLanguage: AppLanguage
   @ObservedObject var scheduleCoordinator: NativeDashboardScheduleRefreshCoordinator
+  let presentation: PresentationMode
   let onOpenMessages: (() -> Void)?
+  let onOpenSettings: (() -> Void)?
+  let onOpenLibraryTab: (() -> Void)?
+  let onNavigate: ((NativeWorkspaceDestination) -> Void)?
 
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @ObservedObject private var policyStore: NativeGlobalUserPolicyStore
@@ -157,6 +201,9 @@ struct NativeDashboardPage: View {
   @State private var storage: NativeDashboardStorage?
   @State private var recentImports: [NativeDashboardRecentImport] = []
   @State private var activeDownloads: [NativeDashboardDownloadTask] = []
+  @State private var siteCount: Int?
+  @State private var userCount: Int?
+  @State private var pendingAuthCount: Int = 0
   /// 实时遥测独立存放：页面只持有引用而不订阅，轮询结果不会让整页重算。
   @State private var realtime: NativeDashboardRealtimeModel
   @State private var realtimePresence = NativeDashboardRealtimePresence()
@@ -164,6 +211,7 @@ struct NativeDashboardPage: View {
   @State private var transferTrend: [Int] = []
   @State private var systemInfo: NativeDashboardSystemInfo?
   @State private var pluginWidgets: [NativeDashboardPluginWidget] = []
+  @State private var pluginWidgetsLoaded = false
   @State private var communityProfile: CommunityProfile?
   @State private var presentedMedalKey: PresentedCommunityMedalKey?
   @State private var widgetItems: [NativeDashboardWidgetConfig] =
@@ -182,13 +230,21 @@ struct NativeDashboardPage: View {
     snapshot: NativeSessionSnapshot,
     currentLanguage: AppLanguage = .current,
     scheduleCoordinator: NativeDashboardScheduleRefreshCoordinator,
-    onOpenMessages: (() -> Void)? = nil
+    presentation: PresentationMode = .mineHub,
+    onOpenMessages: (() -> Void)? = nil,
+    onOpenSettings: (() -> Void)? = nil,
+    onOpenLibraryTab: (() -> Void)? = nil,
+    onNavigate: ((NativeWorkspaceDestination) -> Void)? = nil
   ) {
     self.session = session
     self.snapshot = snapshot
     self.currentLanguage = currentLanguage
     self.scheduleCoordinator = scheduleCoordinator
+    self.presentation = presentation
     self.onOpenMessages = onOpenMessages
+    self.onOpenSettings = onOpenSettings
+    self.onOpenLibraryTab = onOpenLibraryTab
+    self.onNavigate = onNavigate
     _policyStore = ObservedObject(wrappedValue: NativeGlobalUserPolicyStore.shared(for: session))
     let realtimeModel = NativeDashboardRealtimeModel()
     if let cached: NativeDashboardCacheSnapshot = NativePageDataCache.shared.get(
@@ -208,7 +264,231 @@ struct NativeDashboardPage: View {
       _communityProfile = State(initialValue: cached.communityProfile)
       _hasLoadedOnce = State(initialValue: true)
     }
+    if snapshot.user.isSuperuser,
+      let overview: NativeSettingsHubOverviewCache = NativePageDataCache.shared.get(
+        NativeSettingsHubOverviewCache.cacheKey, session: session)
+    {
+      _siteCount = State(initialValue: overview.siteCount)
+      _userCount = State(initialValue: overview.userCount)
+      _pendingAuthCount = State(initialValue: overview.pendingAuthCount)
+    }
     _realtime = State(initialValue: realtimeModel)
+  }
+
+  private func t(_ key: String) -> String {
+    L10n.text(key, language: currentLanguage)
+  }
+
+  private func formatted(_ key: String, _ arguments: CVarArg...) -> String {
+    String(
+      format: t(key),
+      locale: Locale(identifier: currentLanguage.rawValue),
+      arguments: arguments
+    )
+  }
+
+  private var canLibrary: Bool {
+    snapshot.user.allows(.init(category: .library))
+  }
+
+  private var canSearchResources: Bool {
+    snapshot.user.allows(.init(category: .search, feature: "search.resource"))
+      && policyStore.isResourceSearchEnabled
+  }
+
+  private var canManageDownloads: Bool {
+    snapshot.user.isSuperuser || snapshot.user.allows(.init(category: .manage))
+  }
+
+  private var canViewHistory: Bool {
+    snapshot.user.isSuperuser
+      || snapshot.user.allows(.init(category: .manage, feature: "manage.history"))
+  }
+
+  private var canManageSites: Bool {
+    policyStore.isResourceSearchEnabled
+      && (snapshot.user.isSuperuser || snapshot.user.allows(siteManagement))
+  }
+
+  /// 「媒体流转」状态即入口卡片列表：按当前用户权限和全局开关动态装配。
+  private var pipelineCards: [PipelineCardItem] {
+    var list: [PipelineCardItem] = []
+    let neutralDot = Color.secondary.opacity(0.55)
+    if canManageDownloads && policyStore.isResourceSearchEnabled {
+      let activeCount = activeDownloads.count
+      let speed = realtime.downloader?.downloadSpeedValue ?? 0
+      let statusText: String = {
+        if speed > 0 {
+          return "↓ \(Self.speedText(speed))"
+        }
+        if activeCount > 0 {
+          return formatted("%d 个任务", activeCount)
+        }
+        return t("空闲")
+      }()
+      let isActive = activeCount > 0 || speed > 0
+      list.append(
+        PipelineCardItem(
+          id: "native-workspace-downloads",
+          title: t("下载管理"),
+          statusText: statusText,
+          statusDot: isActive ? NativeTheme.success : neutralDot,
+          symbol: "arrow.down.circle.fill",
+          iconColors: [
+            Color(red: 0.36, green: 0.78, blue: 0.99),
+            Color(red: 0.08, green: 0.52, blue: 0.99),
+          ],
+          destination: .downloads
+        )
+      )
+    }
+    if canViewHistory {
+      let visibleImports = recentImports.filter { policyStore.policy.allowsMediaType($0.type) }
+      let statusText =
+        visibleImports.isEmpty
+        ? t("暂无记录")
+        : formatted("近期 %d 条", visibleImports.count)
+      list.append(
+        PipelineCardItem(
+          id: "native-workspace-history",
+          title: t("整理历史"),
+          statusText: statusText,
+          statusDot: visibleImports.isEmpty ? neutralDot : NativeTheme.success,
+          symbol: "clock.fill",
+          iconColors: [
+            Color(red: 0.25, green: 0.85, blue: 0.62),
+            Color(red: 0.06, green: 0.66, blue: 0.46),
+          ],
+          destination: .history
+        )
+      )
+    }
+    if canManageDownloads {
+      let statusText: String = {
+        guard let storage else { return t("浏览存储") }
+        return formatted("剩 %@", Self.storageSize(max(0, storage.totalStorage - storage.usedStorage)))
+      }()
+      let dotColor: Color = {
+        guard let storage else { return neutralDot }
+        return storage.usage >= 0.9 ? NativeTheme.warning : NativeTheme.success
+      }()
+      list.append(
+        PipelineCardItem(
+          id: "native-workspace-files",
+          title: t("文件管理"),
+          statusText: statusText,
+          statusDot: dotColor,
+          symbol: "folder.fill",
+          iconColors: [
+            Color(red: 1.0, green: 0.79, blue: 0.26),
+            Color(red: 0.96, green: 0.56, blue: 0.11),
+          ],
+          destination: .files
+        )
+      )
+    }
+    if canSearchResources {
+      let hasSites = (siteCount ?? 0) > 0
+      let statusText = hasSites ? formatted("%d 站可用", siteCount ?? 0) : t("多站检索")
+      list.append(
+        PipelineCardItem(
+          id: "native-workspace-resources",
+          title: t("站点资源"),
+          statusText: statusText,
+          statusDot: hasSites ? NativeTheme.success : neutralDot,
+          symbol: "magnifyingglass.circle.fill",
+          iconColors: [
+            Color(red: 0.76, green: 0.50, blue: 0.99),
+            Color(red: 0.52, green: 0.30, blue: 0.96),
+          ],
+          destination: .resources
+        )
+      )
+    }
+    return list
+  }
+
+  /// 「运营与扩展」精简菜单列表（最多 4 项），按权限动态过滤。
+  private var operationsRows: [HubRowItem] {
+    var list: [HubRowItem] = []
+    if canManageSites {
+      list.append(
+        HubRowItem(
+          id: "native-workspace-sites",
+          title: t("站点管理"),
+          subtitle: siteCount.map { formatted("%d 启用", $0) } ?? t("索引与流量"),
+          symbol: "globe",
+          accentSubtitle: false
+        ) { onNavigate?(.sites) }
+      )
+    }
+    if snapshot.user.isSuperuser {
+      list.append(
+        HubRowItem(
+          id: "native-overflow-plugin-market",
+          title: t("插件中心"),
+          subtitle: t("已安装 · 市场"),
+          symbol: "puzzlepiece.extension",
+          accentSubtitle: false
+        ) { onNavigate?(.pluginMarket) }
+      )
+    }
+    if canManageDownloads {
+      list.append(
+        HubRowItem(
+          id: "native-workspace-workflows",
+          title: t("工作流"),
+          subtitle: t("节点自动化"),
+          symbol: "flowchart",
+          accentSubtitle: false
+        ) { onNavigate?(.workflows) }
+      )
+    }
+    if snapshot.user.isSuperuser {
+      let membersSubtitle: String = {
+        if pendingAuthCount > 0 {
+          return formatted("%d 待审批", pendingAuthCount)
+        }
+        if let userCount, userCount > 0 {
+          return formatted("%d 位成员", userCount)
+        }
+        return t("用户与渠道授权")
+      }()
+      list.append(
+        HubRowItem(
+          id: "native-workspace-members-auth",
+          title: t("成员与授权"),
+          subtitle: membersSubtitle,
+          symbol: "person.2",
+          accentSubtitle: pendingAuthCount > 0
+        ) { onNavigate?(.membersAndAuth(.members)) }
+      )
+    }
+    return list
+  }
+
+  /// 6 项排障工具磁贴（收纳于「系统监控与诊断」二级页面顶部）。
+  private var diagnosticTiles: [DiagnosticTileItem] {
+    [
+      DiagnosticTileItem(
+        id: "native-shortcut-系统检查", title: t("系统检查"),
+        summary: t("组件健康与运行状态"), symbol: "checkmark.shield", tool: .health),
+      DiagnosticTileItem(
+        id: "native-shortcut-实时日志", title: t("实时日志"),
+        summary: t("结构化查看与级别过滤"), symbol: "terminal", tool: .liveLog),
+      DiagnosticTileItem(
+        id: "native-shortcut-词表", title: t("词表管理"),
+        summary: t("识别词、屏蔽词与规则"), symbol: "character.book.closed", tool: .words),
+      DiagnosticTileItem(
+        id: "native-shortcut-识别与规则", title: t("识别规则"),
+        summary: t("名称识别与规则验证"), symbol: "text.magnifyingglass", tool: .ruleTest),
+      DiagnosticTileItem(
+        id: "native-shortcut-网络测试", title: t("网络测试"),
+        summary: t("自动测速与连通检测"), symbol: "network", tool: .nettest),
+      DiagnosticTileItem(
+        id: "native-shortcut-定时服务", title: t("定时服务"),
+        summary: t("后台任务与执行状态"), symbol: "clock.arrow.2.circlepath", tool: .scheduler),
+    ]
   }
 
   /// 判断某项仪表盘组件在当前全局用户策略下是否允许展示。
@@ -247,7 +527,7 @@ struct NativeDashboardPage: View {
     return profile.orderedKnownMedals.count
   }
 
-  /// 主体使用连续渐变底色，首项固定为用户身份卡片，下方流式呈现所有已启用仪表盘组件，底部提供「编辑仪表盘组件」胶囊入口。
+  /// 按展示形态渲染主标签「我的」精简枢纽或二级「系统监控与诊断」工作台。
   var body: some View {
     let resolvedWidth = NativeDeviceLayout.resolvedContainerWidth(containerWidth)
     let margin = NativeDeviceLayout.horizontalMargin(for: resolvedWidth)
@@ -256,62 +536,22 @@ struct NativeDashboardPage: View {
       CinematicBackground()
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
-          NativeDashboardUserProfileCard(
-            session: session,
-            user: snapshot.user,
-            earnedMedalCount: earnedMedalCount,
-            currentLanguage: currentLanguage
-          )
-
-          if isInitialLoading {
-            NativeDashboardSkeletonView(
-              containerWidth: resolvedWidth,
-              horizontalMargin: margin,
-              showsUserCard: false,
-              isEmbeddedInScroll: true
-            )
-            .transition(.opacity)
-            .accessibilityIdentifier("native-dashboard-loading")
+          if presentation == .mineHub {
+            mineHubContent(resolvedWidth: resolvedWidth, useTwoColumns: useTwoColumns)
           } else {
-            if loading && !hasAnyContent { loadingIndicator }
-            if !failedSections.isEmpty { errorPanel }
-            if useTwoColumns {
-              dashboardAdaptiveBentoContent
-            } else {
-              ForEach(widgetItems.filter { $0.enabled && isWidgetAllowed($0) }) { item in
-                dashboardWidgetView(for: item)
-              }
-            }
-
-            HStack {
-              Spacer()
-              Button {
-                showsWidgetEditor = true
-              } label: {
-                Label("编辑仪表盘组件", systemImage: "slider.horizontal.3")
-                  .font(.footnote.weight(.medium))
-                  .foregroundStyle(NativeTheme.chipText)
-                  .padding(.horizontal, 16)
-                  .padding(.vertical, 10)
-                  .background {
-                    Capsule()
-                      .fill(NativeTheme.chipFill)
-                      .overlay {
-                        Capsule().strokeBorder(NativeTheme.chipBorder, lineWidth: 0.7)
-                      }
-                  }
-              }
-              .buttonStyle(.plain)
-              .accessibilityIdentifier("native-dashboard-edit-widgets")
-              Spacer()
-            }
-            .padding(.top, 4)
+            systemMonitorContent(
+              resolvedWidth: resolvedWidth, margin: margin, useTwoColumns: useTwoColumns)
           }
         }
-        .frame(maxWidth: useTwoColumns ? 1200 : 820, alignment: .leading)
+        .frame(
+          maxWidth: presentation == .mineHub
+            ? (useTwoColumns ? 960 : 760)
+            : (useTwoColumns ? 1160 : 820),
+          alignment: .leading
+        )
         .padding(.horizontal, margin)
-        .padding(.top, 8)
-        .padding(.bottom, 36)
+        .padding(.top, 10)
+        .padding(.bottom, 40)
         .frame(maxWidth: .infinity)
       }
       .scrollIndicators(.hidden)
@@ -320,10 +560,16 @@ struct NativeDashboardPage: View {
         _ = await policyStore.fetchLatestPolicy()
         await load(forceRefresh: true)
       }
-      .accessibilityIdentifier("native-dashboard-scroll")
+      .accessibilityIdentifier(
+        presentation == .mineHub ? "native-dashboard-scroll" : "native-system-monitor-scroll"
+      )
     }
     .nativeTrackContainerWidth($containerWidth)
-    .navigationTitle(L10n.text("我的", language: currentLanguage))
+    .navigationTitle(
+      presentation == .mineHub
+        ? L10n.text("我的", language: currentLanguage)
+        : L10n.text("系统监控与诊断", language: currentLanguage)
+    )
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .onAppear {
@@ -332,18 +578,22 @@ struct NativeDashboardPage: View {
     }
     .onDisappear { isPageVisible = false }
     .task(id: reloadID) { await load(forceRefresh: false) }
-    .task(id: scheduleCoordinator.isActive) {
-      guard scheduleCoordinator.isActive else {
+    .task(id: "\(scheduleCoordinator.isActive)|\(isPageVisible)") {
+      let shouldPoll =
+        isPageVisible && (scheduleCoordinator.isActive || presentation == .systemMonitor)
+      guard shouldPoll else {
         realtime.invalidateRates()
         return
       }
       var tick = 0
-      while !Task.isCancelled && scheduleCoordinator.isActive {
+      while !Task.isCancelled && isPageVisible
+        && (scheduleCoordinator.isActive || presentation == .systemMonitor)
+      {
         try? await Task.sleep(nanoseconds: 5_000_000_000)
-        guard !Task.isCancelled && scheduleCoordinator.isActive else { break }
+        guard !Task.isCancelled && isPageVisible else { break }
         tick += 1
         await pollRealtimeMetrics(includeMemory: tick % 2 == 0)
-        if tick % 2 == 0, scheduleCoordinator.isActive, !Task.isCancelled {
+        if tick % 2 == 0, !Task.isCancelled {
           await scheduleCoordinator.refresh()
         }
       }
@@ -355,9 +605,23 @@ struct NativeDashboardPage: View {
       }
     }
     .sheet(isPresented: $showsWidgetEditor) {
+      let isMinePluginMode = presentation == .mineHub
       NativeDashboardWidgetsSheet(
         initialItems: widgetItems,
-        hiddenIDs: Set(widgetItems.filter { !isWidgetAllowed($0) }.map(\.id))
+        hiddenIDs: Set(
+          widgetItems.filter { item in
+            if isMinePluginMode {
+              return !item.id.hasPrefix("plugin:") || !isWidgetAllowed(item)
+                || !hasRenderableWidgetContent(for: item)
+            }
+            return !isWidgetAllowed(item) || item.id == "communityMedals"
+              || item.id == "statistics" || item.id == "recentImports"
+              || item.id == "transferTrend" || item.id.hasPrefix("plugin:")
+          }.map(\.id)),
+        title: isMinePluginMode ? t("自定义插件卡片") : t("自定义监控模块"),
+        footerText: isMinePluginMode
+          ? t("开关显隐并调整插件卡片展示顺序")
+          : t("隐藏的组件不会在系统监控中显示，可随时重新开启。")
       ) { updated in
         widgetItems = updated
         saveWidgetsToStorage(updated)
@@ -374,16 +638,564 @@ struct NativeDashboardPage: View {
       }
     }
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        if let onOpenMessages {
-          Button(action: onOpenMessages) {
-            Image(systemName: "bell")
+      if presentation == .mineHub {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          if let onOpenMessages {
+            Button(action: onOpenMessages) {
+              Image(systemName: "bell")
+            }
+            .tint(.primary)
+            .accessibilityLabel(t("消息中心"))
+            .accessibilityIdentifier("native-dashboard-messages-btn")
           }
-          .tint(.primary)
-          .accessibilityLabel("消息中心")
-          .accessibilityIdentifier("native-dashboard-messages-btn")
+          if let onOpenSettings {
+            Button(action: onOpenSettings) {
+              Image(systemName: "gearshape")
+            }
+            .tint(.primary)
+            .accessibilityLabel(t("设置"))
+            .accessibilityIdentifier("native-mine-settings-btn")
+          }
         }
       }
+    }
+  }
+
+  // MARK: - 主标签「我的」精简枢纽布局
+
+  @ViewBuilder
+  private func mineHubContent(resolvedWidth: CGFloat, useTwoColumns: Bool) -> some View {
+    NativeDashboardUserProfileCard(
+      session: session,
+      user: snapshot.user,
+      earnedMedalCount: earnedMedalCount,
+      currentLanguage: currentLanguage,
+      onOpenMedals: communityProfile?.hasEarnedMedals == true
+        ? {
+          if let firstKey = communityProfile?.orderedKnownMedals.first?.key {
+            presentedMedalKey = PresentedCommunityMedalKey(key: firstKey)
+          }
+        } : nil
+    )
+
+    if canLibrary, let statistics {
+      compactLibraryStatsStrip(statistics)
+    }
+
+    let cards = pipelineCards
+    if !cards.isEmpty {
+      pipelineSection(cards: cards, resolvedWidth: resolvedWidth)
+    }
+
+    let ops = operationsRows
+    let hasMonitor = snapshot.user.isSuperuser
+    if useTwoColumns && !ops.isEmpty && hasMonitor {
+      HStack(alignment: .top, spacing: 18) {
+        operationsGroupView(ops)
+          .frame(maxWidth: .infinity, alignment: .topLeading)
+        systemMonitorEntryCard
+          .frame(maxWidth: .infinity, alignment: .topLeading)
+      }
+    } else {
+      if !ops.isEmpty {
+        operationsGroupView(ops)
+      }
+      if hasMonitor {
+        systemMonitorEntryCard
+      }
+    }
+
+    // 插件自动注册的仪表板组件统一呈现于「我的」主页面，不在监控子页重复加载或渲染。
+    let minePluginWidgets = widgetItems.filter {
+      $0.enabled && $0.id.hasPrefix("plugin:") && isWidgetAllowed($0)
+        && hasRenderableWidgetContent(for: $0)
+    }
+    if !minePluginWidgets.isEmpty {
+      if useTwoColumns && minePluginWidgets.count > 1 {
+        let split = Self.splitBentoColumns(minePluginWidgets)
+        HStack(alignment: .top, spacing: 18) {
+          VStack(alignment: .leading, spacing: 18) {
+            ForEach(split.left) { item in
+              dashboardWidgetView(for: item)
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .topLeading)
+
+          VStack(alignment: .leading, spacing: 18) {
+            ForEach(split.right) { item in
+              dashboardWidgetView(for: item)
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+      } else {
+        ForEach(minePluginWidgets) { item in
+          dashboardWidgetView(for: item)
+        }
+      }
+    }
+
+    // 只要存在已注册的插件仪表盘卡片，即在「我的」底部保留显隐与排序入口，关闭全部后仍可重新开启。
+    if snapshot.user.isSuperuser && !pluginWidgets.isEmpty {
+      HStack {
+        Spacer()
+        Button {
+          showsWidgetEditor = true
+        } label: {
+          Label(t("自定义插件卡片"), systemImage: "slider.horizontal.3")
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(NativeTheme.chipText)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background {
+              Capsule()
+                .fill(NativeTheme.chipFill)
+                .overlay {
+                  Capsule().strokeBorder(NativeTheme.chipBorder, lineWidth: 0.7)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("native-mine-edit-plugin-widgets")
+        Spacer()
+      }
+      .padding(.top, 2)
+    }
+  }
+
+  /// 精简单行片库统计条：点击直接切往「片库」标签，取代原 4 张高占位大卡。
+  private func compactLibraryStatsStrip(_ values: NativeDashboardStatistics) -> some View {
+    let entries: [(label: String, count: Int?, added: Int, tint: Color)] = {
+      var list: [(String, Int?, Int, Color)] = [
+        (t("电影"), values.movieCount, values.movieCountMonth, NativeTheme.warning),
+        (t("剧集"), values.tvCount, values.tvCountMonth, appearance.accentColor),
+        (t("单集"), values.episodeCount, values.episodeCountMonth, NativeTheme.cyan),
+      ]
+      if policyStore.isMusicEnabled {
+        list.append((t("音乐"), values.musicCount, values.musicCountMonth, NativeTheme.pink))
+      }
+      return list
+    }()
+    return Button {
+      onOpenLibraryTab?()
+    } label: {
+      CinematicPanel(padding: 14, cornerRadius: 20, style: .subtle, showsShadow: false) {
+        HStack(spacing: 0) {
+          ForEach(Array(entries.enumerated()), id: \.offset) { index, item in
+            if index > 0 {
+              Rectangle()
+                .fill(NativeTheme.divider)
+                .frame(width: 0.6, height: 32)
+            }
+            VStack(spacing: 3) {
+              Text(item.count.map { $0.formatted(.number) } ?? "—")
+                .font(.system(.headline, design: .rounded).weight(.bold).monospacedDigit())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+              HStack(spacing: 3) {
+                Text(item.label)
+                  .font(.caption2.weight(.medium))
+                  .foregroundStyle(.secondary)
+                  .lineLimit(1)
+                if item.added > 0 {
+                  Text("+\(item.added)")
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(item.tint)
+                    .lineLimit(1)
+                }
+              }
+            }
+            .frame(maxWidth: .infinity)
+          }
+        }
+      }
+      .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+    .buttonStyle(.plain)
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("native-dashboard-library")
+  }
+
+  /// 「媒体流转」自适应布局：按实际权限数量 N = 1/2/3/4 自动切换通栏 / 双列 / 1+2 / 2×2 / 1×4，绝不产生空洞或孤卡。
+  private func pipelineSection(cards: [PipelineCardItem], resolvedWidth: CGFloat) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(t("资源整理"))
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
+        .accessibilityAddTraits(.isHeader)
+
+      if cards.count == 1, let only = cards.first {
+        pipelineHorizontalCard(only)
+      } else if cards.count == 2 {
+        HStack(spacing: 10) {
+          pipelineGridCard(cards[0])
+          pipelineGridCard(cards[1])
+        }
+      } else if cards.count == 3 {
+        if resolvedWidth >= 680 && !dynamicTypeSize.isAccessibilitySize {
+          HStack(spacing: 10) {
+            pipelineGridCard(cards[0])
+            pipelineGridCard(cards[1])
+            pipelineGridCard(cards[2])
+          }
+        } else {
+          VStack(spacing: 10) {
+            pipelineHorizontalCard(cards[0])
+            HStack(spacing: 10) {
+              pipelineGridCard(cards[1])
+              pipelineGridCard(cards[2])
+            }
+          }
+        }
+      } else {
+        if resolvedWidth >= 820 && !dynamicTypeSize.isAccessibilitySize {
+          HStack(spacing: 10) {
+            ForEach(cards) { card in
+              pipelineGridCard(card)
+            }
+          }
+        } else {
+          VStack(spacing: 10) {
+            HStack(spacing: 10) {
+              pipelineGridCard(cards[0])
+              pipelineGridCard(cards[1])
+            }
+            HStack(spacing: 10) {
+              pipelineGridCard(cards[2])
+              pipelineGridCard(cards[3])
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /// 紧凑精炼的 Bento 状态磁贴：左上渐变成形图标 + 紧凑间距 + 左下粗标题与圆点单行状态。
+  private func pipelineGridCard(_ card: PipelineCardItem) -> some View {
+    Button {
+      onNavigate?(card.destination)
+    } label: {
+      CinematicPanel(padding: 14, cornerRadius: 20, style: .subtle, showsShadow: false) {
+        VStack(alignment: .leading, spacing: 10) {
+          Image(systemName: card.symbol)
+            .font(.system(size: 26, weight: .semibold))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(
+              LinearGradient(
+                colors: card.iconColors,
+                startPoint: .top,
+                endPoint: .bottom
+              )
+            )
+            .frame(height: 28, alignment: .leading)
+            .accessibilityHidden(true)
+
+          VStack(alignment: .leading, spacing: 4) {
+            Text(card.title)
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(.primary)
+              .lineLimit(1)
+            HStack(spacing: 6) {
+              Circle()
+                .fill(card.statusDot)
+                .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+              Text(card.statusText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .monospacedDigit()
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, minHeight: 74, alignment: .leading)
+      }
+      .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+    .buttonStyle(.plain)
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier(card.id)
+  }
+
+  /// 单卡全宽或 3 卡首行使用的紧凑横版 Bento 状态卡片，保持与网格卡一致的视觉比例。
+  private func pipelineHorizontalCard(_ card: PipelineCardItem) -> some View {
+    Button {
+      onNavigate?(card.destination)
+    } label: {
+      CinematicPanel(padding: 14, cornerRadius: 20, style: .subtle, showsShadow: false) {
+        HStack(spacing: 12) {
+          Image(systemName: card.symbol)
+            .font(.system(size: 26, weight: .semibold))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(
+              LinearGradient(
+                colors: card.iconColors,
+                startPoint: .top,
+                endPoint: .bottom
+              )
+            )
+            .frame(width: 30, height: 30)
+            .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 4) {
+            Text(card.title)
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(.primary)
+              .lineLimit(1)
+            HStack(spacing: 6) {
+              Circle()
+                .fill(card.statusDot)
+                .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+              Text(card.statusText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .monospacedDigit()
+            }
+          }
+          Spacer(minLength: 8)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      }
+      .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+    .buttonStyle(.plain)
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier(card.id)
+  }
+
+  private func operationsGroupView(_ rows: [HubRowItem]) -> some View {
+    hubMenuGroup(title: t("管理与扩展"), rows: rows)
+  }
+
+  private func hubMenuGroup(title: String, rows: [HubRowItem]) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(title)
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
+        .accessibilityAddTraits(.isHeader)
+
+      CinematicPanel(padding: 0, cornerRadius: 22, showsShadow: false) {
+        VStack(spacing: 0) {
+          ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+            if index > 0 {
+              Divider()
+                .overlay(NativeTheme.divider)
+                .padding(.leading, 52)
+            }
+            Button(action: row.action) {
+              HStack(spacing: 14) {
+                Image(systemName: row.symbol)
+                  .font(.system(size: 18, weight: .regular))
+                  .foregroundStyle(.primary.opacity(0.92))
+                  .frame(width: 24, height: 24)
+                  .accessibilityHidden(true)
+
+                Text(row.title)
+                  .font(.body)
+                  .foregroundStyle(.primary)
+                  .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                if !row.subtitle.isEmpty {
+                  if row.accentSubtitle {
+                    NativeAdaptiveBadge(row.subtitle, tint: NativeTheme.warning)
+                  } else {
+                    Text(row.subtitle)
+                      .font(.subheadline)
+                      .foregroundStyle(.secondary)
+                      .lineLimit(1)
+                  }
+                }
+
+                Image(systemName: "chevron.right")
+                  .font(.footnote.weight(.semibold))
+                  .foregroundStyle(.secondary.opacity(0.55))
+                  .accessibilityHidden(true)
+              }
+              .padding(.horizontal, 16)
+              .padding(.vertical, 14)
+              .frame(minHeight: 54)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(row.id)
+          }
+        }
+      }
+    }
+  }
+
+  /// 「系统监控」紧凑实时摘要入口：点击进入二级「系统监控与诊断」完整页面。
+  private var systemMonitorEntryCard: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(t("系统监控"))
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
+        .accessibilityAddTraits(.isHeader)
+
+      Button {
+        onNavigate?(.systemMonitor)
+      } label: {
+        CinematicPanel(padding: 15, cornerRadius: 22, showsShadow: false) {
+          HStack(spacing: 14) {
+            Image(systemName: "cpu")
+              .font(.system(size: 19, weight: .medium))
+              .foregroundStyle(appearance.accentColor)
+              .frame(width: 36, height: 36)
+              .background(
+                appearance.accentColor.opacity(colorScheme == .light ? 0.12 : 0.16),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+              )
+              .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 3) {
+              Text(t("系统监控与诊断"))
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+              NativeSystemMonitorLiveSubtitle(
+                model: realtime,
+                scheduleCount: scheduleCoordinator.schedules?.count,
+                currentLanguage: currentLanguage
+              )
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Image(systemName: "chevron.right")
+              .font(.footnote.weight(.semibold))
+              .foregroundStyle(.secondary.opacity(0.55))
+              .accessibilityHidden(true)
+          }
+          .frame(minHeight: 44)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+      }
+      .buttonStyle(.plain)
+      .accessibilityElement(children: .combine)
+      .accessibilityIdentifier("native-workspace-system-monitor")
+    }
+  }
+
+  // MARK: - 二级「系统监控与诊断」完整工作台
+
+  @ViewBuilder
+  private func systemMonitorContent(
+    resolvedWidth: CGFloat, margin: CGFloat, useTwoColumns: Bool
+  ) -> some View {
+    let toolColumnCount: Int =
+      dynamicTypeSize.isAccessibilitySize ? 2 : (resolvedWidth >= 760 ? 6 : 3)
+    let toolColumns = Array(
+      repeating: GridItem(.flexible(), spacing: 10, alignment: .top),
+      count: toolColumnCount
+    )
+
+    VStack(alignment: .leading, spacing: 10) {
+      sectionTitle(t("常用工具"), detail: "")
+
+      LazyVGrid(columns: toolColumns, alignment: .center, spacing: 10) {
+        ForEach(diagnosticTiles) { item in
+          Button {
+            onNavigate?(.diagnostics(item.tool))
+          } label: {
+            CinematicPanel(padding: 12, cornerRadius: 18, style: .subtle, showsShadow: false) {
+              VStack(spacing: 8) {
+                Image(systemName: item.symbol)
+                  .font(.system(size: 20, weight: .regular))
+                  .foregroundStyle(.primary.opacity(0.92))
+                  .frame(height: 24)
+                  .accessibilityHidden(true)
+                Text(item.title)
+                  .font(.caption.weight(.medium))
+                  .foregroundStyle(.primary.opacity(0.94))
+                  .lineLimit(1)
+                  .minimumScaleFactor(0.82)
+              }
+              .frame(maxWidth: .infinity, minHeight: 54)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+          }
+          .buttonStyle(.plain)
+          .accessibilityElement(children: .combine)
+          .accessibilityLabel("\(item.title)，\(item.summary)")
+          .accessibilityIdentifier(item.id)
+        }
+      }
+    }
+
+    if isInitialLoading {
+      NativeDashboardSkeletonView(
+        containerWidth: resolvedWidth,
+        horizontalMargin: margin,
+        showsUserCard: false,
+        isEmbeddedInScroll: true
+      )
+      .transition(.opacity)
+      .accessibilityIdentifier("native-dashboard-loading")
+    } else {
+      if loading && !hasAnyContent { loadingIndicator }
+      if !failedSections.isEmpty { errorPanel }
+
+      let monitorWidgets = widgetItems.filter {
+        $0.enabled && isWidgetAllowed($0)
+          && $0.id != "communityMedals" && $0.id != "statistics"
+          && $0.id != "recentImports" && $0.id != "transferTrend"
+          && !$0.id.hasPrefix("plugin:")
+          && hasRenderableWidgetContent(for: $0)
+      }
+      if !monitorWidgets.isEmpty {
+        if useTwoColumns && monitorWidgets.count > 1 {
+          let split = Self.splitBentoColumns(monitorWidgets)
+          HStack(alignment: .top, spacing: 18) {
+            VStack(alignment: .leading, spacing: 18) {
+              ForEach(split.left) { item in
+                dashboardWidgetView(for: item)
+              }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+
+            VStack(alignment: .leading, spacing: 18) {
+              ForEach(split.right) { item in
+                dashboardWidgetView(for: item)
+              }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+          }
+        } else {
+          ForEach(monitorWidgets) { item in
+            dashboardWidgetView(for: item)
+          }
+        }
+      }
+
+      HStack {
+        Spacer()
+        Button {
+          showsWidgetEditor = true
+        } label: {
+          Label(t("自定义监控模块"), systemImage: "slider.horizontal.3")
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(NativeTheme.chipText)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background {
+              Capsule()
+                .fill(NativeTheme.chipFill)
+                .overlay {
+                  Capsule().strokeBorder(NativeTheme.chipBorder, lineWidth: 0.7)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("native-dashboard-edit-widgets")
+        Spacer()
+      }
+      .padding(.top, 4)
     }
   }
 
@@ -1130,12 +1942,16 @@ struct NativeDashboardPage: View {
 
   // MARK: - 12. 插件 JSON 动态仪表盘卡片
 
-  /// 只接收已解析的原生卡片，边框与标题由插件控制。
+  /// 只接收已解析的原生卡片；标题沿用「我的」页面统一分组标题样式，不附加冗余角标文案。
   private func pluginDashboardCard(_ widget: NativeDashboardPluginWidget) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: 8) {
       if widget.showBorder {
-        sectionTitle(widget.displayTitle, detail: widget.subtitle ?? "插件组件")
-        CinematicPanel(padding: 14) {
+        Text(widget.displayTitle)
+          .font(.subheadline.weight(.medium))
+          .foregroundStyle(.secondary)
+          .padding(.horizontal, 6)
+          .accessibilityAddTraits(.isHeader)
+        CinematicPanel(padding: 14, cornerRadius: 22, showsShadow: false) {
           NativePluginJSONRenderer(session: session, nodes: widget.nodes)
         }
       } else {
@@ -1207,17 +2023,27 @@ struct NativeDashboardPage: View {
       transferTrend = cached.transferTrend
       systemInfo = cached.systemInfo
       pluginWidgets = cached.pluginWidgets
+      pluginWidgetsLoaded = cached.pluginWidgetsLoaded
       communityProfile = cached.communityProfile
       hasLoadedOnce = true
       syncWidgetsFromStorage()
       await scheduleCoordinator.refresh(force: forceRefresh)
       await pollRealtimeMetrics(includeMemory: true)
+      if presentation == .mineHub && snapshot.user.isSuperuser && !pluginWidgetsLoaded {
+        if let loadedWidgets = await loadPluginWidgets() {
+          pluginWidgets = loadedWidgets
+          pluginWidgetsLoaded = true
+          syncWidgetsFromStorage()
+          saveCache(cacheKey)
+        }
+      }
       if communityProfile == nil {
         if let loadedMedals = await loadCommunityProfile() {
           communityProfile = loadedMedals
           saveCache(cacheKey)
         }
       }
+      await loadAdminCounts(forceRefresh: false)
       return
     }
     let hadContent = hasAnyContent
@@ -1240,7 +2066,9 @@ struct NativeDashboardPage: View {
     async let trendTask = loadTransferTrend()
     async let schedulesTask: Void = scheduleCoordinator.refresh(force: forceRefresh)
     async let sysTask = readDashboard("system", as: NativeDashboardSystemInfo.self)
-    async let widgetsTask = loadPluginWidgets()
+    let shouldFetchPlugins = presentation == .mineHub && snapshot.user.isSuperuser
+    async let widgetsTask: [NativeDashboardPluginWidget]? =
+      shouldFetchPlugins ? loadPluginWidgets() : nil
     async let medalsTask = loadCommunityProfile()
 
     // 先等待核心系统统计与遥测，立即渲染仪表盘主体，避免被慢速插件仪表板与社区勋章阻塞整页骨架。
@@ -1278,14 +2106,65 @@ struct NativeDashboardPage: View {
     syncWidgetsFromStorage()
     saveCache(cacheKey)
 
-    // 渐进补齐插件仪表板与社区勋章。
+    // 渐进补齐插件仪表板（仅「我的」主页面加载）与社区勋章。
     let (newWidgets, newMedals) = await (widgetsTask, medalsTask)
     guard !Task.isCancelled else { return }
     guard (try? session.checkActive()) != nil else { return }
-    if let newWidgets { pluginWidgets = newWidgets }
+    if let newWidgets {
+      pluginWidgets = newWidgets
+      pluginWidgetsLoaded = true
+    }
     if let newMedals { communityProfile = newMedals }
     syncWidgetsFromStorage()
     saveCache(cacheKey)
+    await loadAdminCounts(forceRefresh: forceRefresh)
+  }
+
+  /// 轻量读取站点数、成员数与待审渠道数，供「我的」枢纽卡片摘要展示。
+  private func loadAdminCounts(forceRefresh: Bool) async {
+    guard snapshot.user.isSuperuser, !Task.isCancelled else { return }
+    let overviewKey = NativeSettingsHubOverviewCache.cacheKey
+    if !forceRefresh,
+      let cached: NativeSettingsHubOverviewCache = NativePageDataCache.shared.get(
+        overviewKey, session: session),
+      cached.siteCount != nil || cached.userCount != nil
+    {
+      siteCount = cached.siteCount
+      userCount = cached.userCount
+      pendingAuthCount = cached.pendingAuthCount
+      return
+    }
+    let allowSites = policyStore.isResourceSearchEnabled
+    async let sitesTask: [NativeSettingsSiteBrief]? = {
+      guard allowSites else { return nil }
+      guard let ep = try? APIEndpoint(path: ["site"], trailingSlash: true) else { return nil }
+      return try? await session.request(
+        ep, as: [NativeSettingsSiteBrief].self, requiring: .init(category: .admin)
+      ).value
+    }()
+    async let usersTask: [NativeSettingsIDBrief]? = {
+      guard let ep = try? APIEndpoint(path: ["user"], trailingSlash: true) else { return nil }
+      return try? await session.request(
+        ep, as: [NativeSettingsIDBrief].self, requiring: .init(category: .admin)
+      ).value
+    }()
+    let (sites, users) = await (sitesTask, usersTask)
+    guard !Task.isCancelled else { return }
+    if let sites { siteCount = sites.filter(\.isActive).count }
+    if let users { userCount = users.count }
+    let previous: NativeSettingsHubOverviewCache? = NativePageDataCache.shared.get(
+      overviewKey, session: session)
+    if let previous { pendingAuthCount = previous.pendingAuthCount }
+    NativePageDataCache.shared.set(
+      NativeSettingsHubOverviewCache(
+        storage: previous?.storage,
+        siteCount: siteCount,
+        userCount: userCount,
+        pendingAuthCount: pendingAuthCount,
+        approvedAuthCount: previous?.approvedAuthCount ?? 0,
+        downloaderCount: previous?.downloaderCount,
+        mediaServerCount: previous?.mediaServerCount),
+      for: overviewKey, session: session)
   }
 
   /// 只有允许资源搜索且启用了下载器组件时才加载下载器统计。
@@ -1357,6 +2236,10 @@ struct NativeDashboardPage: View {
     guard statistics != nil || storage != nil || scheduleCoordinator.schedules != nil else {
       return
     }
+    let existing: NativeDashboardCacheSnapshot? = NativePageDataCache.shared.get(
+      cacheKey, session: session)
+    let savedPluginWidgets = pluginWidgetsLoaded ? pluginWidgets : (existing?.pluginWidgets ?? pluginWidgets)
+    let savedPluginLoaded = pluginWidgetsLoaded || (existing?.pluginWidgetsLoaded ?? false)
     NativePageDataCache.shared.set(
       NativeDashboardCacheSnapshot(
         statistics: statistics, storage: storage, recentImports: recentImports,
@@ -1365,7 +2248,8 @@ struct NativeDashboardPage: View {
         networkSamples: realtime.networkSamples,
         transferTrend: transferTrend, schedules: scheduleCoordinator.schedules,
         systemInfo: systemInfo,
-        pluginWidgets: pluginWidgets, communityProfile: communityProfile),
+        pluginWidgets: savedPluginWidgets, pluginWidgetsLoaded: savedPluginLoaded,
+        communityProfile: communityProfile),
       for: cacheKey, session: session)
   }
 
@@ -2490,6 +3374,8 @@ private struct NativeDashboardWidgetConfig: Identifiable, Codable, Equatable, Se
 private struct NativeDashboardWidgetsSheet: View {
   let initialItems: [NativeDashboardWidgetConfig]
   let hiddenIDs: Set<String>
+  let title: String
+  let footerText: String
   let onSave: ([NativeDashboardWidgetConfig]) -> Void
 
   @State private var items: [NativeDashboardWidgetConfig]
@@ -2500,10 +3386,14 @@ private struct NativeDashboardWidgetsSheet: View {
   init(
     initialItems: [NativeDashboardWidgetConfig],
     hiddenIDs: Set<String> = [],
+    title: String = "编辑仪表盘组件",
+    footerText: String = "隐藏的组件不会在「我的」仪表盘中显示，可随时重新开启。",
     onSave: @escaping ([NativeDashboardWidgetConfig]) -> Void
   ) {
     self.initialItems = initialItems
     self.hiddenIDs = hiddenIDs
+    self.title = title
+    self.footerText = footerText
     self.onSave = onSave
     _items = State(initialValue: initialItems.filter { !hiddenIDs.contains($0.id) })
   }
@@ -2554,7 +3444,7 @@ private struct NativeDashboardWidgetsSheet: View {
               .font(.footnote)
               .foregroundStyle(.secondary)
           } footer: {
-            Text("隐藏的组件不会在「我的」仪表盘中显示，可随时重新开启。")
+            Text(footerText)
               .font(.caption)
               .foregroundStyle(.secondary)
           }
@@ -2562,7 +3452,7 @@ private struct NativeDashboardWidgetsSheet: View {
         .scrollContentBackground(.hidden)
         .environment(\.editMode, $editMode)
       }
-      .navigationTitle("编辑仪表盘组件")
+      .navigationTitle(title)
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
       .toolbar {
@@ -2605,16 +3495,64 @@ private struct NativeDashboardCacheSnapshot {
   let schedules: [NativeDashboardSchedule]?
   let systemInfo: NativeDashboardSystemInfo?
   let pluginWidgets: [NativeDashboardPluginWidget]
+  let pluginWidgetsLoaded: Bool
   let communityProfile: CommunityProfile?
 }
 
-/// 「我的」页顶部用户身份概览卡片：统一供管理员仪表盘与普通成员个人页置顶展示真实头像、在线状态、角色与认证徽章、社区勋章统计及当前实例地址。
+/// 「系统与排障」实时摘要副标题：单独观察实时模型，避免 5 秒遥测轮询引起「我的」整页重绘。
+@MainActor
+private struct NativeSystemMonitorLiveSubtitle: View {
+  @ObservedObject var model: NativeDashboardRealtimeModel
+  let scheduleCount: Int?
+  let currentLanguage: AppLanguage
+
+  private func t(_ key: String) -> String {
+    L10n.text(key, language: currentLanguage)
+  }
+
+  var body: some View {
+    let parts: [String] = {
+      var list: [String] = []
+      if let cpu = model.cpuSamples.last, let mem = model.memory {
+        list.append(
+          String(
+            format: t("CPU %d%% · 内存 %d%%"),
+            locale: Locale(identifier: currentLanguage.rawValue),
+            Int(cpu.rounded()),
+            Int((mem.usageRatio * 100).rounded())
+          )
+        )
+      } else if let cpu = model.cpuSamples.last {
+        list.append("CPU \(Int(cpu.rounded()))%")
+      } else if let mem = model.memory {
+        list.append("内存 \(Int((mem.usageRatio * 100).rounded()))%")
+      }
+      if let scheduleCount, scheduleCount > 0 {
+        list.append(
+          String(
+            format: t("%d 项服务"),
+            locale: Locale(identifier: currentLanguage.rawValue),
+            scheduleCount
+          )
+        )
+      }
+      return list
+    }()
+    Text(parts.isEmpty ? t("主机遥测与排障工具") : parts.joined(separator: " · "))
+      .font(.caption.monospacedDigit())
+      .foregroundStyle(.secondary)
+      .lineLimit(1)
+  }
+}
+
+/// 「我的」页顶部用户身份概览卡片：统一供管理员与普通成员置顶展示紧凑头像、角色与认证状态、当前实例地址及可点击的 3D 社区勋章入口。
 @MainActor
 struct NativeDashboardUserProfileCard: View {
   let session: NativeSession
   let user: SessionUser
   var earnedMedalCount: Int = 0
   var currentLanguage: AppLanguage = .current
+  var onOpenMedals: (() -> Void)? = nil
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @Environment(\.colorScheme) private var colorScheme
@@ -2731,11 +3669,21 @@ struct NativeDashboardUserProfileCard: View {
       colorScheme == .light
       ? Color(red: 0.62, green: 0.44, blue: 0.12)
       : Color(red: 0.96, green: 0.85, blue: 0.56)
-    return HStack(spacing: 4) {
+    let pill = HStack(spacing: 4) {
       Image(systemName: "rosette")
         .font(.system(size: 10, weight: .semibold))
-      Text("\(earnedMedalCount) 枚勋章")
-        .font(.caption2.monospacedDigit().weight(.semibold))
+      Text(
+        String(
+          format: t("%d 枚勋章"),
+          locale: Locale(identifier: currentLanguage.rawValue),
+          earnedMedalCount
+        )
+      )
+      .font(.caption2.monospacedDigit().weight(.semibold))
+      if onOpenMedals != nil {
+        Image(systemName: "chevron.right")
+          .font(.system(size: 8, weight: .bold))
+      }
     }
     .foregroundStyle(ink)
     .padding(.horizontal, 8)
@@ -2746,6 +3694,17 @@ struct NativeDashboardUserProfileCard: View {
         .overlay {
           Capsule().strokeBorder(champagne.opacity(0.36), lineWidth: 0.6)
         }
+    }
+    return Group {
+      if let onOpenMedals {
+        Button(action: onOpenMedals) {
+          pill
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("native-dashboard-open-medals")
+      } else {
+        pill
+      }
     }
   }
 }

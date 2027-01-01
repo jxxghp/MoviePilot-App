@@ -41,11 +41,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -86,13 +84,13 @@ import androidx.compose.ui.unit.sp
 
 /**
  * Android Material 3 Expressive 顶级 4+1 对等导航目标：
- * 发现 · 订阅 · 我的 · 更多 + 右侧分离「搜索」圆钮（1:1 对齐 iOS 与鸿蒙导航架构）。
+ * 发现 · 片库 · 订阅 · 我的 + 右侧分离「搜索」圆钮（1:1 对齐 iOS 与鸿蒙导航架构）。
  */
 enum class MainTab(val id: String, val label: String) {
     Discover("discover", "发现"),
+    Library("library", "片库"),
     Subscribe("subscribe", "订阅"),
     Dashboard("dashboard", "我的"),
-    Workspace("workspace", "更多"),
 }
 
 /** 品牌特色带闪星镂空的圆角电视屏图标，用于「发现」主导航（离屏图层镂空，适配激活胶囊与半透磨砂玻璃）。 */
@@ -156,9 +154,17 @@ private fun MainTabIcon(
                 modifier = Modifier.size(if (compact) 20.dp else 22.dp),
             )
         }
+        MainTab.Library -> {
+            Icon(
+                imageVector = if (active) Icons.Rounded.VideoLibrary else Icons.Outlined.VideoLibrary,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(baseSize),
+            )
+        }
         MainTab.Subscribe -> {
             Icon(
-                imageVector = if (navigation.library) Icons.Rounded.VideoLibrary else if (active) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                imageVector = if (active) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
                 contentDescription = null,
                 tint = tint,
                 modifier = Modifier.size(baseSize),
@@ -186,14 +192,6 @@ private fun MainTabIcon(
                     cornerRadius = avatarSize / 2,
                 )
             }
-        }
-        MainTab.Workspace -> {
-            Icon(
-                imageVector = if (navigation.settings) Icons.Rounded.Settings else if (active) Icons.Rounded.GridView else Icons.Outlined.GridView,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(baseSize),
-            )
         }
     }
 }
@@ -542,34 +540,36 @@ fun MoviePilotBottomNavigationBar(
             }
         }
 
-        // 右侧分离圆形平面磨砂「全局搜索」按钮
-        FloatingNavGlassCapsule(
-            shape = CircleShape,
-            isFloating = isFloating,
-            hazeState = hazeState,
-            modifier = Modifier.size(barHeight),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = searchInteraction,
-                        indication = ripple(bounded = true, color = scheme.primary),
-                        role = Role.Button,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            currentOnSearchClick()
-                        },
-                    ),
-                contentAlignment = Alignment.Center,
+        // 右侧分离圆形平面磨砂「全局搜索」按钮（仅拥有发现/片库/站点资源任一搜索权限时展示）
+        if (navigation.canSearch) {
+            FloatingNavGlassCapsule(
+                shape = CircleShape,
+                isFloating = isFloating,
+                hazeState = hazeState,
+                modifier = Modifier.size(barHeight),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = moviePilotText("全局搜索"),
-                    tint = if (colors.isDark) Color.White.copy(alpha = 0.92f) else Color(0xFF141821),
-                    modifier = Modifier.size(24.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = searchInteraction,
+                            indication = ripple(bounded = true, color = scheme.primary),
+                            role = Role.Button,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                currentOnSearchClick()
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = moviePilotText("全局搜索"),
+                        tint = if (colors.isDark) Color.White.copy(alpha = 0.92f) else Color(0xFF141821),
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             }
         }
     }
@@ -618,27 +618,29 @@ fun FloatingNavigationRail(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (compactHeight) 3.dp else 8.dp),
             ) {
-                Surface(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        currentOnSearchClick()
-                    },
-                    shape = CircleShape,
-                    color = scheme.primary,
-                    contentColor = scheme.onPrimary,
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.size(if (compactHeight) 42.dp else 52.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                        Icon(
-                            Icons.Rounded.Search,
-                            contentDescription = moviePilotText("全局搜索"),
-                            modifier = Modifier.size(if (compactHeight) 20.dp else 24.dp),
-                        )
+                if (navigation.canSearch) {
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            currentOnSearchClick()
+                        },
+                        shape = CircleShape,
+                        color = scheme.primary,
+                        contentColor = scheme.onPrimary,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.size(if (compactHeight) 42.dp else 52.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Icon(
+                                Icons.Rounded.Search,
+                                contentDescription = moviePilotText("全局搜索"),
+                                modifier = Modifier.size(if (compactHeight) 20.dp else 24.dp),
+                            )
+                        }
                     }
-                }
 
-                Spacer(Modifier.height(if (compactHeight) 4.dp else 10.dp))
+                    Spacer(Modifier.height(if (compactHeight) 4.dp else 10.dp))
+                }
 
                 navigation.tabs.forEach { tab ->
                     val active = tab == selectedTab
@@ -729,26 +731,29 @@ private fun PreviewMoviePilotBottomNav() {
     }
 }
 
-/** 自适应栏共用稳定的栈标识，订阅与媒体库按授权复用第二个位置。 */
+/**
+ * 自适应主导航栏权限模型（统一 4+1：发现 / 片库 / 订阅 / 我的 + 全局搜索）。
+ * 依据当前用户权限动态过滤一级主 Tab，默认首页优先「发现」，其次按「片库 → 订阅 → 我的」回落。
+ */
 data class MainNavigation(
     val discovery: Boolean = true,
+    val canBrowse: Boolean = true,
     val subscribe: Boolean = true,
-    val canBrowse: Boolean = false,
-    val settings: Boolean = false,
+    val canSearch: Boolean = true,
 ) {
-    val library = !subscribe && canBrowse
-    val tabs = MainTab.entries.filter { tab ->
+    val tabs: List<MainTab> = MainTab.entries.filter { tab ->
         when (tab) {
             MainTab.Discover -> discovery
-            MainTab.Subscribe -> subscribe || canBrowse
-            else -> true
+            MainTab.Library -> canBrowse
+            MainTab.Subscribe -> subscribe
+            MainTab.Dashboard -> true
         }
     }
 
+    /** 当前用户权限下的默认首页主 Tab（有发现权限时默认「发现」）。 */
+    val homeTab: MainTab
+        get() = tabs.firstOrNull() ?: MainTab.Dashboard
+
     /** 折叠、展开和宽屏侧栏使用相同标题。 */
-    fun title(tab: MainTab): String = when {
-        tab == MainTab.Subscribe && library -> "媒体库"
-        tab == MainTab.Workspace && settings -> "设置"
-        else -> tab.label
-    }
+    fun title(tab: MainTab): String = tab.label
 }

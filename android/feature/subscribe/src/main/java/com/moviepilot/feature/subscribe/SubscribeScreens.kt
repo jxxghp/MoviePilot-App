@@ -60,7 +60,6 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -1076,15 +1075,6 @@ fun SubscriptionsScreen(
                                                             tint = onMediaPrimary.copy(alpha = if (index + 1 < filtered.size) 0.95f else 0.35f),
                                                         )
                                                     }
-                                                }
-                                            } else {
-                                                IconButton(onClick = { actionSheetSub = sub }) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.MoreVert,
-                                                        contentDescription = "更多订阅操作",
-                                                        tint = onMediaPrimary.copy(alpha = 0.90f),
-                                                        modifier = Modifier.size(20.dp),
-                                                    )
                                                 }
                                             }
                                         }

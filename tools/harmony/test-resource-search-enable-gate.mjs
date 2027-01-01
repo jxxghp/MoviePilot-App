@@ -35,10 +35,6 @@ const compiledPermissions = ts.transpileModule(permissionSource, {
   reportDiagnostics: true,
 })
 assert.equal(compiledPermissions.diagnostics?.length ?? 0, 0, 'HarmonyPermissions.ets 应无 TypeScript 诊断错误')
-const fieldContract = {}
-vm.runInNewContext(ts.transpileModule(read('harmony/commons/core_rust_bridge/src/main/ets/api/SystemField.ets'), {
-  compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
-}).outputText, { exports: fieldContract })
 const permissionContract = {}
 vm.runInNewContext(compiledPermissions.outputText, { exports: permissionContract, JSON, Object, Array, String })
 
@@ -103,7 +99,6 @@ function createRepoHarness(getHandler) {
     AppStorage,
     Date,
     require: moduleName => {
-      if (moduleName.endsWith('/SystemField')) return fieldContract
       if (moduleName.endsWith('/RustCoreBridge')) return { RustCoreBridge: rust }
       if (moduleName.endsWith('/HarmonyPermissions')) return permissionContract
       if (moduleName.endsWith('/NativeRcpTransport')) return { NativeRcpTransport: StubTransport }
@@ -354,7 +349,6 @@ test('关键词资源搜索采用独立读超时，区分有效空回执和失�
 test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体详情、订阅管理、系统设置与智能助手均受 resourceSearchEnable 门控', () => {
   const indexSrc = read('harmony/entry/src/main/ets/pages/Index.ets')
   const navSrc = read('harmony/commons/design_system/src/main/ets/components/CinematicSurfaces.ets')
-  const moreSrc = read('harmony/features/dashboard/src/main/ets/MoreHubPage.ets')
   const dashboardSrc = read('harmony/features/dashboard/src/main/ets/DashboardPages.ets')
   const mediaDetailSrc = read('harmony/features/media/src/main/ets/MediaDetailPage.ets')
   const mediaServerDetailSrc = read('harmony/features/media/src/main/ets/MediaServerDetailPage.ets')
@@ -391,10 +385,10 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
   assert.match(navSrc, /private visibleTabs\(\): HarmonyMainTab\[\]/)
   assert.match(navSrc, /if \(this\.canSearch\) \{\s*Stack\(\{ alignContent: Alignment\.Center \}\)/)
 
-  // 2. MoreHubPage.ets 合并为资源与整理 / 系统与扩展两组，隐藏站点资源、下载管理与站点管理，保留文件管理与整理历史
-  assert.match(moreSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
-  assert.match(moreSrc, /private mediaEntries\(\):[\s\S]*?if \(this\.resourceSearchEnable && this\.canSearch\)[\s\S]*?routeId:\s*'resources'[\s\S]*?if \(this\.resourceSearchEnable\)[\s\S]*?routeId:\s*'downloads'[\s\S]*?routeId:\s*'history'[\s\S]*?routeId:\s*'files'/)
-  assert.match(moreSrc, /private systemExtensionEntries\(\):[\s\S]*?const canSites = this\.resourceSearchEnable &&[\s\S]*?routeId:\s*'sites'/)
+  // 2. DashboardPages.ets「我的」枢纽媒体流转与运营分组受 resourceSearchEnable 门控：隐藏站点资源、下载管理与站点管理，保留文件管理与整理历史
+  assert.match(dashboardSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+@Watch\('onResourceSearchPolicyChanged'\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
+  assert.match(dashboardSrc, /private minePipelineEntries\(\):[\s\S]*?if \(this\.canDownload && this\.resourceSearchEnable\)[\s\S]*?routeId:\s*'downloads'[\s\S]*?routeId:\s*'history'[\s\S]*?routeId:\s*'files'[\s\S]*?if \(this\.canSearchResources && this\.resourceSearchEnable\)[\s\S]*?routeId:\s*'resources'/)
+  assert.match(dashboardSrc, /private mineOperationEntries\(\):[\s\S]*?const canSites = this\.resourceSearchEnable &&[\s\S]*?routeId:\s*'sites'/)
 
   // 3. MediaDetailPage.ets 隐藏搜索资源、搜索本季、搜本集
   assert.match(mediaDetailSrc, /if \(this\.canSearch && this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索资源'\)/)

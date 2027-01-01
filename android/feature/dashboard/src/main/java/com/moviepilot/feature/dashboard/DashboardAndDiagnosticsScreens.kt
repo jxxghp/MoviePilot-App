@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -36,15 +38,31 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Book
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
@@ -52,10 +70,12 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.WorkspacePremium
@@ -97,12 +117,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -127,7 +149,10 @@ import com.moviepilot.designsystem.NativeEntityLogo
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.designsystem.NativeNetworkEntityLogo
 import com.moviepilot.designsystem.NativeSectionHeader
+import com.moviepilot.designsystem.NativeSettingsDivider
+import com.moviepilot.designsystem.NativeSettingsItemRow
 import com.moviepilot.designsystem.SkeletonCardStyle
+import com.moviepilot.designsystem.rememberMoviePilotStrings
 import com.moviepilot.medal3d.CommunityProfile
 import com.moviepilot.medal3d.NativeCommunityMedalsWidget
 import com.moviepilot.pluginhost.NativePluginDataPageView
@@ -240,10 +265,44 @@ private fun successfulPluginDashboardBody(body: String): Boolean {
     return parseNativePluginDocument(body).error == null
 }
 
+/** 「我的」个人中心与独立「系统监控与诊断」页共享同一数据源与采样管线。 */
+enum class DashboardPresentationMode {
+    /** 一级主标签「我的」：精简高信噪比个人与媒体流转枢纽。 */
+    MineHub,
+    /** 二级独立页「系统监控与诊断」：6 项排障工具 + 完整可编排主机监控仪表盘。 */
+    SystemMonitor,
+}
+
+/** 「媒体流转」极简 Bento 状态入口卡片数据（大图标 + 粗标题 + 状态圆点与单行状态）。 */
+private data class MinePipelineCardEntry(
+    val id: String,
+    val title: String,
+    val statusText: String,
+    val statusDotColor: Color,
+    val icon: ImageVector,
+    val iconTint: Color,
+    val onClick: () -> Unit,
+)
+
+private data class MineOperationRowEntry(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val onClick: () -> Unit,
+)
+
+private data class SystemDiagToolTile(
+    val title: String,
+    val icon: ImageVector,
+    val onClick: () -> Unit,
+)
+
 /**
- * 「我的」个人中心与仪表盘：顶部展示用户头像与身份铭牌卡（`DashboardUserProfileCard`），
- * 顶栏右上角仅保留「消息中心」，支持自定义模块显隐与顺序编排、媒体库统计、存储环形图、
- * 下载器双速卡、社区勋章陈列墙、7 天整理趋势、系统负载、后台服务与插件仪表盘小组件。
+ * 「我的」个人与媒体流转枢纽 / 独立「系统监控与诊断」页面：
+ * - `MineHub` 模式：紧凑身份铭牌（勋章收进可点徽章）、片库摘要条、零缺口自适应「媒体流转」实时态卡片、
+ *   「运营与扩展」分组列表、管理员「系统与排障」实时入口，以及低权限「常用偏好」补位，确保任意权限组合与手机/平板形态下均无留白与不均；
+ * - `SystemMonitor` 模式：6 项排障工具（3×2 手机 / 6×1 平板）与完整可编排主机监控仪表盘。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -255,9 +314,25 @@ fun DashboardScreen(
     permissions: PermissionsFfi? = null,
     isVisible: Boolean = true,
     onBackToDiscover: (() -> Unit)? = null,
+    presentationMode: DashboardPresentationMode = DashboardPresentationMode.MineHub,
+    onBack: (() -> Unit)? = null,
+    onOpenSettings: () -> Unit = {},
+    onOpenLibraryTab: () -> Unit = {},
+    onOpenResources: () -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
+    onOpenHistory: () -> Unit = {},
+    onOpenFiles: () -> Unit = {},
+    onOpenSites: () -> Unit = {},
+    onOpenPlugins: () -> Unit = {},
+    onOpenWorkflows: () -> Unit = {},
+    onOpenMembersAndAuth: () -> Unit = {},
+    onOpenSystemMonitor: () -> Unit = {},
+    onOpenPlaybackSettings: () -> Unit = {},
+    onOpenAppearance: () -> Unit = {},
 ) {
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
+    val strings = rememberMoviePilotStrings()
     val context = LocalContext.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val effectiveWidth = AdaptiveDeviceLayout.effectiveContentWidthDp()
@@ -268,11 +343,37 @@ fun DashboardScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val session by repository.session.collectAsState()
+    val siteOwner by repository.globalSearchSession.collectAsState()
     val resourceSession by repository.dashboardResourceSession.collectAsState()
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val auth = session as? SessionState.Authenticated
     val isAdmin = permissions?.admin == true
+    val canLibrary = permissions?.library == true
+    val canManage = permissions?.manage == true
     val canDownload = permissions?.allowsManagement("downloading") == true
+    val canHistory = permissions?.allowsManagement("history") == true
+    val canFiles = permissions?.allowsManagement("files") == true
+    val canWorkflows = permissions?.allowsManagement("workflows") == true
+    val canSearchResources = permissions?.search == true && permissions.features["search.resource"] != false && resourceSearchEnabled
+    val canShowSites = resourceSearchEnabled && (isAdmin || repository.canManageSites(siteOwner))
+
+    val initialSettingsSummary = remember { repository.cachedSettingsSummary }
+    var activeSitesCount by remember { mutableIntStateOf(initialSettingsSummary?.activeSitesCount ?: 0) }
+    var usersCount by remember { mutableIntStateOf(initialSettingsSummary?.usersCount ?: 0) }
+    var pendingAuthCount by remember { mutableIntStateOf(initialSettingsSummary?.pendingAuthorizedCount ?: 0) }
+
+    LaunchedEffect(presentationMode, isAdmin, canShowSites, resourceSearchEnabled) {
+        if (presentationMode != DashboardPresentationMode.MineHub) return@LaunchedEffect
+        if (!isAdmin && !canShowSites) return@LaunchedEffect
+        coroutineScope {
+            val sitesDef = if (canShowSites) async { runCatching { repository.fetchSites(includeUserData = false).count { it.isActive } }.getOrNull() } else null
+            val usersDef = if (isAdmin) async { runCatching { repository.fetchUsers().size }.getOrNull() } else null
+            val authDef = if (isAdmin) async { runCatching { repository.fetchChannelAuthorizationSnapshot().getOrNull()?.members?.count { it.status == "pending" } }.getOrNull() } else null
+            sitesDef?.await()?.let { activeSitesCount = it }
+            usersDef?.await()?.let { usersCount = it }
+            authDef?.await()?.let { pendingAuthCount = it }
+        }
+    }
 
     /** 编辑器与展示区共享同一权限过滤，保留不可见卡片的历史排序。 */
     fun allowedModule(item: DashboardModuleToggle): Boolean = when (item.id) {
@@ -345,11 +446,12 @@ fun DashboardScreen(
         )
     }
     val resourceState by resourceMonitor.readings.collectAsState()
-    val includeCpu = isAdmin && modules.any { it.id == "cpu" && it.enabled }
-    val includeMemory = isAdmin && modules.any { it.id == "memory" && it.enabled }
-    val includeDownloader = canDownload && resourceSearchEnabled && modules.any {
-        it.id == DOWNLOADER_DASHBOARD_MODULE_ID && it.enabled
-    }
+    val includeCpu = isAdmin && (presentationMode == DashboardPresentationMode.MineHub || modules.any { it.id == "cpu" && it.enabled })
+    val includeMemory = isAdmin && (presentationMode == DashboardPresentationMode.MineHub || modules.any { it.id == "memory" && it.enabled })
+    val includeDownloader = canDownload && resourceSearchEnabled && (
+        presentationMode == DashboardPresentationMode.MineHub ||
+            modules.any { it.id == DOWNLOADER_DASHBOARD_MODULE_ID && it.enabled }
+        )
     var resourceForeground by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
@@ -414,9 +516,14 @@ fun DashboardScreen(
     val unavailable = remember(repository, resourceSession, dashboardScopeKey, dashboardRefreshRevision) {
         mutableStateOf(emptySet<String>())
     }
-    val enabledPluginCardIds = modules.filter { isAdmin &&
-        it.enabled && it.pluginMeta != null && it.id !in unavailable.value
-    }.map { it.id }.toSet()
+    val enablePluginWidgets = presentationMode == DashboardPresentationMode.MineHub && isAdmin
+    val enabledPluginCardIds = if (!enablePluginWidgets) {
+        emptySet()
+    } else {
+        modules.filter {
+            it.enabled && it.pluginMeta != null && it.id !in unavailable.value
+        }.map { it.id }.toSet()
+    }
     val currentPluginRequest by rememberUpdatedState(pluginTargetSession to dashboardRefreshRevision)
     val currentDashboardVisible by rememberUpdatedState(isVisible)
     val currentDashboardLifecycle by rememberUpdatedState(lifecycleOwner)
@@ -555,7 +662,7 @@ fun DashboardScreen(
                 val statsDef = async { repository.fetchDashboardStats(includeDownloader = allowDownloader) }
                 val medalDef = async { if (isAdmin) repository.fetchCommunityProfileJson() else null }
                 val svcDef = async { if (isAdmin) repository.fetchScheduledServices() else emptyList() }
-                val metaDef = async { if (isAdmin) fetchCompletePluginMetadata(expected) else null }
+                val metaDef = async { if (enablePluginWidgets) fetchCompletePluginMetadata(expected) else null }
 
                 val loadedStats = statsDef.await()
                 val rawMedal = medalDef.await()
@@ -588,8 +695,8 @@ fun DashboardScreen(
                     stats = loadedStats,
                     communityProfileJson = rawMedal ?: previous?.communityProfileJson,
                     schedules = loadedServices,
-                    pluginMetas = pluginMetas,
-                    pluginWidgets = successfulPluginBodies(expected, previous),
+                    pluginMetas = if (enablePluginWidgets) pluginMetas else (previous?.pluginMetas ?: pluginMetas),
+                    pluginWidgets = if (enablePluginWidgets) successfulPluginBodies(expected, previous) else (previous?.pluginWidgets ?: emptyMap()),
                     includesDownloaderStats = allowDownloader,
                 ))
             }
@@ -613,13 +720,21 @@ fun DashboardScreen(
     }
 
     ExpressiveTintedScaffold(
-        title = "我的",
+        title = if (presentationMode == DashboardPresentationMode.MineHub) strings.text("我的") else strings.text("系统监控与诊断"),
+        onBack = if (presentationMode == DashboardPresentationMode.SystemMonitor) onBack else null,
         actions = {
-            ExpressiveHeaderActionButton(
-                icon = Icons.Outlined.Notifications,
-                contentDescription = "消息中心",
-                onClick = onOpenMessages,
-            )
+            if (presentationMode == DashboardPresentationMode.MineHub) {
+                ExpressiveHeaderActionButton(
+                    icon = Icons.Outlined.Notifications,
+                    contentDescription = strings.text("消息中心"),
+                    onClick = onOpenMessages,
+                )
+                ExpressiveHeaderActionButton(
+                    icon = Icons.Outlined.Settings,
+                    contentDescription = strings.text("设置"),
+                    onClick = onOpenSettings,
+                )
+            }
         },
     ) {
         PullToRefreshBox(
@@ -873,9 +988,350 @@ fun DashboardScreen(
 
             val enabledModules = visibleDashboardModules(modules.filter(::allowedModule), resourceSearchEnabled, unavailable.value).filter { it.enabled }
 
-            if (isInitialLoading) {
+            if (presentationMode == DashboardPresentationMode.MineHub) {
+                val transfer7Sum = stats.transfer7Days.sum()
+                val usedRatioPct = if (stats.totalBytes > 0) ((stats.usedBytes / stats.totalBytes) * 100.0).toInt().coerceIn(0, 100) else null
+                val freeStorageText = if (stats.totalBytes > 0) formatStorage((stats.totalBytes - stats.usedBytes).coerceAtLeast(0.0)) else null
+                val dlSpeed = resourceState.downloadSpeed.value
+                val ulSpeed = resourceState.uploadSpeed.value
+                val hasTransferRate = (dlSpeed != null && dlSpeed > 0.0) || (ulSpeed != null && ulSpeed > 0.0)
+                val dlStatus = if (hasTransferRate) {
+                    "↓ ${formatSpeedBytes(dlSpeed ?: 0.0)}"
+                } else {
+                    strings.text("空闲")
+                }
+                val neutralDot = colors.textMuted.copy(alpha = 0.65f)
+                val pipelineEntries = buildList {
+                    if (canDownload && resourceSearchEnabled) {
+                        add(
+                            MinePipelineCardEntry(
+                                id = "downloads",
+                                title = strings.text("下载管理"),
+                                statusText = dlStatus,
+                                statusDotColor = if (hasTransferRate) colors.success else neutralDot,
+                                icon = Icons.Rounded.DownloadForOffline,
+                                iconTint = Color(0xFF38BDF8),
+                                onClick = onOpenDownloads,
+                            ),
+                        )
+                    }
+                    if (canHistory) {
+                        val histStatus = if (transfer7Sum > 0) strings.text("近 7 天 %d 项", transfer7Sum) else strings.text("暂无记录")
+                        add(
+                            MinePipelineCardEntry(
+                                id = "history",
+                                title = strings.text("整理历史"),
+                                statusText = histStatus,
+                                statusDotColor = if (transfer7Sum > 0) colors.success else neutralDot,
+                                icon = Icons.Rounded.Schedule,
+                                iconTint = Color(0xFF34D399),
+                                onClick = onOpenHistory,
+                            ),
+                        )
+                    }
+                    if (canFiles) {
+                        val fileStatus = if (freeStorageText != null) strings.text("剩 %@", freeStorageText) else strings.text("浏览存储")
+                        val fileDot = when {
+                            usedRatioPct == null -> neutralDot
+                            usedRatioPct >= 90 -> colors.warning
+                            else -> colors.success
+                        }
+                        add(
+                            MinePipelineCardEntry(
+                                id = "files",
+                                title = strings.text("文件管理"),
+                                statusText = fileStatus,
+                                statusDotColor = fileDot,
+                                icon = Icons.Rounded.Folder,
+                                iconTint = Color(0xFFF59E0B),
+                                onClick = onOpenFiles,
+                            ),
+                        )
+                    }
+                    if (canSearchResources) {
+                        val siteStatus = if (activeSitesCount > 0) strings.text("%d 站可用", activeSitesCount) else strings.text("多站检索")
+                        add(
+                            MinePipelineCardEntry(
+                                id = "resources",
+                                title = strings.text("站点资源"),
+                                statusText = siteStatus,
+                                statusDotColor = if (activeSitesCount > 0) colors.success else neutralDot,
+                                icon = Icons.Rounded.TravelExplore,
+                                iconTint = Color(0xFFA855F7),
+                                onClick = onOpenResources,
+                            ),
+                        )
+                    }
+                }
+                val operationEntries = buildList {
+                    if (canShowSites) {
+                        val sub = if (activeSitesCount > 0) strings.text("%d 启用", activeSitesCount) else strings.text("索引与流量")
+                        add(MineOperationRowEntry("sites", strings.text("站点管理"), sub, Icons.Outlined.Language, onOpenSites))
+                    }
+                    if (isAdmin) {
+                        add(MineOperationRowEntry("plugins", strings.text("插件中心"), strings.text("已安装 · 市场"), Icons.Outlined.Extension, onOpenPlugins))
+                    }
+                    if (canWorkflows) {
+                        add(MineOperationRowEntry("workflows", strings.text("工作流"), strings.text("节点自动化"), Icons.Outlined.Hub, onOpenWorkflows))
+                    }
+                    if (isAdmin) {
+                        val membersSub = when {
+                            pendingAuthCount > 0 -> strings.text("%d 待审批", pendingAuthCount)
+                            usersCount > 0 -> strings.text("%d 位成员", usersCount)
+                            else -> strings.text("账号与渠道授权")
+                        }
+                        add(MineOperationRowEntry("members", strings.text("成员与授权"), membersSub, Icons.Outlined.Group, onOpenMembersAndAuth))
+                    }
+                }
+                val showSystemMonitorEntry = isAdmin
+                val cpuText = resourceState.cpu.value?.let { "CPU ${it.toInt()}%" }
+                val memText = resourceState.memory.value?.let { "${strings.text("内存")} ${it.toInt()}%" }
+                val svcText = if (bgServices.isNotEmpty()) strings.text("%d 项服务", bgServices.size) else null
+                val monitorLiveSubtitle = listOfNotNull(cpuText, memText, svcText)
+                    .joinToString(" · ")
+                    .ifBlank { strings.text("主机监控与排障工具") }
+                val canSplitOpsAndMonitor = effectiveWidth >= 760 && operationEntries.isNotEmpty() && showSystemMonitorEntry
+
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.widthIn(max = 920.dp).fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = margin,
+                            end = margin,
+                            top = 14.dp,
+                            bottom = bottomOverlayInset + 28.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                    ) {
+                        // 1. 紧凑个人身份铭牌卡（勋章收敛为可点击胶囊，释放首屏空间）
+                        if (auth != null) {
+                            val earnedMedals = communityProfile?.takeIf { it.hasEarnedMedals }?.orderedKnownMedals.orEmpty()
+                            item(key = "mine_user_profile") {
+                                DashboardUserProfileCard(
+                                    identity = auth.identity,
+                                    serverUrl = auth.serverUrl,
+                                    resolvedAvatarUrl = repository.resolveImageUrl(auth.identity.avatar),
+                                    isAdmin = isAdmin,
+                                    earnedCount = earnedMedals.size,
+                                    onOpenMedals = {
+                                        val profile = communityProfile
+                                        val firstMedal = earnedMedals.firstOrNull()
+                                        if (profile != null && firstMedal != null) {
+                                            onOpenMedalShowcase(profile, firstMedal.key)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+
+                        // 2. 紧凑单行片库摘要条（仅有片库权限时展示，轻点直达「片库」主页）
+                        if (canLibrary) {
+                            item(key = "mine_library_strip") {
+                                MineLibrarySummaryStrip(
+                                    stats = stats,
+                                    showMusic = musicFeatureEnabled,
+                                    onClick = onOpenLibraryTab,
+                                )
+                            }
+                        }
+
+                        // 3. 「媒体流转」零缺口自适应实时卡片（N=0 隐藏 / 1 全宽 / 2 并排 / 3 手机1+2平板1×3 / 4 手机2×2平板1×4）
+                        if (pipelineEntries.isNotEmpty()) {
+                            item(key = "mine_pipeline") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = strings.text("资源整理"),
+                                        color = colors.textSecondary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(start = 6.dp),
+                                    )
+                                    MinePipelineCardGrid(
+                                        entries = pipelineEntries,
+                                        effectiveWidthDp = effectiveWidth,
+                                    )
+                                }
+                            }
+                        }
+
+                        // 4 & 5. 「运营与扩展」与「系统与排障」（平板仅在两栏均存在时双栏平衡，否则居中单栏零留白）
+                        if (canSplitOpsAndMonitor) {
+                            item(key = "mine_ops_and_monitor_split") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = strings.text("管理与扩展"),
+                                            color = colors.textSecondary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.padding(start = 6.dp),
+                                        )
+                                        MineOperationGroupCard(entries = operationEntries)
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = strings.text("系统监控"),
+                                            color = colors.textSecondary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.padding(start = 6.dp),
+                                        )
+                                        MineSystemMonitorSummaryCard(
+                                            liveSubtitle = monitorLiveSubtitle,
+                                            onClick = onOpenSystemMonitor,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            if (operationEntries.isNotEmpty()) {
+                                item(key = "mine_operations") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = strings.text("管理与扩展"),
+                                            color = colors.textSecondary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.padding(start = 6.dp),
+                                        )
+                                        MineOperationGroupCard(entries = operationEntries)
+                                    }
+                                }
+                            }
+                            if (showSystemMonitorEntry) {
+                                item(key = "mine_system_monitor") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = strings.text("系统监控"),
+                                            color = colors.textSecondary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.padding(start = 6.dp),
+                                        )
+                                        MineSystemMonitorSummaryCard(
+                                            liveSubtitle = monitorLiveSubtitle,
+                                            onClick = onOpenSystemMonitor,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // 6. 插件自动注册的仪表板组件（仅在「我的」主页面加载与渲染，标题与页面内其他功能组保持一致）
+                        val allMinePluginModules = visibleDashboardModules(
+                            modules.filter(::allowedModule),
+                            resourceSearchEnabled,
+                            unavailable.value,
+                        ).filter { it.pluginMeta != null }
+                        val minePluginModules = allMinePluginModules.filter { it.enabled }
+                        minePluginModules.forEach { mod ->
+                            mod.pluginMeta?.let { meta ->
+                                val card = pluginState.takeIf {
+                                    it.session == resourceSession && isCurrentSessionScope()
+                                }?.cards?.get(mod.id) ?: PluginDashboardCardState()
+                                item(key = "mine-plugin-widget-${mod.id}") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = meta.name.ifBlank { meta.id },
+                                            color = colors.textSecondary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.padding(start = 6.dp),
+                                        )
+                                        card.body?.let { widgetJson ->
+                                            NativePluginDataPageView(
+                                                rawPageJson = widgetJson,
+                                                resolveImageUrl = { repository.resolveImageUrl(it) },
+                                                scrollable = false,
+                                                pluginId = meta.id,
+                                                vueSession = vueSession,
+                                                dashboardActive = pluginsActive,
+                                                onDashboardUnavailable = { unavailable.value += mod.id },
+                                                onRequestExit = onBackToDiscover,
+                                            )
+                                        }
+                                        if (card.error && pluginsActive) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Text(
+                                                    pluginDashboardStatusLabel(card, pluginsActive),
+                                                    modifier = Modifier.weight(1f),
+                                                    color = colors.warning,
+                                                    fontSize = 11.sp,
+                                                )
+                                                TextButton(
+                                                    onClick = { pluginMonitor.retry(mod.id) },
+                                                    enabled = !card.loading,
+                                                ) {
+                                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(strings.text("重试"), fontSize = 12.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 只要存在已注册的插件仪表盘卡片，即在「我的」底部保留显隐与排序入口，隐藏全部后仍可重新开启。
+                        if (isAdmin && allMinePluginModules.isNotEmpty()) {
+                            item(key = "mine_custom_plugin_cards_btn") {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CinematicGlassSurface(
+                                        shape = CircleShape,
+                                        blurRadiusDp = 18.dp,
+                                        modifier = Modifier
+                                            .testTag("native-mine-edit-plugin-widgets")
+                                            .clickable { showModulesSheet = true },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.Tune, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
+                                            Text(strings.text("自定义插件卡片"), color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (isInitialLoading) {
                 NativeDashboardSkeleton()
             } else {
+                val diagTools = listOf(
+                    SystemDiagToolTile(strings.text("系统检查"), Icons.Outlined.Shield) { onOpenDiagnosticTab("健康检查") },
+                    SystemDiagToolTile(strings.text("实时日志"), Icons.Outlined.Terminal) { onOpenDiagnosticTab("实时日志") },
+                    SystemDiagToolTile(strings.text("词表管理"), Icons.Outlined.Book) { onOpenDiagnosticTab("词表") },
+                    SystemDiagToolTile(strings.text("识别规则"), Icons.Outlined.Search) { onOpenDiagnosticTab("名称识别") },
+                    SystemDiagToolTile(strings.text("网络测试"), Icons.Outlined.Language) { onOpenDiagnosticTab("网络测试") },
+                    SystemDiagToolTile(strings.text("定时服务"), Icons.Outlined.Schedule) { onOpenDiagnosticTab("定时服务") },
+                )
+                val toolCols = if (effectiveWidth >= 820) 6 else 3
+                val monitorModules = enabledModules.filterNot {
+                    it.id == "media_stats" || it.id == "trend" || it.id == "recent" || it.id == "recent_imports" || it.pluginMeta != null
+                }
+
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -887,230 +1343,180 @@ fun DashboardScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                if (auth != null) {
-                    val earnedMedals = communityProfile?.takeIf { it.hasEarnedMedals }?.orderedKnownMedals.orEmpty()
-                    item(key = "dash_user_profile") {
-                        DashboardUserProfileCard(
-                            identity = auth.identity,
-                            serverUrl = auth.serverUrl,
-                            resolvedAvatarUrl = repository.resolveImageUrl(auth.identity.avatar),
-                            isAdmin = isAdmin,
-                            earnedCount = earnedMedals.size,
-                            onOpenMedals = {
-                                val profile = communityProfile
-                                val firstMedal = earnedMedals.firstOrNull()
-                                if (profile != null && firstMedal != null) {
-                                    onOpenMedalShowcase(profile, firstMedal.key)
-                                }
-                            },
-                        )
-                    }
-                }
-
-                var idx = 0
-                while (idx < enabledModules.size) {
-                    val mod = enabledModules[idx]
-                    val nextMod = enabledModules.getOrNull(idx + 1)
-                    if (cardCols >= 2 && isPairableModule(mod.id) && nextMod != null && isPairableModule(nextMod.id)) {
-                        val firstId = mod.id
-                        val secondId = nextMod.id
-                        item(key = "dash_pair_${firstId}_${secondId}") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Box(modifier = Modifier.weight(1f)) { RenderPairableDashboardModule(firstId) }
-                                Box(modifier = Modifier.weight(1f)) { RenderPairableDashboardModule(secondId) }
-                            }
-                        }
-                        idx += 2
-                        continue
-                    }
-
-                    when (mod.id) {
-                        "media_stats" -> item(key = "dash_media_stats") {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                NativeSectionHeader(title = "媒体库统计", subtitle = "本月入库")
-                                if (wideStatsRow) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        StatGridCard(
-                                            count = formatNumber(stats.movieCount),
-                                            label = "电影",
-                                            delta = "本月 +${stats.movieCountMonth}",
-                                            icon = Icons.Rounded.Movie,
-                                            tint = colors.warning,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        StatGridCard(
-                                            count = formatNumber(stats.tvCount),
-                                            label = "剧集",
-                                            delta = "本月 +${stats.tvCountMonth}",
-                                            icon = Icons.Rounded.Tv,
-                                            tint = colors.brand,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        StatGridCard(
-                                            count = stats.episodeCount?.let(::formatNumber) ?: "--",
-                                            label = "剧集单集",
-                                            delta = "本月 +${stats.episodeCountMonth}",
-                                            icon = Icons.Rounded.Layers,
-                                            tint = colors.cyan,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        if (musicFeatureEnabled) {
-                                            StatGridCard(
-                                                count = formatNumber(stats.musicCount),
-                                                label = "音乐",
-                                                delta = "本月 +${stats.musicCountMonth}",
-                                                icon = Icons.Rounded.MusicNote,
-                                                tint = colors.pink,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        StatGridCard(
-                                            count = formatNumber(stats.movieCount),
-                                            label = "电影",
-                                            delta = "本月 +${stats.movieCountMonth}",
-                                            icon = Icons.Rounded.Movie,
-                                            tint = colors.warning,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        StatGridCard(
-                                            count = formatNumber(stats.tvCount),
-                                            label = "剧集",
-                                            delta = "本月 +${stats.tvCountMonth}",
-                                            icon = Icons.Rounded.Tv,
-                                            tint = colors.brand,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    }
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        StatGridCard(
-                                            count = stats.episodeCount?.let(::formatNumber) ?: "--",
-                                            label = "剧集单集",
-                                            delta = "本月 +${stats.episodeCountMonth}",
-                                            icon = Icons.Rounded.Layers,
-                                            tint = colors.cyan,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        if (musicFeatureEnabled) {
-                                            StatGridCard(
-                                                count = formatNumber(stats.musicCount),
-                                                label = "音乐",
-                                                delta = "本月 +${stats.musicCountMonth}",
-                                                icon = Icons.Rounded.MusicNote,
-                                                tint = colors.pink,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        "storage", "downloader", "cpu", "memory", "trend" -> {
-                            val singleId = mod.id
-                            item(key = "dash_$singleId") {
-                                RenderPairableDashboardModule(singleId)
-                            }
-                        }
-
-                        "bg_services" -> if (bgServices.isNotEmpty()) {
-                            item(key = "dash_bg_services") {
-                                RenderPairableDashboardModule("bg_services")
-                            }
-                        }
-
-                        "community" -> communityProfile?.takeIf { it.hasEarnedMedals }?.let { profile ->
-                            item(key = "dash_community") {
-                                NativeCommunityMedalsWidget(
-                                    profile = profile,
-                                    onSelectMedal = { record -> onOpenMedalShowcase(profile, record.key) },
-                                )
-                            }
-                        }
-
-                        else -> mod.pluginMeta?.let { meta ->
-                            val card = pluginState.takeIf {
-                                it.session == resourceSession && isCurrentSessionScope()
-                            }?.cards?.get(mod.id) ?: PluginDashboardCardState()
-                            item(key = "plugin-widget-${mod.id}") {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    NativeSectionHeader(title = meta.name.ifBlank { meta.id }, subtitle = "插件仪表盘")
-                                    // 刷新/失败不卸载最后成功的正文；正常状态交给外层下拉刷新，仅在失败时保留重试入口。
-                                    card.body?.let { widgetJson ->
-                                        NativePluginDataPageView(
-                                            rawPageJson = widgetJson,
-                                            resolveImageUrl = { repository.resolveImageUrl(it) },
-                                            scrollable = false,
-                                            pluginId = meta.id,
-                                            vueSession = vueSession,
-                                            dashboardActive = pluginsActive,
-                                            onDashboardUnavailable = { unavailable.value += mod.id },
-                                            onRequestExit = onBackToDiscover,
-                                        )
-                                    }
-                                    if (card.error && pluginsActive) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            Text(
-                                                pluginDashboardStatusLabel(card, pluginsActive),
-                                                modifier = Modifier.weight(1f),
-                                                color = colors.warning,
-                                                fontSize = 11.sp,
-                                            )
-                                            TextButton(
-                                                onClick = { pluginMonitor.retry(mod.id) },
-                                                enabled = !card.loading,
+                    // 1. 常用工具（6 宫格：手机 3×2 / 平板 6×1）
+                    item(key = "sys_diag_tools") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            NativeSectionHeader(title = strings.text("常用工具"))
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                diagTools.chunked(toolCols).forEach { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        rowItems.forEach { tool ->
+                                            CinematicPanel(
+                                                padding = 12.dp,
+                                                showsShadow = false,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(20.dp))
+                                                    .clickable(onClick = tool.onClick),
                                             ) {
-                                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("重试", fontSize = 12.sp)
+                                                Column(
+                                                    modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                                                ) {
+                                                    Icon(tool.icon, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(22.dp))
+                                                    Text(
+                                                        text = tool.title,
+                                                        color = colors.textPrimary,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        textAlign = TextAlign.Center,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        repeat(toolCols - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. 可编排主机监控仪表盘
+                    var idx = 0
+                    while (idx < monitorModules.size) {
+                        val mod = monitorModules[idx]
+                        val nextMod = monitorModules.getOrNull(idx + 1)
+                        if (cardCols >= 2 && isPairableModule(mod.id) && nextMod != null && isPairableModule(nextMod.id)) {
+                            val firstId = mod.id
+                            val secondId = nextMod.id
+                            item(key = "dash_pair_${firstId}_${secondId}") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) { RenderPairableDashboardModule(firstId) }
+                                    Box(modifier = Modifier.weight(1f)) { RenderPairableDashboardModule(secondId) }
+                                }
+                            }
+                            idx += 2
+                            continue
+                        }
+
+                        when (mod.id) {
+                            "storage", "downloader", "cpu", "memory", "trend" -> {
+                                val singleId = mod.id
+                                item(key = "dash_$singleId") {
+                                    RenderPairableDashboardModule(singleId)
+                                }
+                            }
+
+                            "bg_services" -> if (bgServices.isNotEmpty()) {
+                                item(key = "dash_bg_services") {
+                                    RenderPairableDashboardModule("bg_services")
+                                }
+                            }
+
+                            "community" -> communityProfile?.takeIf { it.hasEarnedMedals }?.let { profile ->
+                                item(key = "dash_community") {
+                                    NativeCommunityMedalsWidget(
+                                        profile = profile,
+                                        onSelectMedal = { record -> onOpenMedalShowcase(profile, record.key) },
+                                    )
+                                }
+                            }
+
+                            else -> mod.pluginMeta?.let { meta ->
+                                val card = pluginState.takeIf {
+                                    it.session == resourceSession && isCurrentSessionScope()
+                                }?.cards?.get(mod.id) ?: PluginDashboardCardState()
+                                item(key = "plugin-widget-${mod.id}") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        NativeSectionHeader(title = meta.name.ifBlank { meta.id }, subtitle = strings.text("插件仪表盘"))
+                                        card.body?.let { widgetJson ->
+                                            NativePluginDataPageView(
+                                                rawPageJson = widgetJson,
+                                                resolveImageUrl = { repository.resolveImageUrl(it) },
+                                                scrollable = false,
+                                                pluginId = meta.id,
+                                                vueSession = vueSession,
+                                                dashboardActive = pluginsActive,
+                                                onDashboardUnavailable = { unavailable.value += mod.id },
+                                                onRequestExit = onBackToDiscover,
+                                            )
+                                        }
+                                        if (card.error && pluginsActive) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Text(
+                                                    pluginDashboardStatusLabel(card, pluginsActive),
+                                                    modifier = Modifier.weight(1f),
+                                                    color = colors.warning,
+                                                    fontSize = 11.sp,
+                                                )
+                                                TextButton(
+                                                    onClick = { pluginMonitor.retry(mod.id) },
+                                                    enabled = !card.loading,
+                                                ) {
+                                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(strings.text("重试"), fontSize = 12.sp)
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
+                        idx += 1
                     }
-                    idx += 1
-                }
 
-                // 底部自定义模块入口（与发现页完全统一）
-                item(key = "dash_custom_modules_btn") {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CinematicGlassSurface(
-                            shape = CircleShape,
-                            blurRadiusDp = 18.dp,
-                            modifier = Modifier.clickable { showModulesSheet = true },
+                    item(key = "dash_custom_modules_btn") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            CinematicGlassSurface(
+                                shape = CircleShape,
+                                blurRadiusDp = 18.dp,
+                                modifier = Modifier.clickable { showModulesSheet = true },
                             ) {
-                                Icon(Icons.Rounded.Tune, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
-                                Text("自定义我的模块", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Tune, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
+                                    Text(strings.text("自定义监控模块"), color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
-                }
                 }
             }
         }
     }
 
     if (showModulesSheet) {
+        val isMinePluginEditor = presentationMode == DashboardPresentationMode.MineHub
+        val editableModules = visibleDashboardModules(modules.filter(::allowedModule), resourceSearchEnabled, unavailable.value)
+            .filter { mod ->
+                if (isMinePluginEditor) {
+                    mod.pluginMeta != null
+                } else {
+                    mod.id != "media_stats" && mod.id != "trend" && mod.id != "recent" &&
+                        mod.id != "recent_imports" && mod.pluginMeta == null
+                }
+            }
         NativeGlassSheet(onDismissRequest = { showModulesSheet = false }) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
@@ -1122,26 +1528,47 @@ fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("编辑我的模块", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("开关显隐并调整内置及插件仪表盘展示顺序", color = colors.textSecondary, fontSize = 12.sp)
+                        Text(
+                            text = if (isMinePluginEditor) strings.text("自定义插件卡片") else strings.text("自定义监控模块"),
+                            color = colors.textPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = if (isMinePluginEditor) {
+                                strings.text("开关显隐并调整插件卡片展示顺序")
+                            } else {
+                                strings.text("开关显隐并调整主机监控模块展示顺序")
+                            },
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                        )
                     }
                     NativeAdaptivePill(
-                        title = "恢复默认",
+                        title = strings.text("恢复默认"),
                         selected = false,
                         onClick = {
-                            val reset = resetDashboardModulesPreservingGated(
-                                previousModules = modules.toList(),
-                                previousSaved = savedModules,
-                                pluginMetas = pluginMetas,
-                                resourceSearchEnabled = resourceSearchEnabled,
-                            )
-                            modules.clear()
-                            modules.addAll(reset)
-                            persistVisibleModules(resetToDefaults = true)
+                            if (isMinePluginEditor) {
+                                val nonPlugins = modules.filter { it.pluginMeta == null }
+                                val defaultPlugins = defaultDashboardModules(pluginMetas).filter { it.pluginMeta != null }
+                                modules.clear()
+                                modules.addAll(nonPlugins + defaultPlugins)
+                                persistVisibleModules()
+                            } else {
+                                val preservedPlugins = modules.filter { it.pluginMeta != null }
+                                val resetBuiltins = resetDashboardModulesPreservingGated(
+                                    previousModules = modules.toList(),
+                                    previousSaved = savedModules,
+                                    pluginMetas = emptyList(),
+                                    resourceSearchEnabled = resourceSearchEnabled,
+                                ).filter { it.pluginMeta == null }
+                                modules.clear()
+                                modules.addAll(resetBuiltins + preservedPlugins)
+                                persistVisibleModules()
+                            }
                         },
                     )
                 }
-                val editableModules = visibleDashboardModules(modules.filter(::allowedModule), resourceSearchEnabled, unavailable.value)
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
@@ -1175,16 +1602,15 @@ fun DashboardScreen(
                                 }
                                 IconButton(
                                     onClick = {
-                                        val reordered = moveVisibleDashboardModule(
-                                            modules = modules.toList(),
-                                            moduleId = mod.id,
-                                            unavailable = unavailable.value,
-                                            moveUp = true,
-                                            resourceSearchEnabled = resourceSearchEnabled,
-                                        )
-                                        modules.clear()
-                                        modules.addAll(reordered)
-                                        persistVisibleModules()
+                                        if (visibleIdx > 0) {
+                                            val fromIdx = modules.indexOfFirst { it.id == mod.id }
+                                            val toIdx = modules.indexOfFirst { it.id == editableModules[visibleIdx - 1].id }
+                                            if (fromIdx >= 0 && toIdx >= 0) {
+                                                val moved = modules.removeAt(fromIdx)
+                                                modules.add(toIdx, moved)
+                                                persistVisibleModules()
+                                            }
+                                        }
                                     },
                                     enabled = visibleIdx > 0,
                                 ) {
@@ -1197,16 +1623,15 @@ fun DashboardScreen(
                                 }
                                 IconButton(
                                     onClick = {
-                                        val reordered = moveVisibleDashboardModule(
-                                            modules = modules.toList(),
-                                            moduleId = mod.id,
-                                            unavailable = unavailable.value,
-                                            moveUp = false,
-                                            resourceSearchEnabled = resourceSearchEnabled,
-                                        )
-                                        modules.clear()
-                                        modules.addAll(reordered)
-                                        persistVisibleModules()
+                                        if (visibleIdx < editableModules.lastIndex) {
+                                            val fromIdx = modules.indexOfFirst { it.id == mod.id }
+                                            val toIdx = modules.indexOfFirst { it.id == editableModules[visibleIdx + 1].id }
+                                            if (fromIdx >= 0 && toIdx >= 0) {
+                                                val moved = modules.removeAt(fromIdx)
+                                                modules.add(toIdx, moved)
+                                                persistVisibleModules()
+                                            }
+                                        }
                                     },
                                     enabled = visibleIdx < editableModules.lastIndex,
                                 ) {
@@ -1237,6 +1662,291 @@ fun DashboardScreen(
                 }
                 Spacer(Modifier.height(16.dp))
             }
+        }
+    }
+}
+
+/** 「我的」页紧凑单行片库摘要条：单卡承载电影 / 剧集 / 单集（可选音乐），轻点直达「片库」主页。 */
+@Composable
+private fun MineLibrarySummaryStrip(
+    stats: DashboardStatsDto,
+    showMusic: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val strings = rememberMoviePilotStrings()
+    val metrics = buildList {
+        add(Triple(formatNumber(stats.movieCount), strings.text("电影"), colors.warning))
+        add(Triple(formatNumber(stats.tvCount), strings.text("剧集"), colors.brand))
+        add(Triple(stats.episodeCount?.let(::formatNumber) ?: "--", strings.text("单集"), colors.cyan))
+        if (showMusic) {
+            add(Triple(formatNumber(stats.musicCount), strings.text("音乐"), colors.pink))
+        }
+    }
+    CinematicPanel(
+        padding = 14.dp,
+        showsShadow = false,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            metrics.forEachIndexed { idx, (value, label, tint) ->
+                if (idx > 0) {
+                    Box(
+                        modifier = Modifier
+                            .width(0.7.dp)
+                            .height(26.dp)
+                            .background(colors.divider),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = value,
+                        color = colors.textPrimary,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = label,
+                        color = tint.copy(alpha = 0.88f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = strings.text("片库"),
+                tint = colors.textMuted,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/** 「媒体流转」零缺口自适应实时卡片网格（N=1 全宽 / N=2 并排 / N=3 手机1+2平板1×3 / N=4 手机2×2平板1×4）。 */
+@Composable
+private fun MinePipelineCardGrid(
+    entries: List<MinePipelineCardEntry>,
+    effectiveWidthDp: Int,
+) {
+    when (entries.size) {
+        0 -> Unit
+        1 -> MinePipelineHorizontalCard(entries[0], Modifier.fillMaxWidth())
+        2 -> Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MinePipelineCompactCard(entries[0], Modifier.weight(1f))
+            MinePipelineCompactCard(entries[1], Modifier.weight(1f))
+        }
+        3 -> if (effectiveWidthDp >= 660) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                entries.forEach { MinePipelineCompactCard(it, Modifier.weight(1f)) }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                MinePipelineHorizontalCard(entries[0], Modifier.fillMaxWidth())
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MinePipelineCompactCard(entries[1], Modifier.weight(1f))
+                    MinePipelineCompactCard(entries[2], Modifier.weight(1f))
+                }
+            }
+        }
+        else -> if (effectiveWidthDp >= 820) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                entries.forEach { MinePipelineCompactCard(it, Modifier.weight(1f)) }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                entries.chunked(2).forEach { pair ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { MinePipelineCompactCard(it, Modifier.weight(1f)) }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 紧凑横版 Bento 状态卡片：无冗余框体与右箭头，成形图标配粗标题和圆点单行状态。 */
+@Composable
+private fun MinePipelineHorizontalCard(
+    entry: MinePipelineCardEntry,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalMoviePilotColors.current
+    CinematicPanel(
+        padding = 14.dp,
+        showsShadow = false,
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = entry.onClick),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = entry.icon,
+                contentDescription = null,
+                tint = entry.iconTint,
+                modifier = Modifier.size(26.dp),
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = entry.title,
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(entry.statusDotColor),
+                    )
+                    Text(
+                        text = entry.statusText,
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 紧凑精炼的 Bento 状态磁贴：左上成形图标 + 紧凑间距 + 左下粗标题与圆点单行状态。 */
+@Composable
+private fun MinePipelineCompactCard(
+    entry: MinePipelineCardEntry,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalMoviePilotColors.current
+    CinematicPanel(
+        padding = 14.dp,
+        showsShadow = false,
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = entry.onClick),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 74.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = entry.icon,
+                contentDescription = null,
+                tint = entry.iconTint,
+                modifier = Modifier.size(26.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = entry.title,
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(entry.statusDotColor),
+                    )
+                    Text(
+                        text = entry.statusText,
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MineOperationGroupCard(entries: List<MineOperationRowEntry>) {
+    val colors = LocalMoviePilotColors.current
+    CinematicPanel(padding = 0.dp, showsShadow = false) {
+        Column {
+            entries.forEachIndexed { idx, entry ->
+                NativeSettingsItemRow(
+                    icon = entry.icon,
+                    title = entry.title,
+                    subtitle = entry.subtitle,
+                    iconTint = colors.textPrimary,
+                    onClick = entry.onClick,
+                )
+                if (idx < entries.lastIndex) {
+                    NativeSettingsDivider()
+                }
+            }
+        }
+    }
+}
+
+/** 管理员专属「系统监控与诊断」紧凑实时入口条。 */
+@Composable
+private fun MineSystemMonitorSummaryCard(
+    liveSubtitle: String,
+    onClick: () -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val strings = rememberMoviePilotStrings()
+    CinematicPanel(
+        padding = 16.dp,
+        showsShadow = false,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.accent.copy(alpha = if (colors.isDark) 0.18f else 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Speed, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(strings.text("系统监控与诊断"), color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(liveSubtitle, color = colors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -2791,4 +3501,15 @@ private fun formatStorage(bytes: Double): String {
     if (tb >= 1.0) return String.format("%.2f TB", tb)
     val gb = bytes / (1024.0 * 1024.0 * 1024.0)
     return String.format("%.1f GB", gb)
+}
+
+/** 格式化下载器实时传输速率（B/s ~ GB/s），避免 MB 级速率被误折算为 0.0 GB/s。 */
+private fun formatSpeedBytes(bytesPerSec: Double): String {
+    val safe = bytesPerSec.coerceAtLeast(0.0)
+    return when {
+        safe >= 1024.0 * 1024.0 * 1024.0 -> String.format("%.2f GB/s", safe / (1024.0 * 1024.0 * 1024.0))
+        safe >= 1024.0 * 1024.0 -> String.format("%.1f MB/s", safe / (1024.0 * 1024.0))
+        safe >= 1024.0 -> String.format("%.0f KB/s", safe / 1024.0)
+        else -> String.format("%.0f B/s", safe)
+    }
 }
