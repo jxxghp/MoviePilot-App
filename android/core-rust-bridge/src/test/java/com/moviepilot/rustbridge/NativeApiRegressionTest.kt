@@ -2770,6 +2770,35 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 服务端缺少分页市场接口时回退旧清单，保留当前筛选并仅强制刷新透传 force。 */
+    @Test fun pluginMarketFallsBackToLegacyListOnMissingEndpoint() = runBlocking {
+        ApiFixture().use { api ->
+            val legacyQueries = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/plugin/market/page") -> exchange.reply(404, "{}")
+                    exchange.requestURI.path.endsWith("/plugin/") -> {
+                        legacyQueries += exchange.requestURI.query.orEmpty()
+                        exchange.reply(200, """[{"id":"Demo","plugin_name":"演示","has_update":true,"plugin_author":"Alice"}]""")
+                    }
+                    exchange.requestURI.path.endsWith("/plugin/statistic") -> exchange.reply(200, "{}")
+                    exchange.requestURI.path.endsWith("/plugin/rating") -> exchange.reply(200, "{}")
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val query = PluginMarketQuery("演示", "name", setOf("Alice"), emptySet(), emptySet())
+            val page = repo.fetchPluginMarketPage(query, 1, PluginMarketRefresh.UPSTREAM)
+                ?: error("旧版市场清单应可回退加载")
+            assertEquals(listOf("Demo"), page.items.map { it.id })
+            assertEquals(listOf("Demo"), page.updates.map { it.id })
+            assertEquals(1, page.total)
+            assertTrue(legacyQueries.single().contains("state=market"))
+            assertTrue(legacyQueries.single().contains("force=true"))
+        }
+    }
+
     /** 插件图标解析须对齐 Web `/plugin_icon/` 静态约定，兼容绝对地址与 `/api/` 并拒绝路径穿越，且已安装与市场列表规则一致。 */
     @Test fun pluginIconResolutionAlignsWithWebStaticDirAndRejectsUnsafePaths() = runBlocking {
         ApiFixture().use { api ->

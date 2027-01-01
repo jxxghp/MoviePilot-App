@@ -20,6 +20,25 @@ class PluginMarketPageTest {
         assertEquals(normal, snapshot.filterNot { it.first == "refresh" })
     }
 
+    /** 旧版服务端完整清单在本地按首屏筛选、排序并生成完整选项。 */
+    @Test
+    fun legacyMarketPageAppliesFiltersSortingAndOptions() {
+        val all = listOf(
+            PluginItemDto(id = "a", name = "Bravo", author = "Alice，Bob", labels = listOf("电影"), repoUrl = "https://github.com/acme/one/", hasUpdate = false),
+            PluginItemDto(id = "b", name = "Alpha", author = "Bob", labels = listOf("剧集"), repoUrl = "https://github.com/acme/two", hasUpdate = true),
+            PluginItemDto(id = "c", name = "Charlie", author = "Alice", labels = listOf("电影", "工具"), repoUrl = "https://github.com/acme/one", addTime = 20),
+        )
+        val query = PluginMarketQuery("alpha", "name", setOf("Bob"), setOf("剧集"), setOf("https://github.com/acme/two"))
+        val page = legacyPluginMarketPage(query, all)
+        assertEquals(listOf("b"), page.items.map { it.id })
+        assertEquals(1, page.total)
+        assertEquals(listOf("b"), page.updates.map { it.id })
+        assertEquals(listOf("Alice", "Bob"), page.authors)
+        assertEquals(listOf("剧集", "工具", "电影"), page.labels)
+        assertEquals(listOf("https://github.com/acme/one", "https://github.com/acme/two"), page.repos)
+        assertEquals(3, legacyPluginMarketPage(PluginMarketQuery("", "installs", emptySet(), emptySet(), emptySet()), all).total)
+    }
+
     /** 续页保留全部筛选值，不再次触发刷新。 */
     @Test
     fun continuationKeepsSelections() {

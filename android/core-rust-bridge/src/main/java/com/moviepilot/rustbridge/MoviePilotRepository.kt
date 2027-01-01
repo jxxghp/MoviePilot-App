@@ -8433,7 +8433,15 @@ class MoviePilotRepository internal constructor(
         fetchPluginsOrNull(installedOnly = installedOnly, forceRefresh = forceRefresh).orEmpty()
 
     /** 查询已安装或市场插件列表；失败返回 null，旧数据不被伪装成空成功结果。 */
-    suspend fun fetchPluginsOrNull(installedOnly: Boolean, forceRefresh: Boolean = false): List<PluginItemDto>? {
+    suspend fun fetchPluginsOrNull(installedOnly: Boolean, forceRefresh: Boolean = false): List<PluginItemDto>? =
+        fetchPluginsInternal(installedOnly, forceRefresh, forceMarket = false)
+
+    /** 兼容旧版服务端的插件列表读取；仅市场强制刷新透传旧接口支持的 force 参数。 */
+    private suspend fun fetchPluginsInternal(
+        installedOnly: Boolean,
+        forceRefresh: Boolean,
+        forceMarket: Boolean,
+    ): List<PluginItemDto>? {
         val expectedSession = capturePluginFormSession() ?: return null
         val auth = synchronized(sessionLock) { pluginFormAuth(expectedSession) } ?: return null
         val installedReadTicket = if (installedOnly) {
@@ -8463,7 +8471,10 @@ class MoviePilotRepository internal constructor(
         }
         /** 固定插件会话执行列表请求，过期后忽略其结果。 */
         suspend fun pluginRequest(
-            segments: List<String>, query: List<Pair<String, String>> = emptyList(), trailingSlash: Boolean = false,
+            segments: List<String>,
+            query: List<Pair<String, String>> = emptyList(),
+            trailingSlash: Boolean = false,
+            timeoutSeconds: Long? = null,
         ): NativeHttpResponse? {
             return try {
                 currentCoroutineContext().ensureActive()
@@ -8474,6 +8485,8 @@ class MoviePilotRepository internal constructor(
                     trailingSlash = trailingSlash,
                     expectedSession = auth,
                     cancellable = true,
+                    readTimeoutSeconds = timeoutSeconds,
+                    callTimeoutSeconds = timeoutSeconds,
                 ).getOrThrow()
                 currentCoroutineContext().ensureActive()
                 response.takeIf { isPluginFormSessionCurrent(expectedSession) }
@@ -8488,8 +8501,12 @@ class MoviePilotRepository internal constructor(
             val listDeferred = async {
                 pluginRequest(
                     segments = listOf("plugin"),
-                    query = listOf("state" to state),
+                    query = buildList {
+                        add("state" to state)
+                        if (!installedOnly && forceMarket) add("force" to "true")
+                    },
                     trailingSlash = true,
+                    timeoutSeconds = if (!installedOnly && forceMarket) 300L else null,
                 )
             }
             val remotesDeferred = async {
@@ -8647,7 +8664,17 @@ class MoviePilotRepository internal constructor(
             readTimeoutSeconds = timeout, callTimeoutSeconds = timeout,
         ).getOrNull() ?: return null
         currentCoroutineContext().ensureActive()
-        if (!isPluginFormSessionCurrent(expected) || response.status !in 200..299) return null
+        if (!isPluginFormSessionCurrent(expected)) return null
+        if (page == 1 && response.status in setOf(404, 405)) {
+            // 已发布服务端尚未提供分页市场接口，回退旧市场清单并在本地完成筛选、排序。
+            val legacy = fetchPluginsInternal(
+                installedOnly = false,
+                forceRefresh = true,
+                forceMarket = refresh == PluginMarketRefresh.UPSTREAM,
+            ) ?: return null
+            return legacyPluginMarketPage(query, legacy)
+        }
+        if (response.status !in 200..299) return null
         val root = extractObject(response.body) ?: return null
         val options = root["options"].asObj()
         if (page == 1 && options == null) return null
