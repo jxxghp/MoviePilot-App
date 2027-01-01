@@ -8234,7 +8234,9 @@ export class MoviePilotRepository {
     for (let i = 0; i < userCategories.length; i++) {
       const key = userCategories[i][0];
       if (key === 'search' && !search) { continue; }
-      if (!orig || categories[key] !== boolVal(perms, key, key !== 'manage')) {
+      // 与用户编辑页读入缺省值的口径一致，避免仅更新资料时改写未设置的权限。
+      const defaultEnabled = key === 'discovery' || key === 'search' || key === 'subscribe';
+      if (!orig || categories[key] !== boolVal(perms, key, defaultEnabled)) {
         perms[key] = categories[key];
         merged['permissions'] = perms;
       }

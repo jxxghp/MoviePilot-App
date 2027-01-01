@@ -785,7 +785,9 @@ function discoveryPages(repo) {
   })
   const grid = new exports.HarmonyExplorePage()
   grid.activeSource = 'favorites'
-  return { home: new exports.HarmonyDiscoverPage(), grid, key: exports.discoverMediaKey, poster: exports.discoverPosterKey }
+  const home = new exports.HarmonyDiscoverPage()
+  home.canBrowse = true
+  return { home, grid, key: exports.discoverMediaKey, poster: exports.discoverPosterKey }
 }
 
 test('发现页切换菜单对旧分库回退到来源名称，仍优先显示已知类型', () => {
@@ -812,6 +814,10 @@ test('发现页并行刷新只读取一次媒体服务器和绑定，跨服务�
     return { status: 200, body: JSON.stringify([{ item_id: '7', title: query.server, type: '电影' }]) }
   }
   const { home, key, poster } = discoveryPages(repo)
+  home.canBrowse = false
+  await home.refreshMediaRows(0)
+  assert.deepEqual([clients, bindings], [0, 0])
+  home.canBrowse = true
   await home.refreshMediaRows(0)
   assert.equal(clients, 1)
   assert.equal(bindings, 1)

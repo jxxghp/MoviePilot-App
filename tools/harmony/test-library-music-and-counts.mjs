@@ -24,11 +24,16 @@ const compiled = ts.transpileModule(source, {
   reportDiagnostics: true,
 })
 assert.equal(compiled.diagnostics?.length ?? 0, 0)
+const permissions = {}
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,
+  'harmony/commons/core_rust_bridge/src/main/ets/api/HarmonyPermissions.ets'), 'utf8'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+}).outputText, { exports: permissions })
 
 /** 用独立的仓库实例执行生产请求解析，隔离系统模块与账户状态。 */
 function harness() {
   const exports = {}
-  vm.runInNewContext(compiled.outputText, { exports, require: () => ({}) })
+  vm.runInNewContext(compiled.outputText, { exports, require: id => id.endsWith('/HarmonyPermissions') ? permissions : {} })
   const repo = Object.create(exports.MoviePilotRepository.prototype)
   repo.cachedMediaServers = new Map()
   repo.nativePasskeySessionGeneration = 1
@@ -174,6 +179,7 @@ test('切换专辑或账号后旧回执不能恢复播放按钮或启动播放�
 
 test('我的：媒体库总数和本月新增不混入订阅数或近期整理量，兼容旧字段', async () => {
   const { repo } = harness()
+  repo.permissionState = permissions.parseHarmonyPermissions('{"library":true,"manage":true}', false)
   const values = { movie_count: 8, tv_count: 2, episode_count: 12, music_count: 4, subscribe_count: 23,
     movie_count_month: 3, tv_count_month: 1, episode_count_month: 0, music_count_month: 2,
     movie_monthly: 7, tv_add: 2, episode_add: 5, music_monthly: 4 }

@@ -788,13 +788,17 @@ test('文件页播放切换账号后忽略旧票据；原生公共播放入口�
   const requests = []
   const playbackRepo = { fetchStorages: async () => catalog, createStorageStreamTicket: async id => { requests.push(id); return 'ticket' },
     fetchVideoStreamInfo: async () => ({ contentUrl: '/stream' }) }
-  vm.runInNewContext(compile(`export class Entry { ${method(entrySource, 'playStorageFileByPath')} }`), {
+  vm.runInNewContext(compile(`export class Entry { ${method(entrySource, 'canUsePermissionCategory')}\n${method(entrySource, 'playStorageFileByPath')} }`), {
     exports, ...api, MoviePilotRepository: { shared: () => playbackRepo },
     RustCoreBridge: { detectPlayableMediaKind: () => 'video', isStrmPath: () => false },
     buildPlaybackRequestFromStreamInfo: stream => stream,
   })
   const entry = new exports.Entry()
   entry.playMedia = () => {}
+  entry.permissionState = { status: 'resolved', permissions: { library: false } }
+  await entry.playStorageFileByPath('smb', '/media.mp4', '')
+  assert.deepEqual(requests, [])
+  entry.permissionState.permissions.library = true
   await entry.playStorageFileByPath('smb', '/media.mp4', '')
   assert.deepEqual(requests, [home])
 })

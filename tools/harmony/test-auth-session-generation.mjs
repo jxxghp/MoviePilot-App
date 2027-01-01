@@ -200,9 +200,12 @@ function repositoryHarness(store, execute = async url => ({ status: 200, body: u
   return { repo, Repository: { shared: () => repo }, storage }
 }
 
-/** 从真实 ArkUI 文件提取指定方法，保留方法体而仅替换声明式布局。 */
-function pageClass(file, names, globals) {
-  const text = source(file)
+/** 限定组件后提取真实 ArkUI 方法，避免同文件的生命周期回调相互覆盖。 */
+function pageClass(file, names, globals, component = '') {
+  const raw = source(file)
+  const start = component ? raw.indexOf(`export struct ${component} {`) : 0
+  assert.ok(start >= 0, component)
+  const text = component ? raw.slice(start).split('\n}')[0] : raw
   const methods = names.map(name => {
     const match = new RegExp(`\\n  (?:private )?(?:async )?${name}\\(`).exec(text)
     assert.ok(match, name)
@@ -219,7 +222,7 @@ function loginPage(repo, store) {
       MoviePilotRepository: { shared: () => repo }, NativeHuksStore: { shared: () => store },
       CloudflareAccessOAuthManager: { shared: () => ({ hydrateOrigin: async () => {}, hasSession: () => false }) },
       NativePasskeyAuthenticator: { isSupported: () => false },
-    })
+    }, 'HarmonyLoginPage')
   const page = new Page()
   Object.assign(page, { passkeyAttempt: 0, serverUrl: address, username: 'member', password: 'synthetic-only', otpCode: '',
     loading: false, passkeyLoading: false, keepLogin: true, rememberCreds: true, allowSelfSigned: false,
@@ -235,7 +238,7 @@ test('password results are inactive until one strict commit, and root rejects st
   assert.equal(await repo.commitLogin(result, true, false, null, null, () => true), true)
   assert.equal(repo.isCommittedLogin(result), true)
   const Root = pageClass('harmony/entry/src/main/ets/pages/Index.ets', [
-    'acceptCommittedLogin', 'normalizeNavigationForPermissions', 'canUsePermissionCategory', 'syncRootSessionFromRepository',
+    'acceptCommittedLogin', 'normalizeNavigationForPermissions', 'canUsePermissionCategory', 'libraryTab', 'syncRootSessionFromRepository',
   ], {
     MoviePilotRepository: { shared: () => repo }, NativeHuksStore: { shared: () => store },
     HarmonyAgentPetManager: { shared: () => ({ ensureLoaded: async () => {} }) },

@@ -54,13 +54,15 @@ function createRepoHarness(getHandler) {
     normalizeServerAddress: raw => String(raw ?? '').trim().replace(/\/+$/, ''),
     buildV3EndpointUrl: (base, parts) => `${base}/api/v1/${parts.join('/')}`,
     evaluatePermissionsJson: (raw, isSuperuser) => {
-      if (isSuperuser) return JSON.stringify({ discovery: true, search: true, subscribe: true, manage: true, admin: true, features: {} })
+      if (isSuperuser) return JSON.stringify({ discovery: true, search: true, subscribe: true, manage: true, library: true, agent: true, admin: true, features: {} })
       const parsed = JSON.parse(raw)
       return JSON.stringify({
         discovery: parsed.discovery ?? true,
         search: parsed.search ?? true,
         subscribe: parsed.subscribe ?? true,
         manage: parsed.manage ?? false,
+        library: parsed.library ?? false,
+        agent: parsed.agent ?? false,
         admin: false,
         features: parsed.features ?? {},
       })
@@ -231,9 +233,13 @@ test('fetchDashboardStats：资源搜索禁用时跳过 dashboard/downloader 请
   })
   const key = MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE
 
+  // 未完成授权时不请求数据，只有下载管理权限时不顺带读取其他统计。
+  await repo.fetchDashboardStats()
+  assert.deepEqual(requestedPaths, [])
+  repo.permissionState = permissionContract.parseHarmonyPermissions('{"manage":true,"features":{"manage.history":false}}', false)
   // 默认启用：拉取 dashboard/downloader
   let stats = await repo.fetchDashboardStats()
-  assert.ok(requestedPaths.includes('dashboard/downloader'))
+  assert.deepEqual(requestedPaths, ['dashboard/downloader'])
   assert.equal(stats.downloadSpeed, 2048)
   assert.equal(stats.uploadSpeed, 1024)
 
@@ -391,14 +397,14 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
   assert.match(moreSrc, /private systemExtensionEntries\(\):[\s\S]*?const canSites = this\.resourceSearchEnable &&[\s\S]*?routeId:\s*'sites'/)
 
   // 3. MediaDetailPage.ets 隐藏搜索资源、搜索本季、搜本集
-  assert.match(mediaDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索资源'\)/)
-  assert.match(mediaDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索本季'\)/)
-  assert.match(mediaDetailSrc, /else if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜本集'\)/)
+  assert.match(mediaDetailSrc, /if \(this\.canSearch && this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索资源'\)/)
+  assert.match(mediaDetailSrc, /if \(this\.canSearch && this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索本季'\)/)
+  assert.match(mediaDetailSrc, /else if \(this\.canSearch && this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜本集'\)/)
 
   // 4. MediaServerDetailPage.ets 隐藏搜索资源按钮与搜索关键词输入框
   assert.match(mediaServerDetailSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
-  assert.match(mediaServerDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonyFormInputRow\(\{\s*label:\s*'搜索关键词'/)
-  assert.match(mediaServerDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索资源'\)/)
+  assert.match(mediaServerDetailSrc, /if \(this\.canSearch && this\.resourceSearchEnable\)\s*\{\s*HarmonyFormInputRow\(\{\s*label:\s*'搜索关键词'/)
+  assert.match(mediaServerDetailSrc, /if \(this\.canSearch && this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索资源'\)/)
 
   // 5. SubscribePages.ets 隐藏立即搜索、跳过站点与下载器请求、隐藏搜索/站点/下载与保存表单项并保留原字段值
   assert.match(subscribeSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
@@ -437,9 +443,9 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
   // 7. DashboardPages.ets 隐藏下载器统计卡、跳过下载器速率请求并在模块定制弹窗隐藏下载器条目同时保留持久化配置
   assert.match(dashboardSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+@Watch\('onResourceSearchPolicyChanged'\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
   assert.match(dashboardSrc, /repo\.fetchDashboardStats\(false\)/)
-  assert.match(dashboardSrc, /this\.rateMonitor\.update\(this\.dashboardVisible && this\.appForeground, this\.resourceSearchEnable && this\.isSuperuser && enabled/)
-  assert.match(dashboardSrc, /private isDashboardModuleVisible\(modId:\s*string\):\s*boolean\s*\{[\s\S]*?return modId !== 'downloader' \|\| \(this\.resourceSearchEnable && this\.isSuperuser\);\s*\}/)
-  assert.match(dashboardSrc, /\} else if \(modId === 'downloader' && this\.resourceSearchEnable && this\.isSuperuser\)\s*\{/)
+  assert.match(dashboardSrc, /this\.rateMonitor\.update\(this\.dashboardVisible && this\.appForeground, this\.resourceSearchEnable && this\.canDownload && enabled/)
+  assert.match(dashboardSrc, /private isDashboardModuleVisible\(modId:\s*string\):\s*boolean\s*\{[\s\S]*?if \(modId === 'media_stats'\) \{ return this\.canLibrary; \}[\s\S]*?return this\.canHistory;[\s\S]*?if \(modId === 'downloader'\) \{ return this\.resourceSearchEnable && this\.canDownload; \}/)
+  assert.match(dashboardSrc, /\} else if \(modId === 'downloader' && this\.resourceSearchEnable && this\.canDownload\)\s*\{/)
   assert.match(dashboardSrc, /modulesSheetBuilder\(\)[\s\S]*?ForEach\(this\.visibleDashboardModules\(\)/)
   assert.match(dashboardSrc, /private moveVisibleModule\(modId:\s*string,\s*delta:\s*number\):\s*void/)
   assert.match(dashboardSrc, /private toggleModuleById\(modId:\s*string,\s*enabled:\s*boolean\):\s*void/)
@@ -483,7 +489,7 @@ test('MUSIC_ENABLE 默认开启，显式关闭后隔离音乐请求并保持影�
   assert.equal(MoviePilotRepository.isMusicEnabled(), true);
 });
 
-test('实时速率仅允许开启策略的管理员，独立拒绝错型、失败和负数', async () => {
+test('实时速率仅允许拥有下载管理权限且开启策略的用户，独立拒绝错型、失败和负数', async () => {
   let count = 0
   let reply = { status: 200, body: '{"success":true,"data":{"download_speed":0,"upload_speed":42,"download_size":12}}' }
   const { repo, storage, MoviePilotRepository } = createRepoHarness(async path => {
@@ -492,7 +498,9 @@ test('实时速率仅允许开启策略的管理员，独立拒绝错型、失�
     return reply
   })
   assert.equal(await repo.fetchDownloaderSample(), null)
-  repo.isSuperuser = true
+  repo.permissionState = permissionContract.parseHarmonyPermissions('{"manage":true,"features":{"manage.downloading":false}}', false)
+  assert.equal(await repo.fetchDownloaderSample(), null)
+  repo.permissionState.permissions.features['manage.downloading'] = true
   storage.set(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, false)
   assert.equal(await repo.fetchDownloaderSample(), null)
   assert.equal(count, 0)
@@ -514,6 +522,7 @@ test('速率轮询前后台与多窗口切换、失败恢复、迟到回写及�
   const first = {}, second = {}, timers = new Map(), pending = []
   const { repo, storage, MoviePilotRepository } = createRepoHarness(() => new Promise(resolve => pending.push(resolve)))
   repo.isSuperuser = true
+  repo.permissionState = permissionContract.parseHarmonyPermissions('{}', true)
   repo.setAgentApplicationForeground(first, true)
   repo.setAgentApplicationForeground(second, true)
   repo.setAgentApplicationForeground(first, false)
@@ -560,6 +569,7 @@ test('速率轮询前后台与多窗口切换、失败恢复、迟到回写及�
   assert.equal(current.downStatus, '')
   tick()
   repo.setAuthToken('next-test')
+  repo.permissionState = permissionContract.parseHarmonyPermissions('{}', true)
   controller.update(true, true, publish)
   await reply({ download_speed: 99 })
   assert.equal(current.down, undefined)
@@ -594,6 +604,12 @@ test('APP_AGENT_ENABLE 独立于模型开关，旧服务保留设置，失败或
   }))
   const key = MoviePilotRepository.KEY_APP_AGENT_ENABLE
   assert.equal(storage.get(key), false)
+  repo.permissionState = permissionContract.parseHarmonyPermissions('{"agent":false}', false)
+  data = { APP_AGENT_ENABLE: true, AI_AGENT_ENABLE: true }
+  assert.equal((await repo.fetchGlobalAgentPolicy()).enabled, false)
+  assert.equal(storage.get(key), false)
+  repo.permissionState.permissions.agent = true
+  data = { AI_AGENT_ENABLE: false }
   assert.equal((await repo.fetchGlobalAgentPolicy()).enabled, false)
   assert.equal(storage.get(key), true)
   data = { APP_EDITION: 'lite', APP_AGENT_ENABLE: true, AI_AGENT_ENABLE: true }
