@@ -109,7 +109,7 @@ class PlaybackProgressReporter(
             info.versionName?.takeIf { it.isNotBlank() } ?: "2.0.3"
         }.getOrDefault("2.0.3")
 
-    /** 请求 `/stream-info` 时附加的客户端设备上下文请求头。 */
+    /** 客户端设备上下文请求头：随全部已认证 API 请求附带（含 `/stream-info`），供服务端识别设备身份。 */
     fun clientHeaders(): Map<String, String> = mapOf(
         "X-MP-Client-Id" to clientId,
         "X-MP-Device-Name" to deviceName,
