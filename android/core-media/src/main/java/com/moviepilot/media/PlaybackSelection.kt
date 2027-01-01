@@ -108,9 +108,18 @@ internal fun MediaServerSourceDto.conversionProfile(): String? = when {
     else -> id.substringAfterLast('_', "").takeIf { it in setOf("720", "aac", "remux") } ?: "hls"
 }
 
-/** 烧录字幕属于当前文件和指定字幕，不能推荐给其它集或作为首次起播默认版本。 */
-val MediaServerSourceDto.manualPlaybackOnly: Boolean
+/** 识别 Emby 等媒体服务器中的蓝光文件夹源（通常无法直接 HTTP 流播）。 */
+val MediaServerSourceDto.isBlurayFolder: Boolean
+    get() = container.equals("bluray", ignoreCase = true) ||
+        (name.endsWith("/Bluray", ignoreCase = true) && (size ?: 0L) <= 0L)
+
+/** 识别服务端硬压烧录字幕转换档位（仅适合手动确认）。 */
+val MediaServerSourceDto.isBurnedSubtitleVariant: Boolean
     get() = conversionProfile() == "burn"
+
+/** 烧录字幕与蓝光目录源不能推荐给其它集或作为首次起播默认版本。 */
+val MediaServerSourceDto.manualPlaybackOnly: Boolean
+    get() = isBurnedSubtitleVariant || isBlurayFolder
 
 /** 同时保留后端提供的字幕语言、名称和原版信息，旧服务器未提供描述时显示明确档位。 */
 fun MediaServerSourceDto.playbackVersionName(): String = when (conversionProfile()) {
@@ -141,7 +150,10 @@ suspend fun playbackVariants(
             PlaybackVideoSpec("", 0, "", null, null, profile)
         } else source.streams.firstOrNull { it.type.equals("video", true) }?.playbackSpec(hdrTypes)
         PlaybackVariant(source, spec)
-    }.sortedByDescending { it.video?.compatibility(previous) ?: 0 }
+    }.sortedByDescending { variant ->
+        if (variant.source.isBlurayFolder) Int.MIN_VALUE + 1
+        else variant.video?.compatibility(previous) ?: 0
+    }
 }
 
 /** 单个清单或队列中惰性条目的选版绑定，绝不带入其它分集的 ID。 */

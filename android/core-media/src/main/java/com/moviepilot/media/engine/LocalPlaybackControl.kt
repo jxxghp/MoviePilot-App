@@ -12,27 +12,43 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** 视频、后台音频与电视共用的引擎级会话。所有状态迁移都在主线程执行。 */
-internal class LocalPlaybackControl(
+class LocalPlaybackControl(
     private val lease: LocalPlaybackLease,
-    private val position: () -> Long,
-    private val terminate: (String?) -> Unit,
+    position: () -> Long,
+    terminate: (String?) -> Unit,
     private val now: () -> Long = SystemClock::elapsedRealtime,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
 ) {
+    @Volatile
+    private var positionProvider: () -> Long = position
+
+    @Volatile
+    private var terminateHandler: (String?) -> Unit = terminate
+
     private var deadline = lease.deadlineMs
     private var reason = lease.reason
     private var sequence = 0L
     private var paused = false
+    private var started = false
     private var transition: Job? = null
     private var timer: Job? = null
     private var renewal: Job? = null
 
-    /** 在创建解码器之前校验，漏收通知也不能越过本机截止。 */
+    /** 内核热切换时重绑进度读取器与终止回调，保留当前租约截止时间、续期任务和上报序号。 */
+    fun rebind(position: () -> Long, terminate: (String?) -> Unit) {
+        positionProvider = position
+        terminateHandler = terminate
+    }
+
+    /** 在创建解码器之前校验，漏收通知也不能越过本机截止；已启动的会话级控制器直接复用活跃租约。 */
     fun start(): Boolean {
+        if (!scope.isActive) return false
         if (deadline <= now()) {
             scope.launch { stop(reason) }
             return false
         }
+        if (started) return true
+        started = true
         schedule()
         scope.launch {
             while (isActive) {
@@ -58,7 +74,7 @@ internal class LocalPlaybackControl(
                 val sent = now()
                 if (sent >= deadline) return@launch stop(reason)
                 val serial = ++sequence
-                val receipt = lease.exchange("renew", serial, position()) ?: continue
+                val receipt = lease.exchange("renew", serial, positionProvider()) ?: continue
                 if (!isActive || paused || serial != sequence) return@launch
                 if (now() >= deadline || receipt.state != "playing" || receipt.remainingMs !in 1..15000L) {
                     return@launch stop(receipt.reason)
@@ -78,12 +94,12 @@ internal class LocalPlaybackControl(
         renewal?.cancel()
         val serial = ++sequence
         transition = scope.launch {
-            val result = lease.exchange("pause", serial, position())
+            val result = lease.exchange("pause", serial, positionProvider())
             if (result?.state != "paused") stop(result?.reason)
         }
     }
 
-    /** 耳机、媒体中心、焦点恢复均需先获准才能解除 mpv 暂停。 */
+    /** 耳机、媒体中心、焦点恢复均需先获准才能解除底层播放器暂停。 */
     fun resume(play: () -> Unit) {
         if (!scope.isActive) return
         if (!paused) {
@@ -96,7 +112,7 @@ internal class LocalPlaybackControl(
             prior?.join()
             if (serial != sequence) return@launch
             val sent = now()
-            val result = lease.exchange("resume", serial, position())
+            val result = lease.exchange("resume", serial, positionProvider())
             if (!isActive || serial != sequence) return@launch
             if (result == null || result.state != "playing" || result.remainingMs !in 1..15000L ||
                 sent + result.remainingMs <= now()) return@launch stop(result?.reason)
@@ -112,13 +128,13 @@ internal class LocalPlaybackControl(
     private fun stop(message: String?) {
         if (!scope.isActive) return
         close()
-        terminate(message)
+        terminateHandler(message)
     }
 
     /** 取消旧任务，最后一次结算不依赖播放器的协程生命周期。 */
     fun close() {
         if (!scope.isActive) return
-        val finalPosition = position()
+        val finalPosition = positionProvider()
         val serial = ++sequence
         scope.cancel()
         CoroutineScope(Dispatchers.IO).launch { lease.exchange("stop", serial, finalPosition) }

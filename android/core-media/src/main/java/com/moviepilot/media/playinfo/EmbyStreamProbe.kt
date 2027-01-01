@@ -64,6 +64,9 @@ suspend fun fetchEmbyStreamInfo(request: MediaPlaybackRequest): EmbyStreamInfo? 
 /** 依次尝试直连、`/emby` 前缀与反向代理根路径读取 PlaybackInfo。 */
 private fun probe(request: MediaPlaybackRequest): EmbyStreamInfo? {
     val uri = runCatching { java.net.URI(request.url) }.getOrNull() ?: return null
+    val host = uri.host?.lowercase().orEmpty()
+    // 跳过蓝光本地环回代理等本机地址，避免向 127.0.0.1 发起无效的 403 探测请求。
+    if (host == "127.0.0.1" || host == "localhost" || host == "::1") return null
     val origin = buildString {
         append(uri.scheme ?: "http")
         append("://")

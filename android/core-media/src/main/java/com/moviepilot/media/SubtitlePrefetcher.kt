@@ -40,11 +40,19 @@ enum class DetectedSubtitleFormat(
     ASS("ass", MimeTypes.TEXT_SSA),
     SSA("ssa", MimeTypes.TEXT_SSA),
     VTT("vtt", MimeTypes.TEXT_VTT),
+    SUP("sup", MimeTypes.APPLICATION_PGS),
+    SUB("sub", MimeTypes.APPLICATION_VOBSUB),
+    TTML("ttml", MimeTypes.APPLICATION_TTML),
+    SMI("smi", MimeTypes.APPLICATION_SUBRIP),
     SRT("srt", MimeTypes.APPLICATION_SUBRIP);
 
     /** 是否属于 ASS / SSA 特效字幕格式。 */
     val isAssOrSsa: Boolean
         get() = this == ASS || this == SSA
+
+    /** 是否属于 PGS / VobSub 位图字幕格式。 */
+    val isBitmap: Boolean
+        get() = this == SUP || this == SUB
 }
 
 /**
@@ -464,7 +472,7 @@ class SubtitlePrefetcher(
             "${sub.id.trim()}|${sub.url.trim()}"
 
         /**
-         * 综合前 4KB 文本头、`Content-Type` 响应头与原始后缀提示识别真实字幕格式。
+         * 综合前 4KB 字节头、`Content-Type` 响应头与原始后缀提示识别真实字幕格式（覆盖 ASS/SSA/VTT/SRT 及 PGS `.sup`、VobSub、TTML、SAMI）。
          */
         fun sniffSubtitleFormat(
             headerBytes: ByteArray,
@@ -473,6 +481,10 @@ class SubtitlePrefetcher(
             idHint: String,
             urlHint: String,
         ): DetectedSubtitleFormat {
+            // Blu-ray PGS 外挂图形字幕以 2 字节 "PG" (0x50 0x47) 魔数开头。
+            if (headerLen >= 2 && headerBytes[0] == 0x50.toByte() && headerBytes[1] == 0x47.toByte()) {
+                return DetectedSubtitleFormat.SUP
+            }
             val headerText = decodeHeaderSample(headerBytes, headerLen)
                 .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
             val lowerHeader = headerText.lowercase()
@@ -492,6 +504,12 @@ class SubtitlePrefetcher(
             if (lowerHeader.startsWith("webvtt")) {
                 return DetectedSubtitleFormat.VTT
             }
+            if (lowerHeader.contains("<tt ") || lowerHeader.contains("<tt:") || lowerHeader.contains("http://www.w3.org/ns/ttml")) {
+                return DetectedSubtitleFormat.TTML
+            }
+            if (lowerHeader.contains("<sami") || lowerHeader.contains("<sync ")) {
+                return DetectedSubtitleFormat.SMI
+            }
 
             val cleanMime = contentType
                 ?.substringBefore(';')
@@ -503,6 +521,14 @@ class SubtitlePrefetcher(
                     return DetectedSubtitleFormat.ASS
                 "text/vtt" ->
                     return DetectedSubtitleFormat.VTT
+                "application/pgs", "application/x-pgs", "application/x-sup", "subtitle/pgs" ->
+                    return DetectedSubtitleFormat.SUP
+                "application/vobsub", "application/x-vobsub" ->
+                    return DetectedSubtitleFormat.SUB
+                "application/ttml+xml" ->
+                    return DetectedSubtitleFormat.TTML
+                "application/smil", "application/smil+xml", "application/x-sami" ->
+                    return DetectedSubtitleFormat.SMI
                 "application/x-subrip", "text/srt" ->
                     return DetectedSubtitleFormat.SRT
             }
@@ -512,6 +538,12 @@ class SubtitlePrefetcher(
                 combinedTail.endsWith(".ass") || combinedTail.contains(".ass ") -> DetectedSubtitleFormat.ASS
                 combinedTail.endsWith(".ssa") || combinedTail.contains(".ssa ") -> DetectedSubtitleFormat.SSA
                 combinedTail.endsWith(".vtt") || combinedTail.contains(".vtt ") -> DetectedSubtitleFormat.VTT
+                combinedTail.endsWith(".sup") || combinedTail.contains(".sup ") -> DetectedSubtitleFormat.SUP
+                combinedTail.endsWith(".sub") || combinedTail.contains(".sub ") -> DetectedSubtitleFormat.SUB
+                combinedTail.endsWith(".ttml") || combinedTail.contains(".ttml ") ||
+                    combinedTail.endsWith(".dfxp") || combinedTail.contains(".dfxp ") -> DetectedSubtitleFormat.TTML
+                combinedTail.endsWith(".smi") || combinedTail.contains(".smi ") ||
+                    combinedTail.endsWith(".sami") || combinedTail.contains(".sami ") -> DetectedSubtitleFormat.SMI
                 else -> DetectedSubtitleFormat.SRT
             }
         }

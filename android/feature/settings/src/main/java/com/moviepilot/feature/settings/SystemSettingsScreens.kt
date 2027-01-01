@@ -3367,6 +3367,12 @@ fun PlaybackPreferencesScreen(
         )
     }
     val resizeModes = remember { listOf(0 to "等比适应", 1 to "裁切铺满", 2 to "拉伸全屏") }
+    val engineChoices = remember {
+        listOf(
+            "exo" to "ExoPlayer（硬件直出）",
+            "mpv" to "MPV（全能特效）",
+        )
+    }
     val decodeChoices = remember {
         listOf(
             "hw_auto" to "硬件解码优先",
@@ -3422,6 +3428,27 @@ fun PlaybackPreferencesScreen(
                     )
                     CinematicPanel(padding = 16.dp) {
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("播放内核", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    engineChoices.forEach { (id, label) ->
+                                        NativeAdaptivePill(
+                                            title = label,
+                                            selected = store.playerEngine == id,
+                                            onClick = { store.updatePlayerEngine(id) },
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "ExoPlayer 走硬件零拷贝直出，4K 原盘与高帧率最流畅；MPV 具备完整 ASS 特效与广谱兜底。",
+                                    color = colors.textMuted,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            HorizontalDivider(color = colors.divider)
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("字幕字号", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                 FlowRow(

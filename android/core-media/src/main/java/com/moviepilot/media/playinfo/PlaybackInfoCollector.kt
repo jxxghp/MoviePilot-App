@@ -14,7 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import com.moviepilot.media.MediaPlaybackRequest
-import com.moviepilot.media.engine.MpvPlaybackEngine
+import com.moviepilot.media.engine.VideoPlaybackEngine
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -27,7 +27,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun rememberPlaybackInfoSnapshot(
     request: MediaPlaybackRequest,
-    mpvEngine: MpvPlaybackEngine?,
+    mpvEngine: VideoPlaybackEngine?,
     visible: Boolean,
     refreshKey: Int = 0,
     sourceGeneration: Int = 0,

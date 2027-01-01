@@ -51,7 +51,10 @@ object PlaybackPipBridge {
  * 中文字幕轨道智能匹配工具（供播放器初始自动选轨与详情页播前预选器共用）。
  */
 object ChineseSubtitleMatcher {
-    private val SIMPLIFIED_TOKENS = listOf("chs", "zh-cn", "zh_cn", "zh-hans", "zh_hans", "zh-sg", "简体", "简中", "简英")
+    private val SIMPLIFIED_TOKENS = listOf(
+        "chs", "zh-cn", "zh_cn", "zh-hans", "zh_hans", "zh-sg",
+        "简体", "简中", "简英", "简日", "中上英下", "英上中下", "中英", "大陆",
+    )
     private val TRADITIONAL_TOKENS = listOf("cht", "zh-tw", "zh_tw", "zh-hk", "zh_hk", "zh-hant", "zh_hant", "繁体", "繁中", "繁英")
     private val GENERIC_CHINESE_LANGS = setOf("zh", "chi", "zho", "cmn", "yue", "cn")
     private val CHINESE_LABEL_KEYWORDS = listOf("中文", "简体", "繁体", "中字", "简中", "繁中", "双语", "国配字幕", "chinese")

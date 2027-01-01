@@ -75,12 +75,16 @@ data class PlaybackTrackPreference(
             )
         }.getOrNull()
 
-        /** 按语言和轨道用途匹配，普通音轨不会自动匹配评论轨。 */
+        /** 按语言和轨道用途匹配，普通音轨不会自动匹配评论轨；裸流缺少语言代码时从标签前缀回退推断。 */
         internal fun match(
             tracks: List<EngineTrackItem>, lang: String?, special: Boolean?, audio: Boolean,
         ): EngineTrackItem? {
             val desired = language(lang) ?: return null
-            val matches = tracks.filter { language(it.language) == desired }
+            val matches = tracks.filter { track ->
+                val trackLang = language(track.language)
+                    ?: language(track.label.substringBefore(" · ").trim())
+                trackLang == desired
+            }
             val exact = matches.firstOrNull { (if (audio) it.commentary else it.forced) == (special == true) }
             return exact ?: matches.firstOrNull { if (audio) !it.commentary else !it.forced }
         }

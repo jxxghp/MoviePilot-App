@@ -106,6 +106,73 @@ class PlaybackExperienceTest {
         assertTrue(MediaPlaybackRequest("", "", fileName = "index.m3u8").isHlsVariant)
     }
 
+    /** Emby 蓝光目录源标记为手动选择，不作为自动推荐版本排在可播放文件前面。 */
+    @Test fun blurayFolderSourceIsManualOnly() {
+        val folderByContainer = MediaServerSourceDto(id = "bdmv1", name = "Film/Bluray", container = "bluray", size = 0L)
+        val folderByName = MediaServerSourceDto(id = "bdmv2", name = "Film.2160p/Bluray", container = "", size = 0L)
+        val playable = MediaServerSourceDto(id = "mkv1", name = "Film (1993)", container = "mkv", size = 10_000_000_000L)
+        assertTrue(folderByContainer.isBlurayFolder)
+        assertTrue(folderByContainer.manualPlaybackOnly)
+        assertTrue(folderByName.isBlurayFolder)
+        assertFalse(playable.isBlurayFolder)
+        assertFalse(playable.manualPlaybackOnly)
+        assertEquals(
+            playable.id,
+            listOf(PlaybackVariant(folderByContainer, null), PlaybackVariant(playable, null)).automaticVariant()?.source?.id,
+        )
+    }
+
+    /** 仅当 HEVC + MediaCodec 硬解丢失 RPU（全范围且 VUI 未指定）时启用杜比视界 Profile 5 兜底着色器。 */
+    @Test fun dolbyVisionProfile5ShaderMatchesOnlyHardwareStrippedStreams() {
+        assertTrue(
+            com.moviepilot.media.engine.DolbyVisionProfile5Shader.shouldApply(
+                codec = "hevc",
+                hwdecCurrent = "mediacodec-copy",
+                decMatrix = "auto",
+                decPrimaries = "auto",
+                decGamma = "auto",
+                decLevels = "full",
+                activeMatrix = "bt.709",
+            ),
+        )
+        // HDR10 / DV Profile 7/8（有限范围 + bt.2020/pq）不应触发
+        assertFalse(
+            com.moviepilot.media.engine.DolbyVisionProfile5Shader.shouldApply(
+                codec = "hevc",
+                hwdecCurrent = "mediacodec-copy",
+                decMatrix = "bt.2020-ncl",
+                decPrimaries = "bt.2020",
+                decGamma = "pq",
+                decLevels = "limited",
+                activeMatrix = "bt.2020-ncl",
+            ),
+        )
+        // 软解或 libplacebo 已原生处理 dolbyvision 时不应触发
+        assertFalse(
+            com.moviepilot.media.engine.DolbyVisionProfile5Shader.shouldApply(
+                codec = "hevc",
+                hwdecCurrent = "no",
+                decMatrix = "auto",
+                decPrimaries = "auto",
+                decGamma = "auto",
+                decLevels = "full",
+                activeMatrix = "dolbyvision",
+            ),
+        )
+        // 普通有限范围 SDR HEVC 不应触发
+        assertFalse(
+            com.moviepilot.media.engine.DolbyVisionProfile5Shader.shouldApply(
+                codec = "hevc",
+                hwdecCurrent = "mediacodec-copy",
+                decMatrix = "auto",
+                decPrimaries = "auto",
+                decGamma = "auto",
+                decLevels = "limited",
+                activeMatrix = "bt.709",
+            ),
+        )
+    }
+
     /** 解析前和读取期间切换账号均不能提交原账号手选的轨道。 */
     @Test fun accountSwitchCancelsStalePreferenceWrites() = runBlocking {
         val original = Any()
@@ -193,5 +260,80 @@ class PlaybackExperienceTest {
         assertEquals(auto, choices.sortedByDescending { it.video?.compatibility(source) }.automaticVariant())
         assertEquals(raw, choices.sortedByDescending { it.video?.compatibility(manual.video) }.automaticVariant())
         assertNull(listOf(manual).automaticVariant())
+    }
+
+    /** 外挂字幕嗅探必须识别 PGS 二进制魔数、ASS/SSA、VTT、TTML、SAMI 与 VobSub，避免误落盘为 SRT。 */
+    @Test fun sniffSubtitleFormatsCoversPgsAndStyledSubtitles() {
+        val pgsBytes = byteArrayOf(0x50, 0x47, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00)
+        assertEquals(
+            DetectedSubtitleFormat.SUP,
+            SubtitlePrefetcher.sniffSubtitleFormat(pgsBytes, pgsBytes.size, "application/octet-stream", "1", "http://x/sub"),
+        )
+        val assBytes = "[Script Info]\nScriptType: v4.00+\n".toByteArray()
+        assertEquals(
+            DetectedSubtitleFormat.ASS,
+            SubtitlePrefetcher.sniffSubtitleFormat(assBytes, assBytes.size, null, "1", "http://x/sub"),
+        )
+        val ttmlBytes = """<?xml version="1.0"?><tt xmlns="http://www.w3.org/ns/ttml"></tt>""".toByteArray()
+        assertEquals(
+            DetectedSubtitleFormat.TTML,
+            SubtitlePrefetcher.sniffSubtitleFormat(ttmlBytes, ttmlBytes.size, null, "1", "http://x/sub"),
+        )
+        val emptyBytes = ByteArray(0)
+        assertEquals(
+            DetectedSubtitleFormat.SUP,
+            SubtitlePrefetcher.sniffSubtitleFormat(emptyBytes, 0, "application/pgs", "1", "http://x/sub"),
+        )
+        assertEquals(
+            DetectedSubtitleFormat.SUB,
+            SubtitlePrefetcher.sniffSubtitleFormat(emptyBytes, 0, null, "movie.sub", "http://x/movie.sub"),
+        )
+    }
+
+    /** 默认大陆双语 ASS 应优先于非默认台版字幕；蓝光裸流缺少语言代码时可从 MPLS 标签反推语言。 */
+    @Test fun chineseSubtitleScoringAndBlurayLabelLanguageFallback() {
+        val defaultMainlandAss = ChineseSubtitleMatcher.scoreChineseSubtitle(
+            language = "chi",
+            label = "中上英下-ASS_NF大陆版官方字幕",
+            isDefault = true,
+        )
+        val nonDefaultTaiwanAss = ChineseSubtitleMatcher.scoreChineseSubtitle(
+            language = "chi",
+            label = "简体中文-ASS_NF台版官方字幕",
+            isDefault = false,
+        )
+        assertTrue(defaultMainlandAss > nonDefaultTaiwanAss)
+
+        val blurayTracks = listOf(
+            EngineTrackItem("1", "英语 · PGS", null, false, codec = "hdmv_pgs_subtitle"),
+            EngineTrackItem("2", "中文 · PGS", null, false, codec = "hdmv_pgs_subtitle"),
+        )
+        val matched = PlaybackTrackPreference.match(blurayTracks, "zh", special = false, audio = false)
+        assertEquals("2", matched?.id)
+    }
+
+    /** 进度条章节标记：电影隐藏所有圆点，剧集/动漫仅保留片头与片尾标记。 */
+    @Test fun seekBarChaptersHideMoviesAndKeepOnlyIntroOutroForEpisodes() {
+        val chapters = listOf(
+            PlaybackChapterDto(startMs = 0L, title = "章节 1"),
+            PlaybackChapterDto(startMs = 175_000L, title = "片头"),
+            PlaybackChapterDto(startMs = 262_000L, title = "片尾"),
+            PlaybackChapterDto(startMs = 300_000L, title = "Scene 6"),
+            PlaybackChapterDto(startMs = 600_000L, title = "章节 3"),
+            PlaybackChapterDto(startMs = 1_500_000L, title = "End Credits"),
+        )
+        val movie = MediaPlaybackRequest(url = "http://x/m.iso", title = "超人：钢铁之躯", chapters = chapters)
+        assertTrue(seekBarChapters(movie, durationMs = 8_500_000L, offsetMs = 0L).isEmpty())
+
+        val episode = MediaPlaybackRequest(
+            url = "http://x/ep.mkv",
+            title = "暗影蜘蛛侠 S01E01",
+            seriesName = "暗影蜘蛛侠",
+            seasonNumber = 1,
+            episodeNumber = 1,
+            chapters = chapters,
+        )
+        val visible = seekBarChapters(episode, durationMs = 2_400_000L, offsetMs = 0L)
+        assertEquals(listOf("片头", "片尾", "End Credits"), visible.map { it.title })
     }
 }

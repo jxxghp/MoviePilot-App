@@ -40,6 +40,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToLong
@@ -100,7 +102,9 @@ class MpvPlaybackEngine(
     private val audioSessionId: Int = 0,
     manageAudioFocus: Boolean = true,
     private val onLeaseEnded: (String?) -> Unit = {},
-) {
+    internal val sharedControl: LocalPlaybackControl? = null,
+) : VideoPlaybackEngine {
+    override val engineName: String = "mpv"
     /** 等待当前媒体就绪后挂载的本地字幕。 */
     private data class PendingLocalSub(
         val filePath: String,
@@ -124,9 +128,10 @@ class MpvPlaybackEngine(
     private var sourceFps = 0f
     private var passthroughFailed = false
     private var passthrough = ""
-    var secondarySubtitle: String? = null
+    private var audioChannels = "auto-safe"
+    override var secondarySubtitle: String? = null
         private set
-    var audioDelayMs = 0
+    override var audioDelayMs = 0
         private set
     // 视频起播必须晚于 Surface 挂载，后台音频没有 Surface。
     private var pendingVideoUrl: String? = null
@@ -159,6 +164,7 @@ class MpvPlaybackEngine(
     private var loadingNewTarget = false
     private var loadStartPositionMs: Long = initialStartPositionMs.coerceAtLeast(0L)
     private var loopbackProxy: LoopbackAuthProxy? = null
+    private var dvP5ShaderActive = false
 
     /** 将 MPV 状态映射到 Android 系统媒体会话。 */
     private inner class MpvSessionPlayer(
@@ -236,7 +242,7 @@ class MpvPlaybackEngine(
     private val mpvSessionPlayer: MpvSessionPlayer
 
     /** 供 `PlaybackServiceBridge` 注册到系统 `MediaSession` 的 `SimpleBasePlayer` 桥接实例。 */
-    val sessionPlayer: Player
+    override val sessionPlayer: Player
         get() = mpvSessionPlayer
 
     private val trackJson = Json { ignoreUnknownKeys = true }
@@ -277,6 +283,7 @@ class MpvPlaybackEngine(
                         }
                         if (w > 0 && h > 0) {
                             onVideoSizeChanged(w, h)
+                            syncDolbyVisionProfile5Shader()
                         }
                     }
                     MPVLib.MpvEvent.MPV_EVENT_START_FILE -> loadingNewTarget = false
@@ -389,7 +396,15 @@ class MpvPlaybackEngine(
         }
     }
 
-    private val control = request.playbackLease?.let { lease ->
+    private val ownsControl: Boolean = sharedControl == null
+    private val control: LocalPlaybackControl? = sharedControl?.also { shared ->
+        shared.rebind({ positionMs }) { reason ->
+            if (!released.get()) {
+                release()
+                onLeaseEnded(reason)
+            }
+        }
+    } ?: request.playbackLease?.let { lease ->
         LocalPlaybackControl(lease, { positionMs }, { reason ->
             if (!released.get()) {
                 release()
@@ -446,9 +461,10 @@ class MpvPlaybackEngine(
             }.getOrDefault(false)
         }
 
+        val (initialUrl, _) = resolveInitialStreamRoute(request, activeStreamRouteRef)
         if (initOk && control?.start() != false) {
             refreshOutput()
-            loadCurrentTarget(request.url)
+            loadCurrentTarget(initialUrl)
         } else if (!initOk) {
             if (::mpv.isInitialized) runCatching { mpv.destroy() }
             enginePlaybackState = Player.STATE_IDLE
@@ -473,18 +489,53 @@ class MpvPlaybackEngine(
         withActiveMpv(Unit, block)
     }
 
+    /** 电视/移动 GPU 统一采用轻量 `gpu` 输出，兼顾 4K 高码率流畅度、HDR 色调映射与杜比视界 Profile 5 着色器。 */
+    private fun preferredVideoOutput(): String = if (request.isAudio) "null" else "gpu"
+
+    /** 硬解固定采用 `mediacodec-copy`（规避部分电视 `aimagereader` 零拷贝在 seek 时触发 ANR 死锁），异常降级时切软解 `no`。 */
+    private fun preferredHardwareDecode(): String =
+        if (isForceSw || recovery.retried) "no" else "mediacodec-copy"
+
     /** 在初始化前按音视频类型设置输出、解码和缓冲策略。 */
     private fun configureMpvOptions() {
         val isLargeBuffer = prefs.bufferProfile == "large"
+        val voName = preferredVideoOutput()
 
-        mpv.setOptionString("vo", if (request.isAudio) "null" else "gpu")
+        mpv.setOptionString("vo", voName)
         mpv.setOptionString("gpu-context", "android")
         mpv.setOptionString("opengl-es", "yes")
-        mpv.setOptionString("hwdec", if (isForceSw) "no" else "mediacodec-copy")
+        mpv.setOptionString("hwdec", preferredHardwareDecode())
         mpv.setOptionString("hwdec-codecs", "h264,hevc,vp9,av1")
-        // 软解设备可能缺少 16 位纹理和浮点帧缓冲，通过简化渲染避免有帧无画。
-        if (!request.isAudio && isForceSw) mpv.setOptionString("gpu-dumb-mode", "yes")
+        mpv.setOptionString("ytdl", "no")
+        // 播放界面由 Compose 渲染，禁用内置 OSD 与 OSD fontconfig 扫描，避免起播阻塞 ~1.2s。
+        mpv.setOptionString("osd-level", "0")
+        mpv.setOptionString("osd-bar", "no")
+        mpv.setOptionString("osd-font-provider", "none")
+        // 为 GPU 渲染持久化着色器缓存，消除重复起播时的着色器重编译耗时。
+        val shaderCacheDir = File(appContext.cacheDir, "mpv_gpu_shader_cache").apply { mkdirs() }
+        mpv.setOptionString("gpu-shader-cache", "yes")
+        mpv.setOptionString("gpu-shader-cache-dir", shaderCacheDir.absolutePath)
+        // 电视/移动 GPU（UMA 架构）默认启用 `gpu-dumb-mode=yes` 单遍直出屏幕，跳过高带宽 4K 中间 FBO 与多余 PBO 拷贝，
+        // 并开启独立解码队列使硬解拷回与 GPU 纹理上传并行流水化；仅在检测到杜比视界 Profile 5 时动态切回 `gpu-dumb-mode=no` 挂载色彩着色器。
+        if (!request.isAudio) {
+            mpv.setOptionString("vd-queue-enable", "yes")
+            mpv.setOptionString("vd-queue-max-samples", "4")
+            mpv.setOptionString("vd-queue-max-bytes", "96MiB")
+            mpv.setOptionString("ad-queue-enable", "yes")
+            mpv.setOptionString("fbo-format", "rgba8")
+            mpv.setOptionString("scale", "bilinear")
+            mpv.setOptionString("cscale", "bilinear")
+            mpv.setOptionString("dscale", "bilinear")
+            mpv.setOptionString("dither-depth", "no")
+            mpv.setOptionString("interpolation", "no")
+            mpv.setOptionString("hdr-compute-peak", "no")
+            mpv.setOptionString("tone-mapping", "reinhard")
+            mpv.setOptionString("gpu-dumb-mode", "yes")
+        }
         mpv.setOptionString("ao", "audiotrack,opensles")
+        // 增大音频输出环形缓冲（默认仅 0.2s），消除高码率 TrueHD 7.1/5.1、DTS-HD 与 4K 蓝光原盘播放时的 AudioTrack 欠载卡顿。
+        mpv.setOptionString("audio-buffer", "0.6")
+        mpv.setOptionString("audio-normalize-downmix", "yes")
         mpv.setOptionString("network-timeout", "20")
         if (audioSessionId > 0) mpv.setOptionString("ao-audiotrack-session-id", audioSessionId.toString())
         mpv.setOptionString("keep-open", "yes")
@@ -493,13 +544,21 @@ class MpvPlaybackEngine(
         mpv.setOptionString("demuxer-max-bytes", if (isLargeBuffer) "180MiB" else "64MiB")
         mpv.setOptionString("demuxer-max-back-bytes", if (isLargeBuffer) "64MiB" else "32MiB")
         if (request.isAudio) {
+            mpv.setOptionString("audio-channels", "auto-safe")
             mpv.setOptionString("vid", "no")
             return
         }
         passthrough = allowedPassthrough()
         if (passthrough.isNotEmpty()) mpv.setOptionString("audio-spdif", passthrough)
+        audioChannels = preferredAudioChannels()
+        mpv.setOptionString("audio-channels", audioChannels)
         mpv.setOptionString("sub-auto", "no")
         mpv.setOptionString("embeddedfonts", "yes")
+        // 开启 MKV 字幕预读，确保起播续播与进度条跳转后正在显示的 ASS/SRT 字幕立即出现，不等下一句对白。
+        mpv.setOptionString("demuxer-mkv-subtitle-preroll", "yes")
+        mpv.setOptionString("demuxer-mkv-subtitle-preroll-secs", "5")
+        mpv.setOptionString("demuxer-mkv-subtitle-preroll-secs-index", "10")
+        mpv.setOptionString("sub-visibility", "yes")
         // 保留字体配置与用户导入目录；部分平台缺少 fontconfig，还需提供可直接读取的
         // subfont.ttf 路径兜底。必须在 init / 首个字幕 renderer 创建前准备好。
         val configDir = SubtitleFontStore.ensureConfig(appContext)
@@ -509,8 +568,17 @@ class MpvPlaybackEngine(
         val fontsDir = SubtitleFontStore.mpvFontsDir(appContext).absolutePath
         mpv.setOptionString("sub-fonts-dir", fontsDir)
         mpv.setOptionString("osd-fonts-dir", fontsDir)
-        // ASS 保持原排版，不参与字号缩放；开启「忽略特效样式」时剥离为纯文本。
+        // 未导入自定义字体时跳过系统全量 fontconfig 扫描（~1.2s），由内嵌字体与 subfont.ttf（NotoSansCJK）秒级渲染。
+        val hasCustomFonts = !SubtitleFontStore.isSystemMode(appContext) && SubtitleFontStore.list(appContext).isNotEmpty()
+        mpv.setOptionString("sub-font-provider", if (hasCustomFonts) "auto" else "none")
+        // ASS 保持原排版与视频坐标基准，避免特效字幕漂移或贴边截断；开启「忽略特效样式」时剥离为纯文本。
         mpv.setOptionString("sub-ass-override", if (prefs.ignoreAssStyle) "strip" else "no")
+        mpv.setOptionString("sub-ass-use-video-data", "all")
+        mpv.setOptionString("sub-ass-force-margins", "no")
+        mpv.setOptionString("sub-margin-y", "36")
+        // 双字幕模式下剥离副字幕 ASS 绝对坐标并置于顶部安全区（8%），彻底避免与底部主字幕重叠遮挡。
+        mpv.setOptionString("secondary-sub-ass-override", "strip")
+        mpv.setOptionString("secondary-sub-pos", "8")
         mpv.setOptionString("sub-scale", "%.2f".format(prefs.subtitleScale.coerceIn(0.8f, 1.6f)))
         mpv.setOptionString("speed", "%.2f".format(currentSpeed))
         if (prefs.audioNightMode) {
@@ -542,12 +610,15 @@ class MpvPlaybackEngine(
 
     /** 仅简化当前视频的 GPU 渲染，不重开流，不更换音轨，也不改变解码模式或用户偏好。 */
     private fun adaptRenderingAfterSeek() {
-        if (request.isAudio || simplifiedAfterSeek || !playbackRestarted || !currentPlaying ||
+        if (request.isAudio || simplifiedAfterSeek || dvP5ShaderActive || !playbackRestarted || !currentPlaying ||
             currentPaused || attachedSurface?.isValid != true || enginePlaybackState != Player.STATE_READY
         ) return
         if (!seekFrames.needsSimplerRendering(SystemClock.elapsedRealtime(), droppedFrames)) return
         simplifiedAfterSeek = true
         runWithActiveMpv {
+            if (mpv.getPropertyString("vo") != "gpu") {
+                mpv.setPropertyString("vo", "gpu")
+            }
             if (mpv.getPropertyString("gpu-dumb-mode") != "yes") {
                 mpv.setPropertyString("gpu-dumb-mode", "yes")
             }
@@ -560,6 +631,7 @@ class MpvPlaybackEngine(
         val route = activeStreamRouteRef.get()
         val resumeMs = if (recovery.rendered) currentPositionMs else loadStartPositionMs
         runWithActiveMpv {
+            mpv.setPropertyString("vo", "gpu")
             mpv.setPropertyString("gpu-dumb-mode", "yes")
             mpv.setPropertyString("hwdec", "no")
         }
@@ -601,12 +673,51 @@ class MpvPlaybackEngine(
         currentPlaying = shouldPlay && focus?.acquire() != false
         currentPaused = !currentPlaying
         runWithActiveMpv {
-            mpv.setPropertyString("options/start", (loadStartPositionMs / 1000.0).toString())
+            // 切源时清空旧着色器并恢复轻量单遍渲染，避免将杜比视界 Profile 5 兜底着色器带入普通片源。
+            if (dvP5ShaderActive) {
+                mpv.setPropertyString("glsl-shaders", "")
+                mpv.setPropertyString("gpu-dumb-mode", "yes")
+                dvP5ShaderActive = false
+            }
+            // 从头起播不写入 options/start=0.0，避免 MPEG-TS/ISO 触发额外的首帧精确定位探测。
+            mpv.setPropertyString("options/start", if (loadStartPositionMs > 0L) (loadStartPositionMs / 1000.0).toString() else "none")
             mpv.setPropertyBoolean("pause", currentPaused)
             if (request.blurayMenuMode) {
                 mpv.setPropertyString("loop-file", "inf")
             }
             mpv.command(arrayOf("loadfile", playableUri, "replace"))
+        }
+    }
+
+    /** 按解码器实际色彩属性动态开关杜比视界 Profile 5 硬解色彩兜底着色器。 */
+    private fun syncDolbyVisionProfile5Shader() {
+        if (request.isAudio || released.get()) return
+        val shouldApply = withActiveMpv(false) {
+            DolbyVisionProfile5Shader.shouldApply(
+                codec = mpv.getPropertyString("current-tracks/video/codec"),
+                hwdecCurrent = mpv.getPropertyString("hwdec-current"),
+                decMatrix = mpv.getPropertyString("video-dec-params/colormatrix"),
+                decPrimaries = mpv.getPropertyString("video-dec-params/primaries"),
+                decGamma = mpv.getPropertyString("video-dec-params/gamma"),
+                decLevels = mpv.getPropertyString("video-dec-params/colorlevels"),
+                activeMatrix = mpv.getPropertyString("video-params/colormatrix"),
+            )
+        }
+        if (shouldApply == dvP5ShaderActive) return
+        if (shouldApply) {
+            val path = DolbyVisionProfile5Shader.ensureShaderFile(appContext) ?: return
+            runWithActiveMpv {
+                // Profile 5 必须关闭 dumb 模式以允许自定义色彩校正 GLSL 着色器生效。
+                mpv.setPropertyString("gpu-dumb-mode", "no")
+                mpv.setPropertyString("glsl-shaders", path)
+            }
+            dvP5ShaderActive = true
+        } else {
+            runWithActiveMpv {
+                mpv.setPropertyString("glsl-shaders", "")
+                mpv.setPropertyString("gpu-dumb-mode", "yes")
+            }
+            dvP5ShaderActive = false
         }
     }
 
@@ -617,15 +728,18 @@ class MpvPlaybackEngine(
             runCatching { NativeSecretStore(appContext).allowSelfSignedTls }.getOrDefault(false)
         val effectiveOrigin = request.originUrl.ifBlank { request.url }
         val effectiveOriginHeaders = request.sameOriginHeaders.ifEmpty { request.headers }
+        val currentRoute = activeStreamRouteRef.get()
+        val effectiveUrl = currentRoute.first.ifBlank { initialUrl }
+        val effectiveHeaders = if (currentRoute.first.isNotBlank()) currentRoute.second else request.streamHeaders
         val okHttp = PlaybackHttpDataSource.createOkHttpClient(
             originUrl = effectiveOrigin,
             headers = effectiveOriginHeaders,
             allowSelfSignedTls = allowInsecureTls,
-            streamUrl = initialUrl,
-            streamHeaders = request.streamHeaders,
+            streamUrl = effectiveUrl,
+            streamHeaders = effectiveHeaders,
             activeStreamProvider = { activeStreamRouteRef.get() },
         )
-        return LoopbackAuthProxy(okHttp, initialUrl, activeStreamRouteRef, mainPlaylist = request.isHlsVariant).also {
+        return LoopbackAuthProxy(okHttp, effectiveUrl, activeStreamRouteRef, mainPlaylist = request.isHlsVariant).also {
             loopbackProxy = it
         }
     }
@@ -711,6 +825,7 @@ class MpvPlaybackEngine(
         val existingId = externalPathToTrackId[normalizedPath]
         if (existingId != null) {
             if (select) {
+                if (existingId == secondarySubtitle) selectSecondarySubtitle(null)
                 runWithActiveMpv { mpv.setPropertyString("sid", existingId) }
             }
             return
@@ -732,7 +847,7 @@ class MpvPlaybackEngine(
      * 动态挂载已预取落盘的外挂字幕文件并立即刷新轨道状态；
      * 若主媒体文件尚未完成 `MPV_EVENT_FILE_LOADED`，自动入队并在文件就绪瞬间执行挂载。
      */
-    fun addExternalSubtitleFile(
+    override fun addExternalSubtitleFile(
         localFilePath: String,
         title: String,
         language: String,
@@ -772,21 +887,22 @@ class MpvPlaybackEngine(
     }
 
     /** 根据本地字幕路径查询其在 `libmpv` 中已分配的轨道数字 ID（未挂载时返回 `null`）。 */
-    fun findTrackIdForExternalFile(localFilePath: String): String? {
+    override fun findTrackIdForExternalFile(localFilePath: String): String? {
         val normalized = normalizeLocalPath(localFilePath)
         if (normalized.isBlank()) return null
         return externalPathToTrackId[normalized]
     }
 
     /** 切换至新的降级路由并重新加载流（用于直连失败自动回退后台中转）。 */
-    fun reloadWithRoute(url: String, headers: Map<String, String>, positionMs: Long = currentPositionMs) {
+    override fun reloadWithRoute(url: String, headers: Map<String, String>, positionMs: Long) {
         if (released.get()) return
         recovery.changeRoute()
         simplifiedAfterSeek = false
         if (!request.isAudio && !isForceSw) {
             runWithActiveMpv {
-                mpv.setPropertyString("gpu-dumb-mode", "auto")
-                mpv.setPropertyString("hwdec", "mediacodec-copy")
+                mpv.setPropertyString("vo", preferredVideoOutput())
+                mpv.setPropertyString("gpu-dumb-mode", if (dvP5ShaderActive) "no" else "yes")
+                mpv.setPropertyString("hwdec", preferredHardwareDecode())
             }
         }
         reloadInternal(url, headers, positionMs)
@@ -815,7 +931,7 @@ class MpvPlaybackEngine(
                 attachedSurface = surface
                 recovery.awaitSurfaceOutput()
                 updateFrameRate()
-                mpv.setPropertyString("vo", "gpu")
+                mpv.setPropertyString("vo", preferredVideoOutput())
                 mpv.setPropertyString("vid", "auto")
                 val frame = holder.surfaceFrame
                 if (frame != null && frame.width() > 0 && frame.height() > 0) {
@@ -858,19 +974,19 @@ class MpvPlaybackEngine(
     }
 
     /** 当前是否正在播放。 */
-    val isPlaying: Boolean
+    override val isPlaying: Boolean
         get() = currentPlaying
 
     /** 当前播放位置（毫秒）。 */
-    val positionMs: Long
+    override val positionMs: Long
         get() = currentPositionMs
 
     /** 当前媒体总时长（毫秒）。 */
-    val durationMs: Long
+    override val durationMs: Long
         get() = currentDurationMs
 
     /** 开始或继续播放。 */
-    fun play() {
+    override fun play() {
         if (released.get()) return
         if (enginePlaybackState == Player.STATE_ENDED) {
             val route = activeStreamRouteRef.get()
@@ -881,7 +997,7 @@ class MpvPlaybackEngine(
     }
 
     /** 用户暂停后不再响应之前的焦点恢复事件。 */
-    fun pause() {
+    override fun pause() {
         focus?.abandon()
         applyPause(true)
     }
@@ -907,7 +1023,7 @@ class MpvPlaybackEngine(
     }
 
     /** 通过 Media3 主线程的跳转命令同步控制栏、锁屏和通知栏的位置。 */
-    fun seekTo(targetMs: Long) {
+    override fun seekTo(targetMs: Long) {
         if (released.get()) return
         if (Looper.myLooper() != mainHandler.looper) {
             mainHandler.post { seekTo(targetMs) }
@@ -936,12 +1052,12 @@ class MpvPlaybackEngine(
     }
 
     /** 调节本实例音量，不修改设备音量。 */
-    fun setVolume(volume: Float) = runWithActiveMpv {
+    override fun setVolume(volume: Float) = runWithActiveMpv {
         mpv.setPropertyDouble("volume", volume.coerceIn(0f, 1f) * 100.0)
     }
 
     /** 设置播放倍速（支持 `0.5x ~ 3.0x`）。 */
-    fun setSpeed(speed: Float) {
+    override fun setSpeed(speed: Float) {
         if (released.get()) return
         val clamped = speed.coerceIn(0.25f, 3.0f)
         currentSpeed = clamped
@@ -951,19 +1067,19 @@ class MpvPlaybackEngine(
     }
 
     /** 蓝光菜单背景视频循环播放，避免菜单停在最后一帧。 */
-    fun setLoopFile(loop: Boolean) {
+    override fun setLoopFile(loop: Boolean) {
         if (released.get()) return
         runWithActiveMpv { mpv.setPropertyString("loop-file", if (loop) "inf" else "no") }
     }
 
     /** 实时调整字幕字号（仅文本与 ASS 生效，位图字幕不受影响）。 */
-    fun setSubtitleScale(scale: Float) {
+    override fun setSubtitleScale(scale: Float) {
         if (released.get()) return
         runWithActiveMpv { mpv.setPropertyDouble("sub-scale", scale.coerceIn(0.8f, 1.6f).toDouble()) }
     }
 
     /** 实时调整字幕时间差（秒，正值字幕延后）；ASS、文本、位图字幕都生效。 */
-    fun setSubtitleDelay(delaySeconds: Float) {
+    override fun setSubtitleDelay(delaySeconds: Float) {
         if (released.get()) return
         runWithActiveMpv { mpv.setPropertyDouble("sub-delay", delaySeconds.coerceIn(-5f, 5f).toDouble()) }
     }
@@ -973,6 +1089,10 @@ class MpvPlaybackEngine(
         if (request.isAudio || !prefs.hdmiPassthrough || prefs.audioNightMode || currentSpeed != 1f || passthroughFailed) ""
         else output.bitstreamFormats()
 
+    /** 外接功放/多声道 HDMI 时保留多声道，仅电视内置双声道扬声器时在解码层归一化混音为立体声，显著降低欠载并提升人声清晰度。 */
+    private fun preferredAudioChannels(): String =
+        if (passthrough.isNotEmpty() || output.hasMultichannelPcmOutput()) "auto-safe" else "stereo"
+
     /** 会话结束或倍速播放时撤回原速请求。 */
     private fun updateFrameRate() {
         if (request.isAudio || released.get()) return
@@ -980,16 +1100,19 @@ class MpvPlaybackEngine(
         output.requestFrameRate(attachedSurface, if (active) sourceFps else 0f)
     }
 
-    /** 外设变化时更新音频直通并重新初始化选中的音轨。 */
-    fun refreshOutput() {
+    /** 外设变化时更新音频直通与声道混音策略，并重新初始化选中的音轨。 */
+    override fun refreshOutput() {
         if (request.isAudio || released.get()) return
         updateFrameRate()
         output.monitor(prefs.hdmiPassthrough, mainHandler)
         val next = allowedPassthrough()
-        if (next == passthrough) return
+        val nextChannels = if (next.isNotEmpty() || output.hasMultichannelPcmOutput()) "auto-safe" else "stereo"
+        if (next == passthrough && nextChannels == audioChannels) return
         passthrough = next
+        audioChannels = nextChannels
         runWithActiveMpv {
             mpv.setPropertyString("audio-spdif", next)
+            mpv.setPropertyString("audio-channels", nextChannels)
             val original = mpv.getPropertyString("aid")?.toIntOrNull()
             if (hasLoadedFile && original != null && original > 0) {
                 mpv.setPropertyString("aid", "no")
@@ -1010,13 +1133,13 @@ class MpvPlaybackEngine(
     }
 
     /** 按毫秒修正电视音响或蓝牙输出产生的延迟。 */
-    fun setAudioOffset(ms: Int) {
+    override fun setAudioOffset(ms: Int) {
         audioDelayMs = ms.coerceIn(-5000, 5000)
         runWithActiveMpv { mpv.setPropertyDouble("audio-delay", audioDelayMs / 1000.0) }
     }
 
     /** 双字幕只使用本次会话已有轨道，切换正片后由用户重新指定。 */
-    fun selectSecondarySubtitle(id: String?) {
+    override fun selectSecondarySubtitle(id: String?) {
         secondarySubtitle = id?.takeIf { (it.toIntOrNull() ?: 0) > 0 }
         runWithActiveMpv {
             mpv.setPropertyString("secondary-sid", secondarySubtitle ?: "no")
@@ -1024,7 +1147,7 @@ class MpvPlaybackEngine(
     }
 
     /** 设置视频画面比例模式（`0` = 自适应，`1` = 铺满裁剪，`2` = 拉伸填充）。 */
-    fun setResizeMode(modeIndex: Int) {
+    override fun setResizeMode(modeIndex: Int) {
         if (released.get() || request.isAudio) return
         runWithActiveMpv {
             when (modeIndex) {
@@ -1045,7 +1168,7 @@ class MpvPlaybackEngine(
     }
 
     /** 切换内嵌/外挂音轨（传轨道数字 ID）。 */
-    fun selectAudioTrack(trackId: String) {
+    override fun selectAudioTrack(trackId: String) {
         if (released.get()) return
         knownAudio.firstOrNull { it.id == trackId }?.let(selection::chooseAudio)
         runWithActiveMpv { mpv.setPropertyString("aid", trackId) }
@@ -1053,7 +1176,7 @@ class MpvPlaybackEngine(
     }
 
     /** 切换内嵌/外挂字幕轨道（传轨道数字 ID）。 */
-    fun selectSubtitleTrack(trackId: String) {
+    override fun selectSubtitleTrack(trackId: String) {
         if (released.get()) return
         selection.chooseSubtitle(knownSubtitles.firstOrNull { it.id == trackId }, disabled = false)
         if (trackId == secondarySubtitle) selectSecondarySubtitle(null)
@@ -1062,7 +1185,7 @@ class MpvPlaybackEngine(
     }
 
     /** 关闭所有字幕显示。 */
-    fun disableSubtitles() {
+    override fun disableSubtitles() {
         if (released.get()) return
         selection.chooseSubtitle(null, disabled = true)
         for (index in pendingLocalSubs.indices) {
@@ -1079,7 +1202,7 @@ class MpvPlaybackEngine(
      * 打包的 libmpv 版本不一定支持全部属性，不存在时返回 null，由面板隐藏对应行；
      * 未初始化或已释放时返回空表。
      */
-    fun readInfoProperties(keys: List<String>): Map<String, String?> = withActiveMpv(emptyMap()) {
+    override fun readInfoProperties(keys: List<String>): Map<String, String?> = withActiveMpv(emptyMap()) {
         keys.associateWith { key ->
             when (key) {
                 "mp-fps" -> output.requestedFps.takeIf { it > 0f }?.toString()
@@ -1096,6 +1219,22 @@ class MpvPlaybackEngine(
                 }
                 else -> runCatching { mpv.getPropertyString(key) }.getOrNull()?.takeIf { it.isNotBlank() }
             }
+        }
+    }
+
+    /** 外挂字幕加载失败时立即回退触发一次内嵌中文字幕自动选择，避免视频无字幕播放。 */
+    override fun reapplyAutoSubtitleFallback() {
+        if (released.get() || request.isAudio || selection.subtitlesDisabled) return
+        val action = Runnable {
+            if (released.get() || !hasLoadedFile || selection.subtitlesDisabled) return@Runnable
+            if (knownSubtitles.any { it.isSelected }) return@Runnable
+            initialSubtitleApplied = false
+            refreshTracksNow()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action.run()
+        } else {
+            mainHandler.post(action)
         }
     }
 
@@ -1122,6 +1261,7 @@ class MpvPlaybackEngine(
             val title = obj["title"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
             val codec = obj["codec"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
             val selected = obj["selected"]?.jsonPrimitive?.booleanOrNull == true
+            val isDefault = obj["default"]?.jsonPrimitive?.booleanOrNull == true
             val extFile = obj["external-filename"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
             if (type == "sub" && extFile != null) {
                 nextExtMap[normalizeLocalPath(extFile)] = id
@@ -1134,10 +1274,11 @@ class MpvPlaybackEngine(
             }
             if (type == "audio") audioIndex++
             if (type == "sub" && extFile == null) subtitleIndex++
+            val effectiveLang = lang ?: inferLanguageCodeFromHint(hint)
             val channelCount = obj["demux-channel-count"]?.jsonPrimitive?.intOrNull
             val builtLabel = listOfNotNull(
                 title,
-                trackLanguageLabel(lang),
+                trackLanguageLabel(effectiveLang),
                 friendlyTrackCodec(codec, type),
                 trackChannelLabel(channelCount),
             ).joinToString(" · ").ifBlank { if (type == "audio") "音轨 $id" else "字幕 $id" }
@@ -1146,12 +1287,14 @@ class MpvPlaybackEngine(
                 "audio" -> audioList += EngineTrackItem(
                     commentary = obj["commentary"]?.jsonPrimitive?.booleanOrNull == true ||
                         label.contains("commentary", true) || label.contains("评论") || label.contains("解说"),
-                    id = id, label = label, language = lang, isSelected = selected, codec = codec.orEmpty(),
+                    id = id, label = label, language = effectiveLang, isSelected = selected, codec = codec.orEmpty(),
+                    isDefault = isDefault,
                 )
                 "sub" -> subList += EngineTrackItem(
                     forced = obj["forced"]?.jsonPrimitive?.booleanOrNull == true ||
                         label.contains("forced", true) || label.contains("强制"),
-                    id = id, label = label, language = lang, isSelected = selected, codec = codec.orEmpty(),
+                    id = id, label = label, language = effectiveLang, isSelected = selected, codec = codec.orEmpty(),
+                    isDefault = isDefault,
                 )
             }
         }
@@ -1208,6 +1351,7 @@ class MpvPlaybackEngine(
                                 item to ChineseSubtitleMatcher.scoreChineseSubtitle(
                                     language = item.language,
                                     label = item.label,
+                                    isDefault = item.isDefault,
                                     isExternal = item.id in extIds,
                                 )
                             }
@@ -1237,59 +1381,6 @@ class MpvPlaybackEngine(
         onTracksUpdated(audioList, subList)
     }
 
-    /** ISO-639 语言代码转中文；未知代码保留原值。 */
-    private fun trackLanguageLabel(code: String?): String? {
-        if (code.isNullOrBlank()) return null
-        return when (code.trim().lowercase()) {
-            "jpn", "ja" -> "日语"
-            "zho", "chi", "zh", "cmn", "chs", "cht" -> "中文"
-            "eng", "en" -> "英语"
-            "kor", "ko" -> "韩语"
-            "yue" -> "粤语"
-            "fra", "fre", "fr" -> "法语"
-            "deu", "ger", "de" -> "德语"
-            "spa", "es" -> "西班牙语"
-            "ita", "it" -> "意大利语"
-            "rus", "ru" -> "俄语"
-            "por", "pt" -> "葡萄牙语"
-            "tha", "th" -> "泰语"
-            "und" -> null
-            else -> code.trim().uppercase()
-        }
-    }
-
-    /** 把 MPV/FFmpeg 的编码名映射成简洁展示名，避免显示 HDMV_PGS_SUBTITLE 这类长串。 */
-    private fun friendlyTrackCodec(codec: String?, type: String): String? {
-        val raw = codec?.trim()?.takeIf { it.isNotBlank() } ?: return null
-        return when (raw.lowercase()) {
-            "hdmv_pgs_subtitle", "pgs", "hdmv_pgs" -> "PGS"
-            "dvd_subtitle", "dvdsub" -> "DVD"
-            "subrip", "srt" -> "SRT"
-            "ass", "ssa" -> "ASS"
-            "webvtt", "vtt" -> "VTT"
-            "truehd" -> "TrueHD"
-            "eac3", "ac3" -> "AC3"
-            "dts", "dca" -> "DTS"
-            "dts-hd", "dtshd", "dts_hd" -> "DTS-HD"
-            "dts-hd ma", "dtshd_ma" -> "DTS-HD MA"
-            "lpcm", "pcm_s16le", "pcm_s24le", "pcm_bluray" -> "LPCM"
-            "h264", "avc" -> "H.264"
-            "hevc", "h265" -> "H.265"
-            "vc-1", "vc1" -> "VC-1"
-            "mpeg2video" -> "MPEG-2"
-            else -> raw.uppercase().take(12)
-        }.takeIf { type != "sub" || it != "NONE" }
-    }
-
-    /** 用声道数区分同一编码的多条音轨，例如「DTS · 5.1」与「DTS · 2.0」。 */
-    private fun trackChannelLabel(channels: Int?): String? = when (channels) {
-        1 -> "单声道"
-        2 -> "2.0"
-        6 -> "5.1"
-        8 -> "7.1"
-        else -> null
-    }
-
     /** 在同一轮回调中更新应用与系统看到的状态。 */
     private fun notifySessionAndUi() {
         onStateSnapshot(currentPlaying, currentPositionMs, currentDurationMs)
@@ -1307,14 +1398,16 @@ class MpvPlaybackEngine(
     }
 
     /** 更新播放器元数据并刷新通知。 */
-    fun updateMetadata(item: MediaItem) = mpvSessionPlayer.update(item)
+    override fun updateMetadata(item: MediaItem) = mpvSessionPlayer.update(item)
 
     /** 只异步销毁本实例的原生句柄和文件描述符。 */
-    fun release() {
+    override fun release() {
         if (!released.compareAndSet(false, true)) return
         currentPlaying = false
         currentPaused = true
-        control?.close()
+        if (ownsControl) {
+            control?.close()
+        }
         output.monitor(false, mainHandler)
         output.requestFrameRate(null, 0f)
         focus?.abandon()
@@ -1339,7 +1432,7 @@ class MpvPlaybackEngine(
                 attachedSurface = null
             }
         }
-        teardownExecutor.execute {
+        val task = teardownExecutor.submit {
             synchronized(mpvLifecycleLock) {
                 if (mpvInitialized) {
                     runCatching { mpv.command(arrayOf("stop")) }
@@ -1349,11 +1442,19 @@ class MpvPlaybackEngine(
             }
             runCatching { pfdToClose?.close() }
         }
+        lastTeardownFuture.set(task)
     }
 
     companion object {
         private val teardownExecutor = Executors.newSingleThreadExecutor { r ->
             Thread(r, "mp-mpv-teardown").apply { isDaemon = true }
+        }
+        private val lastTeardownFuture = AtomicReference<Future<*>?>(null)
+
+        /** 切换至 ExoPlayer 前等待前序 MPV 原生解码器销毁完成，避免单路 4K 硬解电视争抢 MediaCodec 导致花屏。 */
+        internal fun awaitPendingTeardown(timeoutMs: Long = 1_500L) {
+            val future = lastTeardownFuture.get() ?: return
+            runCatching { future.get(timeoutMs, TimeUnit.MILLISECONDS) }
         }
     }
 }

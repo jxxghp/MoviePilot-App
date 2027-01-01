@@ -5,9 +5,28 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Info
@@ -24,11 +43,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -37,6 +62,8 @@ import com.moviepilot.designsystem.NativeAppearanceStore
 import com.moviepilot.designsystem.rememberForegroundRevision
 import com.moviepilot.media.LocalForceTvPlayback
 import com.moviepilot.media.MediaPlaybackRequest
+import com.moviepilot.media.isBlurayFolder
+import com.moviepilot.media.isBurnedSubtitleVariant
 import com.moviepilot.media.manualPlaybackOnly
 import com.moviepilot.media.playbackVersionName
 import com.moviepilot.media.PlaybackVariant
@@ -101,6 +128,7 @@ class TvSessionTabCache {
     var subscribeLoadedNonce: Int = -1
     val calendarByWeek: MutableMap<Int, List<CalendarEntryDto>> = mutableMapOf()
     var music: TvMusicCacheSnapshot? = null
+    val libraryPinyinIndex: TvLibraryPinyinIndex = TvLibraryPinyinIndex()
 }
 
 /** Android TV 独立主入口 Activity（横屏沉浸客厅影院体验）。 */
@@ -184,8 +212,9 @@ private fun TvMainShell(
             if (initialOpenProfile) add(TvRoute.ProfileSettings)
         }
     }
-    var backdropUrl by remember { mutableStateOf<String?>(null) }
+    val backdropState = remember { TvBackdropState() }
     var activePlayerRequest by remember { mutableStateOf<MediaPlaybackRequest?>(null) }
+    var openingPlayback by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var initialSearchDomain by remember { mutableStateOf("媒体库") }
     var pendingSubSheet by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var showConnectModal by remember { mutableStateOf(forceConnectOverlay) }
@@ -207,22 +236,33 @@ private fun TvMainShell(
         }
     }
 
-    BackHandler(enabled = activePlayerRequest != null || backStack.isNotEmpty() || showConnectModal) {
+    var pendingPlayback by remember { mutableStateOf<Job?>(null) }
+    var versionDialog by remember(session) { mutableStateOf<Pair<MediaPlaybackRequest, List<PlaybackVariant>>?>(null) }
+
+    BackHandler(enabled = activePlayerRequest != null || openingPlayback != null || backStack.isNotEmpty() || showConnectModal) {
         when {
-            activePlayerRequest != null -> activePlayerRequest = null
+            activePlayerRequest != null -> {
+                pendingPlayback?.cancel()
+                openingPlayback = null
+                activePlayerRequest = null
+            }
+            openingPlayback != null -> {
+                pendingPlayback?.cancel()
+                openingPlayback = null
+            }
             showConnectModal && session is SessionState.Authenticated -> showConnectModal = false
             backStack.isNotEmpty() -> backStack.removeAt(backStack.lastIndex)
         }
     }
 
-    var pendingPlayback by remember { mutableStateOf<Job?>(null) }
-    var versionDialog by remember(session) { mutableStateOf<Pair<MediaPlaybackRequest, List<PlaybackVariant>>?>(null) }
-
-    /** 首播与切换都必须先解析地址，忽略退出、换账号和连续点选前的旧请求。 */
+    /** 首播与切换都必须先解析地址，点击后立即切入全屏播放缓冲页，忽略退出、换账号和连续点选前的旧请求。 */
     fun playTarget(target: MediaPlaybackRequest) {
         val auth = session as? SessionState.Authenticated ?: return
         val previous = activePlayerRequest
         pendingPlayback?.cancel()
+        if (!target.isAudio && previous == null) {
+            openingPlayback = target.title to target.artworkUrl
+        }
         pendingPlayback = scope.launch {
             val resolved = runCatching {
                 val selected = target.resolveEpisodeVariant(repository, context)
@@ -236,13 +276,16 @@ private fun TvMainShell(
                 }
                 manifest?.let { expanded.withTvManifest(it, auth.serverUrl, repository.secretStore.allowSelfSignedTls) }
                     ?.withAccountTracks(repository, auth)
-                    ?.takeIf { isActive && repository.session.value === auth }?.resolveRemoteDisc()
+                    ?.takeIf { isActive && repository.session.value === auth }
+                    ?.resolveRemoteDisc(repository, context.cacheDir)
             }.getOrNull()
             if (!isActive || repository.session.value !== auth || previous?.url != activePlayerRequest?.url) {
                 resolved?.blurayMainPlayback?.close()
+                openingPlayback = null
                 return@launch
             }
             if (resolved == null) {
+                openingPlayback = null
                 val message = if (target.isAudio) "没有可播放的音源，请重新选曲" else "未获取到播放地址，请检查连接后重试"
                 Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 return@launch
@@ -254,20 +297,23 @@ private fun TvMainShell(
                 }
                 if (!isActive || repository.session.value !== auth || previous?.url != activePlayerRequest?.url) {
                     resolved.blurayMainPlayback?.close()
+                    openingPlayback = null
                     return@launch
                 }
                 if (siblings != null) {
+                    openingPlayback = null
                     activePlayerRequest = resolved.copy(
                         queue = siblings.second.map { it.tvQueueItem(resolved.server) }, queueIndex = siblings.third,
                     )
                     return@launch
                 }
             }
+            openingPlayback = null
             activePlayerRequest = resolved
         }
     }
 
-    /** 从详情页传入整季及选中序号，避免提前创建未播放集的会话。 */
+    /** 从详情页传入整季及选中序号，点击即刻进入播放缓冲页；仅存在真正多版本时弹出版本选择框。 */
     fun launchServerPlayback(
         itemId: String, server: String, title: String, poster: String?,
         episodeQueue: List<MediaServerBrowseItemDto> = emptyList(), queueIndex: Int = 0,
@@ -279,13 +325,22 @@ private fun TvMainShell(
             lazySpec = QueueTrackSpec.MediaServerItem(itemId, server), queue = queue, queueIndex = queueIndex,
         )
         pendingPlayback?.cancel()
+        openingPlayback = title to poster
         pendingPlayback = scope.launch {
             val sources = kotlinx.coroutines.withTimeoutOrNull(2500) {
                 runCatching { repository.fetchMediaServerItemDetail(itemId, server, enrichMetadata = false)?.mediaSources }.getOrNull()
             }.orEmpty()
-            val variants = playbackVariants(context, sources).filter { it.source.id.isNotBlank() }
-            if (!isActive || repository.session.value !== auth) return@launch
-            if (variants.size > 1 || variants.singleOrNull()?.source?.manualPlaybackOnly == true) {
+            val variants = playbackVariants(context, sources)
+                .filter { it.source.id.isNotBlank() }
+                .distinctBy { it.source.id }
+            if (!isActive || repository.session.value !== auth) {
+                openingPlayback = null
+                return@launch
+            }
+            val needsVersionPicker = variants.size > 1 ||
+                variants.singleOrNull()?.source?.isBurnedSubtitleVariant == true
+            if (needsVersionPicker) {
+                openingPlayback = null
                 versionDialog = target to variants
             } else {
                 playTarget(variants.firstOrNull()?.let(target::withVariant) ?: target)
@@ -316,22 +371,48 @@ private fun TvMainShell(
         if (!isActive || currentKey != authSessionKey) return@LaunchedEffect
         hasMediaServer = clients.any { it.name.isNotBlank() }
         if (!hasMediaServer && selectedTab == TvNavTab.Library) selectedTab = TvNavTab.Home
+        if (hasMediaServer) {
+            // 登录或回到前台后在后台静默预热 Emby 等媒体库拼音索引，进入搜索页时首字母检索零等待。
+            launch { runCatching { tabCache.libraryPinyinIndex.ensureLoaded(repository) } }
+        }
     }
 
     val currentOverlay = backStack.lastOrNull()
     val useSharpHero = (currentOverlay is TvRoute.MediaDetail) || (currentOverlay == null && selectedTab == TvNavTab.Home)
+    val focusManager = LocalFocusManager.current
+    val navSelectedFocus = remember { FocusRequester() }
+    val searchInputFocus = remember { FocusRequester() }
+    val hasModalOverlay = activePlayerRequest != null || openingPlayback != null || pendingSubSheet != null || versionDialog != null
+    val hasOverlay = currentOverlay != null
+    val mainShellFocusable = !hasOverlay && !hasModalOverlay
+    val detailOverlayFocusable = hasOverlay && !hasModalOverlay
+
+    // 浮层或播放器切换时清空底层焦点，防止看不见的背景页拦截遥控器方向与确认键；回到主界面时恢复当前页签或搜索框焦点。
+    LaunchedEffect(mainShellFocusable, detailOverlayFocusable, currentOverlay) {
+        focusManager.clearFocus(force = true)
+        if (mainShellFocusable) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (selectedTab == TvNavTab.Search) {
+                androidx.compose.runtime.withFrameNanos { }
+                if (runCatching { searchInputFocus.requestFocus() }.isFailure) {
+                    runCatching { navSelectedFocus.requestFocus() }
+                }
+            } else {
+                runCatching { navSelectedFocus.requestFocus() }
+            }
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 全局 100% 全出血动态海报氛围背景（首页/详情使用零模糊高清剧照 + 平滑羽化，浏览页使用柔和暗夜光晕）
-        TvCinematicBackdrop(imageUrl = backdropUrl, sharpHero = useSharpHero)
+        // 全局 100% 全出血动态海报氛围背景（仅内部读取 backdropState，切换焦点不触发 Shell 整树重组）
+        TvCinematicBackdrop(state = backdropState, sharpHero = useSharpHero)
 
-        // 保持主 Tab 导航与内容存活于组合树中；打开详情或设置浮层时隐藏并禁用底层焦点，返回后零转圈、秒恢复
-        val hasOverlay = currentOverlay != null
+        // 保持主 Tab 导航与内容存活于组合树中；打开详情、弹窗或播放器时隐藏并彻底阻断底层焦点进入，返回后零转圈、秒恢复
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = if (hasOverlay) 0f else 1f }
-                .focusProperties { canFocus = !hasOverlay },
+                .tvFocusLayer(active = mainShellFocusable),
         ) {
             TvTopNavigationBar(
                 selectedTab = selectedTab,
@@ -340,14 +421,23 @@ private fun TvMainShell(
                 onSelectTab = { selectedTab = it },
                 onOpenSearch = { initialSearchDomain = "媒体库"; selectedTab = TvNavTab.Search },
                 onOpenProfile = { backStack.add(TvRoute.ProfileSettings) },
+                selectedTabFocusRequester = navSelectedFocus,
             )
 
             Box(modifier = Modifier.weight(1f)) {
-                when (selectedTab) {
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + scaleIn(initialScale = 0.988f, animationSpec = tween(180)))
+                            .togetherWith(fadeOut(tween(120)))
+                    },
+                    label = "tv_tab_transition",
+                ) { activeTab ->
+                when (activeTab) {
                     TvNavTab.Home -> TvHomeScreen(
                         repository = repository,
                         cache = tabCache,
-                        onBackdropChanged = { if (!hasOverlay) backdropUrl = it },
+                        onBackdropChanged = { if (!hasOverlay) backdropState.url = it },
                         onOpenMedia = { card ->
                             backStack.add(
                                 TvRoute.MediaDetail(
@@ -370,10 +460,10 @@ private fun TvMainShell(
                         onOpenSubscriptionAction = { sub -> pendingSubSheet = sub },
                     )
                     TvNavTab.Library, TvNavTab.Collections -> TvLibraryScreen(
-                        collections = selectedTab == TvNavTab.Collections,
+                        collections = activeTab == TvNavTab.Collections,
                         repository = repository,
                         cache = tabCache,
-                        onBackdropChanged = { if (!hasOverlay) backdropUrl = it },
+                        onBackdropChanged = { if (!hasOverlay) backdropState.url = it },
                         onOpenServerItem = { id, srv, title, poster ->
                             backStack.add(
                                 TvRoute.MediaDetail(
@@ -389,13 +479,13 @@ private fun TvMainShell(
                         cache = tabCache,
                         refreshNonce = subscribeRefreshNonce,
                         onDiscover = { initialSearchDomain = "影视"; selectedTab = TvNavTab.Search },
-                        onBackdropChanged = { if (!hasOverlay) backdropUrl = it },
+                        onBackdropChanged = { if (!hasOverlay) backdropState.url = it },
                         onSelectSubscription = { sub -> pendingSubSheet = sub },
                     )
                     TvNavTab.Calendar -> TvCalendarScreen(
                         repository = repository,
                         cache = tabCache,
-                        onBackdropChanged = { if (!hasOverlay) backdropUrl = it },
+                        onBackdropChanged = { if (!hasOverlay) backdropState.url = it },
                         onOpenMedia = { card ->
                             backStack.add(TvRoute.MediaDetail(fallbackMedia = card))
                         },
@@ -403,14 +493,16 @@ private fun TvMainShell(
                     TvNavTab.Music -> TvMusicScreen(
                         repository = repository,
                         cache = tabCache,
-                        onBackdropChanged = { if (!hasOverlay) backdropUrl = it },
+                        onBackdropChanged = { if (!hasOverlay) backdropState.url = it },
                         onPlayAudioTrack = ::playTarget,
                     )
                     TvNavTab.Search -> TvSearchScreen(
                         repository = repository,
                         initialQuery = initialSearchQuery.orEmpty(),
                         initialDomain = initialSearchDomain,
-                        onBackdropChanged = { if (!hasOverlay) backdropUrl = it },
+                        searchBoxFocusRequester = searchInputFocus,
+                        libraryPinyinIndex = tabCache.libraryPinyinIndex,
+                        onBackdropChanged = { if (!hasOverlay) backdropState.url = it },
                         onOpenMedia = { card ->
                             backStack.add(
                                 TvRoute.MediaDetail(
@@ -431,47 +523,63 @@ private fun TvMainShell(
                         },
                     )
                 }
+                }
             }
         }
 
-        if (currentOverlay != null) {
-            when (currentOverlay) {
-                is TvRoute.MediaDetail -> TvMediaDetailScreen(
-                    repository = repository,
-                    itemId = currentOverlay.itemId,
-                    server = currentOverlay.server,
-                    fallbackMedia = currentOverlay.fallbackMedia,
-                    onBackdropChanged = { backdropUrl = it },
-                    onBack = { if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) },
-                    onOpenServerItem = { id, srv, title, poster ->
-                        backStack.add(
-                            TvRoute.MediaDetail(
-                                itemId = id,
-                                server = srv,
-                                fallbackMedia = MediaCardItem(title = title, posterPath = poster, serverItemId = id, serverName = srv),
-                            ),
+        AnimatedContent(
+            targetState = currentOverlay,
+            transitionSpec = {
+                (fadeIn(tween(190)) + scaleIn(initialScale = 0.985f, animationSpec = tween(190)))
+                    .togetherWith(fadeOut(tween(130)))
+            },
+            label = "tv_overlay_transition",
+        ) { overlay ->
+            if (overlay != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .tvFocusLayer(active = detailOverlayFocusable),
+                ) {
+                    when (overlay) {
+                        is TvRoute.MediaDetail -> TvMediaDetailScreen(
+                            repository = repository,
+                            itemId = overlay.itemId,
+                            server = overlay.server,
+                            fallbackMedia = overlay.fallbackMedia,
+                            onBackdropChanged = { backdropState.url = it },
+                            onBack = { if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) },
+                            onOpenServerItem = { id, srv, title, poster ->
+                                backStack.add(
+                                    TvRoute.MediaDetail(
+                                        itemId = id,
+                                        server = srv,
+                                        fallbackMedia = MediaCardItem(title = title, posterPath = poster, serverItemId = id, serverName = srv),
+                                    ),
+                                )
+                            },
+                            onOpenMedia = { card ->
+                                backStack.add(
+                                    TvRoute.MediaDetail(
+                                        itemId = card.serverItemId,
+                                        server = card.serverName.orEmpty(),
+                                        fallbackMedia = card,
+                                    ),
+                                )
+                            },
+                            onPlayServerItem = { id, srv, title, poster, queue, queueIndex -> launchServerPlayback(id, srv, title, poster, queue, queueIndex) },
                         )
-                    },
-                    onOpenMedia = { card ->
-                        backStack.add(
-                            TvRoute.MediaDetail(
-                                itemId = card.serverItemId,
-                                server = card.serverName.orEmpty(),
-                                fallbackMedia = card,
-                            ),
+                        TvRoute.ProfileSettings -> TvProfileSettingsScreen(
+                            auth = auth,
+                            onBack = { if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) },
+                            onSwitchAccount = { showConnectModal = true },
+                            onSignOut = {
+                                backStack.clear()
+                                repository.logout()
+                            },
                         )
-                    },
-                    onPlayServerItem = { id, srv, title, poster, queue, queueIndex -> launchServerPlayback(id, srv, title, poster, queue, queueIndex) },
-                )
-                TvRoute.ProfileSettings -> TvProfileSettingsScreen(
-                    auth = auth,
-                    onBack = { if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) },
-                    onSwitchAccount = { showConnectModal = true },
-                    onSignOut = {
-                        backStack.clear()
-                        repository.logout()
-                    },
-                )
+                    }
+                }
             }
         }
 
@@ -545,7 +653,10 @@ private fun TvMainShell(
                 onDismiss = { versionDialog = null },
                 actions = choices.mapIndexed { index, variant ->
                     val name = variant.source.playbackVersionName().ifBlank { "版本 " + (index + 1) }
-                    val hint = variant.video?.summary().orEmpty()
+                    val hint = when {
+                        variant.source.isBlurayFolder -> "蓝光原盘目录"
+                        else -> variant.video?.summary().orEmpty()
+                    }
                     TvSheetAction(
                         label = (if (index == 0 && !variant.source.manualPlaybackOnly) "推荐 · " else "") + listOf(name, hint).filter { it.isNotBlank() }.joinToString(" · "),
                         onClick = { playTarget(target.withVariant(variant)) },
@@ -555,6 +666,40 @@ private fun TvMainShell(
         }
 
         val playerReq = activePlayerRequest
+        val loadingPlayback = openingPlayback
+        if (playerReq == null && loadingPlayback != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.padding(horizontal = 48.dp),
+                ) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 3.dp,
+                        modifier = Modifier.size(44.dp),
+                    )
+                    Text(
+                        text = loadingPlayback.first.ifBlank { "正在准备播放" },
+                        color = Color.White,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "正在解析片源并缓冲，按返回键可取消",
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 14.sp,
+                    )
+                }
+            }
+        }
         if (playerReq != null) {
             val audio = if (playerReq.isAudio) rememberTvAudioPlayer(playerReq, repository, onStopped = { activePlayerRequest = null }) {
                 val index = playerReq.queueIndex + 1
@@ -578,3 +723,12 @@ private fun TvMainShell(
         }
     }
 }
+
+/** 电视端多层浮层焦点隔离：容器自身永不夺焦，非激活层完全禁止方向键与自动搜索进入子元素。 */
+@OptIn(ExperimentalComposeUiApi::class)
+private fun Modifier.tvFocusLayer(active: Boolean): Modifier = this
+    .focusProperties {
+        canFocus = false
+        enter = { if (active) FocusRequester.Default else FocusRequester.Cancel }
+    }
+    .focusTarget()

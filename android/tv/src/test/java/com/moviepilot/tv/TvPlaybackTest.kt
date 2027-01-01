@@ -62,4 +62,14 @@ class TvPlaybackTest {
         assertNull(song.withTvManifest(manifest.copy(mediaType = "audio", contentUrl = ""), "", false))
         assertNotNull(song.withTvManifest(manifest.copy(mediaType = "audio"), "", false))
     }
+
+    /** 媒体服务器按倒序返回分季时，默认仍优先进入第 1 季并跳过第 0 季特别篇。 */
+    @Test fun prefersLowestRegularSeason() {
+        val s0 = MediaServerBrowseItemDto(itemId = "s0", seasonNumber = 0)
+        val s2 = MediaServerBrowseItemDto(itemId = "s2", seasonNumber = 2)
+        val s1 = MediaServerBrowseItemDto(itemId = "s1", seasonNumber = 1)
+        assertEquals(s1, preferredTvSeason(listOf(s2, s1, s0)))
+        assertEquals(s0, preferredTvSeason(listOf(s0)))
+        assertNull(preferredTvSeason(emptyList()))
+    }
 }

@@ -1,6 +1,7 @@
 package com.moviepilot.media
 
 import android.content.res.Configuration
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -29,17 +30,20 @@ internal fun isTelevisionUiMode(uiMode: Int): Boolean =
 internal fun rememberIsTelevision(): Boolean =
     LocalForceTvPlayback.current || isTelevisionUiMode(LocalConfiguration.current.uiMode)
 
-/** 播放器控制栏在 TV 遥控焦点下显示高对比双层描边。 */
-internal fun Modifier.remoteFocusHighlight(shape: Shape = RoundedCornerShape(12.dp)): Modifier = composed {
+/** 播放器控制栏与抽屉项在 TV 遥控焦点下显示高对比亮环与轻盈泛光底色，在明暗画面中都清晰可辨。 */
+internal fun Modifier.remoteFocusHighlight(
+    shape: Shape = RoundedCornerShape(12.dp),
+    fillOnFocus: Boolean = true,
+): Modifier = composed {
     if (!rememberIsTelevision()) return@composed this
     var focused by remember { mutableStateOf(false) }
-    onFocusChanged { focused = it.isFocused || it.hasFocus }.then(
-        if (focused) {
-            Modifier
-                .border(3.5.dp, Color.Black.copy(alpha = 0.72f), shape)
-                .border(2.dp, Color.White, shape)
-        } else {
-            Modifier
-        }
-    )
+    onFocusChanged { focused = it.isFocused || it.hasFocus }
+        .background(
+            if (focused && fillOnFocus) Color.White.copy(alpha = 0.16f) else Color.Transparent,
+            shape,
+        )
+        // Compose 的 border 在 drawContent() 之后绘制：外层 modifier 后画，因此白环必须放在黑底外侧，
+        // 才能确保 2.5dp 纯白亮环覆盖在 4dp 暗色衬边之上而非被压暗。
+        .border(2.5.dp, if (focused) Color.White else Color.Transparent, shape)
+        .border(4.dp, if (focused) Color.Black.copy(alpha = 0.72f) else Color.Transparent, shape)
 }

@@ -64,7 +64,8 @@ fun TvHomeScreen(
     var latestItems by remember(cache) { mutableStateOf(cached?.latestItems.orEmpty()) }
     var favoriteItems by remember(cache) { mutableStateOf(cached?.favoriteItems.orEmpty()) }
     var subscriptions by remember(cache) { mutableStateOf(cached?.subscriptions.orEmpty()) }
-    var heroMedia by remember(cache) { mutableStateOf(cached?.heroMedia) }
+    // 独立持有 Hero 焦点状态，仅 Hero 子项订阅，避免在下方货架移动方向键时整页 LazyColumn 重组。
+    val heroMediaState = remember(cache) { mutableStateOf(cached?.heroMedia) }
 
     LaunchedEffect(repository, cache) {
         val existing = cache?.home
@@ -93,7 +94,7 @@ fun TvHomeScreen(
         @Suppress("UNCHECKED_CAST")
         val subList = subs as List<SubscribeItemDto>
         val firstHero = latestList.firstOrNull() ?: favList.firstOrNull()
-        heroMedia = firstHero
+        heroMediaState.value = firstHero
         continueWatching = cwList
         latestItems = latestList
         favoriteItems = favList
@@ -124,91 +125,90 @@ fun TvHomeScreen(
         contentPadding = PaddingValues(top = 20.dp, bottom = 56.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
-        // 顶部沉浸 Hero 焦点展区（留足上部呼吸空间让高清剧照尽情展现）
-        val hero = heroMedia
-        if (hero != null) {
-            item(key = "tv_hero") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 52.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+        // 顶部沉浸 Hero 焦点展区（独立读取 heroMediaState，焦点移动时不触发整页重组）
+        item(key = "tv_hero") {
+            val hero = heroMediaState.value ?: return@item
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 52.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                // 极简点分元数据（对标 Apple TV：电视剧 · ● 已入库 · 2024）
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // 极简点分元数据（对标 Apple TV：电视剧 · ● 已入库 · 2024）
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (hero.type.isNotBlank()) {
-                            Text(hero.type, color = TvPalette.TextSecondary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                        }
-                        if (!hero.serverName.isNullOrBlank()) {
-                            Text("·", color = TvPalette.TextMuted, fontSize = 13.5.sp)
-                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(TvPalette.Success))
-                            Text("已入库", color = TvPalette.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                        }
-                        if (hero.year.isNotBlank()) {
-                            Text("·", color = TvPalette.TextMuted, fontSize = 13.5.sp)
-                            Text(hero.year, color = TvPalette.TextSecondary, fontSize = 13.5.sp)
-                        }
-                        if (hero.voteAverage > 0.0) {
-                            Text("·", color = TvPalette.TextMuted, fontSize = 13.5.sp)
-                            Text("★ ${"%.1f".format(hero.voteAverage)}", color = TvPalette.AccentGold, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
+                    if (hero.type.isNotBlank()) {
+                        Text(hero.type, color = TvPalette.TextSecondary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
                     }
+                    if (!hero.serverName.isNullOrBlank()) {
+                        Text("·", color = TvPalette.TextMuted, fontSize = 13.5.sp)
+                        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(TvPalette.Success))
+                        Text("已入库", color = TvPalette.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                    if (hero.year.isNotBlank()) {
+                        Text("·", color = TvPalette.TextMuted, fontSize = 13.5.sp)
+                        Text(hero.year, color = TvPalette.TextSecondary, fontSize = 13.5.sp)
+                    }
+                    if (hero.voteAverage > 0.0) {
+                        Text("·", color = TvPalette.TextMuted, fontSize = 13.5.sp)
+                        Text("★ ${"%.1f".format(hero.voteAverage)}", color = TvPalette.AccentGold, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
 
+                Text(
+                    text = hero.title,
+                    color = Color.White,
+                    fontSize = 42.sp,
+                    lineHeight = 50.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 680.dp),
+                )
+
+                if (hero.overview.isNotBlank() && hero.overview != hero.year) {
                     Text(
-                        text = hero.title,
-                        color = Color.White,
-                        fontSize = 42.sp,
-                        fontWeight = FontWeight.Bold,
+                        text = hero.overview,
+                        color = TvPalette.TextSecondary,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 680.dp),
+                        modifier = Modifier.widthIn(max = 580.dp),
                     )
+                }
 
-                    if (hero.overview.isNotBlank() && hero.overview != hero.year) {
-                        Text(
-                            text = hero.overview,
-                            color = TvPalette.TextSecondary,
-                            fontSize = 14.sp,
-                            lineHeight = 20.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 580.dp),
-                        )
-                    }
+                Spacer(Modifier.height(4.dp))
 
-                    Spacer(Modifier.height(4.dp))
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        val srvItemId = hero.serverItemId
-                        val srvName = hero.serverName.orEmpty()
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val srvItemId = hero.serverItemId
+                    val srvName = hero.serverName.orEmpty()
+                    TvGlassPillButton(
+                        text = "查看详情",
+                        icon = Icons.Rounded.Info,
+                        primary = true,
+                        onClick = {
+                            if (!srvItemId.isNullOrBlank()) {
+                                onOpenServerItem(srvItemId, srvName, hero.title, hero.posterPath)
+                            } else {
+                                onOpenMedia(hero)
+                            }
+                        },
+                    )
+                    val heroPlayable = !srvItemId.isNullOrBlank() &&
+                        hero.type != "电视剧" &&
+                        !hero.type.equals("series", ignoreCase = true) &&
+                        !hero.type.equals("boxset", ignoreCase = true)
+                    if (heroPlayable) {
                         TvGlassPillButton(
-                            text = "查看详情",
-                            icon = Icons.Rounded.Info,
-                            primary = true,
+                            text = "立即播放",
+                            icon = Icons.Rounded.PlayArrow,
                             onClick = {
-                                if (!srvItemId.isNullOrBlank()) {
-                                    onOpenServerItem(srvItemId, srvName, hero.title, hero.posterPath)
-                                } else {
-                                    onOpenMedia(hero)
-                                }
+                                onQuickPlayServerItem(srvItemId!!, srvName, hero.title, hero.posterPath ?: hero.backdropPath)
                             },
                         )
-                        val heroPlayable = !srvItemId.isNullOrBlank() &&
-                            hero.type != "电视剧" &&
-                            !hero.type.equals("series", ignoreCase = true) &&
-                            !hero.type.equals("boxset", ignoreCase = true)
-                        if (heroPlayable) {
-                            TvGlassPillButton(
-                                text = "立即播放",
-                                icon = Icons.Rounded.PlayArrow,
-                                onClick = {
-                                    onQuickPlayServerItem(srvItemId!!, srvName, hero.title, hero.posterPath ?: hero.backdropPath)
-                                },
-                            )
-                        }
                     }
                 }
             }
@@ -255,7 +255,7 @@ fun TvHomeScreen(
                                 badge = if (item.voteAverage > 0.0) "★ ${"%.1f".format(item.voteAverage)}" else "",
                                 width = 152.dp,
                                 onFocused = {
-                                    heroMedia = item
+                                    heroMediaState.value = item
                                     onBackdropChanged(item.backdropPath?.takeIf { it.isNotBlank() } ?: item.posterPath)
                                 },
                                 onClick = {
@@ -288,7 +288,7 @@ fun TvHomeScreen(
                                 imageUrl = item.posterPath ?: item.backdropPath,
                                 width = 152.dp,
                                 onFocused = {
-                                    heroMedia = item
+                                    heroMediaState.value = item
                                     onBackdropChanged(item.backdropPath?.takeIf { it.isNotBlank() } ?: item.posterPath)
                                 },
                                 onClick = {

@@ -3,6 +3,7 @@ package com.moviepilot.media.playinfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -22,12 +23,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -129,21 +134,24 @@ fun PlaybackInfoOverlay(
                             .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 12.dp),
                     )
                 }
+                var closeFocused by remember { mutableStateOf(false) }
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
-                        .size(30.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f))
+                        .background(if (closeFocused) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f))
+                        .border(2.dp, if (closeFocused) Color.White else Color.Transparent, CircleShape)
+                        .onFocusChanged { closeFocused = it.isFocused || it.hasFocus }
                         .focusRequester(focusRequester)
                         .focusable(),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "关闭播放信息",
-                        tint = Color.White.copy(alpha = 0.86f),
+                        tint = Color.White.copy(alpha = if (closeFocused) 1f else 0.86f),
                         modifier = Modifier.size(16.dp),
                     )
                 }

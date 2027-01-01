@@ -67,6 +67,20 @@ internal class PlaybackDeviceOutput(context: Context, private val onChange: () -
         }.values.joinToString(",")
     }.getOrDefault("")
 
+    /** 检测当前是否存在支持多声道 PCM（>2 声道）的外接音频设备（HDMI/eARC/USB 功放）；仅电视内置双扬声器时返回 false。 */
+    fun hasMultichannelPcmOutput(): Boolean = runCatching {
+        manager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty().any { device ->
+            val externalMultichannelType = device.type == AudioDeviceInfo.TYPE_HDMI ||
+                device.type == AudioDeviceInfo.TYPE_HDMI_ARC ||
+                (Build.VERSION.SDK_INT >= 31 && device.type == AudioDeviceInfo.TYPE_HDMI_EARC) ||
+                device.type == AudioDeviceInfo.TYPE_USB_DEVICE
+            externalMultichannelType && (
+                device.channelCounts.any { it > 2 } ||
+                    device.channelMasks.any { mask -> Integer.bitCount(mask) > 2 }
+                )
+        }
+    }.getOrDefault(false)
+
     /** 将原始帧率作为无缝切换建议，暂停、切换表面和退出时撤销。 */
     fun requestFrameRate(surface: Surface?, fps: Float) {
         if (Build.VERSION.SDK_INT < 30) return

@@ -7,12 +7,12 @@ package com.moviepilot.media.bluray
  * 播放器要播放 m2ts 时通过 [fileExtent] 拿到镜像内的字节区间。
  */
 class IsoBlurayVfs private constructor(
-    private val reader: IsoImageReader,
+    internal val isoReader: IsoImageReader,
 ) : BlurayVfs {
     private val engine: Long = try {
-        UdfNative.open(reader)
+        UdfNative.open(isoReader)
     } catch (error: Throwable) {
-        runCatching { reader.close() }
+        runCatching { isoReader.close() }
         throw error
     }
 
@@ -61,6 +61,29 @@ class IsoBlurayVfs private constructor(
             val offset = UdfNative.fileOffset(engine, token)
             val size = UdfNative.fileSize(engine, token)
             if (offset < 0L || size <= 0L) null else offset to size
+        } finally {
+            UdfNative.closeFile(engine, token)
+        }
+    }
+
+    /** 指定文件在镜像内的全部连续物理区段 `(isoOffset, byteLength)`；无法确定返回 null。 */
+    fun fileExtents(path: String): List<Pair<Long, Long>>? {
+        if (engine == 0L) return null
+        val token = UdfNative.openFile(engine, normalize(path))
+        if (token == 0L) return null
+        return try {
+            val raw = UdfNative.fileExtents(engine, token) ?: return null
+            if (raw.isEmpty() || raw.size % 2 != 0) return null
+            val list = ArrayList<Pair<Long, Long>>(raw.size / 2)
+            var idx = 0
+            while (idx < raw.size) {
+                val off = raw[idx]
+                val len = raw[idx + 1]
+                if (off < 0L || len <= 0L) return null
+                list += off to len
+                idx += 2
+            }
+            list
         } finally {
             UdfNative.closeFile(engine, token)
         }
@@ -142,7 +165,7 @@ class IsoBlurayVfs private constructor(
         try {
             if (engine != 0L) UdfNative.close(engine)
         } finally {
-            runCatching { reader.close() }
+            runCatching { isoReader.close() }
         }
     }
 

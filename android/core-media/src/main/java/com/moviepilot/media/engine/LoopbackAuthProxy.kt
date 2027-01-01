@@ -208,7 +208,7 @@ class LoopbackAuthProxy(
                     if (method != "HEAD") {
                         val bodyStream = resp.body?.byteStream()
                         if (bodyStream != null) {
-                            val buffer = ByteArray(64 * 1024)
+                            val buffer = ByteArray(256 * 1024)
                             while (!closed.get()) {
                                 val read = bodyStream.read(buffer)
                                 if (read <= 0) break
