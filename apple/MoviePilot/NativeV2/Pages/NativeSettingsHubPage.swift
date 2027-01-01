@@ -267,17 +267,21 @@ struct NativeSettingsHubPage: View {
 
   private var preferencesSection: some View {
     settingsGroup(t("通用偏好")) {
-      navRow(
-        title: t("播放偏好"), subtitle: playbackSummaryText, symbol: "play.rectangle",
-        id: "native-settings-playback"
-      ) { onNavigate(.playbackSettings) }
-      settingsRowDivider
+      if snapshot.user.allows(.init(category: .library)) {
+        navRow(
+          title: t("播放偏好"), subtitle: playbackSummaryText, symbol: "play.rectangle",
+          id: "native-settings-playback"
+        ) { onNavigate(.playbackSettings) }
+        settingsRowDivider
+      }
       navRow(
         title: t("主题与外观"), subtitle: appearance.summaryText(language: currentLanguage),
         symbol: "paintpalette",
         id: "native-settings-hub-appearance"
       ) { onNavigate(.appearance) }
-      if policyStore.policy.canShowAssistantSettings(isAdministrator: snapshot.user.isSuperuser) {
+      if snapshot.user.allows(.init(category: .agent)),
+        policyStore.policy.canShowAssistantSettings(isAdministrator: snapshot.user.isSuperuser)
+      {
         settingsRowDivider
         navRow(
           title: t("智能助手"),

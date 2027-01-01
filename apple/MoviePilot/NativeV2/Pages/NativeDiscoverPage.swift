@@ -657,8 +657,12 @@ struct NativeDiscoverPage: View {
   ) -> some View {
     let railsByID = Dictionary(
       populatedRails.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let canBrowse = session.user.allows(.init(category: .library))
     let activeModules = content.moduleOrder.filter { module in
-      switch module {
+      if !canBrowse && [.continueWatching, .mediaLibrary, .latest, .favorites].contains(module) {
+        return false
+      }
+      return switch module {
       case .continueWatching: !content.continueWatching.isEmpty
       case .movies: railsByID["movies"] != nil
       case .television: railsByID["television"] != nil
@@ -1473,7 +1477,8 @@ struct NativeDiscoverPage: View {
       .padding(.horizontal, horizontalMargin)
       ScrollView(.horizontal) {
         LazyHStack(alignment: .top, spacing: 12) {
-          ForEach(content.providers.filter { activeSource.isEmpty || $0.server == activeSource }) { provider in
+          ForEach(content.providers.filter { activeSource.isEmpty || $0.server == activeSource }) {
+            provider in
             Group {
               if let onOpenProvider {
                 Button {
@@ -1550,7 +1555,9 @@ struct NativeDiscoverPage: View {
   }
 
   /// 媒体库卡片在多服务器“全部”视图下展示左上角来源角标；本地库无内置文字横幅，底部叠加轻透名称栏避免无法区分分库。
-  private func providerArtwork(_ provider: NativeDiscoverProvider, showServerBadge: Bool = false) -> some View {
+  private func providerArtwork(_ provider: NativeDiscoverProvider, showServerBadge: Bool = false)
+    -> some View
+  {
     let isLocal = provider.server == LocalPlaybackOutbox.server
     let serverLabel = provider.server.map { $0 == LocalPlaybackOutbox.server ? t("本地") : $0 } ?? ""
     let showBottomTitle = isLocal || provider.artworkReference == nil

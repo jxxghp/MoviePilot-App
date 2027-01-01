@@ -30,7 +30,7 @@ test('普通用户沿用共享默认值，admin 不能由权限 JSON 提权', ()
   const state = resolved({})
   assert.equal(state.status, 'resolved')
   assert.equal(JSON.stringify(state.permissions), JSON.stringify({
-    discovery: true, search: true, subscribe: true, manage: false, admin: false, features: {}
+    discovery: true, search: true, subscribe: true, manage: false, library: false, agent: false, admin: false, features: {}
   }))
   assert.equal(exports.harmonyPermissionAllows(state, { category: 'discovery' }), true)
   assert.equal(exports.harmonyPermissionAllows(state, { category: 'manage' }), false)
@@ -73,7 +73,7 @@ test('路由分类与 Android/iOS 一致，管理、搜索、订阅和发现入�
   assert.equal(JSON.stringify(exports.harmonyRouteRequirement('downloads')), JSON.stringify({ category: 'manage' }))
   assert.equal(JSON.stringify(exports.harmonyRouteRequirement('workflows')), JSON.stringify({ category: 'manage' }))
   assert.equal(JSON.stringify(exports.harmonyRouteRequirement('resources')), JSON.stringify({ category: 'search' }))
-  assert.equal(JSON.stringify(exports.harmonyRouteRequirement('calendar')), JSON.stringify({ category: 'subscribe' }))
+  assert.equal(JSON.stringify(exports.harmonyRouteRequirement('calendar')), JSON.stringify({ category: 'subscribe', feature: 'subscribe.calendar' }))
   assert.equal(JSON.stringify(exports.harmonyRouteRequirement('explore')), JSON.stringify({ category: 'discovery' }))
   assert.equal(JSON.stringify(exports.harmonyRouteRequirement('plugins')), JSON.stringify({ category: 'admin' }))
   assert.equal(JSON.stringify(exports.harmonyRouteRequirement('diagnostics')), JSON.stringify({ category: 'admin' }))
@@ -93,7 +93,7 @@ function extractIndexMethod(name) {
 
 const compiledIndexMethods = ts.transpileModule(
   `export class IndexHarness { ${[
-    'applyDeepLinkJson', 'deepLinkDeniedReason', 'canUsePermissionCategory', 'permissionRouteName',
+    'applyDeepLinkJson', 'deepLinkDeniedReason', 'canUsePermissionCategory', 'libraryTab', 'settingsTab', 'permissionRouteName',
     'normalizeNavigationForPermissions', 'pushRoute', 'switchTab', 'popRoute', 'snapshotTabRoutes',
     'restoreTabRoutes', 'deniedSavedRoute', 'clearSessionNavigation', 'rememberFileLocation', 'currentRoute',
     'discardCurrentTabRoutes', 'restoreSavedTabRoutes',
@@ -335,4 +335,21 @@ test('权限刷新检查整个导航返回栈，不能从允许的子页返回�
   assert.deepEqual(Array.from(page.routeZoomKeys), [])
   assert.deepEqual(released, ['file-zoom', 'detail-zoom'])
   assert.match(notices[0], /无下载与文件整理权限/)
+})
+
+/** 分类关闭优先于功能项，订阅子项关闭不影响库与助手。 */
+test('媒体库、助手、广场与日历分别检查', () => {
+  const viewer = resolved({ library: true })
+  assert.equal(exports.harmonyPermissionAllows(viewer, { category: 'subscribe' }), false)
+  assert.equal(exports.harmonyPermissionAllows(viewer, { category: 'search' }), false)
+  const member = resolved({ library: true, agent: false, discovery: false, subscribe: true,
+    features: { 'subscribe.calendar': false, 'subscribe.share': false } })
+  for (const route of ['media_library', 'mediaserver_detail']) {
+    assert.equal(exports.harmonyRouteDeniedReason(route, member), '')
+    assert.notEqual(exports.harmonyRouteDeniedReason(route, resolved({ discovery: true })), '')
+  }
+  for (const route of ['calendar', 'subscribe_square', 'agent']) {
+    assert.notEqual(exports.harmonyRouteDeniedReason(route, member), '')
+    assert.equal(exports.harmonyRouteDeniedReason(route, resolved({ subscribe: true, agent: true })), '')
+  }
 })

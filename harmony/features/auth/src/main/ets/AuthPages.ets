@@ -1,3 +1,4 @@
+import { mdns } from '@kit.NetworkKit';
 import { common, Want } from '@kit.AbilityKit';
 import {
   RustCoreBridge,
@@ -46,6 +47,10 @@ export struct HarmonyServerConnectionPage {
   @Prop savedServers: SavedServerEntry[] = [];
   @Prop canGoBack: boolean = false;
   @State private address: string = '';
+  @State private candidates: string[] = [];
+  private discovery?: mdns.DiscoveryService;
+  private found: Map<string, mdns.LocalServiceInfo> = new Map();
+  private addresses: Map<string, string> = new Map();
   @State private errorText: string = '';
   @State private showLangSheet: boolean = false;
   @State private cfBusy: boolean = false;
@@ -56,6 +61,58 @@ export struct HarmonyServerConnectionPage {
   onSelectSaved: (entry: SavedServerEntry) => void = () => {};
   onDeleteSaved: (entry: SavedServerEntry) => void = () => {};
   onOpenDeviceSmb: () => void = () => {};
+
+  /** 只在地址页面浏览本地广播。未授权或设备不支持发现时仍可手动输入。 */
+  aboutToAppear(): void {
+    try {
+      const context = getContext(this) as common.UIAbilityContext;
+      const browser = mdns.createDiscoveryService(context, '_moviepilot._tcp');
+      this.discovery = browser;
+      browser.on('serviceFound', (item: mdns.LocalServiceInfo) => {
+        this.found.set(item.serviceName, item);
+        this.resolveAddress(context, item);
+      });
+      browser.on('serviceLost', (item: mdns.LocalServiceInfo) => {
+        this.found.delete(item.serviceName);
+        this.addresses.delete(item.serviceName);
+        this.candidates = Array.from(this.addresses.keys()).sort();
+      });
+      browser.startSearchingMDNS();
+    } catch { this.stopDiscovery(); }
+  }
+
+  /** 只接受当前仍在广播的局域网 IPv4 服务。选择前不发起 HTTP 请求。 */
+  private async resolveAddress(context: common.UIAbilityContext, item: mdns.LocalServiceInfo): Promise<void> {
+    try {
+      const info = await mdns.resolveLocalService(context, item);
+      const ip: string = info.host?.address ?? '';
+      const port = info.port ?? 0;
+      if (this.found.get(item.serviceName) !== item || port < 1 || port > 65535 ||
+        !/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|169\.254\.)/.test(ip) ||
+        !/^([0-9]{1,3}\.){3}[0-9]{1,3}$/.test(ip)) { return; }
+      this.addresses.set(item.serviceName, `http://${ip}:${port}`);
+      this.candidates = Array.from(this.addresses.keys()).sort();
+    } catch { /* 无法解析的候选不进入表单。 */ }
+  }
+
+  /** 停止监听并使此前异步解析的结果失效。 */
+  private stopDiscovery(): void {
+    const browser = this.discovery;
+    this.discovery = undefined;
+    this.found.clear();
+    this.addresses.clear();
+    this.candidates = [];
+    try {
+      browser?.off('serviceFound');
+      browser?.off('serviceLost');
+      browser?.stopSearchingMDNS();
+    } catch { /* 系统可能已经停止发现。 */ }
+  }
+
+  /** 登录或离开地址页后释放网络资源。 */
+  aboutToDisappear(): void {
+    this.stopDiscovery();
+  }
 
   /** 在短横屏中压缩表单留白。 */
   private isShortLandscape(): boolean {
@@ -292,6 +349,23 @@ export struct HarmonyServerConnectionPage {
           .padding({ left: 18, right: 16, top: 10, bottom: 10 })
         }
       }
+
+      ForEach(this.candidates, (name: string) => {
+        CinematicPanel({ panelPadding: 13, cornerRadius: 18, interactive: true }) {
+          Row({ space: 12 }) {
+            SymbolGlyph($r('sys.symbol.wifi')).fontSize(18).fontColor([this.accentHex])
+            Column({ space: 2 }) {
+              Text(name).maxLines(1).fontSize(15).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+              Text(this.addresses.get(name) ?? '').fontSize(12).fontColor(mpSecondaryText(this.isDark))
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          }.width('100%').onClick(() => {
+          this.address = this.addresses.get(name) ?? this.address;
+          this.errorText = '';
+          this.cfStatusText = '';
+          this.cfAuthorized = false;
+          })
+        }
+      }, (name: string) => name + this.addresses.get(name))
 
       Button(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '连接'))
         .width('100%')

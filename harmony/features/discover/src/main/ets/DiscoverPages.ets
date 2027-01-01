@@ -628,6 +628,7 @@ struct QuickSubscribeEditorSheetHost {
  */
 @Component
 export struct HarmonyDiscoverPage {
+  @Prop canBrowse: boolean = false;
   @StorageProp(MoviePilotRepository.KEY_LOCAL_LIBRARY_REVISION) @Watch('onLocalLibraryChanged') localLibraryRevision: string = '';
   @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
@@ -735,6 +736,7 @@ export struct HarmonyDiscoverPage {
 
   /** 老请求迟到时保留最新的增删结果，失败时继续显示上一次成功的内容。 */
   private async refreshFavorites(): Promise<void> {
+    if (!this.canBrowse) { return; }
     const revision = ++this.favoriteRevision;
     const repo = MoviePilotRepository.shared();
     const owner = repo.settingsSessionGeneration();
@@ -747,6 +749,7 @@ export struct HarmonyDiscoverPage {
 
   /** 一次加载只取一份服务器顺序。播放事件只替换观看数据，不打断尚在加载的媒体库。 */
   private async refreshMediaRows(discovery?: number): Promise<void> {
+    if (!this.canBrowse) { return; }
     const revision = ++this.mediaRevision;
     const libraryRequest = discovery !== undefined ? ++this.libraryRevision : 0;
     const repo = MoviePilotRepository.shared();
@@ -1769,7 +1772,7 @@ export struct HarmonyDiscoverPage {
   /** 按稳定模块标识渲染当前语言对应的栏目。 */
   @Builder
   renderModuleById(modId: string) {
-    if (modId === 'continue' && this.continueItems.length > 0) {
+    if (this.canBrowse && modId === 'continue' && this.continueItems.length > 0) {
       Column({ space: 12 }) {
         Text(this.label('继续观看'))
           .fontSize(18)
@@ -1921,7 +1924,7 @@ export struct HarmonyDiscoverPage {
         onOpenExplore: (src: string) => this.onOpenExplore(src),
         onQuickEditSub: (sub: MpSubscribeItem) => { this.activeQuickEditor = sub; this.showQuickEditorSheet = true; }
       })
-    } else if (modId === 'latest') {
+    } else if (this.canBrowse && modId === 'latest') {
       DiscoverMediaShelf({
         title: this.label('最新入库'),
         seeAll: this.label('全部'),
@@ -1933,7 +1936,7 @@ export struct HarmonyDiscoverPage {
         onOpenExplore: (src: string) => this.onOpenExplore(src),
         onMediaServerDeleted: (itemId: string, server: string) => this.removeDeletedFromDiscover(itemId, server)
       })
-    } else if (modId === 'favorites') {
+    } else if (this.canBrowse && modId === 'favorites') {
       DiscoverMediaShelf({
         title: this.label('我的收藏'),
         seeAll: this.label('全部'),
@@ -1945,7 +1948,7 @@ export struct HarmonyDiscoverPage {
         onOpenExplore: (src: string) => this.onOpenExplore(src),
         onMediaServerDeleted: (itemId: string, server: string) => this.removeDeletedFromDiscover(itemId, server)
       })
-    } else if (modId === 'libraries') {
+    } else if (this.canBrowse && modId === 'libraries') {
       this.librariesShelf()
     } else if (modId === 'categories') {
       this.categoriesShelf()
@@ -2214,6 +2217,7 @@ function librarySources(libraries: MpMediaServerLibrary[]): string[] {
  */
 @Component
 export struct HarmonyMediaServerLibraryPage {
+  @Prop rootTab: boolean = false;
   @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
@@ -2744,6 +2748,7 @@ export struct HarmonyMediaServerLibraryPage {
   build() {
     Column({ space: 8 }) {
       NativeBackHeader({
+        showBack: !this.rootTab,
         title: this.activeLib()?.name ?? '媒体库',
         subtitle: libraryServerLabel(this.activeLib()?.serverName ?? this.initialServerName, harmonyText(this.locale, this.getUIContext(), '本地')),
         hasCustomTrailing: true,
@@ -3667,6 +3672,12 @@ export struct HarmonyGlobalSearchPage {
     this.loadingSources = false;
   }
 
+  /** 分类胶囊保留后端原始下标，隐藏媒体库不改变人物、音乐或合集的请求类型。 */
+  private visibleScopes(): string[] {
+    const canBrowse = MoviePilotRepository.shared().permissionState.permissions?.library === true;
+    return SEARCH_SCOPES.filter((t: string) => (this.musicEnabled || t !== '音乐') && (canBrowse || t !== '媒体库'));
+  }
+
   private currentKindKey(): string {
     return SEARCH_SCOPE_KEYS[Math.min(this.scopeIndex, SEARCH_SCOPE_KEYS.length - 1)];
   }
@@ -4010,11 +4021,11 @@ export struct HarmonyGlobalSearchPage {
       NativeBackHeader({ title: '全局搜索', onBack: () => this.onBack() })
 
       HarmonyPillTabBar({
-        tabs: SEARCH_SCOPES.filter((t: string) => this.musicEnabled || t !== '音乐'),
-        selectedIndex: !this.musicEnabled && this.scopeIndex > 3 ? this.scopeIndex - 1 : this.scopeIndex,
+        tabs: this.visibleScopes(),
+        selectedIndex: this.visibleScopes().indexOf(SEARCH_SCOPES[this.scopeIndex]),
         scrollable: true,
         onSelect: (idx: number) => {
-          this.scopeIndex = !this.musicEnabled && idx >= 3 ? idx + 1 : idx;
+          this.scopeIndex = SEARCH_SCOPES.indexOf(this.visibleScopes()[idx]);
           if (this.query.trim().length > 0) {
             this.runSearch();
           }

@@ -174,7 +174,11 @@ fun MediaDetailScreen(
     val density = LocalDensity.current
     val heroHeightPx = with(density) { heroHeight.toPx().coerceAtLeast(1f) }
     val scope = rememberCoroutineScope()
-    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
+    val sessionState by repository.session.collectAsState()
+    val grants = (sessionState as? com.moviepilot.rustbridge.SessionState.Authenticated)?.permissions
+    val canBrowse = grants?.library == true
+    val resourceSearchEnabled = repository.resourceSearchEnabled.collectAsState().value &&
+        grants?.search == true && grants.features["search.resource"] != false
     val listState = rememberLazyListState()
 
     var detail by remember(item.resolvedId) { mutableStateOf(item) }
@@ -339,6 +343,8 @@ fun MediaDetailScreen(
     }
     val effectiveMovieSubscribed = userMovieOverride ?: subscribedMovie
     val requestedSeason = detail.season ?: item.season
+    val canSubscribe = grants?.subscribe == true &&
+        grants.features[if (isTv) "subscribe.tv" else "subscribe.movie"] != false
     val primarySeason = when {
         requestedSeason != null -> requestedSeason
         isTv && effectiveSubscribedSeasons.size == 1 -> effectiveSubscribedSeasons.first()
@@ -649,8 +655,8 @@ fun MediaDetailScreen(
                     // 2. 核心操作栏（深浅双模高对比度主按钮 + 玻璃次按钮 + 媒体库直放；宽横屏三键同行直达）
                     item {
                         val actionBtnHeight = if (isCompactLandscape) 44.dp else 50.dp
-                        val canPlayNow = detail.inLibrary || libraryStatus.inLibrary
-                        val inlinePlayInRow = canPlayNow && isLandscape
+                        val canPlayNow = canBrowse && (detail.inLibrary || libraryStatus.inLibrary)
+                        val inlinePlayInRow = canPlayNow && (isLandscape || !canSubscribe || !resourceSearchEnabled)
                         val triggerPlayNow: () -> Unit = {
                             scope.launch {
                                 feedback = null
@@ -748,7 +754,7 @@ fun MediaDetailScreen(
                             modifier = Modifier.padding(horizontal = margin),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Row(
+                            if (canSubscribe || resourceSearchEnabled || inlinePlayInRow) Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
@@ -762,7 +768,7 @@ fun MediaDetailScreen(
                                     colors.isDark -> Color(0xFF14111D)
                                     else -> colors.primaryButtonFg
                                 }
-                                Button(
+                                if (canSubscribe) Button(
                                     onClick = {
                                         if (primarySubscribed) {
                                             pendingUnsubscribeSeason = if (isTv) {
@@ -1747,7 +1753,12 @@ fun MediaSeasonDetailScreen(
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val cardCols = AdaptiveDeviceLayout.cardGridColumns()
     val scope = rememberCoroutineScope()
-    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
+    val sessionState by repository.session.collectAsState()
+    val grants = (sessionState as? com.moviepilot.rustbridge.SessionState.Authenticated)?.permissions
+    val canBrowse = grants?.library == true
+    val canSubscribe = grants?.subscribe == true && grants.features["subscribe.tv"] != false
+    val resourceSearchEnabled = repository.resourceSearchEnabled.collectAsState().value &&
+        grants?.search == true && grants.features["search.resource"] != false
 
     val seasonNum = initialSeason.seasonNumber
     val seasonTitle = initialSeason.name.ifBlank { if (seasonNum == 0) "特别篇" else "第 $seasonNum 季" }
@@ -1798,7 +1809,7 @@ fun MediaSeasonDetailScreen(
             }
 
             val playableDef = async {
-                if (resolvedSeriesId.isNotBlank()) {
+                if (canBrowse && resolvedSeriesId.isNotBlank()) {
                     repository.fetchPlayableSeasonEpisodes(resolvedSeriesId, seasonNum, resolvedServer.ifBlank { null })
                 } else {
                     emptyMap()
@@ -1970,7 +1981,8 @@ fun MediaSeasonDetailScreen(
                 item(key = "season_actions") {
                     val firstPlayableNum = playableMap.keys.sorted().firstOrNull()
                     SeasonDetailActionRow(
-                        firstPlayableEpisode = firstPlayableNum,
+                        firstPlayableEpisode = if (canBrowse) firstPlayableNum else null,
+                        canSubscribe = canSubscribe,
                         serverName = resolvedServer,
                         isPlayingFirst = firstPlayableNum != null && playingEpisodeNum == firstPlayableNum,
                         isSubscribed = isSubscribed,
@@ -2117,7 +2129,7 @@ fun MediaSeasonDetailScreen(
                     }
                 } else {
                     items(episodes, key = { "ep_${seasonNum}_${it.episodeNumber}" }) { ep ->
-                        val isPlayable = playableMap.containsKey(ep.episodeNumber)
+                        val isPlayable = canBrowse && playableMap.containsKey(ep.episodeNumber)
                         val inLib = isPlayable || ep.episodeNumber in existingSet
                         val stillUrl = ep.stillPath ?: seriesItem.backdropPath ?: seasonInfo.posterPath ?: seriesItem.posterPath
                         SeasonDetailEpisodeCard(
@@ -2375,6 +2387,7 @@ private fun SeasonDetailHeroCard(
 @Composable
 private fun SeasonDetailActionRow(
     firstPlayableEpisode: Int?,
+    canSubscribe: Boolean,
     serverName: String,
     isPlayingFirst: Boolean,
     isSubscribed: Boolean,
@@ -2413,12 +2426,12 @@ private fun SeasonDetailActionRow(
             }
         }
 
-        Row(
+        if (canSubscribe || showSearchSeason) Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Button(
+            if (canSubscribe) Button(
                 onClick = onToggleSubscribe,
                 enabled = !isMutatingSub,
                 colors = ButtonDefaults.buttonColors(

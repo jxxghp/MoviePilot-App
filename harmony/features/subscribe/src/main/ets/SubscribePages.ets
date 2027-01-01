@@ -127,6 +127,8 @@ export struct HarmonySubscriptionsPage {
   @StorageProp('mp_subscriptions_refresh_rev') @Watch('onSubscriptionsRefreshRevChanged') subscriptionsRefreshRev: number = 0;
   @StorageProp(MoviePilotRepository.KEY_DASHBOARD_SESSION) @Watch('onPopularSessionChanged') popularSession: number = -1;
   @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) resourceSearchEnable: boolean = true;
+  @Prop canCalendar: boolean = false;
+  @Prop canShare: boolean = false;
   @Prop @Watch('onRulePermissionChanged') canAdmin: boolean = false;
   @Prop showBack: boolean = false;
   @Prop initialTitle: string = '订阅';
@@ -2530,9 +2532,9 @@ export struct HarmonySubscriptionsPage {
         HarmonyPageHeader({
           title: harmonyText(this.locale, this.getUIContext(), '订阅'),
           centerTitle: true,
-          leadingPrimarySymbol: 'sys.symbol.calendar',
+          leadingPrimarySymbol: this.canCalendar ? 'sys.symbol.calendar' : '',
           leadingPrimaryAccessibility: '追剧日历',
-          leadingSecondarySymbol: 'sys.symbol.flame',
+          leadingSecondarySymbol: this.canShare ? 'sys.symbol.flame' : '',
           leadingSecondaryAccessibility: '订阅广场',
           primarySymbol: 'sys.symbol.clock',
           primaryAccessibility: '订阅历史',

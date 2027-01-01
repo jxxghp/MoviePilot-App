@@ -42,6 +42,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Search
@@ -137,6 +139,7 @@ private fun DiscoverTvSparkleIcon(
 
 @Composable
 private fun MainTabIcon(
+    navigation: MainNavigation,
     tab: MainTab,
     active: Boolean,
     tint: Color,
@@ -155,7 +158,7 @@ private fun MainTabIcon(
         }
         MainTab.Subscribe -> {
             Icon(
-                imageVector = if (active) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                imageVector = if (navigation.library) Icons.Rounded.VideoLibrary else if (active) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
                 contentDescription = null,
                 tint = tint,
                 modifier = Modifier.size(baseSize),
@@ -186,7 +189,7 @@ private fun MainTabIcon(
         }
         MainTab.Workspace -> {
             Icon(
-                imageVector = if (active) Icons.Rounded.GridView else Icons.Outlined.GridView,
+                imageVector = if (navigation.settings) Icons.Rounded.Settings else if (active) Icons.Rounded.GridView else Icons.Outlined.GridView,
                 contentDescription = null,
                 tint = tint,
                 modifier = Modifier.size(baseSize),
@@ -363,6 +366,7 @@ class BottomNavCollapseState(
 @Composable
 fun MoviePilotBottomNavigationBar(
     selectedTab: MainTab,
+    navigation: MainNavigation = MainNavigation(),
     onTabClick: (MainTab) -> Unit,
     onSearchClick: () -> Unit = {},
     collapsed: Boolean = false,
@@ -435,7 +439,7 @@ fun MoviePilotBottomNavigationBar(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        MainTab.entries.forEach { tab ->
+                        navigation.tabs.forEach { tab ->
                             val active = tab == selectedTab
                             val pillBg by animateColorAsState(
                                 targetValue = if (active) activePillTarget else Color.Transparent,
@@ -476,6 +480,7 @@ fun MoviePilotBottomNavigationBar(
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     MainTabIcon(
+                                        navigation = navigation,
                                         tab = tab,
                                         active = active,
                                         tint = contentColor,
@@ -483,7 +488,7 @@ fun MoviePilotBottomNavigationBar(
                                         userInitial = userInitial,
                                     )
                                     Text(
-                                        text = moviePilotText(tab.label),
+                                        text = moviePilotText(navigation.title(tab)),
                                         color = contentColor,
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontSize = 11.sp,
@@ -499,7 +504,7 @@ fun MoviePilotBottomNavigationBar(
                 }
 
                 if (collapsed || collapsedIconAlpha > 0.01f) {
-                    val expandDescription = "${moviePilotText("展开导航栏")}：${moviePilotText(selectedTab.label)}"
+                    val expandDescription = "${moviePilotText("展开导航栏")}：${moviePilotText(navigation.title(selectedTab))}"
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -525,6 +530,7 @@ fun MoviePilotBottomNavigationBar(
                         contentAlignment = Alignment.Center,
                     ) {
                         MainTabIcon(
+                            navigation = navigation,
                             tab = selectedTab,
                             active = true,
                             tint = activeFg,
@@ -578,6 +584,7 @@ fun MoviePilotBottomNavigationBar(
 @Composable
 fun FloatingNavigationRail(
     selectedTab: MainTab,
+    navigation: MainNavigation = MainNavigation(),
     onTabClick: (MainTab) -> Unit,
     onSearchClick: () -> Unit,
     userAvatarUrl: String? = null,
@@ -633,7 +640,7 @@ fun FloatingNavigationRail(
 
                 Spacer(Modifier.height(if (compactHeight) 4.dp else 10.dp))
 
-                MainTab.entries.forEach { tab ->
+                navigation.tabs.forEach { tab ->
                     val active = tab == selectedTab
                     val pillBg by animateColorAsState(
                         targetValue = if (active) scheme.secondaryContainer else Color.Transparent,
@@ -675,6 +682,7 @@ fun FloatingNavigationRail(
                             contentAlignment = Alignment.Center,
                         ) {
                             MainTabIcon(
+                                navigation = navigation,
                                 tab = tab,
                                 active = active,
                                 tint = contentColor,
@@ -684,7 +692,7 @@ fun FloatingNavigationRail(
                             )
                         }
                         Text(
-                            text = moviePilotText(tab.label),
+                            text = moviePilotText(navigation.title(tab)),
                             color = contentColor,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = if (compactHeight) 10.sp else 11.sp,
@@ -718,5 +726,29 @@ private fun PreviewMoviePilotBottomNav() {
             onTabClick = {},
             onSearchClick = {},
         )
+    }
+}
+
+/** 自适应栏共用稳定的栈标识，订阅与媒体库按授权复用第二个位置。 */
+data class MainNavigation(
+    val discovery: Boolean = true,
+    val subscribe: Boolean = true,
+    val canBrowse: Boolean = false,
+    val settings: Boolean = false,
+) {
+    val library = !subscribe && canBrowse
+    val tabs = MainTab.entries.filter { tab ->
+        when (tab) {
+            MainTab.Discover -> discovery
+            MainTab.Subscribe -> subscribe || canBrowse
+            else -> true
+        }
+    }
+
+    /** 折叠、展开和宽屏侧栏使用相同标题。 */
+    fun title(tab: MainTab): String = when {
+        tab == MainTab.Subscribe && library -> "媒体库"
+        tab == MainTab.Workspace && settings -> "设置"
+        else -> tab.label
     }
 }

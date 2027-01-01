@@ -966,7 +966,8 @@ struct NativeMediaSearchPage: View {
   /// 按后端已启用媒体模块过滤可用的搜索分类；模块列表尚未返回时先展示全部避免闪烁。
   private var availableKinds: [NativeMediaSearchType] {
     let enabledKinds = NativeMediaSearchType.allCases.filter {
-      policyStore.isMusicEnabled || $0 != .music
+      (policyStore.isMusicEnabled || $0 != .music)
+        && ($0 != .library || session.user.allows(.init(category: .library)))
     }
     guard !sources.isEmpty else { return enabledKinds }
     return enabledKinds.filter { candidate in
@@ -1101,7 +1102,7 @@ struct NativeMediaSearchPage: View {
       }
       if let endpoint = try? APIEndpoint(path: ["mediaserver", "episodes"], query: queryItems),
         let envelope = try? await session.request(
-          endpoint, as: NativeLibraryEpisodesEnvelope.self, requiring: discoveryPermission
+          endpoint, as: NativeLibraryEpisodesEnvelope.self, requiring: .init(category: .library)
         ).value,
         !envelope.map.isEmpty
       {
@@ -1637,7 +1638,7 @@ struct NativeMediaSearchPage: View {
     }
     let endpoint = try APIEndpoint(path: ["mediaserver", "search"], query: queryItems)
     let envelope = try await session.request(
-      endpoint, as: NativeLibrarySearchEnvelope.self, requiring: discoveryPermission
+      endpoint, as: NativeLibrarySearchEnvelope.self, requiring: .init(category: .library)
     ).value
     return envelope.items
   }

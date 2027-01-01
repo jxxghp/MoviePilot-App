@@ -62,6 +62,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -146,6 +147,13 @@ fun ServerConnectionScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isShortWideLandscape = cfg.screenWidthDp >= 640 && cfg.screenHeightDp < 520
+    val appContext = LocalContext.current.applicationContext
+    val discovery = remember(appContext) { LanDiscovery(appContext) }
+    val discovered by discovery.servers.collectAsState()
+    DisposableEffect(discovery) {
+        discovery.start()
+        onDispose { discovery.stop() }
+    }
     var address by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf(repository?.secretStore?.authenticationRecoveryNotice) }
     var cfAuthBusy by remember { mutableStateOf(false) }
@@ -274,6 +282,23 @@ fun ServerConnectionScreen(
             }
 
             Spacer(Modifier.height(if (isShortWideLandscape) 16.dp else 22.dp))
+            discovered.toSortedMap().forEach { (name, url) ->
+                CinematicPanel(
+                    padding = 13.dp,
+                    cornerRadius = 18.dp,
+                    modifier = Modifier.clickable { address = url; errorMessage = null; cfStatusNotice = null },
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Dns, contentDescription = null, tint = colors.accent)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(name, color = colors.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(url, color = colors.textSecondary, fontSize = 12.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
             val canConnect = address.trim().isNotEmpty()
             GlassPrimaryPillButton(
                 title = moviePilotText("连接"),

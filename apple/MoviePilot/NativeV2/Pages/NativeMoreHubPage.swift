@@ -71,12 +71,9 @@ struct NativeMoreHubPage: View {
       format: text, locale: Locale(identifier: currentLanguage.rawValue), arguments: arguments)
   }
 
-  private var canDiscover: Bool {
-    snapshot.user.allows(.init(category: .discovery))
-  }
-
   private var canSearchResources: Bool {
-    snapshot.user.allows(.init(category: .search)) && policyStore.isResourceSearchEnabled
+    snapshot.user.allows(.init(category: .search, feature: "search.resource"))
+      && policyStore.isResourceSearchEnabled
   }
 
   private var canManageDownloads: Bool {
@@ -124,7 +121,7 @@ struct NativeMoreHubPage: View {
         ) { onNavigate(.diagnostics(.words)) }
       )
     }
-    if canDiscover || snapshot.user.isSuperuser {
+    if snapshot.user.isSuperuser {
       list.append(
         QuickToolItem(
           id: "native-shortcut-识别与规则",
@@ -149,6 +146,15 @@ struct NativeMoreHubPage: View {
 
   private var mediaEntries: [MenuEntryItem] {
     var list: [MenuEntryItem] = []
+    if snapshot.user.allows(.init(category: .library)),
+      snapshot.user.allows(.init(category: .subscribe))
+    {
+      list.append(
+        MenuEntryItem(
+          id: "native-workspace-library", title: t("媒体库"), subtitle: nil, symbol: "play.rectangle"
+        ) { onNavigate(.mediaLibrary) }
+      )
+    }
     if canSearchResources {
       list.append(
         MenuEntryItem(

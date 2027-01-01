@@ -1,5 +1,5 @@
 /** 鸿蒙端权限分类；分类值必须与共享 Rust / iOS / Android 合同保持一致。 */
-export type HarmonyPermissionCategory = 'discovery' | 'search' | 'subscribe' | 'manage' | 'admin';
+export type HarmonyPermissionCategory = 'discovery' | 'search' | 'subscribe' | 'manage' | 'library' | 'agent' | 'admin';
 
 /** 权限读取生命周期；未完成解析时不得把页面默认值当成授权。 */
 export type HarmonyPermissionStatus = 'unknown' | 'loading' | 'resolved' | 'error';
@@ -10,6 +10,8 @@ export interface HarmonyPermissionsSnapshot {
   search: boolean;
   subscribe: boolean;
   manage: boolean;
+  library: boolean;
+  agent: boolean;
   admin: boolean;
   features: Record<string, boolean>;
 }
@@ -28,7 +30,7 @@ export interface HarmonyPermissionRequirement {
 }
 
 const HARMONY_PERMISSION_CATEGORIES: HarmonyPermissionCategory[] =
-  ['discovery', 'search', 'subscribe', 'manage', 'admin'];
+  ['discovery', 'search', 'subscribe', 'manage', 'library', 'agent', 'admin'];
 
 /** 创建尚未从服务端用户响应解析的权限状态。 */
 export function harmonyPermissionsUnknown(): HarmonyPermissionState {
@@ -68,7 +70,7 @@ export function parseHarmonyPermissions(
   if (isSuperuser) {
     return {
       status: 'resolved',
-      permissions: { discovery: true, search: true, subscribe: true, manage: true, admin: true, features: {} }
+      permissions: { discovery: true, search: true, subscribe: true, manage: true, library: true, agent: true, admin: true, features: {} }
     };
   }
 
@@ -78,7 +80,8 @@ export function parseHarmonyPermissions(
     const value: Object = record[category];
     // 共享 Rust 合同允许缺省分类使用历史默认；存在但类型错误时严格拒绝。
     if (value === undefined || value === null) {
-      values[category] = category === 'manage' || category === 'admin' ? false : true;
+      values[category] = record['library'] === undefined &&
+        (category === 'discovery' || category === 'search' || category === 'subscribe');
     } else if (typeof value === 'boolean') {
       values[category] = value as boolean;
     } else {
@@ -107,6 +110,8 @@ export function parseHarmonyPermissions(
       search: values['search'],
       subscribe: values['subscribe'],
       manage: values['manage'],
+      library: values['library'],
+      agent: values['agent'],
       admin: false,
       features: featureValues
     }
@@ -131,6 +136,8 @@ export function harmonyPermissionAllows(
       case 'discovery': categoryAllowed = permission.discovery; break;
       case 'search': categoryAllowed = permission.search; break;
       case 'subscribe': categoryAllowed = permission.subscribe; break;
+      case 'agent': categoryAllowed = permission.agent; break;
+      case 'library': categoryAllowed = permission.library; break;
       case 'manage': categoryAllowed = permission.manage; break;
       case 'admin': categoryAllowed = permission.admin; break;
     }
@@ -149,17 +156,24 @@ export function harmonyRouteRequirement(route: string): HarmonyPermissionRequire
     case 'explore':
     case 'detail':
     case 'season_detail':
-    case 'mediaserver_detail':
-    case 'media_library':
     case 'person':
     case 'music':
       return { category: 'discovery' };
     case 'search':
     case 'resources':
       return { category: 'search' };
+    case 'media_library':
+    case 'mediaserver_detail':
+    case 'playbackSettings':
+      return { category: 'library' };
+    case 'agent':
+    case 'assistantSettings':
+      return { category: 'agent' };
     case 'calendar':
-    case 'subscriptions':
+      return { category: 'subscribe', feature: 'subscribe.calendar' };
     case 'subscribe_square':
+      return { category: 'subscribe', feature: 'subscribe.share' };
+    case 'subscriptions':
     case 'subscribe_history':
       return { category: 'subscribe' };
     case 'sites':
@@ -210,6 +224,8 @@ export function harmonyRouteDeniedReason(
   if (harmonyPermissionAllows(state, requirement)) {
     return '';
   }
+  if (requirement.category === 'library') { return '当前账号无媒体库权限'; }
+  if (requirement.category === 'agent') { return '当前账号无智能助手权限'; }
   if (requirement.category === 'admin') { return '当前账号无管理员权限'; }
   if (requirement.category === 'manage') { return '当前账号无下载与文件整理权限'; }
   if (requirement.category === 'search') { return '当前账号无站点资源搜索权限'; }

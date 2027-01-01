@@ -367,6 +367,8 @@ fun DiscoverScreen(
         embyMediaSourceId: String?,
     ) -> Boolean = { _, _, _, _, _, _, _, _, _ -> false },
 ) {
+    val currentSession by repository.session.collectAsState()
+    val canBrowse = (currentSession as? com.moviepilot.rustbridge.SessionState.Authenticated)?.permissions?.library == true
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
     val snackbar = LocalSnackbarHostState.current
@@ -686,18 +688,22 @@ fun DiscoverScreen(
                 val tvsDef = async { repository.fetchExplore("tmdb_tvs", 1) }
 
                 val continueJob = launch {
+                    if (!canBrowse) return@launch
                     continueItems = repository.fetchContinueWatching()
                     syncDiscoverCache()
                 }
                 val latestJob = launch {
+                    if (!canBrowse) return@launch
                     latestItems = repository.fetchMediaServerLatest()
                     syncDiscoverCache()
                 }
                 val favoritesJob = launch {
+                    if (!canBrowse) return@launch
                     refreshFavorites()
                     syncDiscoverCache()
                 }
                 val libsJob = launch {
+                    if (!canBrowse) return@launch
                     mediaLibraries = repository.fetchMediaServerLibraries()
                     syncDiscoverCache()
                 }
@@ -804,6 +810,7 @@ fun DiscoverScreen(
      * 前台恢复或通知失效触发时可同时补拉「继续观看」。
      */
     suspend fun syncMediaContent(includeContinueWatching: Boolean = false) {
+        if (!canBrowse) return
         if (isSyncingMediaContent) return
         isSyncingMediaContent = true
         try {
@@ -851,6 +858,7 @@ fun DiscoverScreen(
 
     LaunchedEffect(repository) {
         kotlinx.coroutines.flow.merge(repository.playbackProgressReporter.playbackStoppedEvents, repository.watchStateChanges).collect {
+            if (!canBrowse) return@collect
             coroutineScope {
                 val latestDef = async { repository.fetchMediaServerLatest() }
                 val favoritesDef = async { refreshFavorites() }
@@ -1338,7 +1346,7 @@ fun DiscoverScreen(
                     // 按用户编排顺序渲染全部 10 大发现模块
                     modules.filter { it.enabled && (musicFeatureEnabled || it.id != "douban_music") && repository.allowsMediaType(it.subtitle) }.forEach { mod ->
                         when (mod.id) {
-                            "continue" -> if (visibleContinueItems.isNotEmpty()) {
+                            "continue" -> if (canBrowse && visibleContinueItems.isNotEmpty()) {
                                 item(key = "mod_continue") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
@@ -1812,7 +1820,7 @@ fun DiscoverScreen(
                                 }
                             }
 
-                            "latest" -> if (visibleLatestItems.isNotEmpty()) {
+                            "latest" -> if (canBrowse && visibleLatestItems.isNotEmpty()) {
                                 item(key = "mod_latest") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
@@ -1859,7 +1867,7 @@ fun DiscoverScreen(
                                 }
                             }
 
-                            "favorites" -> if (visibleFavoriteItems.isNotEmpty()) {
+                            "favorites" -> if (canBrowse && visibleFavoriteItems.isNotEmpty()) {
                                 item(key = "mod_favorites") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
@@ -1906,7 +1914,7 @@ fun DiscoverScreen(
                                 }
                             }
 
-                            "libraries" -> if (filteredLibraries.isNotEmpty()) {
+                            "libraries" -> if (canBrowse && filteredLibraries.isNotEmpty()) {
                                 item(key = "mod_libraries") {
                                     val firstLib = filteredLibraries.first()
                                     val showingAllServers = activeLibrarySource.isEmpty() && librarySources.size > 1
@@ -3590,7 +3598,8 @@ fun GlobalSearchScreen(
         )
         base.filter { (id, _) ->
             when (id) {
-                "media", "library" -> true
+                "media" -> true
+                "library" -> (repository.session.value as? com.moviepilot.rustbridge.SessionState.Authenticated)?.permissions?.library == true
                 "music" -> musicFeatureEnabled && (mediaSources.isEmpty() || mediaSources.any { it.supports("music") && repository.allowsMediaSource(it.id) })
                 "person" -> mediaSources.isEmpty() || mediaSources.any { it.supports("person") && repository.allowsMediaSource(it.id) }
                 "collection" -> mediaSources.isEmpty() || mediaSources.any { it.supports("collection") && repository.allowsMediaSource(it.id) }

@@ -2279,7 +2279,10 @@ data class PermissionsFfi (
     var `search`: kotlin.Boolean, 
     var `subscribe`: kotlin.Boolean, 
     var `manage`: kotlin.Boolean, 
-    var `admin`: kotlin.Boolean
+    var `admin`: kotlin.Boolean,
+    var `library`: kotlin.Boolean,
+    var `agent`: kotlin.Boolean,
+    var `features`: Map<kotlin.String, kotlin.Boolean>
 ) {
     
     companion object
@@ -2296,6 +2299,9 @@ public object FfiConverterTypePermissionsFfi: FfiConverterRustBuffer<Permissions
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterMapStringBoolean.read(buf),
         )
     }
 
@@ -2304,7 +2310,10 @@ public object FfiConverterTypePermissionsFfi: FfiConverterRustBuffer<Permissions
             FfiConverterBoolean.allocationSize(value.`search`) +
             FfiConverterBoolean.allocationSize(value.`subscribe`) +
             FfiConverterBoolean.allocationSize(value.`manage`) +
-            FfiConverterBoolean.allocationSize(value.`admin`)
+            FfiConverterBoolean.allocationSize(value.`admin`) +
+            FfiConverterBoolean.allocationSize(value.`library`) +
+            FfiConverterBoolean.allocationSize(value.`agent`) +
+            FfiConverterMapStringBoolean.allocationSize(value.`features`)
     )
 
     override fun write(value: PermissionsFfi, buf: ByteBuffer) {
@@ -2313,6 +2322,9 @@ public object FfiConverterTypePermissionsFfi: FfiConverterRustBuffer<Permissions
             FfiConverterBoolean.write(value.`subscribe`, buf)
             FfiConverterBoolean.write(value.`manage`, buf)
             FfiConverterBoolean.write(value.`admin`, buf)
+            FfiConverterBoolean.write(value.`library`, buf)
+            FfiConverterBoolean.write(value.`agent`, buf)
+            FfiConverterMapStringBoolean.write(value.`features`, buf)
     }
 }
 
@@ -2789,6 +2801,45 @@ public object FfiConverterSequenceTypeSseEventFfi: FfiConverterRustBuffer<List<S
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeSseEventFfi.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterMapStringBoolean: FfiConverterRustBuffer<Map<kotlin.String, kotlin.Boolean>> {
+    override fun read(buf: ByteBuffer): Map<kotlin.String, kotlin.Boolean> {
+        val len = buf.getInt()
+        return buildMap<kotlin.String, kotlin.Boolean>(len) {
+            repeat(len) {
+                val k = FfiConverterString.read(buf)
+                val v = FfiConverterBoolean.read(buf)
+                this[k] = v
+            }
+        }
+    }
+
+    override fun allocationSize(value: Map<kotlin.String, kotlin.Boolean>): ULong {
+        val spaceForMapSize = 4UL
+        val spaceForChildren = value.map { (k, v) ->
+            FfiConverterString.allocationSize(k) +
+            FfiConverterBoolean.allocationSize(v)
+        }.sum()
+        return spaceForMapSize + spaceForChildren
+    }
+
+    override fun write(value: Map<kotlin.String, kotlin.Boolean>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        // The parens on `(k, v)` here ensure we're calling the right method,
+        // which is important for compatibility with older android devices.
+        // Ref https://blog.danlew.net/2017/03/16/kotlin-puzzler-whose-line-is-it-anyways/
+        value.forEach { (k, v) ->
+            FfiConverterString.write(k, buf)
+            FfiConverterBoolean.write(v, buf)
         }
     }
 }

@@ -1,9 +1,9 @@
 import Foundation
 import MoviePilotCore
 
-/// 沿用现有用户的四类业务权限与管理员入口；管理员授权只取决于服务端身份。
+/// 沿用现有用户的业务权限与管理员入口；管理员授权只取决于服务端身份。
 public enum NativePermission: String, CaseIterable, Sendable {
-  case discovery, search, subscribe, manage, admin
+  case discovery, search, subscribe, manage, library, agent, admin
 }
 
 /// 页面或动作声明的权限要求；功能键继续兼容现有 features 和插件导航约定。
@@ -31,26 +31,34 @@ public struct NativePermissions: Decodable, Equatable, Sendable {
   public let search: Bool
   public let subscribe: Bool
   public let manage: Bool
+  public let library: Bool
+  public let agent: Bool
   public let features: [String: Bool]
 
   /// 兼容历史用户没有 features 或未显式收窄分类权限的情况。
   public init(
     discovery: Bool = true, search: Bool = true, subscribe: Bool = true, manage: Bool = false,
-    features: [String: Bool] = [:]
+    library: Bool = false, agent: Bool = false, features: [String: Bool] = [:]
   ) {
     self.discovery = discovery
     self.search = search
     self.subscribe = subscribe
     self.manage = manage
+    self.library = library
+    self.agent = agent
     self.features = features
   }
 
   /// 非布尔分类值不能授予权限；features 只保留布尔项，与既有规整规则一致。
   public init(from decoder: Decoder) throws {
     let value = try decoder.singleValueContainer().decode([String: JSONValue].self)
-    discovery = Self.flag(value["discovery"], default: true)
-    search = Self.flag(value["search"], default: true)
-    subscribe = Self.flag(value["subscribe"], default: true)
+    // 老实例缺省分类沿用历史行为。支持独立媒体库的实例只接受显式授权。
+    let legacy = value["library"] == nil
+    discovery = Self.flag(value["discovery"], default: legacy)
+    search = Self.flag(value["search"], default: legacy)
+    subscribe = Self.flag(value["subscribe"], default: legacy)
+    library = Self.flag(value["library"], default: false)
+    agent = Self.flag(value["agent"], default: false)
     manage = Self.flag(value["manage"], default: false)
     if case .object(let values) = value["features"] {
       features = values.reduce(into: [:]) { result, item in
@@ -68,6 +76,8 @@ public struct NativePermissions: Decodable, Equatable, Sendable {
     case .search: search
     case .subscribe: subscribe
     case .manage: manage
+    case .library: library
+    case .agent: agent
     case .admin: false
     }
   }

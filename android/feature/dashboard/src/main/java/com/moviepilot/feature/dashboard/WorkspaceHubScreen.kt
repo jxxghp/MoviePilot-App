@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
@@ -94,6 +95,7 @@ fun WorkspaceHubScreen(
     repository: MoviePilotRepository,
     serverUrl: String = "",
     onOpenSettings: () -> Unit = {},
+    onOpenLibrary: () -> Unit = {},
     onOpenResources: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenFiles: () -> Unit,
@@ -114,10 +116,9 @@ fun WorkspaceHubScreen(
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val listState = rememberLazyListState()
 
-    val canDiscover = permissions?.discovery != false
-    val canSearch = permissions?.search != false
-    val canManage = permissions?.manage != false
-    val isAdmin = permissions?.admin != false
+    val canSearch = permissions?.search == true && permissions.features["search.resource"] != false
+    val canManage = permissions?.manage == true
+    val isAdmin = permissions?.admin == true
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val siteOwner by repository.globalSearchSession.collectAsState()
     val siteSession by repository.session.collectAsState()
@@ -159,7 +160,7 @@ fun WorkspaceHubScreen(
             add(QuickToolTileItem(strings.text("实时日志"), Icons.Outlined.Terminal) { onOpenDiagnosticTab("实时日志") })
             add(QuickToolTileItem(strings.text("词表管理"), Icons.Outlined.Book) { onOpenDiagnosticTab("词表") })
         }
-        if (canDiscover || isAdmin) {
+        if (isAdmin) {
             add(QuickToolTileItem(strings.text("识别规则"), Icons.Outlined.Search) { onOpenDiagnosticTab("名称识别") })
         }
         if (isAdmin) {
@@ -168,6 +169,9 @@ fun WorkspaceHubScreen(
     }
 
     val mediaEntries = buildList {
+        if (permissions?.library == true && permissions.subscribe) {
+            add(HubMenuEntry(strings.text("媒体库"), "", Icons.Outlined.VideoLibrary, onOpenLibrary))
+        }
         if (canShowResources) {
             add(HubMenuEntry(strings.text("站点资源"), strings.text("多站检索"), Icons.Outlined.Search, onOpenResources))
         }

@@ -16,17 +16,17 @@ import {
 export type HarmonyMainTab = 'discover' | 'subscribe' | 'dashboard' | 'more';
 
 /** 手机和宽屏共用导航词条，保持面向辅助功能和可见标签的一致性。 */
-function harmonyMainTabLabel(tab: HarmonyMainTab, locale: string, context: UIContext): string {
+function harmonyMainTabLabel(tab: HarmonyMainTab, locale: string, context: UIContext, libraryTab: boolean, settingsTab: boolean): string {
   if (tab === 'discover') { return harmonyText(locale, context, '发现'); }
-  if (tab === 'subscribe') { return harmonyText(locale, context, '订阅'); }
+  if (tab === 'subscribe') { return harmonyText(locale, context, libraryTab ? '媒体库' : '订阅'); }
   if (tab === 'dashboard') { return harmonyText(locale, context, '我的'); }
-  return harmonyText(locale, context, '更多');
+  return harmonyText(locale, context, settingsTab ? '设置' : '更多');
 }
 
 /** 使用同一语种读出名称和选中状态。 */
 function harmonyMainTabAccessibility(tab: HarmonyMainTab, selected: HarmonyMainTab, locale: string,
-  context: UIContext): string {
-  const title = harmonyMainTabLabel(tab, locale, context);
+  context: UIContext, libraryTab: boolean, settingsTab: boolean): string {
+  const title = harmonyMainTabLabel(tab, locale, context, libraryTab, settingsTab);
   return selected === tab ? harmonyText(locale, context, '%@，已选中', title) : title;
 }
 
@@ -261,6 +261,7 @@ export struct NativeBackHeader {
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_TOP_VP) safeTopVp: number = 38;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @Prop title: string = '';
+  @Prop showBack: boolean = true;
   @Prop backAccessibility: string = '返回上一级';
   @Prop subtitle: string = '';
   @Prop trailingText: string = '';
@@ -287,6 +288,7 @@ export struct NativeBackHeader {
   build() {
     Column() {
       Row({ space: 10 }) {
+      if (this.showBack) {
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.chevron_backward'))
           .fontSize(this.isCompact() ? 18 : 20)
@@ -306,6 +308,7 @@ export struct NativeBackHeader {
       .hoverEffect(HoverEffect.Highlight)
       .accessibilityText(this.backAccessibility)
       .onClick(() => this.onBack())
+      }
 
       Column({ space: 1 }) {
         Text(this.title)
@@ -1009,6 +1012,8 @@ export struct HarmonyBottomNavBar {
   @Prop userAvatar: string = '';
   @Prop canDiscover: boolean = true;
   @Prop canSubscribe: boolean = true;
+  @Prop libraryTab: boolean = false;
+  @Prop settingsTab: boolean = false;
   @Prop canSearch: boolean = true;
   onTabClick: (tab: HarmonyMainTab) => void = () => {};
   onExpandClick: () => void = () => {};
@@ -1040,13 +1045,15 @@ export struct HarmonyBottomNavBar {
   private visibleTabs(): HarmonyMainTab[] {
     const tabs: HarmonyMainTab[] = [];
     if (this.canDiscover) { tabs.push('discover'); }
-    if (this.canSubscribe) { tabs.push('subscribe'); }
+    if (this.canSubscribe || this.libraryTab) { tabs.push('subscribe'); }
     tabs.push('dashboard', 'more');
     return tabs;
   }
 
   private tabSymbol(tab: HarmonyMainTab, active: boolean): string {
     if (tab === 'discover') { return active ? 'sys.symbol.TV_tv_fill' : 'sys.symbol.TV_tv'; }
+    if (tab === 'more' && this.settingsTab) { return 'sys.symbol.gearshape'; }
+    if (tab === 'subscribe' && this.libraryTab) { return 'sys.symbol.play_fill'; }
     if (tab === 'subscribe') { return active ? 'sys.symbol.bookmark_fill' : 'sys.symbol.bookmark'; }
     return 'sys.symbol.square_grid_2x2';
   }
@@ -1117,7 +1124,7 @@ export struct HarmonyBottomNavBar {
             ForEach(this.visibleTabs(), (tab: HarmonyMainTab) => {
               Column({ space: 2 }) {
                 this.tabIconBuilder(tab, this.selectedTab === tab)
-                Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext()))
+                Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext(), this.libraryTab, this.settingsTab))
                   .fontSize(GeneratedDesignTokens.NAV_LABEL_FONT_FP)
                   .fontWeight(this.selectedTab === tab ? FontWeight.Bold : FontWeight.Medium)
                   .fontColor(this.selectedTab === tab ? this.accentHex : (this.isDark ? '#CCFFFFFF' : '#C4111827'))
@@ -1149,7 +1156,7 @@ export struct HarmonyBottomNavBar {
                 }
               })
               .accessibilitySelected(this.selectedTab === tab)
-              .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext()))
+              .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext(), this.libraryTab, this.settingsTab))
               .onClick(() => this.onTabClick(tab))
             }, (tab: HarmonyMainTab) => tab)
           }
@@ -1176,7 +1183,7 @@ export struct HarmonyBottomNavBar {
           .hitTestBehavior(this.visualCollapsed ? HitTestMode.Default : HitTestMode.None)
           .focusable(this.visualCollapsed)
           .enabled(this.visualCollapsed)
-          .accessibilityText(`${harmonyText(this.locale, this.getUIContext(), '展开导航栏')}：${harmonyMainTabLabel(this.selectedTab, this.locale, this.getUIContext())}`)
+          .accessibilityText(`${harmonyText(this.locale, this.getUIContext(), '展开导航栏')}：${harmonyMainTabLabel(this.selectedTab, this.locale, this.getUIContext(), this.libraryTab, this.settingsTab)}`)
           .onClick(() => this.onExpandClick())
         }
         .width(this.capsuleWidthVp())
@@ -1259,6 +1266,8 @@ export struct HarmonySideNavRail {
   @Prop userAvatar: string = '';
   @Prop canDiscover: boolean = true;
   @Prop canSubscribe: boolean = true;
+  @Prop libraryTab: boolean = false;
+  @Prop settingsTab: boolean = false;
   @Prop canSearch: boolean = true;
   onTabClick: (tab: HarmonyMainTab) => void = () => {};
   onSearchClick: () => void = () => {};
@@ -1267,13 +1276,15 @@ export struct HarmonySideNavRail {
   private visibleTabs(): HarmonyMainTab[] {
     const tabs: HarmonyMainTab[] = [];
     if (this.canDiscover) { tabs.push('discover'); }
-    if (this.canSubscribe) { tabs.push('subscribe'); }
+    if (this.canSubscribe || this.libraryTab) { tabs.push('subscribe'); }
     tabs.push('dashboard', 'more');
     return tabs;
   }
 
   private tabSymbol(tab: HarmonyMainTab, active: boolean): string {
     if (tab === 'discover') { return active ? 'sys.symbol.TV_tv_fill' : 'sys.symbol.TV_tv'; }
+    if (tab === 'more' && this.settingsTab) { return 'sys.symbol.gearshape'; }
+    if (tab === 'subscribe' && this.libraryTab) { return 'sys.symbol.play_fill'; }
     if (tab === 'subscribe') { return active ? 'sys.symbol.bookmark_fill' : 'sys.symbol.bookmark'; }
     return 'sys.symbol.square_grid_2x2';
   }
@@ -1334,7 +1345,7 @@ export struct HarmonySideNavRail {
                   .fontSize(this.isCompact() ? 19 : 22)
                   .fontColor([this.selectedTab === tab ? this.accentHex : mpSecondaryText(this.isDark)])
               }
-              Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext()))
+              Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext(), this.libraryTab, this.settingsTab))
                 .fontSize(this.isCompact() ? 10 : 11)
                 .fontWeight(this.selectedTab === tab ? FontWeight.Bold : FontWeight.Regular)
                 .fontColor(this.selectedTab === tab ? this.accentHex : mpSecondaryText(this.isDark))
@@ -1364,7 +1375,7 @@ export struct HarmonySideNavRail {
               }
             })
             .accessibilitySelected(this.selectedTab === tab)
-            .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext()))
+            .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext(), this.libraryTab, this.settingsTab))
             .onClick(() => this.onTabClick(tab))
           }, (tab: HarmonyMainTab) => tab)
         }

@@ -116,9 +116,14 @@ struct NativeMediaServerDetailPage: View {
 
   private static var mediaLogoCache: [String: MediaServerLogoCacheEntry] = [:]
 
-  private var canSubscribe: Bool { session.user.allows(.init(category: .subscribe)) }
+  private var canSubscribe: Bool {
+    let television = detail?.kind.isTelevisionHierarchy == true || detail?.mediaType == "电视剧"
+    return session.user.allows(
+      .init(category: .subscribe, feature: television ? "subscribe.tv" : "subscribe.movie"))
+  }
   private var canSearchResources: Bool {
-    session.user.allows(.init(category: .search)) && policyStore.isResourceSearchEnabled
+    session.user.allows(.init(category: .search, feature: "search.resource"))
+      && policyStore.isResourceSearchEnabled
   }
   private var resolvedServer: String? { detail?.server ?? server }
 
@@ -1232,7 +1237,7 @@ struct NativeMediaServerDetailPage: View {
     guard let endpoint = try? APIEndpoint(path: ["mediaserver", "detail"], query: query),
       let loaded = try? await session.request(
         endpoint, as: MediaServerItemDetailDTO.self,
-        requiring: .init(category: .discovery)
+        requiring: .init(category: .library)
       ).value, !Task.isCancelled
     else { return }
     partDetail = loaded
@@ -2998,7 +3003,7 @@ struct NativeMediaServerDetailPage: View {
     if let body = try? JSONEncoder().encode(payload),
       let endpoint = try? APIEndpoint(path: ["media", "status"], method: .post, body: body),
       let result = try? await session.request(
-        endpoint, as: [StatusResponseItem].self, requiring: .init(category: .discovery)
+        endpoint, as: [StatusResponseItem].self, requiring: .init(category: .library)
       ).value
     {
       statusSucceeded = true
@@ -3075,7 +3080,7 @@ struct NativeMediaServerDetailPage: View {
       let body = try JSONSerialization.data(withJSONObject: payload)
       let endpoint = try APIEndpoint(path: ["mediaserver", "favorite"], method: .post, body: body)
       let confirmed = try await session.request(
-        endpoint, as: Bool.self, requiring: .init(category: .discovery)
+        endpoint, as: Bool.self, requiring: .init(category: .library)
       ).value
       isFavorited = confirmed
       feedbackMessage = (confirmed ? "已收藏" : "已取消收藏", false)
@@ -3097,7 +3102,7 @@ struct NativeMediaServerDetailPage: View {
       ])
       let endpoint = try APIEndpoint(path: ["mediaserver", "played"], method: .post, body: body)
       let confirmed = try await session.request(
-        endpoint, as: Bool.self, requiring: .init(category: .discovery)
+        endpoint, as: Bool.self, requiring: .init(category: .library)
       ).value
       guard confirmed == played else { throw URLError(.badServerResponse) }
       await loadAll()
@@ -3127,7 +3132,7 @@ struct NativeMediaServerDetailPage: View {
     do {
       let endpoint = try APIEndpoint(path: ["mediaserver", "detail"], query: query)
       let loaded = try await session.request(
-        endpoint, as: MediaServerItemDetailDTO.self, requiring: .init(category: .discovery)
+        endpoint, as: MediaServerItemDetailDTO.self, requiring: .init(category: .library)
       ).value
       guard isCurrentDetailLoad(loadID) else { return }
       detail = loaded
@@ -3160,7 +3165,7 @@ struct NativeMediaServerDetailPage: View {
         }
         if let seriesEP = try? APIEndpoint(path: ["mediaserver", "detail"], query: seriesQuery),
           let loadedSeries = try? await session.request(
-            seriesEP, as: MediaServerItemDetailDTO.self, requiring: .init(category: .discovery)
+            seriesEP, as: MediaServerItemDetailDTO.self, requiring: .init(category: .library)
           ).value, isCurrentDetailLoad(loadID)
         {
           parentSeriesDetail = loadedSeries
@@ -3316,7 +3321,7 @@ struct NativeMediaServerDetailPage: View {
           URLQueryItem(name: "type_name", value: ext.type),
         ]),
       let probe = try? await session.request(
-        endpoint, as: ExternalMediaProbe.self, requiring: .init(category: .discovery)
+        endpoint, as: ExternalMediaProbe.self, requiring: .init(category: .library)
       ).value, isCurrentDetailLoad(loadID)
     else { return (false, nil) }
 
@@ -3406,7 +3411,7 @@ struct NativeMediaServerDetailPage: View {
       for endpoint in candidateEndpoints {
         guard isCurrentDetailLoad(loadID) else { return }
         if let list = try? await session.request(
-          endpoint, as: [MediaSummaryItem].self, requiring: .init(category: .discovery)
+          endpoint, as: [MediaSummaryItem].self, requiring: .init(category: .library)
         ).value, isCurrentDetailLoad(loadID), !list.isEmpty {
           let cards: [MediaServerSimilarCardItem] = list.compactMap { item in
             guard let title = item.title, !title.isEmpty else { return nil }
@@ -3454,7 +3459,7 @@ struct NativeMediaServerDetailPage: View {
           URLQueryItem(name: "limit", value: "18"),
         ]),
       let page = try? await session.request(
-        browseEP, as: MediaServerBrowsePageDTO.self, requiring: .init(category: .discovery)
+        browseEP, as: MediaServerBrowsePageDTO.self, requiring: .init(category: .library)
       ).value, isCurrentDetailLoad(loadID)
     else { return }
 
@@ -3487,7 +3492,7 @@ struct NativeMediaServerDetailPage: View {
     }
     guard let epEndpoint = try? APIEndpoint(path: ["mediaserver", "detail"], query: query),
       let epDetail = try? await session.request(
-        epEndpoint, as: MediaServerItemDetailDTO.self, requiring: .init(category: .discovery)
+        epEndpoint, as: MediaServerItemDetailDTO.self, requiring: .init(category: .library)
       ).value
     else { return [] }
     return epDetail.mediaSources
@@ -3536,7 +3541,7 @@ struct NativeMediaServerDetailPage: View {
         ]
       ),
         let seasonList = try? await session.request(
-          endpoint, as: [MediaServerBrowseItemDTO].self, requiring: .init(category: .discovery)
+          endpoint, as: [MediaServerBrowseItemDTO].self, requiring: .init(category: .library)
         ).value, isCurrentDetailLoad(loadID)
       {
         seasons = seasonList
@@ -3560,7 +3565,7 @@ struct NativeMediaServerDetailPage: View {
       }
       if let endpoint = try? APIEndpoint(path: ["mediaserver", "season-episodes"], query: query),
         let epList = try? await session.request(
-          endpoint, as: [MediaServerBrowseItemDTO].self, requiring: .init(category: .discovery)
+          endpoint, as: [MediaServerBrowseItemDTO].self, requiring: .init(category: .library)
         ).value, isCurrentDetailLoad(loadID)
       {
         episodes = epList
@@ -3581,7 +3586,7 @@ struct NativeMediaServerDetailPage: View {
       }
       if let endpoint = try? APIEndpoint(path: ["mediaserver", "season-episodes"], query: query),
         let epList = try? await session.request(
-          endpoint, as: [MediaServerBrowseItemDTO].self, requiring: .init(category: .discovery)
+          endpoint, as: [MediaServerBrowseItemDTO].self, requiring: .init(category: .library)
         ).value, isCurrentDetailLoad(loadID)
       {
         episodes = epList
@@ -3598,7 +3603,7 @@ struct NativeMediaServerDetailPage: View {
         ]
       ),
         let tracks = try? await session.request(
-          endpoint, as: [MediaServerBrowseItemDTO].self, requiring: .init(category: .discovery)
+          endpoint, as: [MediaServerBrowseItemDTO].self, requiring: .init(category: .library)
         ).value, isCurrentDetailLoad(loadID)
       {
         episodes = tracks
@@ -3614,7 +3619,7 @@ struct NativeMediaServerDetailPage: View {
         ]
       ),
         let page = try? await session.request(
-          endpoint, as: MediaServerBrowsePageDTO.self, requiring: .init(category: .discovery)
+          endpoint, as: MediaServerBrowsePageDTO.self, requiring: .init(category: .library)
         ).value, isCurrentDetailLoad(loadID)
       {
         collectionItems = page.items
@@ -3639,7 +3644,7 @@ struct NativeMediaServerDetailPage: View {
     }
     if let endpoint = try? APIEndpoint(path: ["mediaserver", "season-episodes"], query: query),
       let epList = try? await session.request(
-        endpoint, as: [MediaServerBrowseItemDTO].self, requiring: .init(category: .discovery)
+        endpoint, as: [MediaServerBrowseItemDTO].self, requiring: .init(category: .library)
       ).value, isCurrentDetailLoad(loadID), selectedSeasonNumber == season.seasonNumber
     {
       episodes = epList

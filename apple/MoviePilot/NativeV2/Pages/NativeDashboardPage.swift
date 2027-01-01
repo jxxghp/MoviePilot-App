@@ -213,10 +213,13 @@ struct NativeDashboardPage: View {
 
   /// 判断某项仪表盘组件在当前全局用户策略下是否允许展示。
   private func isWidgetAllowed(_ item: NativeDashboardWidgetConfig) -> Bool {
-    if item.id == "downloader" {
-      return policyStore.isResourceSearchEnabled
+    switch item.id {
+    case "statistics": return session.user.allows(.init(category: .library))
+    case "recentImports", "transferTrend":
+      return session.user.allows(.init(category: .manage, feature: "manage.history"))
+    case "downloader": return downloaderEnabledByPolicy
+    default: return session.user.isSuperuser
     }
-    return true
   }
 
   /// 是否已有任意已载入的仪表盘数据块。
@@ -354,7 +357,7 @@ struct NativeDashboardPage: View {
     .sheet(isPresented: $showsWidgetEditor) {
       NativeDashboardWidgetsSheet(
         initialItems: widgetItems,
-        hiddenIDs: policyStore.isResourceSearchEnabled ? [] : ["downloader"]
+        hiddenIDs: Set(widgetItems.filter { !isWidgetAllowed($0) }.map(\.id))
       ) { updated in
         widgetItems = updated
         saveWidgetsToStorage(updated)
@@ -1187,10 +1190,7 @@ struct NativeDashboardPage: View {
   /// 载入仪表盘数据；命中缓存时立即恢复旧列表，网络刷新失败则保留旧数据并标记状态。
   private func load(forceRefresh: Bool = false) async {
     guard !loading, !Task.isCancelled else { return }
-    guard session.user.isSuperuser else {
-      hasLoadedOnce = true
-      return
-    }
+
     let cacheKey = "dashboard|overview.v3"
     if !forceRefresh,
       let cached: NativeDashboardCacheSnapshot = NativePageDataCache.shared.get(
@@ -1252,12 +1252,20 @@ struct NativeDashboardPage: View {
       cpuTask, memTask, netTask, trendTask, schedulesTask, sysTask
     )
 
-    guard session.user.isSuperuser, !Task.isCancelled else { return }
+    guard !Task.isCancelled else { return }
     guard (try? session.checkActive()) != nil else { return }
 
     failedSections = []
-    if let newStats { statistics = newStats } else if !hadContent { failedSections.append("媒体库统计") }
-    if let newStorage { storage = newStorage } else if !hadContent { failedSections.append("存储空间") }
+    if let newStats {
+      statistics = newStats
+    } else if !hadContent && session.user.allows(.init(category: .library)) {
+      failedSections.append("媒体库统计")
+    }
+    if let newStorage {
+      storage = newStorage
+    } else if !hadContent && session.user.isSuperuser {
+      failedSections.append("存储空间")
+    }
     if let newRecent { recentImports = newRecent }
     if let newDownloads { activeDownloads = newDownloads }
     realtime.apply(
@@ -1272,7 +1280,7 @@ struct NativeDashboardPage: View {
 
     // 渐进补齐插件仪表板与社区勋章。
     let (newWidgets, newMedals) = await (widgetsTask, medalsTask)
-    guard session.user.isSuperuser, !Task.isCancelled else { return }
+    guard !Task.isCancelled else { return }
     guard (try? session.checkActive()) != nil else { return }
     if let newWidgets { pluginWidgets = newWidgets }
     if let newMedals { communityProfile = newMedals }
@@ -1281,14 +1289,19 @@ struct NativeDashboardPage: View {
   }
 
   /// 只有允许资源搜索且启用了下载器组件时才加载下载器统计。
-  private var downloaderEnabled: Bool {
+  private var downloaderEnabledByPolicy: Bool {
     policyStore.isResourceSearchEnabled
+      && session.user.allows(.init(category: .manage, feature: "manage.downloading"))
+  }
+
+  private var downloaderEnabled: Bool {
+    downloaderEnabledByPolicy
       && widgetItems.contains { $0.enabled && $0.id == "downloader" }
   }
 
   /// 策略重新开启时补拉下载器遥测与活跃任务，确保卡片即时恢复而无需等待下轮全量刷新。
   private func loadDownloaderTelemetryIfNeeded() async {
-    guard scheduleCoordinator.isActive, session.user.isSuperuser,
+    guard scheduleCoordinator.isActive,
       downloaderEnabled, !Task.isCancelled, (try? session.checkActive()) != nil
     else {
       return
@@ -1297,7 +1310,7 @@ struct NativeDashboardPage: View {
     async let downloaderTask = readDashboard("downloader", as: DashboardDownloaderInfo.self)
     async let downloadsTask = loadActiveDownloads()
     let (newDownloader, newDownloads) = await (downloaderTask, downloadsTask)
-    guard scheduleCoordinator.isActive, session.user.isSuperuser,
+    guard scheduleCoordinator.isActive,
       downloaderEnabled, !Task.isCancelled, (try? session.checkActive()) != nil
     else {
       return
@@ -1310,8 +1323,8 @@ struct NativeDashboardPage: View {
 
   /// 轻量轮询实时遥测（仅对当前启用的组件发起请求，节省电量与流量）。
   private func pollRealtimeMetrics(includeMemory: Bool) async {
-    guard scheduleCoordinator.isActive, session.user.isSuperuser, !Task.isCancelled else { return }
-    let enabledIDs = Set(widgetItems.filter(\.enabled).map(\.id))
+    guard scheduleCoordinator.isActive, !Task.isCancelled else { return }
+    let enabledIDs = Set(widgetItems.filter { $0.enabled && isWidgetAllowed($0) }.map(\.id))
     let needCPU = enabledIDs.contains("cpu")
     let needNet = enabledIDs.contains("network")
     let needDL = enabledIDs.contains("downloader") && policyStore.isResourceSearchEnabled
@@ -1370,14 +1383,20 @@ struct NativeDashboardPage: View {
     }
   }
 
-  /// 读取管理员仪表盘的一项统计，保留失败与合法零值的区别。
+  /// 按数据类型读取有权访问的仪表盘统计，保留失败与合法零值的区别。
   private func readDashboard<Value: Decodable & Sendable>(
     _ path: String, as type: Value.Type
   ) async -> Value? {
-    guard session.user.isSuperuser, !Task.isCancelled else { return nil }
+    let required: PermissionRequirement
+    switch path {
+    case "statistic": required = .init(category: .library)
+    case "downloader": required = .init(category: .manage, feature: "manage.downloading")
+    default: required = .init(category: .admin)
+    }
+    guard session.user.allows(required), !Task.isCancelled else { return nil }
     do {
       return try await session.request(
-        try APIEndpoint(path: ["dashboard", path]), as: type, requiring: .init(category: .admin)
+        try APIEndpoint(path: ["dashboard", path]), as: type, requiring: required
       ).value
     } catch {
       return nil
@@ -1385,12 +1404,14 @@ struct NativeDashboardPage: View {
   }
 
   private func loadTransferTrend() async -> [Int]? {
-    guard session.user.isSuperuser, !Task.isCancelled else { return nil }
+    guard session.user.allows(.init(category: .manage, feature: "manage.history")),
+      !Task.isCancelled
+    else { return nil }
     do {
       let ep = try APIEndpoint(
         path: ["dashboard", "transfer"], query: [URLQueryItem(name: "days", value: "7")])
       return try await session.request(
-        ep, as: [Int].self, requiring: .init(category: .admin)
+        ep, as: [Int].self, requiring: .init(category: .manage, feature: "manage.history")
       ).value
     } catch {
       return nil
@@ -1398,7 +1419,9 @@ struct NativeDashboardPage: View {
   }
 
   private func loadRecentImports() async -> [NativeDashboardRecentImport]? {
-    guard session.user.isSuperuser, !Task.isCancelled else { return nil }
+    guard session.user.allows(.init(category: .manage, feature: "manage.history")),
+      !Task.isCancelled
+    else { return nil }
     do {
       let ep = try APIEndpoint(
         path: ["history", "transfer"],
@@ -1408,7 +1431,8 @@ struct NativeDashboardPage: View {
           URLQueryItem(name: "status", value: "true"),
         ])
       let wrapper = try await session.request(
-        ep, as: NativeDashboardRecentImportsResponse.self, requiring: .init(category: .admin)
+        ep, as: NativeDashboardRecentImportsResponse.self,
+        requiring: .init(category: .manage, feature: "manage.history")
       ).value
       return wrapper.list ?? []
     } catch {
@@ -1417,13 +1441,16 @@ struct NativeDashboardPage: View {
   }
 
   private func loadActiveDownloads() async -> [NativeDashboardDownloadTask]? {
-    guard session.user.isSuperuser, policyStore.isResourceSearchEnabled, !Task.isCancelled else {
+    guard session.user.allows(.init(category: .manage, feature: "manage.downloading")),
+      policyStore.isResourceSearchEnabled, !Task.isCancelled
+    else {
       return nil
     }
     do {
       let ep = try APIEndpoint(path: ["download"], trailingSlash: true)
       return try await session.request(
-        ep, as: [NativeDashboardDownloadTask].self, requiring: .init(category: .admin)
+        ep, as: [NativeDashboardDownloadTask].self,
+        requiring: .init(category: .manage, feature: "manage.downloading")
       ).value
     } catch {
       return nil

@@ -109,7 +109,9 @@ final class NativeGlobalUserPolicyStore: ObservableObject {
   }
 
   /// APP 助手总开关同时约束管理员设置与业务入口。
-  var isAppAgentEnabled: Bool { policy.isAppAgentEnabled }
+  var isAppAgentEnabled: Bool {
+    policy.isAppAgentEnabled && session.user.allows(.init(category: .agent))
+  }
 
   /// 全局音乐策略即时控制业务入口，缺省开启以兼容旧后端。
   var isMusicEnabled: Bool { policy.isMusicEnabled }
@@ -223,7 +225,7 @@ final class NativeAgentPetStore: ObservableObject {
 
   /// 后端启用了 Agent 且未隐藏全局悬浮入口时才允许展示悬浮智能助手及形象开关。
   var canShowFloatingAssistant: Bool {
-    isAgentEnabled && !isAgentEntryHidden
+    session.user.allows(.init(category: .agent)) && isAgentEnabled && !isAgentEntryHidden
   }
 
   /// 当前生效的插件形象；未启用 Agent 或返回 `nil` 时不展示插件形象。
@@ -285,7 +287,9 @@ final class NativeAgentPetStore: ObservableObject {
     let policy = await fetchGlobalPolicy()
     guard !Task.isCancelled else { return }
     if let policy {
-      isAgentEnabled = policy.isAppAgentEnabled && policy.isAgentEnabled
+      isAgentEnabled =
+        session.user.allows(.init(category: .agent)) && policy.isAppAgentEnabled
+        && policy.isAgentEnabled
       isAgentEntryHidden = policy.isAgentEntryHidden
       adminDefaultPetID = policy.defaultPetID
     }

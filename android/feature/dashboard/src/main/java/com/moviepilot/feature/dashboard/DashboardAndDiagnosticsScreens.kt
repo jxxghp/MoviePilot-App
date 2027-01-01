@@ -148,6 +148,7 @@ import com.moviepilot.rustbridge.SystemMessageDto
 import com.moviepilot.rustbridge.SystemModuleStatusDto
 import com.moviepilot.rustbridge.UserIdentity
 import com.moviepilot.rustcore.PermissionsFfi
+import com.moviepilot.rustbridge.allowsManagement
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -270,7 +271,16 @@ fun DashboardScreen(
     val resourceSession by repository.dashboardResourceSession.collectAsState()
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val auth = session as? SessionState.Authenticated
-    val isAdmin = permissions?.admin != false
+    val isAdmin = permissions?.admin == true
+    val canDownload = permissions?.allowsManagement("downloading") == true
+
+    /** 编辑器与展示区共享同一权限过滤，保留不可见卡片的历史排序。 */
+    fun allowedModule(item: DashboardModuleToggle): Boolean = when (item.id) {
+        "media_stats" -> permissions?.library == true
+        "trend" -> permissions?.allowsManagement("history") == true
+        "downloader" -> canDownload
+        else -> isAdmin
+    }
     val dashboardScopeKey = auth?.let {
         dashboardModulesScopeKey(it.serverUrl, it.identity.id, it.identity.name)
     } ?: "signed-out"
@@ -335,9 +345,9 @@ fun DashboardScreen(
         )
     }
     val resourceState by resourceMonitor.readings.collectAsState()
-    val includeCpu = modules.any { it.id == "cpu" && it.enabled }
-    val includeMemory = modules.any { it.id == "memory" && it.enabled }
-    val includeDownloader = isAdmin && auth?.permissions?.admin == true && resourceSearchEnabled && modules.any {
+    val includeCpu = isAdmin && modules.any { it.id == "cpu" && it.enabled }
+    val includeMemory = isAdmin && modules.any { it.id == "memory" && it.enabled }
+    val includeDownloader = canDownload && resourceSearchEnabled && modules.any {
         it.id == DOWNLOADER_DASHBOARD_MODULE_ID && it.enabled
     }
     var resourceForeground by remember(lifecycleOwner) {
@@ -404,7 +414,7 @@ fun DashboardScreen(
     val unavailable = remember(repository, resourceSession, dashboardScopeKey, dashboardRefreshRevision) {
         mutableStateOf(emptySet<String>())
     }
-    val enabledPluginCardIds = modules.filter {
+    val enabledPluginCardIds = modules.filter { isAdmin &&
         it.enabled && it.pluginMeta != null && it.id !in unavailable.value
     }.map { it.id }.toSet()
     val currentPluginRequest by rememberUpdatedState(pluginTargetSession to dashboardRefreshRevision)
@@ -539,13 +549,13 @@ fun DashboardScreen(
     }
 
     suspend fun loadDashboard(expected: DashboardResourceSessionSnapshot, requestRevision: Int) {
-        val allowDownloader = repository.resourceSearchEnabled.value
+        val allowDownloader = canDownload && repository.resourceSearchEnabled.value
         try {
             coroutineScope {
                 val statsDef = async { repository.fetchDashboardStats(includeDownloader = allowDownloader) }
-                val medalDef = async { repository.fetchCommunityProfileJson() }
+                val medalDef = async { if (isAdmin) repository.fetchCommunityProfileJson() else null }
                 val svcDef = async { if (isAdmin) repository.fetchScheduledServices() else emptyList() }
-                val metaDef = async { fetchCompletePluginMetadata(expected) }
+                val metaDef = async { if (isAdmin) fetchCompletePluginMetadata(expected) else null }
 
                 val loadedStats = statsDef.await()
                 val rawMedal = medalDef.await()
@@ -861,7 +871,7 @@ fun DashboardScreen(
                 else -> false
             }
 
-            val enabledModules = visibleDashboardModules(modules, resourceSearchEnabled, unavailable.value).filter { it.enabled }
+            val enabledModules = visibleDashboardModules(modules.filter(::allowedModule), resourceSearchEnabled, unavailable.value).filter { it.enabled }
 
             if (isInitialLoading) {
                 NativeDashboardSkeleton()
@@ -1131,7 +1141,7 @@ fun DashboardScreen(
                         },
                     )
                 }
-                val editableModules = visibleDashboardModules(modules, resourceSearchEnabled, unavailable.value)
+                val editableModules = visibleDashboardModules(modules.filter(::allowedModule), resourceSearchEnabled, unavailable.value)
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),

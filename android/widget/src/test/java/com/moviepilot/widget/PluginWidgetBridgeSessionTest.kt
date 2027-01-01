@@ -45,7 +45,7 @@ class PluginWidgetBridgeSessionTest {
         context = RuntimeEnvironment.getApplication()
         NativeWidgetSessionStore.useJvmJournalForTesting(context, context.filesDir)
         val auth = SessionState.Authenticated("https://synthetic.invalid", "synthetic-session", UserIdentity(id = 7, name = "Synthetic"),
-            PermissionsFfi(true, true, true, true, true))
+            PermissionsFfi(true, true, true, true, true, true, true, emptyMap()))
         assertTrue(NativeWidgetSessionStore.activateSession(context, auth))
         executor = QueuedExecutor()
         val observingContext = object : ContextWrapper(context) {

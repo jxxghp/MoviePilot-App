@@ -132,6 +132,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     resumeAutomatically: Bool = false,
     partItemID: String? = nil
   ) async -> String? {
+    guard session.user.allows(.init(category: .library)) else { return "当前账号无媒体库权限" }
     do {
       let auth = try session.playbackAuthorization()
       let client = MediaPlaybackClient(
@@ -213,7 +214,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
       return nil
     }
     return try? await session.request(
-      endpoint, as: MediaServerItemDetailDTO.self, requiring: .init(category: .discovery)
+      endpoint, as: MediaServerItemDetailDTO.self, requiring: .init(category: .library)
     ).value
   }
 
@@ -242,7 +243,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     guard
       let endpoint = try? APIEndpoint(path: ["mediaserver", "season-episodes"], query: query),
       let episodes = try? await session.request(
-        endpoint, as: [MediaServerBrowseItemDTO].self, requiring: .init(category: .discovery)
+        endpoint, as: [MediaServerBrowseItemDTO].self, requiring: .init(category: .library)
       ).value,
       let matchedIndex = MediaServerEpisodeQueueResolver.matchedIndex(
         in: episodes, itemIDs: [detail.itemId, fallbackItemID])
@@ -273,6 +274,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     queue: [MediaPlaybackQueueItem] = [],
     queueIndex: Int = 0
   ) async -> String? {
+    guard session.user.allows(.init(category: .library)) else { return "当前账号无媒体库权限" }
     let policy = await NativeGlobalUserPolicyStore.shared(for: session).ensureLoaded()
     guard policy.isMusicEnabled else { return "当前服务器已关闭音乐功能。" }
     do {
@@ -301,6 +303,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     path: String,
     fileName: String
   ) async -> String? {
+    guard session.user.allows(.init(category: .library)) else { return "当前账号无媒体库权限" }
     do {
       let auth = try session.playbackAuthorization()
       let client = MediaPlaybackClient(

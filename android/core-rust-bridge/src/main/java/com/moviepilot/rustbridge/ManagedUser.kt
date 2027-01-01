@@ -16,7 +16,7 @@ class ManagedUser internal constructor(
     fun permission(key: String): Boolean {
         val permissions = original["permissions"] as? JsonObject
         val source = if ('.' in key) permissions?.get("features") as? JsonObject else permissions
-        return (source?.get(key) as? JsonPrimitive)?.booleanOrNull ?: (key != "manage")
+        return (source?.get(key) as? JsonPrimitive)?.booleanOrNull ?: (key !in setOf("manage", "agent", "library"))
     }
 
     /** 旧渠道可能使用整数，编辑时只转换显示值，不改变原始 JSON。 */
@@ -57,7 +57,7 @@ class UserForm(
         val features = (categories["features"] as? JsonObject).orEmpty().toMutableMap()
         for (key in UserFormOptions.categories.keys + UserFormOptions.features.keys) {
             if (!search && key.substringBefore('.') == "search" || !music && key == "subscribe.music") continue
-            val value = permissions[key] ?: if (original == null) (key != "manage") else continue
+            val value = permissions[key] ?: if (original == null) (key !in setOf("manage", "agent", "library")) else continue
             if (original != null && value == original.permission(key)) continue
             if ('.' in key) {
                 features[key] = JsonPrimitive(value)

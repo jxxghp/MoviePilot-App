@@ -159,7 +159,7 @@ struct NativeV2MainShell: View {
             .ignoresSafeArea(.keyboard, edges: .bottom)
             .zIndex(40)
         }
-        if policyStore.isMusicEnabled, let miniMusic = playbackLauncher.miniMusicState {
+        if canLibrary, policyStore.isMusicEnabled, let miniMusic = playbackLauncher.miniMusicState {
           floatingMiniMusicBar(miniMusic)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .zIndex(45)
@@ -171,7 +171,8 @@ struct NativeV2MainShell: View {
           .zIndex(46)
         }
         // 全界面 Agent 助手形象宿主（独立穿透 UIWindow 覆盖主 Tab 与全部二级子页面；仅后端启用 Agent 且未隐藏入口时挂载）
-        if petStore.canShowFloatingAssistant && showFloatingAssistant && !usesDuoSideOperationBar
+        if snapshot.user.allows(.init(category: .agent)) && petStore.canShowFloatingAssistant
+          && showFloatingAssistant && !usesDuoSideOperationBar
           && !playbackLauncher.hasActivePlayer
         {
           NativeAgentPetOverlayHost(
@@ -184,7 +185,9 @@ struct NativeV2MainShell: View {
             dockVisible: !NativeDeviceLayout.isIPad && !usesDuoSideOperationBar,
             thinking: NativeAgentChatStore.shared(for: session).isSending,
             onOpenAgent: { draft in
-              guard petStore.isAgentEnabled else { return }
+              guard snapshot.user.allows(.init(category: .agent)), petStore.isAgentEnabled else {
+                return
+              }
               if let draft, !draft.isEmpty {
                 pendingAgentPrompt = draft
               }
@@ -541,6 +544,22 @@ struct NativeV2MainShell: View {
       )
     }
     .onChange(of: snapshot.user.permissions) { _ in
+      if !canLibrary {
+        playbackLauncher.dismissSessionBoundPlayer()
+        playbackLauncher.dismissSessionBoundMusic()
+        morePath.removeAll { $0 == .mediaLibrary || $0 == .playbackSettings }
+        discoverPath.removeAll {
+          if case .mediaServer = $0 { return true }
+          return false
+        }
+        searchPath = []
+      }
+      if !hasWorkspace { morePath = [] }
+      if !canCalendar { subscriptionsPath.removeAll { $0 == .calendar } }
+      if !snapshot.user.allows(.init(category: .subscribe, feature: "subscribe.share")) {
+        subscriptionsPath.removeAll { $0 == .subscribeCommunity }
+      }
+      petStore.refresh()
       if !canDiscover {
         discovery = NativeDiscoverContent(
           featured: nil, rails: [], continueWatching: [], providers: [], categories: [])
@@ -553,7 +572,7 @@ struct NativeV2MainShell: View {
       }
       if !canSubscribe {
         subscriptionsPath = []
-        if selectedTab == .subscriptions {
+        if !hasSecondTab && selectedTab == .subscriptions {
           selectedTab = .mine
         }
       }
@@ -570,11 +589,26 @@ struct NativeV2MainShell: View {
   private var canDiscover: Bool { snapshot.user.allows(.init(category: .discovery)) }
 
   /// 订阅管理与追剧日历遵循订阅权限门禁。
+  private var canLibrary: Bool { snapshot.user.allows(.init(category: .library)) }
+  private var hasSecondTab: Bool { canSubscribe || canLibrary }
+  private var secondTitle: String { canSubscribe ? t("订阅") : t("媒体库") }
+  private var secondSymbol: String { canSubscribe ? "bookmark" : "play.rectangle" }
+  private var canCalendar: Bool {
+    snapshot.user.allows(.init(category: .subscribe, feature: "subscribe.calendar"))
+  }
+  private var hasWorkspace: Bool {
+    snapshot.user.isSuperuser || canSearchResources || canManageDownloads
+      || (canSubscribe && canLibrary)
+  }
+  private var workspaceTitle: String { hasWorkspace ? t("更多") : t("设置") }
+  private var workspaceSymbol: String { hasWorkspace ? "square.grid.2x2" : "gearshape" }
+
   private var canSubscribe: Bool { snapshot.user.allows(.init(category: .subscribe)) }
 
   /// PT 站点资源搜索遵循独立搜索权限门禁与后端 `APP_RESOURCE_SEARCH_ENABLE` 开关。
   private var canSearchResources: Bool {
-    snapshot.user.allows(.init(category: .search)) && policyStore.isResourceSearchEnabled
+    snapshot.user.allows(.init(category: .search, feature: "search.resource"))
+      && policyStore.isResourceSearchEnabled
   }
 
   /// 下载任务管理遵循管理员或管理权限门禁。
@@ -716,15 +750,15 @@ struct NativeV2MainShell: View {
         )
       )
     }
-    if canSubscribe {
+    if hasSecondTab {
       items.append(
         NativeLegacyFloatingTabItem(
           id: "subscriptions",
-          title: t("订阅"),
-          symbol: "bookmark",
-          activeSymbol: "bookmark.fill",
+          title: secondTitle,
+          symbol: secondSymbol,
+          activeSymbol: secondSymbol + ".fill",
           isAvatar: false,
-          accessibilityID: "native-v2-tab-订阅",
+          accessibilityID: canSubscribe ? "native-v2-tab-订阅" : "native-v2-tab-媒体库",
           isSelected: selectedTab == .subscriptions,
           action: {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
@@ -753,11 +787,11 @@ struct NativeV2MainShell: View {
     items.append(
       NativeLegacyFloatingTabItem(
         id: "more",
-        title: t("更多"),
-        symbol: "square.grid.2x2",
-        activeSymbol: "square.grid.2x2.fill",
+        title: workspaceTitle,
+        symbol: workspaceSymbol,
+        activeSymbol: workspaceSymbol + ".fill",
         isAvatar: false,
-        accessibilityID: "native-v2-tab-更多",
+        accessibilityID: hasWorkspace ? "native-v2-tab-更多" : "native-v2-tab-设置",
         isSelected: selectedTab == .more,
         action: {
           withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
@@ -887,7 +921,7 @@ struct NativeV2MainShell: View {
         NativeMainTabRoot { mineTab }
       }
     case .subscriptions:
-      if canSubscribe {
+      if hasSecondTab {
         NativeMainTabRoot { subscriptionsTab }
       } else {
         NativeMainTabRoot { mineTab }
@@ -923,12 +957,12 @@ struct NativeV2MainShell: View {
         .accessibilityAddTraits(selectedTab == .discover ? .isSelected : [])
         .accessibilityIdentifier("native-v2-tab-发现")
       }
-      if canSubscribe {
+      if hasSecondTab {
         duoNavToolbarButton(
-          title: t("订阅"),
-          symbol: selectedTab == .subscriptions ? "bookmark.fill" : "bookmark",
+          title: secondTitle,
+          symbol: selectedTab == .subscriptions ? secondSymbol + ".fill" : secondSymbol,
           isSelected: selectedTab == .subscriptions,
-          id: "native-v2-tab-订阅"
+          id: canSubscribe ? "native-v2-tab-订阅" : "native-v2-tab-媒体库"
         ) {
           selectDuoRootTab(.subscriptions)
         }
@@ -954,15 +988,15 @@ struct NativeV2MainShell: View {
       .accessibilityIdentifier("native-v2-tab-我的")
 
       duoNavToolbarButton(
-        title: t("更多"),
-        symbol: selectedTab == .more ? "square.grid.2x2.fill" : "square.grid.2x2",
+        title: workspaceTitle,
+        symbol: selectedTab == .more ? workspaceSymbol + ".fill" : workspaceSymbol,
         isSelected: selectedTab == .more,
-        id: "native-v2-tab-更多"
+        id: hasWorkspace ? "native-v2-tab-更多" : "native-v2-tab-设置"
       ) {
         selectDuoRootTab(.more)
       }
 
-      if petStore.isAgentEnabled {
+      if snapshot.user.allows(.init(category: .agent)), petStore.isAgentEnabled {
         duoNavToolbarButton(
           title: t("助手"),
           symbol: "text.bubble",
@@ -1061,11 +1095,11 @@ struct NativeV2MainShell: View {
         }
         .accessibilityIdentifier("native-v2-tab-发现")
       }
-      if canSubscribe {
-        Tab(t("订阅"), systemImage: "bookmark", value: Page.subscriptions) {
+      if hasSecondTab {
+        Tab(secondTitle, systemImage: secondSymbol, value: Page.subscriptions) {
           NativeMainTabRoot { subscriptionsTab }
         }
-        .accessibilityIdentifier("native-v2-tab-订阅")
+        .accessibilityIdentifier(canSubscribe ? "native-v2-tab-订阅" : "native-v2-tab-媒体库")
       }
       Tab(value: Page.mine) {
         NativeMainTabRoot { mineTab }
@@ -1082,10 +1116,10 @@ struct NativeV2MainShell: View {
       }
       .accessibilityIdentifier("native-v2-tab-我的")
 
-      Tab(t("更多"), systemImage: "square.grid.2x2", value: Page.more) {
+      Tab(workspaceTitle, systemImage: workspaceSymbol, value: Page.more) {
         NativeMainTabRoot { moreTab }
       }
-      .accessibilityIdentifier("native-v2-tab-更多")
+      .accessibilityIdentifier(hasWorkspace ? "native-v2-tab-更多" : "native-v2-tab-设置")
 
       if canDiscover || hasTrailingCustomAction {
         Tab(
@@ -1099,9 +1133,9 @@ struct NativeV2MainShell: View {
         .accessibilityIdentifier("native-v2-search-tab-item")
       }
 
-      if canSubscribe || canSearchResources || canManageDownloads {
+      if canCalendar || canSearchResources || canManageDownloads {
         TabSection(t("工作台")) {
-          if canSubscribe {
+          if canCalendar {
             Tab(
               t("订阅日历"), systemImage: "calendar",
               value: Page.sidebarWorkspace(.calendar)
@@ -1175,11 +1209,11 @@ struct NativeV2MainShell: View {
         }
         .accessibilityIdentifier("native-v2-tab-发现")
       }
-      if canSubscribe {
-        Tab(t("订阅"), systemImage: "bookmark", value: Page.subscriptions) {
+      if hasSecondTab {
+        Tab(secondTitle, systemImage: secondSymbol, value: Page.subscriptions) {
           NativeMainTabRoot { subscriptionsTab }
         }
-        .accessibilityIdentifier("native-v2-tab-订阅")
+        .accessibilityIdentifier(canSubscribe ? "native-v2-tab-订阅" : "native-v2-tab-媒体库")
       }
       Tab(value: Page.mine) {
         NativeMainTabRoot { mineTab }
@@ -1196,10 +1230,10 @@ struct NativeV2MainShell: View {
       }
       .accessibilityIdentifier("native-v2-tab-我的")
 
-      Tab(t("更多"), systemImage: "square.grid.2x2", value: Page.more) {
+      Tab(workspaceTitle, systemImage: workspaceSymbol, value: Page.more) {
         NativeMainTabRoot { moreTab }
       }
-      .accessibilityIdentifier("native-v2-tab-更多")
+      .accessibilityIdentifier(hasWorkspace ? "native-v2-tab-更多" : "native-v2-tab-设置")
 
       if canDiscover || hasTrailingCustomAction {
         Tab(
@@ -1235,12 +1269,12 @@ struct NativeV2MainShell: View {
               .accessibilityIdentifier("native-v2-tab-发现")
           }
       }
-      if canSubscribe {
+      if hasSecondTab {
         NativeMainTabRoot { subscriptionsTab }
           .tag(Page.subscriptions)
           .tabItem {
-            Label(t("订阅"), systemImage: "bookmark")
-              .accessibilityIdentifier("native-v2-tab-订阅")
+            Label(secondTitle, systemImage: secondSymbol)
+              .accessibilityIdentifier(canSubscribe ? "native-v2-tab-订阅" : "native-v2-tab-媒体库")
           }
       }
       NativeMainTabRoot { mineTab }
@@ -1261,8 +1295,8 @@ struct NativeV2MainShell: View {
       NativeMainTabRoot { moreTab }
         .tag(Page.more)
         .tabItem {
-          Label(t("更多"), systemImage: "square.grid.2x2")
-            .accessibilityIdentifier("native-v2-tab-更多")
+          Label(workspaceTitle, systemImage: workspaceSymbol)
+            .accessibilityIdentifier(hasWorkspace ? "native-v2-tab-更多" : "native-v2-tab-设置")
         }
       if canDiscover || hasTrailingCustomAction {
         NativeMainTabRoot { searchTab }
@@ -1276,15 +1310,26 @@ struct NativeV2MainShell: View {
     }
   }
 
+  /// 让媒体库自身解析可见服务器和默认分库，复用现有浏览、筛选和索引状态。
+  private var libraryRoot: some View {
+    NativeMediaServerLibraryPage(session: session, server: "", libraryName: t("媒体库"))
+  }
+
   /// 订阅主标签：呈现「我的订阅」全景卡片与列表，右上角通过图标直达追剧日历与订阅广场。
   private var subscriptionsTab: some View {
     NavigationStack(path: $subscriptionsPath) {
-      NativeSubscriptionsPage(
-        session: session,
-        isRootTab: true,
-        requestedFilter: $pendingSubscriptionFilter,
-        onOpenGlobalSearch: canDiscover ? { selectedTab = .search } : nil
-      )
+      Group {
+        if canSubscribe {
+          NativeSubscriptionsPage(
+            session: session,
+            isRootTab: true,
+            requestedFilter: $pendingSubscriptionFilter,
+            onOpenGlobalSearch: canDiscover ? { selectedTab = .search } : nil
+          )
+        } else if canLibrary {
+          libraryRoot
+        }
+      }
       .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
       .nativeDuoPrefersToolbarItems()
       .toolbar {
@@ -1314,21 +1359,17 @@ struct NativeV2MainShell: View {
     .background(tabReselectInterceptor)
   }
 
-  /// 我的标签：超级管理员直显原生仪表盘，普通成员展示个人概览与权限快捷卡；顶部统一呈现用户身份卡，右上角仅保留消息中心入口。
+  /// 所有成员使用同一仪表盘，卡片按当前权限分别过滤。
   private var mineTab: some View {
     NavigationStack(path: $minePath) {
       Group {
-        if snapshot.user.isSuperuser {
-          NativeDashboardPage(
-            session: session,
-            snapshot: snapshot,
-            currentLanguage: currentLanguage,
-            scheduleCoordinator: dashboardScheduleCoordinator,
-            onOpenMessages: { showsMessagesSheet = true }
-          )
-        } else {
-          memberDashboardView
-        }
+        NativeDashboardPage(
+          session: session,
+          snapshot: snapshot,
+          currentLanguage: currentLanguage,
+          scheduleCoordinator: dashboardScheduleCoordinator,
+          onOpenMessages: { showsMessagesSheet = true }
+        )
       }
       .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
       .nativeDuoPrefersToolbarItems()
@@ -1359,89 +1400,30 @@ struct NativeV2MainShell: View {
     .background(tabReselectInterceptor)
   }
 
-  /// 非超级管理员进入「我的」时的个人概览卡片页，顶部统一渲染用户头像与角色卡片，避免调用管理员统计接口。
-  private var memberDashboardView: some View {
-    ZStack {
-      CinematicBackground()
-      ScrollView {
-        VStack(alignment: .leading, spacing: 18) {
-          NativeDashboardUserProfileCard(
-            session: session,
-            user: snapshot.user,
-            currentLanguage: currentLanguage
-          )
-
-          if canSubscribe {
-            memberShortcutCard(title: t("追剧日历"), symbol: "calendar") {
-              selectedTab = .subscriptions
-              subscriptionsPath = [.calendar]
-            }
-          }
-        }
-        .frame(maxWidth: 820)
-        .padding(.horizontal, CinematicStyle.margin)
-        .padding(.top, 8)
-        .padding(.bottom, 34)
-        .frame(maxWidth: .infinity)
-      }
-      .scrollIndicators(.hidden)
-      .modifier(NativeSoftTopScrollEdge())
-    }
-    .navigationTitle(t("我的"))
-    .navigationBarTitleDisplayMode(.inline)
-    .nativeTopNavigationBar()
-    .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        Button {
-          showsMessagesSheet = true
-        } label: {
-          Image(systemName: "bell")
-        }
-        .tint(.primary)
-        .accessibilityLabel("消息中心")
-        .accessibilityIdentifier("native-dashboard-messages-btn")
-      }
-    }
-  }
-
-  /// 普通成员「我的」快捷玻璃卡片。
-  private func memberShortcutCard(
-    title: String, symbol: String, action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      CinematicPanel(padding: 14) {
-        VStack(alignment: .leading, spacing: 10) {
-          Image(systemName: symbol)
-            .font(.title2.weight(.semibold))
-            .foregroundStyle(.primary)
-          Text(title)
-            .font(.headline)
-            .foregroundStyle(.primary)
-        }
-        .frame(maxWidth: .infinity, minHeight: 86, alignment: .leading)
-      }
-    }
-    .buttonStyle(.plain)
-  }
-
   /// 更多标签：按统一毛玻璃设置风格承载全部功能、管理与系统工具入口，右上角齿轮按钮推入纯设置中心。
   private var moreTab: some View {
     NavigationStack(path: $morePath) {
-      NativeMoreHubPage(
-        session: session,
-        snapshot: snapshot,
-        currentLanguage: currentLanguage,
-        onNavigate: { destination in
-          if morePath.last != destination {
-            morePath.append(destination)
-          }
-        },
-        onOpenSettings: {
-          if morePath.last != .settingsHub {
-            morePath.append(.settingsHub)
-          }
+      Group {
+        if !hasWorkspace {
+          workspaceDestinationView(.settingsHub)
+        } else {
+          NativeMoreHubPage(
+            session: session,
+            snapshot: snapshot,
+            currentLanguage: currentLanguage,
+            onNavigate: { destination in
+              if morePath.last != destination {
+                morePath.append(destination)
+              }
+            },
+            onOpenSettings: {
+              if morePath.last != .settingsHub {
+                morePath.append(.settingsHub)
+              }
+            }
+          )
         }
-      )
+      }
       .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
       .nativeDuoPrefersToolbarItems()
       .toolbar {
@@ -1750,12 +1732,16 @@ struct NativeV2MainShell: View {
         isRootTab: false,
         onOpenGlobalSearch: canDiscover ? { selectedTab = .search } : nil
       )
+    case .mediaLibrary:
+      if canLibrary { libraryRoot }
     case .subscribeCommunity:
-      NativeSubscribeCommunityPage(session: session)
+      if snapshot.user.allows(.init(category: .subscribe, feature: "subscribe.share")) {
+        NativeSubscribeCommunityPage(session: session)
+      }
     case .downloads:
       NativeDownloadsPage(session: session, currentLanguage: currentLanguage)
     case .calendar:
-      NativeCalendarPage(session: session)
+      if canCalendar { NativeCalendarPage(session: session) }
     case .resources:
       NativeResourceSearchPage(session: session, target: .lastResults)
     case .resourcesQuery(let keyword):
@@ -1795,7 +1781,7 @@ struct NativeV2MainShell: View {
           }
           if selectedTab != .more {
             selectedTab = .more
-            morePath = [.settingsHub, next]
+            morePath = hasWorkspace ? [.settingsHub, next] : [next]
           } else if morePath.last != next {
             morePath.append(next)
           }
@@ -1809,7 +1795,9 @@ struct NativeV2MainShell: View {
     case .systemModule(let domain):
       NativeSystemModulesPage(session: session, initialDomain: domain)
     case .diagnostics(let tool):
-      NativeDiagnosticsToolsPage(session: session, initialTool: tool)
+      if snapshot.user.isSuperuser {
+        NativeDiagnosticsToolsPage(session: session, initialTool: tool)
+      }
     case .users:
       NativeUsersPage(session: session)
     case .pluginMarket:
@@ -1827,7 +1815,7 @@ struct NativeV2MainShell: View {
     case .mediaServersManage:
       NativeMediaServersManagePage(session: session)
     case .playbackSettings:
-      NativePlaybackPreferencesPage(session: session)
+      if canLibrary { NativePlaybackPreferencesPage(session: session) }
     case .assistantSettings:
       if policyStore.isAppAgentEnabled {
         NativeAssistantSettingsPage(session: session)
@@ -1839,7 +1827,7 @@ struct NativeV2MainShell: View {
   private func openSettingsDestination(_ destination: NativeWorkspaceDestination) {
     guard policyStore.isAppAgentEnabled || destination != .assistantSettings else { return }
     selectedTab = .more
-    morePath = [.settingsHub, destination]
+    morePath = hasWorkspace ? [.settingsHub, destination] : [destination]
   }
 
   /// 判断目标路由是否需要在宿主根控制器上弹出模态面板。
@@ -2027,7 +2015,7 @@ struct NativeV2MainShell: View {
 
     case .settings:
       selectedTab = .more
-      morePath = [.settingsHub]
+      morePath = hasWorkspace ? [.settingsHub] : []
 
     case .search(let query, let kind):
       guard canDiscover else {
@@ -2066,7 +2054,7 @@ struct NativeV2MainShell: View {
       selectedTab = .subscriptions
 
     case .subscribeCommunity:
-      guard canSubscribe else {
+      guard snapshot.user.allows(.init(category: .subscribe, feature: "subscribe.share")) else {
         routeHub.postBanner(t("当前账号没有访问订阅分享的权限。"))
         return
       }
@@ -2074,7 +2062,7 @@ struct NativeV2MainShell: View {
       subscriptionsPath = [.subscribeCommunity]
 
     case .calendar:
-      guard canSubscribe else {
+      guard canCalendar else {
         routeHub.postBanner(t("当前账号没有访问订阅日历的权限。"))
         return
       }
@@ -2171,7 +2159,7 @@ struct NativeV2MainShell: View {
       deepLinkPluginTarget = DeepLinkPluginTarget(pluginID: pluginID, surface: surface)
 
     case .agent(let prompt):
-      guard petStore.isAgentEnabled else {
+      guard snapshot.user.allows(.init(category: .agent)), petStore.isAgentEnabled else {
         routeHub.postBanner(t("服务端未启用智能助手。"))
         return
       }
@@ -2284,10 +2272,11 @@ struct NativeV2MainShell: View {
       openSettingsDestination(.mediaServersManage)
 
     case .playbackSettings:
+      guard canLibrary else { return }
       openSettingsDestination(.playbackSettings)
 
     case .playMediaServerItem(let itemID, let server, let title):
-      guard canDiscover else {
+      guard canLibrary else {
         routeHub.postBanner(t("当前账号没有播放媒体库条目的权限。"))
         return
       }
@@ -2300,7 +2289,7 @@ struct NativeV2MainShell: View {
       }
 
     case .playStorageFile(let storage, let path, let fileName):
-      guard canManageDownloads else {
+      guard canLibrary && canManageDownloads else {
         routeHub.postBanner(t("当前账号没有播放存储文件的权限。"))
         return
       }
@@ -3398,7 +3387,7 @@ struct NativeV2MainShell: View {
   private func requestMediaServerClients() async throws -> [NativeMediaServerClient] {
     let endpoint = try APIEndpoint(path: ["mediaserver", "clients"])
     return try await session.request(
-      endpoint, as: [NativeMediaServerClient].self, requiring: .init(category: .discovery)
+      endpoint, as: [NativeMediaServerClient].self, requiring: .init(category: .library)
     ).value
   }
 
@@ -3413,7 +3402,7 @@ struct NativeV2MainShell: View {
         URLQueryItem(name: "count", value: "12"),
       ])
     return try await session.request(
-      endpoint, as: [NativeMediaServerPlayItem].self, requiring: .init(category: .discovery)
+      endpoint, as: [NativeMediaServerPlayItem].self, requiring: .init(category: .library)
     ).value
   }
 
@@ -3456,7 +3445,7 @@ struct NativeV2MainShell: View {
     }
     let endpoint = try APIEndpoint(path: ["mediaserver", "latest"], query: query)
     return try await session.request(
-      endpoint, as: [NativeMediaServerPlayItem].self, requiring: .init(category: .discovery)
+      endpoint, as: [NativeMediaServerPlayItem].self, requiring: .init(category: .library)
     ).value
   }
 
@@ -3470,7 +3459,7 @@ struct NativeV2MainShell: View {
     ]
     let endpoint = try APIEndpoint(path: ["mediaserver", "favorites"], query: query)
     return try await session.request(
-      endpoint, as: [NativeMediaServerPlayItem].self, requiring: .init(category: .discovery)
+      endpoint, as: [NativeMediaServerPlayItem].self, requiring: .init(category: .library)
     ).value
   }
 
@@ -3485,7 +3474,7 @@ struct NativeV2MainShell: View {
         URLQueryItem(name: "hidden", value: "true"),
       ])
     return try await session.request(
-      endpoint, as: [NativeMediaServerLibrary].self, requiring: .init(category: .discovery)
+      endpoint, as: [NativeMediaServerLibrary].self, requiring: .init(category: .library)
     ).value
   }
 
@@ -3894,6 +3883,7 @@ enum NativeWorkspaceDestination: Hashable {
   case explore(NativeExploreSourceKind)
   case music
   case subscriptions
+  case mediaLibrary
   case subscriptionsFiltered(NativeSubscriptionsPage.Filter)
   case subscribeCommunity
   case downloads

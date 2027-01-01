@@ -189,7 +189,10 @@ export struct HarmonyDashboardPage {
   private static lastConsumedMessagesRevision: number = 0;
   @Prop userName: string = 'admin';
   @Prop userAvatar: string = '';
-  @Prop @Watch('onDashboardPermissionsChanged') isSuperuser: boolean = true;
+  @Prop @Watch('onDashboardPermissionsChanged') isSuperuser: boolean = false;
+  @Prop @Watch('onDashboardPermissionsChanged') canLibrary: boolean = false;
+  @Prop @Watch('onDashboardPermissionsChanged') canHistory: boolean = false;
+  @Prop @Watch('onDashboardPermissionsChanged') canDownload: boolean = false;
   @StorageProp(MoviePilotRepository.KEY_DASHBOARD_FOREGROUND) @Watch('syncRates') appForeground: boolean = false;
   @StorageProp(MoviePilotRepository.KEY_DASHBOARD_SESSION) @Watch('onLoginGenerationChanged') loginGeneration: number = -1;
   @State private rates: DownloaderReadings = new DownloaderReadings();
@@ -264,7 +267,7 @@ export struct HarmonyDashboardPage {
   /** 组件隐藏或权限关闭时不拉取速率，后台和非当前标签只标记旧值。 */
   private syncRates(): void {
     const enabled = this.modules.some((m: CustomModulePref): boolean => m.id === 'downloader' && m.enabled);
-    this.rateMonitor.update(this.dashboardVisible && this.appForeground, this.resourceSearchEnable && this.isSuperuser && enabled,
+    this.rateMonitor.update(this.dashboardVisible && this.appForeground, this.resourceSearchEnable && this.canDownload && enabled,
       (value: DownloaderReadings): void => { this.rates = value; });
   }
 
@@ -337,7 +340,10 @@ export struct HarmonyDashboardPage {
     if (modId.startsWith('plugin_dashboard:')) {
       return this.isSuperuser && this.pluginCards.some((card: DashboardPluginCard): boolean => card.id === modId);
     }
-    return modId !== 'downloader' || (this.resourceSearchEnable && this.isSuperuser);
+    if (modId === 'media_stats') { return this.canLibrary; }
+    if (modId === 'recent' || modId === 'transfer_trend') { return this.canHistory; }
+    if (modId === 'downloader') { return this.resourceSearchEnable && this.canDownload; }
+    return this.isSuperuser;
   }
 
   /** 返回当前策略下可见的仪表盘模块列表，完整保持原有排序。 */
@@ -500,9 +506,9 @@ export struct HarmonyDashboardPage {
     try {
       const res = await Promise.all([
         repo.fetchDashboardStats(false),
-        repo.fetchCommunityMedals(),
-        repo.fetchTransferHistory(1, 8, true),
-        repo.fetchSchedulers()
+        this.isSuperuser ? repo.fetchCommunityMedals() : Promise.resolve(this.community),
+        this.canHistory ? repo.fetchTransferHistory(1, 8, true) : Promise.resolve([]),
+        this.isSuperuser ? repo.fetchSchedulers() : Promise.resolve([])
       ]);
       if (operation === this.dashboardRequest) {
         this.stats = res[0];
@@ -1359,7 +1365,7 @@ export struct HarmonyDashboardPage {
           }.width('100%')
         }
       }
-    } else if (modId === 'downloader' && this.resourceSearchEnable && this.isSuperuser) {
+    } else if (modId === 'downloader' && this.resourceSearchEnable && this.canDownload) {
       Column({ space: 10 }) {
         Text('下载器').fontSize(18).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
         CinematicPanel({ panelPadding: 16, cornerRadius: 18 }) {

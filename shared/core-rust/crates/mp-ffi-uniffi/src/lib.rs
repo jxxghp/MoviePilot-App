@@ -90,6 +90,9 @@ pub struct PermissionsFfi {
     pub subscribe: bool,
     pub manage: bool,
     pub admin: bool,
+    pub library: bool,
+    pub agent: bool,
+    pub features: std::collections::HashMap<String, bool>,
 }
 
 /// 跨端 FFI Cron 摘要记录。
@@ -341,6 +344,9 @@ pub fn evaluate_user_permissions(
         subscribe: perms.subscribe,
         manage: perms.manage,
         admin: perms.admin,
+        library: perms.library,
+        agent: perms.agent,
+        features: perms.features.into_iter().collect(),
     })
 }
 

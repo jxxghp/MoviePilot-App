@@ -2967,7 +2967,7 @@ export struct HarmonyLibraryPage {
                             .fontSize(13)
                             .fontColor([mpMutedText(this.isDark)])
                         } else if (!this.selectMode && f.type !== 'dir'
-                          && RustCoreBridge.detectPlayableMediaKind(f.name).length > 0) {
+                          && MoviePilotRepository.shared().permissionState.permissions?.library === true && RustCoreBridge.detectPlayableMediaKind(f.name).length > 0) {
                           Stack() {
                             if (this.playingStoragePath === f.path) {
                               LoadingProgress().width(18).height(18).color(this.accentHex)
@@ -2996,7 +2996,7 @@ export struct HarmonyLibraryPage {
                           this.toggleFileSelection(f);
                         } else if (f.type === 'dir') {
                           this.enterDirectory(f);
-                        } else if (RustCoreBridge.detectPlayableMediaKind(f.name).length > 0) {
+                        } else if (MoviePilotRepository.shared().permissionState.permissions?.library === true && RustCoreBridge.detectPlayableMediaKind(f.name).length > 0) {
                           this.playStorageFileItem(
                             f.storage || this.activeStorage,
                             f.path,
@@ -3091,7 +3091,7 @@ export struct HarmonyLibraryPage {
                       }.width('100%')
 
                       Row({ space: 8 }) {
-                        if (h.status && h.dest.length > 0 && RustCoreBridge.detectPlayableMediaKind(h.dest).length > 0) {
+                        if (MoviePilotRepository.shared().permissionState.permissions?.library === true && h.status && h.dest.length > 0 && RustCoreBridge.detectPlayableMediaKind(h.dest).length > 0) {
                           Row({ space: 4 }) {
                             SymbolGlyph($r('sys.symbol.play_fill')).fontSize(12).fontColor([Color.White])
                             Text(this.t(this.playingStoragePath === h.dest ? '缓冲中…' : '播放'))

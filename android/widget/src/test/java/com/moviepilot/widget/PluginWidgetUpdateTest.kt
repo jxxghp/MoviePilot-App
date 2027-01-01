@@ -195,7 +195,7 @@ class PluginWidgetUpdateTest {
 
     /** 构造无真实账号或秘密的认证合同输入，不触发网络或 Rust 认证替代。 */
     private fun syntheticAuth(token: String, id: Int, name: String) = SessionState.Authenticated(
-        "https://synthetic.invalid/MoviePilot", token, UserIdentity(id = id, name = name), PermissionsFfi(true, true, true, true, true))
+        "https://synthetic.invalid/MoviePilot", token, UserIdentity(id = id, name = name), PermissionsFfi(true, true, true, true, true, true, true, emptyMap()))
 
     /** 定位真实 Android 偏好 XML，供独立 SharedPreferencesImpl 重开验证。 */
     private fun preferenceFile(name: String) = File(context.applicationInfo.dataDir, "shared_prefs/$name.xml")

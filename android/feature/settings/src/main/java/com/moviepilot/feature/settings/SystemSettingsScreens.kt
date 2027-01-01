@@ -326,7 +326,7 @@ private fun UserEditorSheet(
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     /** 未改动选项直接读取原始记录，缺省功能按 Web 默认勾选。 */
-    fun checked(key: String) = permissions[key] ?: original?.permission(key) ?: (key != "manage")
+    fun checked(key: String) = permissions[key] ?: original?.permission(key) ?: (key !in setOf("manage", "agent", "library"))
 
     NativeGlassSheet(onDismissRequest = { if (!saving) onDismiss() }) {
         Column(

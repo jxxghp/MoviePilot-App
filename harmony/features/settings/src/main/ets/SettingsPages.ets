@@ -2738,6 +2738,7 @@ struct HarmonySettingsRow {
  */
 @Component
 export struct HarmonySettingsHubPage {
+  @Prop rootTab: boolean = false;
   @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_MODE) appearanceMode: string = 'dark';
@@ -2855,6 +2856,8 @@ export struct HarmonySettingsHubPage {
   @State private userEditorPermDiscovery: boolean = true;
   @State private userEditorPermSearch: boolean = true;
   @State private userEditorPermSubscribe: boolean = true;
+  @State private userEditorPermLibrary: boolean = false;
+  @State private userEditorPermAgent: boolean = false;
   @State private userEditorPermManage: boolean = false;
   @State private userEditorSaving: boolean = false;
   @State private userEditorError: string = '';
@@ -3813,6 +3816,8 @@ export struct HarmonySettingsHubPage {
     if (u.permDiscovery !== false) { labels.push('发现'); }
     if (this.resourceSearchEnable && u.permSearch !== false) { labels.push('搜索'); }
     if (u.permSubscribe !== false) { labels.push('订阅'); }
+    if (u.permLibrary === true) { labels.push('媒体库'); }
+    if (u.permAgent === true) { labels.push('智能助手'); }
     if (u.permManage === true) { labels.push('管理'); }
     return labels.length > 0 ? labels.join(' · ') : (u.isActive ? '账号已启用' : '账号已停用');
   }
@@ -3852,6 +3857,8 @@ export struct HarmonySettingsHubPage {
     if (key === 'discovery') { return this.userEditorPermDiscovery; }
     if (key === 'search') { return this.userEditorPermSearch; }
     if (key === 'subscribe') { return this.userEditorPermSubscribe; }
+    if (key === 'agent') { return this.userEditorPermAgent; }
+    if (key === 'library') { return this.userEditorPermLibrary; }
     return this.userEditorPermManage;
   }
 
@@ -3860,6 +3867,8 @@ export struct HarmonySettingsHubPage {
     if (key === 'discovery') { this.userEditorPermDiscovery = value; }
     if (key === 'search') { this.userEditorPermSearch = value; }
     if (key === 'subscribe') { this.userEditorPermSubscribe = value; }
+    if (key === 'library') { this.userEditorPermLibrary = value; }
+    if (key === 'agent') { this.userEditorPermAgent = value; }
     if (key === 'manage') { this.userEditorPermManage = value; }
   }
 
@@ -3924,6 +3933,8 @@ export struct HarmonySettingsHubPage {
     this.userEditorPermDiscovery = existing ? (existing.permDiscovery !== false) : true;
     this.userEditorPermSearch = existing ? (existing.permSearch !== false) : true;
     this.userEditorPermSubscribe = existing ? (existing.permSubscribe !== false) : true;
+    this.userEditorPermLibrary = existing ? (existing.permLibrary === true) : false;
+    this.userEditorPermAgent = existing ? (existing.permAgent === true) : false;
     this.userEditorPermManage = existing ? (existing.permManage === true) : false;
     this.userEditorError = '';
     this.userEditorSaving = false;
@@ -3958,6 +3969,8 @@ export struct HarmonySettingsHubPage {
       permDiscovery: this.userEditorPermDiscovery,
       permSearch: this.userEditorPermSearch,
       permSubscribe: this.userEditorPermSubscribe,
+      permLibrary: this.userEditorPermLibrary,
+      permAgent: this.userEditorPermAgent,
       permManage: this.userEditorPermManage,
       profile: this.userEditorProfile,
       featurePermissions: this.userEditorFeatures
@@ -10072,6 +10085,7 @@ export struct HarmonySettingsHubPage {
     Column() {
       NativeBackHeader({
         contentMaxWidth: 820,
+        showBack: !this.rootTab,
         title: this.settingsText('设置'),
         onBack: () => this.onBack()
       })
@@ -10167,6 +10181,7 @@ export struct HarmonySettingsHubPage {
               .fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
             CinematicPanel({ panelPadding: 0, cornerRadius: 22 }) {
               Column() {
+                if (MoviePilotRepository.shared().permissionState.permissions?.library === true) {
                 HarmonySettingsRow({
                   title: this.settingsText('播放偏好'),
                   sub: PlaybackPreferencesStore.formatSettingsSummary(
@@ -10177,6 +10192,7 @@ export struct HarmonySettingsHubPage {
                   onTap: () => { this.openPlaybackSettingsSheet(); }
                 })
                 Divider().color(HarmonyThemeColors.divider(this.isDark))
+                }
                 HarmonySettingsRow({
                   title: this.settingsText('主题与外观'),
                   sub: this.settingsText('%@ · %@', this.settingsText(HarmonyAppearanceStore.paletteById(this.paletteId).titleZh),

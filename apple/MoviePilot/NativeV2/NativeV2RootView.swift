@@ -10,6 +10,7 @@ struct NativeV2RootView: View {
   /// 显式下一项焦点让键盘推动表单滚动，不要求用户点中键盘边缘的输入框。
   private enum Field: Hashable { case address, username, password, confirmation, otp }
 
+  @StateObject private var discovery = NativeServerDiscovery()
   @ObservedObject private var model: NativeAppModel
   @ObservedObject private var manager: NativeSessionManager
   @ObservedObject private var routeHub = NativeSystemRouteHub.shared
@@ -343,9 +344,40 @@ struct NativeV2RootView: View {
           }
 
           connectionAddressCard
+            .onAppear { discovery.start() }
+            .onDisappear { discovery.stop() }
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 24, leading: 20, bottom: 0, trailing: 20))
+
+          ForEach(discovery.addresses.keys.sorted(), id: \.self) { name in
+            if let url = discovery.addresses[name] {
+              Button {
+                model.address = url
+                focused = nil
+              } label: {
+                CinematicPanel(padding: 13, cornerRadius: 18, showsShadow: false) {
+                  HStack(spacing: 12) {
+                    Image(systemName: "wifi").foregroundStyle(appearance.accentColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text(name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                      Text(url).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Image(
+                      systemName: model.address == url ? "checkmark.circle.fill" : "arrow.up.left"
+                    )
+                    .foregroundStyle(appearance.accentColor)
+                  }
+                }
+              }
+              .buttonStyle(.plain)
+              .disabled(model.busy)
+              .listRowBackground(Color.clear)
+              .listRowSeparator(.hidden)
+              .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 0, trailing: 20))
+            }
+          }
 
           connectionActionsArea
             .listRowBackground(Color.clear)
@@ -1837,6 +1869,75 @@ private struct CompactLoginCheckToggleStyle: ToggleStyle {
       Toggle(isOn: configuration.$isOn) {
         configuration.label
       }
+    }
+  }
+}
+
+/// 连接表单只浏览 MoviePilot 发布的服务。结果仅供用户选择，不主动连接或传输凭据。
+@MainActor
+private final class NativeServerDiscovery: NSObject, ObservableObject,
+  @preconcurrency NetServiceBrowserDelegate, @preconcurrency NetServiceDelegate
+{
+  @Published private(set) var addresses: [String: String] = [:]
+  private var browser: NetServiceBrowser?
+  private var services: [String: NetService] = [:]
+
+  /// 浏览和解析都驻留主线程，离开连接页后忽略迟到的回调。
+  func start() {
+    guard browser == nil else { return }
+    let current = NetServiceBrowser()
+    browser = current
+    current.delegate = self
+    current.searchForServices(ofType: "_moviepilot._tcp.", inDomain: "local.")
+  }
+
+  /// 页面退出时撤销所有解析任务，切换网络不会复用陈旧的地址。
+  func stop() {
+    browser?.delegate = nil
+    browser?.stop()
+    browser = nil
+    for service in services.values {
+      service.delegate = nil
+      service.stop()
+    }
+    services.removeAll()
+    addresses.removeAll()
+  }
+
+  /// 以实例名区分局域网内的多个广播。
+  func netServiceBrowser(
+    _ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool
+  ) {
+    guard browser === self.browser else { return }
+    services[service.name]?.stop()
+    services[service.name] = service
+    service.delegate = self
+    service.resolve(withTimeout: 5)
+  }
+
+  /// 撤销广播时同步移除该行及尚未完成的解析。
+  func netServiceBrowser(
+    _ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool
+  ) {
+    guard browser === self.browser else { return }
+    services.removeValue(forKey: service.name)?.stop()
+    addresses.removeValue(forKey: service.name)
+  }
+
+  /// 后端按网卡发布 IPv4 地址，按实际端口展示数值地址。
+  func netServiceDidResolveAddress(_ sender: NetService) {
+    guard services[sender.name] === sender, (1...65535).contains(sender.port) else { return }
+    for data in sender.addresses ?? [] where data.count >= MemoryLayout<sockaddr_in>.size {
+      var address = data.withUnsafeBytes { $0.loadUnaligned(as: sockaddr_in.self) }
+      guard address.sin_family == AF_INET else { continue }
+      var host = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+      guard inet_ntop(AF_INET, &address.sin_addr, &host, socklen_t(INET_ADDRSTRLEN)) != nil else {
+        continue
+      }
+      let ip = String(
+        decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+      addresses[sender.name] = "http://\(ip):\(sender.port)"
+      return
     }
   }
 }

@@ -1,5 +1,7 @@
 package com.moviepilot.app
 
+import com.moviepilot.designsystem.MainNavigation
+import com.moviepilot.designsystem.MainTab
 import com.moviepilot.rustcore.PermissionsFfi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -8,9 +10,35 @@ import org.junit.Test
 
 /** 原生入口与后端 manage/admin 权限边界及 `APP_RESOURCE_SEARCH_ENABLE` 策略一致。 */
 class RoutePermissionTest {
+    /** 第二位置只有一个，设置与更多也复用同一个位置。 */
+    @Test fun bottomAndRailNavigationUseOnlyAuthorizedTabs() {
+        val both = MainNavigation(subscribe = true, canBrowse = true)
+        assertEquals("订阅", both.title(MainTab.Subscribe))
+        val viewer = both.copy(subscribe = false, settings = true)
+        assertEquals("媒体库", viewer.title(MainTab.Subscribe))
+        assertEquals("设置", viewer.title(MainTab.Workspace))
+        assertEquals(listOf(MainTab.Dashboard, MainTab.Workspace),
+            viewer.copy(discovery = false, canBrowse = false).tabs)
+    }
+
+    /** 独立分类和订阅子项同时约束原生入口与深链。 */
+    @Test fun libraryAgentAndSubscriptionFeaturesAreIndependent() {
+        val user = PermissionsFfi(true, true, true, false, false, false, false,
+            mapOf("subscribe.share" to false, "subscribe.calendar" to false))
+        assertNotNull(checkRoutePermission(AppRoute.PlaybackSettings, user))
+        assertNotNull(checkRoutePermission(AppRoute.AssistantSettings, user))
+        assertNotNull(checkRoutePermission(AppRoute.Calendar, user))
+        assertNotNull(checkRoutePermission(AppRoute.SubscribeCommunity, user))
+        val allowed = user.copy(library = true, agent = true, features = emptyMap())
+        assertNull(checkRoutePermission(AppRoute.PlaybackSettings, allowed))
+        assertNull(checkRoutePermission(AppRoute.Agent(), allowed))
+        assertNull(checkRoutePermission(AppRoute.Calendar, allowed))
+        assertNull(checkRoutePermission(AppRoute.SubscribeCommunity, allowed))
+    }
+
     /** APP 助手关闭时在管理员权限前拦截会话与设置，其他功能不受影响。 */
     @Test fun appAgentPolicyGatesRoutesBeforeAdministratorBypass() {
-        val admin = PermissionsFfi(true, true, true, true, true)
+        val admin = PermissionsFfi(true, true, true, true, true, true, true, emptyMap())
         for (route in listOf(AppRoute.Agent(), AppRoute.AssistantSettings)) {
             assertNotNull(checkRoutePermission(route, admin, appAgentEnabled = false))
             assertNull(checkRoutePermission(route, admin, appAgentEnabled = true))
@@ -20,7 +48,7 @@ class RoutePermissionTest {
 
     /** 有管理权限的普通账号可进入站点和工作流，不能进入超级管理员用户管理。 */
     @Test fun manageUserCanOpenManageRoutes() {
-        val permissions = PermissionsFfi(false, false, false, true, false)
+        val permissions = PermissionsFfi(false, false, false, true, false, false, false, emptyMap())
         assertNull(checkRoutePermission(AppRoute.Sites, permissions))
         assertNull(checkRoutePermission(AppRoute.Workflows, permissions))
         assertNotNull(checkRoutePermission(AppRoute.Users, permissions))
@@ -29,13 +57,13 @@ class RoutePermissionTest {
 
     /** 缺少 manage 的普通账号仍被拦截，超级管理员维持既有全权限。 */
     @Test fun deniedAndAdministratorRoutesRemainProtected() {
-        assertNotNull(checkRoutePermission(AppRoute.Workflows, PermissionsFfi(true, true, true, false, false)))
-        assertNull(checkRoutePermission(AppRoute.Users, PermissionsFfi(false, false, false, false, true)))
+        assertNotNull(checkRoutePermission(AppRoute.Workflows, PermissionsFfi(true, true, true, false, false, false, false, emptyMap())))
+        assertNull(checkRoutePermission(AppRoute.Users, PermissionsFfi(false, false, false, false, true, true, true, emptyMap())))
     }
 
     /** 非超级管理员即使无任何业务子权限，也可进入设置与个人媒体服务器账号绑定，而实例级媒体服务器配置仍受保护。 */
     @Test fun nonAdminCanAccessSettingsAndPersonalMediaServerAccountBindings() {
-        val memberPermissions = PermissionsFfi(false, false, false, false, false)
+        val memberPermissions = PermissionsFfi(false, false, false, false, false, false, false, emptyMap())
         assertNull(checkRoutePermission(AppRoute.SettingsHub, memberPermissions))
         assertNull(checkRoutePermission(AppRoute.MediaServerAccountBindings, memberPermissions))
         assertNotNull(checkRoutePermission(AppRoute.MediaServersSettings, memberPermissions))
@@ -43,7 +71,7 @@ class RoutePermissionTest {
 
     /** 后端关闭 `APP_RESOURCE_SEARCH_ENABLE` 时，即使超级管理员也会被拦截资源搜索相关路由，而非受控路由保持放行。 */
     @Test fun resourceSearchPolicyGatesAffectedRoutesEvenForAdmin() {
-        val adminPermissions = PermissionsFfi(true, true, true, true, true)
+        val adminPermissions = PermissionsFfi(true, true, true, true, true, true, true, emptyMap())
         val gatedRoutes = listOf(
             AppRoute.Sites,
             AppRoute.Resources("dune"),
@@ -74,7 +102,7 @@ class RoutePermissionTest {
     }
     /** 关闭音乐时管理员同样不能通过深链进入音乐页，影视与设置入口保持可用。 */
     @Test fun musicPolicyGatesRoutesBeforeAdministratorBypass() {
-        val admin = PermissionsFfi(true, true, true, true, true)
+        val admin = PermissionsFfi(true, true, true, true, true, true, true, emptyMap())
         for (route in listOf(AppRoute.Music, AppRoute.Explore("music"), AppRoute.Subscriptions("music"), AppRoute.SubscribeHistory("音乐"))) {
             assertNotNull(checkRoutePermission(route, admin, musicEnabled = false))
             assertNull(checkRoutePermission(route, admin))

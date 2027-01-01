@@ -294,7 +294,7 @@ class MoviePilotRepository internal constructor(
     /** 后端 `/api/v1/system/global/user` 下发的 `APP_RESOURCE_SEARCH_ENABLE` 状态（默认开启，登出或切服重置为 true）。 */
     val resourceSearchEnabled: StateFlow<Boolean> = _resourceSearchEnabled.asStateFlow()
 
-    private val _appAgentEnabled = MutableStateFlow(true)
+    private val _appAgentEnabled = MutableStateFlow(false)
     /** APP 助手策略独立于服务端 AI 总开关，管理员入口也必须遵循。 */
     val appAgentEnabled: StateFlow<Boolean> = _appAgentEnabled.asStateFlow()
 
@@ -388,7 +388,7 @@ class MoviePilotRepository internal constructor(
         }
         _resourceSearchEnabled.value = true
         _liteEdition.value = false
-        _appAgentEnabled.value = true
+        _appAgentEnabled.value = false
         _musicEnabled.value = true
     }
 
@@ -776,7 +776,7 @@ class MoviePilotRepository internal constructor(
             NativeWidgetSessionStore.clearPrivateData(appContext)
             _resourceSearchEnabled.value = true
             _liteEdition.value = false
-            _appAgentEnabled.value = true
+            _appAgentEnabled.value = false
             _musicEnabled.value = true
             setSession(SessionState.Unconnected)
         }
@@ -1297,7 +1297,7 @@ class MoviePilotRepository internal constructor(
         resourceCookiePrimed = false
         _resourceSearchEnabled.value = true
         _liteEdition.value = false
-        _appAgentEnabled.value = true
+        _appAgentEnabled.value = false
         _musicEnabled.value = true
         val prevImageConfig = globalImageConfig
         globalImageConfig = secretStore.loadGlobalImageConfig(serverUrl) ?: GlobalImageConfigSnapshot()
@@ -4865,14 +4865,18 @@ class MoviePilotRepository internal constructor(
 
         /** 同时核对资源开关与当前仪表板会话的管理权限。 */
         fun downloaderAllowed(): Boolean = _resourceSearchEnabled.value && synchronized(sessionLock) {
-            dashboardResourceAuth(expectedSession)?.permissions?.admin == true
+            dashboardResourceAuth(expectedSession)?.permissions?.allowsManagement("downloading") == true
         }
+
+        /** 下载管理仅授予下载速率，其余系统遥测仍需管理员身份。 */
+        fun metricAllowed(metric: String): Boolean =
+            if (metric == "downloader") downloaderAllowed() else auth.permissions.admin
 
         /** 以固定会话和超时读取单项指标，失效或失败时返回空值。 */
         suspend fun <T> readMetric(metric: String, parse: (String?) -> T?): T? {
             currentCoroutineContext().ensureActive()
             if (!isDashboardResourceSessionCurrent(expectedSession)) return null
-            if (metric == "downloader" && !downloaderAllowed()) return null
+            if (!metricAllowed(metric)) return null
             val response = authedRequest(
                 segments = listOf("dashboard", metric),
                 expectedSession = auth,
@@ -4886,7 +4890,7 @@ class MoviePilotRepository internal constructor(
                 return null
             }
             currentCoroutineContext().ensureActive()
-            if (metric == "downloader" && !downloaderAllowed()) return null
+            if (!metricAllowed(metric)) return null
             return if (response.status in 200..299) parse(response.body) else null
         }
 
@@ -4918,7 +4922,14 @@ class MoviePilotRepository internal constructor(
         suspend fun readEndpoint(metric: String): NativeHttpResponse? = if (strictWidget) {
             widgetResponseOrThrow(listOf("dashboard", metric))
         } else {
-            authedRequest(listOf("dashboard", metric), cancellable = true).getOrNull()
+            val perms = snapshotAuth?.permissions
+            val allowed = when (metric) {
+                "statistic" -> perms?.library == true
+                "downloader" -> perms?.allowsManagement("downloading") == true
+                "transfer" -> perms?.allowsManagement("history") == true
+                else -> perms?.admin == true
+            }
+            if (allowed) authedRequest(listOf("dashboard", metric), expectedSession = snapshotAuth, cancellable = true).getOrNull() else null
         }
         val (statisticResponse, storageResponse, downloaderResponse, transferResponse, cpuResponse, memoryResponse) = coroutineScope {
             val statDef = async { readEndpoint("statistic") }
@@ -10958,16 +10969,17 @@ class MoviePilotRepository internal constructor(
                 val (lite, policy) = parseOnDefault {
                     val obj = extractObject(resp.body)
                     val isLite = obj?.str("APP_EDITION") == "lite"
+                    val canUseAgent = startingAuth?.permissions?.agent == true
                     val parsed = if (obj == null) {
                         AgentGlobalPolicyDto()
                     } else {
                         AgentGlobalPolicyDto(
-                            enabled = !isLite && obj.bool("AI_AGENT_ENABLE") == true,
+                            enabled = canUseAgent && !isLite && obj.bool("AI_AGENT_ENABLE") == true,
                             hideEntry = obj.bool("AI_AGENT_HIDE_ENTRY") == true,
                             defaultPetId = obj.str("AI_AGENT_PET")?.trim().orEmpty(),
                             resourceSearchEnabled = parseResourceSearchEnable(obj),
                             musicEnabled = parseDefaultEnabledFeature(obj, "MUSIC_ENABLE"),
-                            appAgentEnabled = !isLite && parseDefaultEnabledFeature(obj, "APP_AGENT_ENABLE"),
+                            appAgentEnabled = canUseAgent && !isLite && parseDefaultEnabledFeature(obj, "APP_AGENT_ENABLE"),
                         )
                     }
                     isLite to parsed

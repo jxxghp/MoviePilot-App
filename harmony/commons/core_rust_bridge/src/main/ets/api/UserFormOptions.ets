@@ -14,6 +14,8 @@ export const userCategories: string[][] = [
   ['search', '搜索'],
   ['subscribe', '订阅'],
   ['manage', '管理'],
+  ['library', '媒体库'],
+  ['agent', '智能助手'],
 ];
 export const userFeatures: string[][] = [
   ['discovery.recommend', '推荐'],

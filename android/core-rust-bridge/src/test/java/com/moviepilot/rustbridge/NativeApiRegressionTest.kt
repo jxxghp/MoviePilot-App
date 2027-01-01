@@ -94,7 +94,8 @@ class NativeApiRegressionTest {
             enabled = false
             repo.fetchGlobalAgentPolicy()
             api.login(repo, "b")
-            assertTrue(repo.appAgentEnabled.value)
+            // 新会话尚未取得实例策略时不得短暂显示助手。
+            assertFalse(repo.appAgentEnabled.value)
             assertTrue(repo.resourceSearchEnabled.value)
         }
     }
@@ -5516,9 +5517,9 @@ class NativeApiRegressionTest {
             assertEquals(DashboardResourceUsageResult(), repo.fetchDashboardResourceUsage(session,
                 includeCpu = false, includeMemory = false, includeDownloader = true))
             assertTrue(requests.isEmpty())
-            assertEquals(DashboardResourceUsageResult(12.0, 34.0),
+            assertEquals(DashboardResourceUsageResult(),
                 repo.fetchDashboardResourceUsage(session, includeDownloader = true))
-            assertEquals(setOf("/a/api/v1/dashboard/cpu", "/a/api/v1/dashboard/memory"), requests.toSet())
+            assertTrue(requests.isEmpty())
         }
     }
 

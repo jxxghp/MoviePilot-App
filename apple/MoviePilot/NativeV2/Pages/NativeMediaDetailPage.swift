@@ -741,12 +741,15 @@ struct NativeMediaDetailPage: View {
 
   /// 当前账号具备订阅权限时才展示显式订阅动作，权限仍由后端最终校验。
   private var canSubscribe: Bool {
-    session.user.allows(.init(category: .subscribe))
+    let television = MediaSummaryItem.normalizeMediaType(identity.type) == "电视剧"
+    return session.user.allows(
+      .init(category: .subscribe, feature: television ? "subscribe.tv" : "subscribe.movie"))
   }
 
   /// 当前账号具备 PT 资源搜索权限且后端未关闭资源搜索开关时展示直达资源搜索入口。
   private var canSearchResources: Bool {
-    session.user.allows(.init(category: .search)) && policyStore.isResourceSearchEnabled
+    session.user.allows(.init(category: .search, feature: "search.resource"))
+      && policyStore.isResourceSearchEnabled
   }
 
   private func smoothstep(_ t: CGFloat) -> CGFloat {
@@ -1047,7 +1050,7 @@ struct NativeMediaDetailPage: View {
   ) -> some View {
     let tv = isTelevision(detail)
     let subscribedCount = status.seasons.count
-    let hasPlay = (status.itemID?.isEmpty == false)
+    let hasPlay = session.user.allows(.init(category: .library)) && status.itemID?.isEmpty == false
     let useSingleRow =
       (containerWidth >= 680 || isCompactLandscape) && !dynamicTypeSize.isAccessibilitySize
     if canSubscribe || canSearchResources || hasPlay {
@@ -1056,7 +1059,7 @@ struct NativeMediaDetailPage: View {
         ? AnyLayout(HStackLayout(spacing: 10))
         : AnyLayout(VStackLayout(spacing: 10))
       layout {
-        if let itemID = status.itemID, !itemID.isEmpty {
+        if hasPlay, let itemID = status.itemID {
           let serverSuffix =
             (status.server?.isEmpty == false) ? " · \(status.server!)" : ""
           Button {
@@ -2596,11 +2599,12 @@ struct NativeMediaSeasonDetailPage: View {
   }
 
   private var canSubscribe: Bool {
-    session.user.allows(.init(category: .subscribe))
+    session.user.allows(.init(category: .subscribe, feature: "subscribe.tv"))
   }
 
   private var canSearchResources: Bool {
-    session.user.allows(.init(category: .search)) && policyStore.isResourceSearchEnabled
+    session.user.allows(.init(category: .search, feature: "search.resource"))
+      && policyStore.isResourceSearchEnabled
   }
 
   private var seasonNumber: Int {
@@ -2808,7 +2812,7 @@ struct NativeMediaSeasonDetailPage: View {
 
   @ViewBuilder
   private func seasonActionBar(resolvedWidth: CGFloat) -> some View {
-    let hasPlayable = !playableEpisodeIDs.isEmpty
+    let hasPlayable = session.user.allows(.init(category: .library)) && !playableEpisodeIDs.isEmpty
     let isWide = resolvedWidth >= 680 && !dynamicTypeSize.isAccessibilitySize
     let layout =
       isWide ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
@@ -3042,7 +3046,7 @@ struct NativeMediaSeasonDetailPage: View {
   private func episodeCard(_ ep: NativeSeasonEpisodeDTO) -> some View {
     let epItemID = playableEpisodeIDs[ep.episodeNumber]
     let inLibrary = epItemID != nil || existingEpisodes.contains(ep.episodeNumber)
-    let isPlayable = epItemID != nil
+    let isPlayable = session.user.allows(.init(category: .library)) && epItemID != nil
     let isPlayingThis = playingEpisodeNumber == ep.episodeNumber
     let stillRef = [
       ep.stillPath, seriesDetail.backdropPath, seasonInfo.posterPath, seriesDetail.posterPath,

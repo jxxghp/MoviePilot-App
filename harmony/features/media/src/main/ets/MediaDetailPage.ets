@@ -48,6 +48,9 @@ import {
  */
 @Component
 export struct HarmonyMediaDetailPage {
+  @Prop canBrowse: boolean = false;
+  @Prop canSubscribe: boolean = false;
+  @Prop canSearch: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_PALETTE_ID) paletteId: string = 'harmony_blue';
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
@@ -359,6 +362,7 @@ export struct HarmonyMediaDetailPage {
   }
 
   private episodePlayableItemId(seasonNum: number, epNum: number): string {
+    if (!this.canBrowse) { return ''; }
     const pMap = this.playableSeriesMap[String(seasonNum)];
     if (!pMap) { return ''; }
     return pMap[String(epNum)] ?? '';
@@ -429,7 +433,7 @@ export struct HarmonyMediaDetailPage {
 
   /** 按媒体和季发起订阅，新增成功后只编辑服务端已确认的详情。 */
   private async handleAddSubscribe(targetSeason?: number): Promise<void> {
-    if (this.mutatingSubscribe) { return; }
+    if (!this.canSubscribe || this.mutatingSubscribe) { return; }
     const media = this.activeMedia();
     const isTv = this.isTvMedia(media);
     const seasonToUse: number | undefined = isTv
@@ -479,7 +483,7 @@ export struct HarmonyMediaDetailPage {
   }
 
   private confirmCancelSubscribe(targetSeason?: number): void {
-    if (this.mutatingSubscribe) { return; }
+    if (!this.canSubscribe || this.mutatingSubscribe) { return; }
     const media = this.activeMedia();
     const isTv = this.isTvMedia(media);
     const seasonToCancel: number | undefined = isTv
@@ -506,7 +510,7 @@ export struct HarmonyMediaDetailPage {
   }
 
   private async executeCancelSubscribe(seasonToCancel?: number): Promise<void> {
-    if (this.mutatingSubscribe) { return; }
+    if (!this.canSubscribe || this.mutatingSubscribe) { return; }
     const media = this.activeMedia();
     this.mutatingSubscribe = true;
     this.userMutatedSubscribe = true;
@@ -998,7 +1002,7 @@ export struct HarmonyMediaDetailPage {
 
           // 操作按钮（带清晰语义图标与静态 $r 符号重绘保障）
           Column({ space: 10 }) {
-            if (this.activeMedia().inLibrary || this.activeMedia().playUrl.length > 0) {
+            if (this.canBrowse && (this.activeMedia().inLibrary || this.activeMedia().playUrl.length > 0)) {
               Button() {
                 Row({ space: 6 }) {
                   SymbolGlyph($r('sys.symbol.play_fill')).fontSize(16).fontColor([Color.White])
@@ -1073,9 +1077,9 @@ export struct HarmonyMediaDetailPage {
             }
 
             Row({ space: 10 }) {
-              this.primarySubscribeButtonBuilder()
+              if (this.canSubscribe) { this.primarySubscribeButtonBuilder() }
 
-              if (this.resourceSearchEnable) {
+              if (this.canSearch && this.resourceSearchEnable) {
                 Button() {
                   Row({ space: 6 }) {
                     SymbolGlyph($r('sys.symbol.magnifyingglass'))
@@ -1506,6 +1510,9 @@ export struct HarmonyPersonDetailPage {
  */
 @Component
 export struct HarmonyMediaSeasonDetailPage {
+  @Prop canBrowse: boolean = false;
+  @Prop canSubscribe: boolean = false;
+  @Prop canSearch: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
@@ -1669,6 +1676,7 @@ export struct HarmonyMediaSeasonDetailPage {
   }
 
   private isEpisodePlayable(epNum: number): boolean {
+    if (!this.canBrowse) { return false; }
     const val = this.playableMap[String(epNum)] ?? '';
     return val.length > 0;
   }
@@ -1746,7 +1754,7 @@ export struct HarmonyMediaSeasonDetailPage {
 
   /** 切换本季订阅状态并提示独立的详情加载结果。 */
   private async toggleSeasonSubscribe(): Promise<void> {
-    if (this.mutatingSubscribe) { return; }
+    if (!this.canSubscribe || this.mutatingSubscribe) { return; }
     const sNum = this.seasonInfo.seasonNumber;
     if (this.isSubscribed) {
       this.getUIContext().showAlertDialog({
@@ -1886,7 +1894,7 @@ export struct HarmonyMediaSeasonDetailPage {
 
           // 2. 本季操作栏
           Column({ space: 10 }) {
-            if (this.firstPlayableEpisodeNum() > 0) {
+            if (this.canBrowse && this.firstPlayableEpisodeNum() > 0) {
               Button() {
                 Row({ space: 6 }) {
                   SymbolGlyph($r('sys.symbol.play_fill')).fontSize(16).fontColor([Color.White])
@@ -1915,6 +1923,7 @@ export struct HarmonyMediaSeasonDetailPage {
             }
 
             Row({ space: 10 }) {
+              if (this.canSubscribe) {
               Button() {
                 Row({ space: 6 }) {
                   if (this.isSubscribed) {
@@ -1937,8 +1946,9 @@ export struct HarmonyMediaSeasonDetailPage {
               .borderRadius(22)
               .backgroundColor(this.isSubscribed ? '#34C759' : this.accentHex)
               .onClick(() => { this.toggleSeasonSubscribe(); })
+              }
 
-              if (this.resourceSearchEnable) {
+              if (this.canSearch && this.resourceSearchEnable) {
                 Button() {
                   Row({ space: 6 }) {
                     SymbolGlyph($r('sys.symbol.magnifyingglass'))
@@ -2148,7 +2158,7 @@ export struct HarmonyMediaSeasonDetailPage {
                         }
                         .width('100%')
 
-                        if (this.isEpisodePlayable(ep.episodeNumber) || this.resourceSearchEnable) {
+                        if (this.isEpisodePlayable(ep.episodeNumber) || (this.canSearch && this.resourceSearchEnable)) {
                           Row({ space: 8 }) {
                             if (this.isEpisodePlayable(ep.episodeNumber)) {
                               Row({ space: 5 }) {
@@ -2164,7 +2174,7 @@ export struct HarmonyMediaSeasonDetailPage {
                               .borderRadius(15)
                               .backgroundColor(this.accentHex)
                               .onClick(() => { this.playEpisode(ep); })
-                            } else if (this.resourceSearchEnable) {
+                            } else if (this.canSearch && this.resourceSearchEnable) {
                               Row({ space: 5 }) {
                                 SymbolGlyph($r('sys.symbol.magnifyingglass'))
                                   .fontSize(12)

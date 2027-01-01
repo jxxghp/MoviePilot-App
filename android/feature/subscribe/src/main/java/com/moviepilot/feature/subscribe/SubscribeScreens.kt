@@ -309,6 +309,8 @@ fun SubscriptionsScreen(
         resolveImage = { repository.resolveImageUrl(it, maxWidth = 96) },
     )
     val canAdmin = avatarSession?.permissions?.admin == true
+    val canCalendar = avatarSession?.permissions?.let { it.subscribe && it.features["subscribe.calendar"] != false } == true
+    val canShare = avatarSession?.permissions?.let { it.subscribe && it.features["subscribe.share"] != false } == true
     val editor = remember(avatarScope, canAdmin, musicFeatureEnabled) {
         val initialMusicEnabled = musicFeatureEnabled
         SubscriptionRuleEditor(canAdmin, initialMusicEnabled) {
@@ -610,12 +612,12 @@ fun SubscriptionsScreen(
         onBack = onBack,
         centerTitle = true,
         leadingActions = {
-            ExpressiveHeaderActionButton(
+            if (canCalendar) ExpressiveHeaderActionButton(
                 icon = Icons.Rounded.CalendarMonth,
                 contentDescription = "追剧日历",
                 onClick = onOpenCalendar,
             )
-            ExpressiveHeaderActionButton(
+            if (canShare) ExpressiveHeaderActionButton(
                 icon = Icons.Rounded.LocalFireDepartment,
                 contentDescription = "订阅广场",
                 onClick = onOpenCommunity,
@@ -888,7 +890,7 @@ fun SubscriptionsScreen(
                                 ) {
                                     Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(36.dp))
                                     Text("当前分类暂无订阅条目", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                    Text("可点击底栏「搜索」添加影视剧，或点击左上角「订阅广场」发现热门分享。", color = colors.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                                    Text(if (canShare) "可点击底栏「搜索」添加影视剧，或点击左上角「订阅广场」发现热门分享。" else "可通过搜索添加影视剧。", color = colors.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
                                 }
                             }
                         }

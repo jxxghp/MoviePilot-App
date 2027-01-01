@@ -85,6 +85,8 @@ function formatRuntimeMinutes(durationMs: number): string {
  */
 @Component
 export struct HarmonyMediaServerDetailPage {
+  @Prop canSubscribe: boolean = false;
+  @Prop canSearch: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_PALETTE_ID) paletteId: string = 'harmony_blue';
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
@@ -1264,7 +1266,7 @@ export struct HarmonyMediaServerDetailPage {
                   .fontColor(mpSecondaryText(this.isDark))
                   .width('100%')
               }
-              if (this.resourceSearchEnable) {
+              if (this.canSearch && this.resourceSearchEnable) {
                 Row({ space: 8 }) {
                   NativeAdaptivePill({ title: '普通订阅', selected: this.subscribeMode === 0, onTap: () => { this.subscribeMode = 0; } })
                   NativeAdaptivePill({ title: '自动洗版', selected: this.subscribeMode === 1, onTap: () => { this.subscribeMode = 1; } })
@@ -1283,7 +1285,7 @@ export struct HarmonyMediaServerDetailPage {
           HarmonyFormSectionHeader({ title: '过滤规则（可选）' })
           CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
             Column() {
-              if (this.resourceSearchEnable) {
+              if (this.canSearch && this.resourceSearchEnable) {
                 HarmonyFormInputRow({
                   label: '搜索关键词',
                   value: this.subscribeKeyword,
@@ -2159,7 +2161,9 @@ export struct HarmonyMediaServerDetailPage {
               .width('100%')
             }
 
+            if (this.canSubscribe || (this.canSearch && this.resourceSearchEnable)) {
             Row({ space: 10 }) {
+              if (this.canSubscribe) {
               if (this.isPrimarySubscribed()) {
                 Button() {
                   Row({ space: 6 }) {
@@ -2197,8 +2201,9 @@ export struct HarmonyMediaServerDetailPage {
                 .enabled(!this.mutatingSubscribe)
                 .onClick(() => { this.handleToggleSubscribe(); })
               }
+              }
 
-              if (this.resourceSearchEnable) {
+              if (this.canSearch && this.resourceSearchEnable) {
                 Button() {
                   Row({ space: 6 }) {
                     SymbolGlyph($r('sys.symbol.magnifyingglass'))
@@ -2220,6 +2225,7 @@ export struct HarmonyMediaServerDetailPage {
             }
             .width('100%')
             .constraintSize({ maxWidth: 540 })
+            }
           }
           .width('100%')
           .constraintSize({ maxWidth: HarmonyAdaptiveLayout.DETAIL_BODY_MAX_WIDTH_VP })

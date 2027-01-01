@@ -944,6 +944,8 @@ export interface MpUserItem {
   permDiscovery?: boolean;
   permSearch?: boolean;
   permSubscribe?: boolean;
+  permLibrary?: boolean;
+  permAgent?: boolean;
   permManage?: boolean;
   rawJson?: string;
 }
@@ -960,6 +962,8 @@ export interface MpUserSavePayload {
   permDiscovery: boolean;
   permSearch: boolean;
   permSubscribe: boolean;
+  permLibrary: boolean;
+  permAgent: boolean;
   permManage: boolean;
   /** 昵称及渠道标识编辑值，仓储仅提交与原始设置不同的字段。 */
   profile?: Record<string, string>;
@@ -5380,14 +5384,15 @@ export class MoviePilotRepository {
     return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
   }
 
-  /** 仅请求管理员可见的速率及累计量，拒绝过期会话、业务失败与非成功响应。 */
+  /** 按下载管理权限请求速率及累计量，拒绝过期会话、业务失败与非成功响应。 */
   async fetchDownloaderSample(): Promise<MpDownloaderSample | null> {
-    if (!this.isSuperuser || !this.token || !MoviePilotRepository.isResourceSearchEnabled()) { return null; }
+    const owner = this.settingsSessionGeneration();
+    if (!this.token || !this.canManageDownload(owner)) { return null; }
     const generation = this.nativePasskeySessionGeneration;
     try {
       const response = await this.get(['dashboard', 'downloader']);
       if (generation !== this.nativePasskeySessionGeneration || response.status !== 200 ||
-        !this.isSuperuser || !MoviePilotRepository.isResourceSearchEnabled()) { return null; }
+        !this.canManageDownload(owner)) { return null; }
       const raw = asRec(parseJsonSafe(response.body));
       if (!raw || (raw['success'] !== undefined && raw['success'] !== true)) { return null; }
       const row = raw['success'] === true ? asRec(raw['data']) : raw;
@@ -5436,7 +5441,11 @@ export class MoviePilotRepository {
 
   /** 拉取仪表盘汇总统计；当资源搜索策略关闭或显式禁用时跳过 `dashboard/downloader` 请求。 */
   async fetchDashboardStats(includeDownloader?: boolean, strictWidget: boolean = false): Promise<MpDashboardStats> {
-    const shouldFetchDownloader = includeDownloader !== false && MoviePilotRepository.isResourceSearchEnabled();
+    const admin = strictWidget || harmonyPermissionAllows(this.permissionState, { category: 'admin' });
+    const library = admin || harmonyPermissionAllows(this.permissionState, { category: 'library' });
+    const history = admin || harmonyPermissionAllows(this.permissionState, { category: 'manage', feature: 'manage.history' });
+    const download = admin || harmonyPermissionAllows(this.permissionState, { category: 'manage', feature: 'manage.downloading' });
+    const shouldFetchDownloader = download && includeDownloader !== false && MoviePilotRepository.isResourceSearchEnabled();
     const stats: MpDashboardStats = {
       movieCount: 0, tvCount: 0, episodeCount: 0, userCount: 0, musicCount: 0,
       movieMonthly: 0, tvMonthly: 0, episodeMonthly: 0, musicMonthly: 0,
@@ -5446,12 +5455,12 @@ export class MoviePilotRepository {
     };
     const emptyDownloaderResp: NativeHttpResponse = { status: 200, body: '{}' };
     const results = await Promise.all([
-      this.get(['dashboard', 'statistic']),
-      this.get(['dashboard', 'storage']),
+      library ? this.get(['dashboard', 'statistic']) : Promise.resolve<NativeHttpResponse>(emptyDownloaderResp),
+      admin ? this.get(['dashboard', 'storage']) : Promise.resolve<NativeHttpResponse>(emptyDownloaderResp),
       shouldFetchDownloader ? this.get(['dashboard', 'downloader']) : Promise.resolve<NativeHttpResponse>(emptyDownloaderResp),
-      this.get(['dashboard', 'memory']),
-      this.get(['dashboard', 'transfer']),
-      this.fetchDashboardScheduleRaw(strictWidget)
+      admin ? this.get(['dashboard', 'memory']) : Promise.resolve<NativeHttpResponse>(emptyDownloaderResp),
+      history ? this.get(['dashboard', 'transfer']) : Promise.resolve<NativeHttpResponse>(emptyDownloaderResp),
+      admin ? this.fetchDashboardScheduleRaw(strictWidget) : Promise.resolve<NativeHttpResponse>(emptyDownloaderResp)
     ]);
     if (strictWidget) {
       const labels = ['仪表盘统计', '存储统计', '下载器统计', '内存统计', '流量统计', '计划任务统计'];
@@ -8173,6 +8182,8 @@ export class MoviePilotRepository {
         permDiscovery: boolVal(perms, 'discovery', true),
         permSearch: boolVal(perms, 'search', true),
         permSubscribe: boolVal(perms, 'subscribe', true),
+        permLibrary: boolVal(perms, 'library', false),
+        permAgent: boolVal(perms, 'agent', false),
         permManage: boolVal(perms, 'manage', false),
         rawJson: JSON.stringify(r)
       });
@@ -8215,6 +8226,8 @@ export class MoviePilotRepository {
     categories['discovery'] = payload.permDiscovery;
     categories['search'] = payload.permSearch;
     categories['subscribe'] = payload.permSubscribe;
+    categories['library'] = payload.permLibrary;
+    categories['agent'] = payload.permAgent;
     categories['manage'] = payload.permManage;
     const search = MoviePilotRepository.isResourceSearchEnabled();
     const music = MoviePilotRepository.isMusicEnabled();
@@ -12257,7 +12270,7 @@ export class MoviePilotRepository {
       if (!root) { return null; }
       this.appliedGlobalPolicyRequest = request;
       const lite = strVal(root, 'APP_EDITION') === 'lite';
-      const appAgentEnabled = !lite && parseDefaultEnabledFeature(root, 'APP_AGENT_ENABLE');
+      const appAgentEnabled = this.permissionState.status === 'resolved' && this.permissionState.permissions?.agent === true && !lite && parseDefaultEnabledFeature(root, 'APP_AGENT_ENABLE');
       MoviePilotRepository.setAppAgentEnabled(appAgentEnabled);
       const resourceSearchEnable = parseResourceSearchEnable(root);
       MoviePilotRepository.setAppStorageResourceSearchEnable(resourceSearchEnable);

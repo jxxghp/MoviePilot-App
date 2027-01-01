@@ -18,6 +18,8 @@ object UserFormOptions {
         "search" to "搜索",
         "subscribe" to "订阅",
         "manage" to "管理",
+        "library" to "媒体库",
+        "agent" to "智能助手",
     )
     val features: Map<String, String> = mapOf(
         "discovery.recommend" to "推荐",

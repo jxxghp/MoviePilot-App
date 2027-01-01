@@ -13,8 +13,11 @@ public enum UserManagementPayload {
     if case .object(let stored) = previous["features"] { previousFeatures = stored }
     var changed: [String: JSONValue] = [:]
     for (key, _) in UserFormOptions.categories where key != "search" || search {
-      let value = JSONValue.bool(categories[key] ?? (key != "manage"))
-      if original == nil || value != (previous[key] ?? .bool(key != "manage")) {
+      let value = JSONValue.bool(
+        categories[key] ?? (!["manage", "agent", "library"].contains(key)))
+      if original == nil
+        || value != (previous[key] ?? .bool(!["manage", "agent", "library"].contains(key)))
+      {
         changed[key] = value
       }
     }

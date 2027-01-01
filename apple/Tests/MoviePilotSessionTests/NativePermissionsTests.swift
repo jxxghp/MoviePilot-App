@@ -6,6 +6,23 @@ import Testing
 
 /// 原生权限逐项对照既有用户/功能契约，不访问后端或使用真实账号。
 struct NativePermissionsTests {
+  /// 新分类未获授权时不从发现继承，日历和广场的显式禁用分别生效。
+  @Test func independentlyChecksLibraryAgentAndSubscription() throws {
+    let raw =
+      #"{"library":true,"discovery":false,"subscribe":true,"features":{"subscribe.calendar":false,"subscribe.share":false}}"#
+    let permissions = try JSONDecoder().decode(NativePermissions.self, from: Data(raw.utf8))
+    let member = try SessionUser(
+      id: 1, name: "reader", isSuperuser: false, permissions: permissions)
+    #expect(member.allows(.init(category: .library)))
+    #expect(!member.allows(.init(category: .agent)))
+    #expect(!member.allows(.init(category: .subscribe, feature: "subscribe.calendar")))
+    #expect(!member.allows(.init(category: .subscribe, feature: "subscribe.share")))
+    #expect(!NativePermissions().allows(.library))
+    let viewer = try JSONDecoder().decode(
+      NativePermissions.self, from: Data(#"{"library":true}"#.utf8))
+    #expect(viewer.library && !viewer.subscribe && !viewer.search && !viewer.discovery)
+  }
+
   /// 历史空权限保留三类普通功能，管理和管理员仍默认关闭。
   @Test func preservesLegacyDefaults() throws {
     let permissions = try JSONDecoder().decode(NativePermissions.self, from: Data("{}".utf8))

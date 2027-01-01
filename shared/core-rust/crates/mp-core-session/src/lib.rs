@@ -76,6 +76,8 @@ pub struct NativePermissions {
     pub search: bool,
     pub subscribe: bool,
     pub manage: bool,
+    pub library: bool,
+    pub agent: bool,
     pub admin: bool,
     pub features: BTreeMap<String, bool>,
 }
@@ -89,6 +91,8 @@ impl NativePermissions {
                 search: true,
                 subscribe: true,
                 manage: true,
+                library: true,
+                agent: true,
                 admin: true,
                 features: BTreeMap::new(),
             };
@@ -100,6 +104,8 @@ impl NativePermissions {
                 Some(_) => false,
             }
         };
+        // 兼容旧实例；已支持独立媒体库权限的实例只认明确授予的分类。
+        let legacy = raw.get("library").is_none();
         let mut features = BTreeMap::new();
         if let Some(obj) = raw.get("features").and_then(|v| v.as_object()) {
             for (k, v) in obj {
@@ -109,10 +115,12 @@ impl NativePermissions {
             }
         }
         Self {
-            discovery: flag("discovery", true),
-            search: flag("search", true),
-            subscribe: flag("subscribe", true),
+            discovery: flag("discovery", legacy),
+            search: flag("search", legacy),
+            subscribe: flag("subscribe", legacy),
             manage: flag("manage", false),
+            library: flag("library", false),
+            agent: flag("agent", false),
             admin: false,
             features,
         }
@@ -174,10 +182,14 @@ mod tests {
         assert!(!perms.search);
         assert!(!perms.manage);
         assert!(!perms.admin);
+        assert!(!perms.library && !perms.agent);
         assert!(!perms.allows_feature("plugin.demo.main"));
 
+        let viewer = NativePermissions::from_json(&serde_json::json!({"library": true}), false);
+        assert!(viewer.library && !viewer.subscribe && !viewer.search && !viewer.discovery);
+
         let admin = NativePermissions::from_json(&serde_json::json!({"search": false}), true);
-        assert!(admin.admin && admin.search && admin.manage);
+        assert!(admin.admin && admin.search && admin.manage && admin.library && admin.agent);
     }
 
     #[test]

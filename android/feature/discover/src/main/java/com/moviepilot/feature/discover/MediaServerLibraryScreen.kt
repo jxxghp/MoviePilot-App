@@ -146,7 +146,7 @@ private const val MEDIA_LIBRARY_STALE_MS = 5 * 60_000L
 fun MediaServerLibraryScreen(
     repository: MoviePilotRepository,
     initialLibrary: MediaServerLibraryDto,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     onOpenMedia: (MediaCardItem) -> Unit,
     onPlayMedia: (MediaPlaybackRequest) -> Unit,
     onOpenServerDetail: ((itemId: String, server: String, title: String, poster: String?) -> Unit)? = null,
@@ -330,7 +330,7 @@ fun MediaServerLibraryScreen(
     }
 
     LaunchedEffect(repository, musicFeatureEnabled) {
-        if (!musicFeatureEnabled && isMusicLib) { onBack(); return@LaunchedEffect }
+        if (!musicFeatureEnabled && isMusicLib) { onBack?.invoke(); return@LaunchedEffect }
         coroutineScope {
             if (activeServer.isBlank() || activeLibraryId.isBlank()) {
                 isLoadingLibraries = true

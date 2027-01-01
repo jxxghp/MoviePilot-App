@@ -332,6 +332,11 @@ struct NativeMediaServerLibraryPage: View {
       }
     }
     .task {
+      if activeServer.isEmpty {
+        await loadServersAndLibraries()
+        await loadFavoriteKeys()
+        return
+      }
       async let metaTask: Void = loadServersAndLibraries()
       async let filtersTask: Void = loadFilters()
       async let itemsTask: Void = reloadItems()
@@ -992,7 +997,7 @@ struct NativeMediaServerLibraryPage: View {
     if let endpoint = try? APIEndpoint(
       path: ["mediaserver", "clients"]),
       let list = try? await session.request(
-        endpoint, as: [MediaServerClientSummary].self, requiring: .init(category: .discovery)
+        endpoint, as: [MediaServerClientSummary].self, requiring: .init(category: .library)
       ).value
     {
       servers = list.filter { policyStore.isMusicEnabled || $0.type?.lowercased() != "navidrome" }
@@ -1022,6 +1027,11 @@ struct NativeMediaServerLibraryPage: View {
         }
         serverNormalized = true
       }
+    }
+    guard !activeServer.isEmpty else {
+      // 没有可见服务器时结束首屏加载，让页面展示空状态。
+      isLoading = false
+      return
     }
     await loadLibrariesForActiveServer(selectFirstIfMissing: serverNormalized)
     if serverNormalized {
@@ -1057,7 +1067,7 @@ struct NativeMediaServerLibraryPage: View {
         ]
       ),
       let list = try? await session.request(
-        endpoint, as: [MediaServerLibrarySummary].self, requiring: .init(category: .discovery)
+        endpoint, as: [MediaServerLibrarySummary].self, requiring: .init(category: .library)
       ).value
     else {
       if selectFirstIfMissing, activeLibraryID == nil, !libraries.isEmpty {
@@ -1094,7 +1104,7 @@ struct NativeMediaServerLibraryPage: View {
     guard
       let endpoint = try? APIEndpoint(path: ["mediaserver", "filters"], query: query),
       let options = try? await session.request(
-        endpoint, as: MediaServerFilterOptionsDTO.self, requiring: .init(category: .discovery)
+        endpoint, as: MediaServerFilterOptionsDTO.self, requiring: .init(category: .library)
       ).value
     else { return }
     guard preferenceKey == requestedKey else { return }
@@ -1252,7 +1262,7 @@ struct NativeMediaServerLibraryPage: View {
       ]
     let endpoint = try APIEndpoint(path: ["mediaserver", "browse"], query: query)
     return try await session.request(
-      endpoint, as: MediaServerBrowsePageDTO.self, requiring: .init(category: .discovery)
+      endpoint, as: MediaServerBrowsePageDTO.self, requiring: .init(category: .library)
     ).value
   }
 
@@ -1275,7 +1285,7 @@ struct NativeMediaServerLibraryPage: View {
         timeout: 60
       )
       let result = try await session.request(
-        endpoint, as: MediaServerBrowseIndex.self, requiring: .init(category: .discovery)
+        endpoint, as: MediaServerBrowseIndex.self, requiring: .init(category: .library)
       ).value
       guard !Task.isCancelled, request == indexRequest else { return }
       indexSnapshot = request
@@ -1426,7 +1436,7 @@ struct NativeMediaServerLibraryPage: View {
         query: [URLQueryItem(name: "count", value: "100")]
       ),
       let rows = try? await session.request(
-        endpoint, as: [FavoriteStub].self, requiring: .init(category: .discovery)
+        endpoint, as: [FavoriteStub].self, requiring: .init(category: .library)
       ).value
     else { return }
     var nextKeys: Set<String> = []

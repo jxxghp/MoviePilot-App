@@ -366,6 +366,7 @@ fun FileManagerScreen(
     val smbOnlineStates = remember { mutableStateMapOf<String, Boolean>() }
     var offlineRetryTarget by remember { mutableStateOf<LocalSmbSource?>(null) }
     val session by repository.session.collectAsState()
+    val canBrowseLibrary = (session as? SessionState.Authenticated)?.permissions?.library == true
     val canManage = (session as? SessionState.Authenticated)?.permissions?.manage == true
 
     // 本机 NAS 配置只存在设备上，首次进入文件管理时从 Keystore 加载一次。
@@ -1676,8 +1677,8 @@ fun FileManagerScreen(
                                     }
                                 }
                                 items(files, key = { JsonObject(mapOf("storage" to JsonPrimitive(it.storage), "path" to JsonPrimitive(it.path), "fileid" to JsonPrimitive(it.fileId), "name" to JsonPrimitive(it.name))).toString() }) { file ->
-                                    val playableKind = remember(file.name, file.extension) {
-                                        if (file.type == "dir") null
+                                    val playableKind = remember(file.name, file.extension, canBrowseLibrary) {
+                                        if (file.type == "dir" || !canBrowseLibrary) null
                                         else RustCoreBridge.detectMediaKind(file.extension ?: file.name, false)
                                     }
                                     val folderLabel = strings.text("文件夹")
@@ -4481,7 +4482,8 @@ fun TransferHistoryScreen(
                         val destPlayableKind = remember(rec.status, rec.dest) {
                             if (rec.status && rec.dest.isNotBlank()) RustCoreBridge.detectMediaKind(rec.dest, false) else null
                         }
-                        val canPlayDest = destPlayableKind != null && onPlayMedia != null
+                        val canPlayDest = destPlayableKind != null && onPlayMedia != null &&
+                            (repository.session.value as? SessionState.Authenticated)?.permissions?.library == true
                         val isDownloadingThis = downloadingRecordId == rec.id
                         CinematicPanel(
                             padding = 14.dp,

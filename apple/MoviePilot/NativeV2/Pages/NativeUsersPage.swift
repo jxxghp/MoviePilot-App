@@ -312,6 +312,8 @@ private struct NativeUserRecord: Decodable, Sendable, Identifiable {
     let search: Bool?
     let subscribe: Bool?
     let manage: Bool?
+    let library: Bool?
+    let agent: Bool?
     let features: [String: Bool]?
   }
 
@@ -332,6 +334,8 @@ private struct NativeUserRecord: Decodable, Sendable, Identifiable {
     if permissions?.discovery ?? true { labels.append("发现") }
     if includeSearch, permissions?.search ?? true { labels.append("搜索") }
     if permissions?.subscribe ?? true { labels.append("订阅") }
+    if permissions?.library == true { labels.append("媒体库") }
+    if permissions?.agent == true { labels.append("智能助手") }
     if permissions?.manage ?? false { labels.append("管理") }
     return labels
   }
@@ -382,6 +386,8 @@ private struct NativeUserEditorSheet: View {
   @State private var permDiscovery = true
   @State private var permSearch = true
   @State private var permSubscribe = true
+  @State private var permLibrary = false
+  @State private var permAgent = false
   @State private var permManage = false
   @State private var profileValues: [String: String] = [:]
   @State private var featurePermissions: [String: Bool] = [:]
@@ -580,6 +586,8 @@ private struct NativeUserEditorSheet: View {
           permDiscovery = existing.permissions?.discovery ?? true
           permSearch = existing.permissions?.search ?? true
           permSubscribe = existing.permissions?.subscribe ?? true
+          permLibrary = existing.permissions?.library == true
+          permAgent = existing.permissions?.agent == true
           permManage = existing.permissions?.manage ?? false
         }
       }
@@ -594,6 +602,8 @@ private struct NativeUserEditorSheet: View {
       case "discovery": $permDiscovery
       case "search": $permSearch
       case "subscribe": $permSubscribe
+      case "agent": $permAgent
+      case "library": $permLibrary
       default: $permManage
       }
     let features = UserFormOptions.features.filter {
@@ -701,6 +711,7 @@ private struct NativeUserEditorSheet: View {
         original: existing?.originalPayload,
         categories: [
           "discovery": permDiscovery, "search": permSearch,
+          "agent": permAgent, "library": permLibrary,
           "subscribe": permSubscribe, "manage": permManage,
         ], features: featurePermissions, music: policyStore.isMusicEnabled,
         search: policyStore.isResourceSearchEnabled)

@@ -55,7 +55,7 @@ export struct HarmonyMoreHubPage {
   /** 当前连接的实例地址，用于在存储卡片展示域名。 */
   @Prop serverUrl: string = '';
   /** 由根会话传入的已验证权限；未验证时入口保持隐藏。 */
-  @Prop canDiscover: boolean = false;
+  @Prop showLibrary: boolean = false;
   @Prop canSearch: boolean = false;
   @Prop canManage: boolean = false;
   @Prop canAdmin: boolean = false;
@@ -109,9 +109,6 @@ export struct HarmonyMoreHubPage {
     if (this.canAdmin) {
       return HARMONY_ADMIN_QUICK_TOOLS;
     }
-    if (this.canDiscover) {
-      return [{ id: 'diag_recognize', title: '识别规则', symbolName: 'sys.symbol.magnifyingglass' }];
-    }
     return [];
   }
 
@@ -140,6 +137,9 @@ export struct HarmonyMoreHubPage {
   /** 仅展示当前实例和账号开放的媒体管理入口。 */
   private mediaEntries(): HarmonyMenuRowItem[] {
     const items: HarmonyMenuRowItem[] = [];
+    if (this.showLibrary) {
+      items.push({ routeId: 'media_library', title: this.t('媒体库'), subtitle: '', symbolName: 'sys.symbol.play_fill' });
+    }
     if (this.resourceSearchEnable && this.canSearch) {
       items.push({ routeId: 'resources', title: this.t('站点资源'), subtitle: this.t('多站检索'), symbolName: 'sys.symbol.magnifyingglass' });
     }

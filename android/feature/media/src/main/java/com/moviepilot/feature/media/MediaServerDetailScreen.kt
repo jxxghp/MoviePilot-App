@@ -574,7 +574,10 @@ private fun MediaServerDetailState.DetailContent(
     }
     val density = LocalDensity.current
     val heroHeightPx = with(density) { heroHeight.toPx().coerceAtLeast(1f) }
-    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
+    val grantSession by repository.session.collectAsState()
+    val grants = (grantSession as? com.moviepilot.rustbridge.SessionState.Authenticated)?.permissions
+    val resourceSearchEnabled = repository.resourceSearchEnabled.collectAsState().value &&
+        grants?.search == true && grants.features["search.resource"] != false
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
@@ -1860,12 +1863,14 @@ private fun MediaServerDetailState.DetailContent(
                                 }
 
                                 // 第二行：高频业务动作（订阅 + 搜索资源），按钮视觉权重均衡不拥挤。
-                                if (!isMusicAlbum || resourceSearchEnabled) {
+                                val allowSubscribe = !isMusicAlbum && grants?.subscribe == true &&
+                                    grants.features[if (isTv) "subscribe.tv" else "subscribe.movie"] != false
+                                if (allowSubscribe || resourceSearchEnabled) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        if (!isMusicAlbum) {
+                                        if (allowSubscribe) {
                                             Button(
                                                 onClick = {
                                                     if (isCurrentSubscribed) {

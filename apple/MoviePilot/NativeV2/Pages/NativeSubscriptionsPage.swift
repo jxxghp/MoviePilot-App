@@ -106,6 +106,13 @@ struct NativeSubscriptionsPage: View {
     }
   }
 
+  private var canShare: Bool {
+    session.user.allows(.init(category: .subscribe, feature: "subscribe.share"))
+  }
+  private var canCalendar: Bool {
+    session.user.allows(.init(category: .subscribe, feature: "subscribe.calendar"))
+  }
+
   /// 主体使用连续渐变底色，直接呈现我的订阅全景列表，左上角通过图标进入追剧日历与订阅广场，右上角进入订阅历史。
   var body: some View {
     let resolvedWidth = NativeDeviceLayout.resolvedContainerWidth(containerWidth)
@@ -120,29 +127,33 @@ struct NativeSubscriptionsPage: View {
     .nativeTopNavigationBar()
     .toolbar {
       ToolbarItemGroup(placement: .topBarLeading) {
-        NavigationLink {
-          NativeCalendarPage(session: session)
-        } label: {
-          Image(systemName: "calendar")
+        if canCalendar {
+          NavigationLink {
+            NativeCalendarPage(session: session)
+          } label: {
+            Image(systemName: "calendar")
+          }
+          .tint(.primary)
+          .accessibilityLabel(L10n.text("追剧日历"))
+          .accessibilityIdentifier("native-subscriptions-calendar")
         }
-        .tint(.primary)
-        .accessibilityLabel(L10n.text("追剧日历"))
-        .accessibilityIdentifier("native-subscriptions-calendar")
 
-        NavigationLink {
-          NativeSubscribeCommunityPage(
-            session: session,
-            onSubscribed: {
-              NativePageDataCache.shared.remove("subscriptions|list", session: session)
-              attempt += 1
-            }
-          )
-        } label: {
-          Image(systemName: "flame.fill")
+        if canShare {
+          NavigationLink {
+            NativeSubscribeCommunityPage(
+              session: session,
+              onSubscribed: {
+                NativePageDataCache.shared.remove("subscriptions|list", session: session)
+                attempt += 1
+              }
+            )
+          } label: {
+            Image(systemName: "flame.fill")
+          }
+          .tint(.primary)
+          .accessibilityLabel(L10n.text("订阅广场"))
+          .accessibilityIdentifier("native-subscriptions-community")
         }
-        .tint(.primary)
-        .accessibilityLabel(L10n.text("订阅广场"))
-        .accessibilityIdentifier("native-subscriptions-community")
       }
 
       ToolbarItemGroup(placement: .topBarTrailing) {
@@ -380,7 +391,9 @@ struct NativeSubscriptionsPage: View {
             .transition(.opacity)
         } else if loadFailed && items.isEmpty {
           failureCard
-        } else if items.isEmpty && typeCounts.all == 0 && committedSearch.isEmpty && stateFilter == .all {
+        } else if items.isEmpty && typeCounts.all == 0 && committedSearch.isEmpty
+          && stateFilter == .all
+        {
           welcomingEmptyCard
         } else {
           subscriptionHeroCard
@@ -817,7 +830,9 @@ struct NativeSubscriptionsPage: View {
   private func countFor(_ option: Filter) -> Int {
     if typeCounts.all > 0 {
       switch option {
-      case .all: return policyStore.isMusicEnabled ? typeCounts.all : max(0, typeCounts.all - typeCounts.music)
+      case .all:
+        return policyStore.isMusicEnabled
+          ? typeCounts.all : max(0, typeCounts.all - typeCounts.music)
       case .movie: return typeCounts.movie
       case .tv: return typeCounts.tv
       case .music: return typeCounts.music
@@ -920,7 +935,9 @@ struct NativeSubscriptionsPage: View {
   // MARK: - 单条订阅卡片
 
   /// 单条订阅影院暗卡：支持普通浏览、多选勾选以及自定义排序模式上下调序。
-  private func subscribeCard(_ item: NativeSubscribeItem, index: Int, totalVisible: Int) -> some View {
+  private func subscribeCard(_ item: NativeSubscribeItem, index: Int, totalVisible: Int)
+    -> some View
+  {
     let poster = NativeMediaDetailPage.resolveArtwork(
       item.poster, source: item.mediaSource ?? "themoviedb")
     let backdrop = NativeMediaDetailPage.resolveArtwork(
@@ -974,7 +991,8 @@ struct NativeSubscriptionsPage: View {
                 } label: {
                   Image(systemName: "arrow.up.circle.fill")
                     .font(.title3)
-                    .foregroundStyle(index > 0 ? Color.white.opacity(0.92) : Color.white.opacity(0.32))
+                    .foregroundStyle(
+                      index > 0 ? Color.white.opacity(0.92) : Color.white.opacity(0.32))
                 }
                 .buttonStyle(.plain)
                 .disabled(index <= 0 || isSavingOrder)
@@ -985,7 +1003,8 @@ struct NativeSubscriptionsPage: View {
                   Image(systemName: "arrow.down.circle.fill")
                     .font(.title3)
                     .foregroundStyle(
-                      index + 1 < totalVisible ? Color.white.opacity(0.92) : Color.white.opacity(0.32)
+                      index + 1 < totalVisible
+                        ? Color.white.opacity(0.92) : Color.white.opacity(0.32)
                     )
                 }
                 .buttonStyle(.plain)
@@ -1341,33 +1360,37 @@ struct NativeSubscriptionsPage: View {
           Text("还没有正在追踪的订阅")
             .font(.title3.weight(.bold))
             .foregroundStyle(.primary)
-          Text("去订阅广场发现热门榜单与社区规则，或直接搜索想看的电影与剧集。")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
+          if canShare {
+            Text("去订阅广场发现热门榜单与社区规则，或直接搜索想看的电影与剧集。")
+              .font(.footnote)
+              .foregroundStyle(.secondary)
+              .multilineTextAlignment(.center)
+          }
         }
 
         HStack(spacing: 10) {
-          NavigationLink {
-            NativeSubscribeCommunityPage(
-              session: session,
-              onSubscribed: {
-                NativePageDataCache.shared.remove("subscriptions|list", session: session)
-                attempt += 1
-              }
-            )
-          } label: {
-            Label("逛逛订阅广场", systemImage: "flame.fill")
-              .font(.subheadline.weight(.semibold))
-              .foregroundStyle(.white)
-              .padding(.horizontal, 16)
-              .frame(minHeight: 40)
-              .background {
-                Capsule().fill(accent)
-              }
+          if canShare {
+            NavigationLink {
+              NativeSubscribeCommunityPage(
+                session: session,
+                onSubscribed: {
+                  NativePageDataCache.shared.remove("subscriptions|list", session: session)
+                  attempt += 1
+                }
+              )
+            } label: {
+              Label("逛逛订阅广场", systemImage: "flame.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 40)
+                .background {
+                  Capsule().fill(accent)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("native-subscriptions-empty-community")
           }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("native-subscriptions-empty-community")
 
           if let onOpenGlobalSearch {
             Button(action: onOpenGlobalSearch) {
@@ -1589,7 +1612,9 @@ struct NativeSubscriptionsPage: View {
   }
 
   /// 连接旧服务端时在本地按同一条件筛选、排序并切片，保证降级可用。
-  private func buildLegacySubscribePage(from all: [NativeSubscribeItem], page: Int) -> NativeSubscribePageDTO {
+  private func buildLegacySubscribePage(from all: [NativeSubscribeItem], page: Int)
+    -> NativeSubscribePageDTO
+  {
     let counts = NativeSubscribeTypeCountsDTO(
       all: all.count,
       movie: all.filter { $0.type == "电影" }.count,
@@ -1628,7 +1653,8 @@ struct NativeSubscriptionsPage: View {
       )
     }
     let start = max(0, (page - 1) * pageSize)
-    let slice = start < sorted.count ? Array(sorted[start..<min(start + pageSize, sorted.count)]) : []
+    let slice =
+      start < sorted.count ? Array(sorted[start..<min(start + pageSize, sorted.count)]) : []
     return NativeSubscribePageDTO(
       items: slice,
       total: sorted.count,
@@ -1678,7 +1704,9 @@ struct NativeSubscriptionsPage: View {
   /// 在排序模式下移动已加载订阅并把合并后的完整顺序提交到服务端。
   private func moveSubscribeItem(at index: Int, offset: Int) async {
     let target = index + offset
-    guard items.indices.contains(index), items.indices.contains(target), !isSavingOrder else { return }
+    guard items.indices.contains(index), items.indices.contains(target), !isSavingOrder else {
+      return
+    }
     guard let key = SubscribeOrderMerger.configKey(forMediaType: serverTypeParam) else { return }
     let previousItems = items
     let previousOrder = customOrderIDs

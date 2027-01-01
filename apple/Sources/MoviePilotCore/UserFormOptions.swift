@@ -16,6 +16,8 @@ public enum UserFormOptions {
     ("search", "搜索"),
     ("subscribe", "订阅"),
     ("manage", "管理"),
+    ("library", "媒体库"),
+    ("agent", "智能助手"),
   ]
   public static let features: [(key: String, title: String)] = [
     ("discovery.recommend", "推荐"),

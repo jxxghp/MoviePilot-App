@@ -13,7 +13,8 @@ private struct NativeFileStrings {
   func callAsFunction(_ key: String, _ arguments: CVarArg...) -> String {
     let value = L10n.text(key, language: language)
     guard !arguments.isEmpty else { return value }
-    return String(format: value, locale: Locale(identifier: language.rawValue), arguments: arguments)
+    return String(
+      format: value, locale: Locale(identifier: language.rawValue), arguments: arguments)
   }
 
   /// 为操作结果附上服务端原始错误。
@@ -424,7 +425,9 @@ struct NativeFileManagerPage: View {
       toggleSelection(item)
     } else if item.isDirectory {
       pathStack.append(item)
-    } else if NativeMediaPlaybackLauncher.isPlayableMediaExtension(item.fileExtension) {
+    } else if session.user.allows(.init(category: .library)),
+      NativeMediaPlaybackLauncher.isPlayableMediaExtension(item.fileExtension)
+    {
       Task { await playLocalFile(item) }
     }
   }
@@ -936,7 +939,7 @@ struct NativeFileManagerPage: View {
   /// 单个目录或文件玻璃行；可播放音视频支持一键拉起原生本地播放器及完整长按菜单（整理/重命名/删除）。
   private func fileRow(_ item: NativeFileItem) -> some View {
     let playable =
-      !item.isDirectory
+      !item.isDirectory && session.user.allows(.init(category: .library))
       && NativeMediaPlaybackLauncher.isPlayableMediaExtension(item.fileExtension)
     let isOpeningPlay = playingFilePath == item.path
     let selected = selectedIDs.contains(item.id)
@@ -2069,7 +2072,8 @@ struct NativeManualTransferSheet: View {
     self.fileItems = fileItems
     self.historyLogID = nil
     self.sourceTitleHint =
-      fileItems.count == 1 ? (fileItems.first?.displayName ?? "") : strings("已选 %d 项", fileItems.count)
+      fileItems.count == 1
+      ? (fileItems.first?.displayName ?? "") : strings("已选 %d 项", fileItems.count)
     self.sourcePathHint =
       fileItems.count == 1
       ? (fileItems.first?.path ?? "") : strings("批量手动整理（%d 项）", fileItems.count)
@@ -2556,7 +2560,8 @@ struct NativeManualTransferSheet: View {
             || !episodeOffset.isEmpty
           {
             CinematicFormDivider()
-            compactField(title: t("指定季号"), placeholder: t("留空自动，如 1"), text: $seasonText, numeric: true)
+            compactField(
+              title: t("指定季号"), placeholder: t("留空自动，如 1"), text: $seasonText, numeric: true)
             CinematicFormDivider()
             compactField(title: t("指定集数"), placeholder: t("如 1 或 1-12"), text: $episodeDetail)
             CinematicFormDivider()
@@ -2609,9 +2614,10 @@ struct NativeManualTransferSheet: View {
               } label: {
                 settingsMenuRowContent(
                   title: t("曲目对齐方式"),
-                  value: t(musicTrackMatch == "ignore_duration"
-                    ? "忽略时长"
-                    : (musicTrackMatch == "sequential" ? "按路径顺序" : "严格校验"))
+                  value: t(
+                    musicTrackMatch == "ignore_duration"
+                      ? "忽略时长"
+                      : (musicTrackMatch == "sequential" ? "按路径顺序" : "严格校验"))
                 )
               }
               .buttonStyle(.plain)
@@ -3123,7 +3129,8 @@ struct NativeManualTransferSheet: View {
       let resp = try await session.request(
         endpoint, as: NativeManualTransferEnvelope<NativeManualTransferResultPayload>.self
       ).value
-      let serverMessage = nonEmptyResultMessage(resp.message) ?? nonEmptyResultMessage(resp.data?.message)
+      let serverMessage =
+        nonEmptyResultMessage(resp.message) ?? nonEmptyResultMessage(resp.data?.message)
       if preview {
         previewItems = resp.data?.items ?? []
         if resp.success == false || previewItems.isEmpty {

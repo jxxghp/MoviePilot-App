@@ -1753,3 +1753,7 @@ object RustCoreBridge {
         return PasskeyCallbackOutcomeDto(ok = true, finishBodyJson = finishJson)
     }
 }
+
+/** 委托管理的子项只在分类已授权且未单独撤销时可用。 */
+fun PermissionsFfi.allowsManagement(feature: String): Boolean =
+    admin || (manage && features["manage.$feature"] != false)

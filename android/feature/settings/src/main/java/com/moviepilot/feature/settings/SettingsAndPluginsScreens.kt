@@ -272,7 +272,7 @@ fun SettingsHubScreen(
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val listState = rememberLazyListState()
-    val isAdmin = permissions?.admin != false
+    val isAdmin = permissions?.admin == true
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val appAgentEnabled by repository.appAgentEnabled.collectAsState()
     val siteOwner by repository.globalSearchSession.collectAsState()
@@ -570,10 +570,10 @@ fun SettingsHubScreen(
                         Text(strings.text("通用偏好"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
                         CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
                             Column {
-                                SettingsRow(Icons.Outlined.PlayCircle, strings.text("播放偏好"), playbackPrefs.summaryText(strings), onOpenPlayback)
+                                if (permissions?.library == true) SettingsRow(Icons.Outlined.PlayCircle, strings.text("播放偏好"), playbackPrefs.summaryText(strings), onOpenPlayback)
                                 NativeSettingsDivider()
                                 SettingsRow(Icons.Outlined.Palette, strings.text("外观与主题"), appearance.summaryText(strings), onOpenAppearance)
-                                if (appAgentEnabled && (isAdmin || canShowFloatingAssistant)) {
+                                if (permissions?.agent == true && appAgentEnabled && (isAdmin || canShowFloatingAssistant)) {
                                     NativeSettingsDivider()
                                     SettingsRow(
                                         icon = Icons.Outlined.SmartToy,
