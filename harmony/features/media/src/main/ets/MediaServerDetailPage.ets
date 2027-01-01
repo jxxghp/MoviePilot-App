@@ -35,6 +35,7 @@ import {
   HarmonyHeroMotion,
   HarmonyMediaZoomStore,
   HarmonySkeletonHost,
+  HarmonySkeletonBlock,
   HarmonyEpisodeStripSkeleton,
   HarmonyMediaDetailBodySkeleton,
   HarmonyFormDivider,
@@ -1414,8 +1415,8 @@ export struct HarmonyMediaServerDetailPage {
           if (this.loadingEpisodes && this.episodes.length === 0) {
             ForEach([0, 1, 2, 3], (placeholderIdx: number) => {
               Row({ space: 12 }) {
-                HarmonySkeletonBlock({ w: 22, h: 14, radius: 4 })
-                HarmonySkeletonBlock({ w: '65%', h: 15, radius: 6 })
+                HarmonySkeletonBlock({ blockWidth: 22, blockHeight: 14, cornerRadius: 4 })
+                HarmonySkeletonBlock({ blockWidth: '65%', blockHeight: 15, cornerRadius: 6 })
               }
               .width('100%')
               .padding({ left: 14, right: 14, top: 14, bottom: 14 })

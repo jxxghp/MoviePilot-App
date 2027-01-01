@@ -51,6 +51,7 @@ import {
   harmonyText,
   mpPrimaryText,
   mpSecondaryText,
+  mpMutedText,
   HarmonyDynamicLight,
   HarmonyBottomNavScrollBridge
 } from '@moviepilot/design_system';
