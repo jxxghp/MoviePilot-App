@@ -359,6 +359,8 @@ class MoviePilotRepository internal constructor(
     var cachedInstalledPlugins: List<PluginItemDto>? = null
     @Volatile
     var cachedMarketPlugins: List<PluginItemDto>? = null
+    @Volatile
+    private var legacyPluginMarketSession: SessionState.Authenticated? = null
 
     /** 清空当前会话内存数据缓存（在登出、切换实例或遗忘实例时调用）。 */
     fun clearSessionCaches() {
@@ -372,6 +374,7 @@ class MoviePilotRepository internal constructor(
         cachedSettingsSummary = null
         cachedInstalledPlugins = null
         cachedMarketPlugins = null
+        legacyPluginMarketSession = null
         siteIconCache.clear()
         siteIconNegativeCache.clear()
         mediaLogoCache.clear()
@@ -471,6 +474,7 @@ class MoviePilotRepository internal constructor(
             _pluginInstalledListSync.value = null
             cachedInstalledPlugins = null
             cachedMarketPlugins = null
+            legacyPluginMarketSession = null
             val serverUrl = when (next) {
                 is SessionState.Authenticated -> next.serverUrl
                 is SessionState.NeedsLogin -> next.serverUrl
@@ -8657,6 +8661,12 @@ class MoviePilotRepository internal constructor(
     ): PluginMarketPage? {
         val expected = capturePluginFormSession() ?: return null
         val auth = synchronized(sessionLock) { pluginFormAuth(expected) } ?: return null
+        if (page == 1 && refresh == PluginMarketRefresh.NONE) {
+            val cachedLegacy = synchronized(sessionLock) {
+                if (pluginFormAuth(expected) === auth && legacyPluginMarketSession === auth) cachedMarketPlugins else null
+            }
+            if (cachedLegacy != null) return legacyPluginMarketPage(query, cachedLegacy)
+        }
         val timeout = if (page == 1 && refresh == PluginMarketRefresh.UPSTREAM) 300L else null
         val response = authedRequest(
             listOf("plugin", "market", "page"), query = query.parameters(page, refresh),
@@ -8666,6 +8676,9 @@ class MoviePilotRepository internal constructor(
         currentCoroutineContext().ensureActive()
         if (!isPluginFormSessionCurrent(expected)) return null
         if (page == 1 && response.status in setOf(404, 405)) {
+            synchronized(sessionLock) {
+                if (pluginFormAuth(expected) === auth) legacyPluginMarketSession = auth
+            }
             // 已发布服务端尚未提供分页市场接口，回退旧市场清单并在本地完成筛选、排序。
             val legacy = fetchPluginsInternal(
                 installedOnly = false,
@@ -8675,6 +8688,9 @@ class MoviePilotRepository internal constructor(
             return legacyPluginMarketPage(query, legacy)
         }
         if (response.status !in 200..299) return null
+        synchronized(sessionLock) {
+            if (legacyPluginMarketSession === auth) legacyPluginMarketSession = null
+        }
         val root = extractObject(response.body) ?: return null
         val options = root["options"].asObj()
         if (page == 1 && options == null) return null
