@@ -39,6 +39,7 @@ import com.moviepilot.designsystem.moviePilotText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -432,12 +433,18 @@ private fun TvMainShell(
 
     // 仅在实例地址或令牌真正变更时重建媒体服务器探测与 Tab 缓存，避免资料水合触发重复请求
     val authSessionKey = "${auth.serverUrl}|${auth.token}"
+    val userAvatarUrl = remember(auth.identity.avatar, auth.serverUrl) {
+        repository.resolveImageUrl(auth.identity.avatar)
+    }
     val tabCache = remember(authSessionKey) { TvSessionTabCache() }
     var hasCheckedMediaServers by remember(authSessionKey) { mutableStateOf(false) }
     var hasMediaServer by remember(authSessionKey) { mutableStateOf(false) }
     val showsLibraryTab = !hasCheckedMediaServers || hasMediaServer
     val foreground = rememberForegroundRevision()
     LaunchedEffect(authSessionKey, foreground) {
+        if (foreground > 0) {
+            launch { runCatching { repository.hydrateAuthenticatedSession(skipFreshProfile = false) } }
+        }
         val clients = repository.fetchMediaServerClients()
         val currentKey = (repository.session.value as? SessionState.Authenticated)?.let { "${it.serverUrl}|${it.token}" }
         if (!isActive || currentKey != authSessionKey) return@LaunchedEffect
@@ -461,6 +468,8 @@ private fun TvMainShell(
     val focusManager = LocalFocusManager.current
     val navSelectedFocus = remember { FocusRequester() }
     val searchInputFocus = remember { FocusRequester() }
+    val tabFocusMemories = remember(authSessionKey) { mutableMapOf<TvNavTab, TvFocusMemory>() }
+    val activeTabFocusMemory = tabFocusMemories.getOrPut(selectedTab) { TvFocusMemory() }
     val minimizedAudioRequest = activePlayerRequest?.takeIf { it.isAudio && audioPlayerMinimized }
     val hasModalOverlay = isPlayerFullscreen || openingPlayback != null || pendingSubSheet != null || confirmUnsubscribeTarget != null || versionDialog != null
     val hasOverlay = currentOverlay != null
@@ -468,31 +477,58 @@ private fun TvMainShell(
     val detailOverlayFocusable = hasOverlay && !hasModalOverlay
     var initialShellFocusDone by remember { mutableStateOf(false) }
 
-    // 仅在被浮层/播放器遮盖时清空底层焦点；返回主界面时优先恢复内容区（尤其是隐藏顶栏的片库二级页），不再粗暴拉回顶栏。
+    // 浮层或播放器覆盖期间通过 SideEffect 冻结非片库页签焦点记忆，避免组合阶段直接产生副作用。
+    SideEffect {
+        if (!mainShellFocusable) {
+            activeTabFocusMemory.trackingEnabled = false
+        }
+    }
+
+    // 仅在被浮层/播放器遮盖时清空底层焦点；返回主界面时优先恢复内容区（片库含二级页由 restoreFocusNonce 协同，其余页签由 TvFocusMemory 精准回焦）。
     LaunchedEffect(mainShellFocusable, detailOverlayFocusable, currentOverlay) {
         if (!mainShellFocusable) {
+            activeTabFocusMemory.trackingEnabled = false
             focusManager.clearFocus(force = true)
             return@LaunchedEffect
         }
+        activeTabFocusMemory.trackingEnabled = false
         androidx.compose.runtime.withFrameNanos { }
         when {
             hidesTopBar -> {
                 // 片库二级页（分库浏览/合集/收藏）隐藏了顶栏，必须把焦点交还给当前二级子视图锚点。
+                activeTabFocusMemory.trackingEnabled = true
                 libraryRestoreFocusNonce++
             }
             selectedTab == TvNavTab.Search -> {
+                activeTabFocusMemory.trackingEnabled = true
                 androidx.compose.runtime.withFrameNanos { }
                 if (runCatching { searchInputFocus.requestFocus() }.isFailure) {
                     runCatching { navSelectedFocus.requestFocus() }
                 }
             }
             selectedTab == TvNavTab.Library && initialShellFocusDone -> {
-                // 从详情/播放器返回片库一级中枢时恢复上次聚焦卡片，避免强制回到顶栏重按十余次方向键。
+                // 从详情/播放器返回片库一级中枢时由片库自身 hubItemFocusMap 恢复上次聚焦卡片。
+                activeTabFocusMemory.trackingEnabled = true
                 libraryRestoreFocusNonce++
+            }
+            initialShellFocusDone && activeTabFocusMemory.hasTarget() -> {
+                var restored = activeTabFocusMemory.restore()
+                if (!restored) {
+                    androidx.compose.runtime.withFrameNanos { }
+                    restored = activeTabFocusMemory.restore()
+                }
+                activeTabFocusMemory.trackingEnabled = true
+                if (!restored) {
+                    runCatching { navSelectedFocus.requestFocus() }
+                }
             }
             !initialShellFocusDone -> {
                 initialShellFocusDone = true
+                activeTabFocusMemory.trackingEnabled = true
                 runCatching { navSelectedFocus.requestFocus() }
+            }
+            else -> {
+                activeTabFocusMemory.trackingEnabled = true
             }
         }
     }
@@ -502,6 +538,7 @@ private fun TvMainShell(
         TvCinematicBackdrop(state = backdropState, sharpHero = useSharpHero)
 
         // 保持主 Tab 导航与内容存活于组合树中；打开详情、弹窗或播放器时隐藏并彻底阻断底层焦点进入，返回后零转圈、秒恢复
+        CompositionLocalProvider(LocalTvFocusMemory provides activeTabFocusMemory) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -513,6 +550,7 @@ private fun TvMainShell(
                     selectedTab = selectedTab,
                     hasMediaServer = showsLibraryTab,
                     userName = auth.identity.name,
+                    userAvatarUrl = userAvatarUrl,
                     onSelectTab = {
                         if (it != TvNavTab.Library) librarySubViewActive = false
                         selectedTab = it
@@ -642,6 +680,7 @@ private fun TvMainShell(
                 }
             }
         }
+        }
 
         AnimatedContent(
             targetState = currentOverlay,
@@ -663,6 +702,7 @@ private fun TvMainShell(
                             itemId = overlay.itemId,
                             server = overlay.server,
                             fallbackMedia = overlay.fallbackMedia,
+                            isActiveLayer = detailOverlayFocusable,
                             onBackdropChanged = { backdropState.url = it },
                             onBack = { if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) },
                             onOpenServerItem = { id, srv, title, poster ->
@@ -721,6 +761,7 @@ private fun TvMainShell(
                         TvRoute.ProfileSettings -> TvProfileSettingsScreen(
                             auth = auth,
                             repository = repository,
+                            userAvatarUrl = userAvatarUrl,
                             onBack = { if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) },
                             onSwitchAccount = { showConnectModal = true },
                             onServerSwitched = {

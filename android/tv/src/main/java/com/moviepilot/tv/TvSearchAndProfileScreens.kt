@@ -861,6 +861,7 @@ fun TvProfileSettingsScreen(
     onSwitchAccount: () -> Unit,
     onSignOut: () -> Unit,
     repository: MoviePilotRepository = MoviePilotRepository.shared(LocalContext.current),
+    userAvatarUrl: String? = null,
     onServerSwitched: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -917,12 +918,12 @@ fun TvProfileSettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.brandmark),
-                            contentDescription = "MoviePilot",
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(14.dp)),
+                        TvUserAvatar(
+                            avatarUrl = userAvatarUrl,
+                            userName = auth.identity.name,
+                            size = 54.dp,
+                            shape = RoundedCornerShape(14.dp),
+                            fallbackToBrandmark = true,
                         )
                         Column {
                             Text(

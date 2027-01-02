@@ -1,6 +1,8 @@
 package com.moviepilot.tv
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -24,6 +27,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -35,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -154,7 +159,24 @@ fun TvHomeScreen(
         return
     }
 
+    val discoverListState = rememberLazyListState()
+    var heroActionsFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(heroActionsFocused) {
+        if (heroActionsFocused) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (discoverListState.firstVisibleItemIndex > 0 || discoverListState.firstVisibleItemScrollOffset > 0) {
+                discoverListState.animateScrollToItem(0)
+            }
+        }
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    val heroBringIntoViewSpec = rememberHeroAwareBringIntoViewSpec { heroActionsFocused }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    CompositionLocalProvider(LocalBringIntoViewSpec provides heroBringIntoViewSpec) {
     LazyColumn(
+        state = discoverListState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 18.dp, bottom = 56.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp),
@@ -214,7 +236,10 @@ fun TvHomeScreen(
 
                 Spacer(Modifier.height(4.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.onFocusChanged { heroActionsFocused = it.hasFocus },
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     TvGlassPillButton(
                         text = "查看详情与订阅",
                         icon = Icons.Rounded.AutoAwesome,
@@ -339,6 +364,7 @@ fun TvHomeScreen(
                 }
             }
         }
+    }
     }
 }
 
