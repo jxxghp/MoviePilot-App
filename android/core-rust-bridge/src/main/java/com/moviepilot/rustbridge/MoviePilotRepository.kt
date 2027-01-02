@@ -1749,43 +1749,15 @@ class MoviePilotRepository internal constructor(
         doubanTag: String? = null,
         bangumiCat: String? = null,
     ): List<MediaCardItem> {
-        val query = mutableListOf("page" to page.toString())
-        when (source) {
-            "tmdb_movies", "tmdb_tvs" -> {
-                val mappedSort = when (sort) {
-                    "最新" -> if (source == "tmdb_tvs") "first_air_date.desc" else "release_date.desc"
-                    "高分" -> "vote_average.desc"
-                    else -> "popularity.desc"
-                }
-                query += "sort_by" to mappedSort
-                val genreId = TMDB_GENRE_LABEL_TO_ID[genre]
-                if (!genreId.isNullOrBlank()) query += "with_genres" to genreId
-                val langCode = TMDB_LANG_LABEL_TO_CODE[language]
-                if (!langCode.isNullOrBlank()) query += "with_original_language" to langCode
-            }
-            "douban_movies", "douban_tvs" -> {
-                val mappedSort = when (sort) {
-                    "最新" -> "R"
-                    "高分" -> "S"
-                    else -> "U"
-                }
-                query += "sort" to mappedSort
-                if (!doubanTag.isNullOrBlank() && doubanTag != "全部") {
-                    query += "tags" to doubanTag
-                }
-            }
-            "bangumi" -> {
-                query += "type" to "2"
-                query += "count" to "30"
-                val mappedSort = when (sort) {
-                    "高分" -> "rank"
-                    "最新" -> "date"
-                    else -> "heat"
-                }
-                query += "sort" to mappedSort
-                if (!bangumiCat.isNullOrBlank()) query += "cat" to bangumiCat
-            }
-        }
+        val query = buildExploreQuery(
+            source = source,
+            page = page,
+            genre = genre,
+            sort = sort,
+            language = language,
+            doubanTag = doubanTag,
+            bangumiCat = bangumiCat,
+        )
         return fetchMediaList(listOf("discover", source), query)
     }
 
@@ -11699,11 +11671,88 @@ class MoviePilotRepository internal constructor(
             return ids.map { it to TMDB_GENRE_ID_TO_ZH.getValue(it) }
         }
 
-        private val TMDB_GENRE_LABEL_TO_ID = mapOf(
+        /** TMDB 高分排序时的最低评分人数下限，避免低票冷门条目占满首页。 */
+        const val TMDB_HIGH_RATING_MIN_VOTE_COUNT = 50
+
+        /** TMDB 电影类型中文标签到官方类型 ID 的映射。 */
+        private val TMDB_MOVIE_GENRE_LABEL_TO_ID = mapOf(
             "动作" to "28", "科幻" to "878", "动画" to "16",
             "喜剧" to "35", "剧情" to "18", "悬疑" to "9648",
             "犯罪" to "80", "奇幻" to "14", "冒险" to "12",
         )
+
+        /** TMDB 剧集类型中文标签到官方剧集类型 ID 的映射（含常见简短标签兜底，避免发出电影专属 ID）。 */
+        private val TMDB_TV_GENRE_LABEL_TO_ID = mapOf(
+            "动作冒险" to "10759", "科幻奇幻" to "10765", "动画" to "16",
+            "喜剧" to "35", "剧情" to "18", "悬疑" to "9648",
+            "犯罪" to "80",
+            "动作" to "10759", "冒险" to "10759",
+            "科幻" to "10765", "奇幻" to "10765",
+        )
+
+        /** 按来源（电影/剧集）将 TMDB 中文类型标签映射为对应媒体类型的官方类型 ID。 */
+        fun tmdbGenreIdFor(source: String, genre: String?): String? {
+            val clean = genre?.trim()?.takeIf { it.isNotBlank() && it != "全部类型" } ?: return null
+            return if (source == "tmdb_tvs") {
+                TMDB_TV_GENRE_LABEL_TO_ID[clean]
+            } else {
+                TMDB_MOVIE_GENRE_LABEL_TO_ID[clean]
+            }
+        }
+
+        /** 将客户端 Bangumi 排序标签或代码归一化为 Bangumi v0/subjects 实际支持的 rank/date。 */
+        fun bangumiSortParam(sort: String?): String = when (sort?.trim()?.lowercase()) {
+            "最新", "date", "放送日期" -> "date"
+            else -> "rank"
+        }
+
+        /** 构造 `/api/v1/discover/{source}` 的查询参数，隔离电影与剧集 TMDB 类型表并规避无效排序值。 */
+        fun buildExploreQuery(
+            source: String,
+            page: Int = 1,
+            genre: String? = null,
+            sort: String? = null,
+            language: String? = null,
+            doubanTag: String? = null,
+            bangumiCat: String? = null,
+        ): List<Pair<String, String>> {
+            val query = mutableListOf("page" to page.toString())
+            when (source) {
+                "tmdb_movies", "tmdb_tvs" -> {
+                    val mappedSort = when (sort) {
+                        "最新" -> if (source == "tmdb_tvs") "first_air_date.desc" else "release_date.desc"
+                        "高分" -> "vote_average.desc"
+                        else -> "popularity.desc"
+                    }
+                    query += "sort_by" to mappedSort
+                    if (mappedSort == "vote_average.desc") {
+                        query += "vote_count" to TMDB_HIGH_RATING_MIN_VOTE_COUNT.toString()
+                    }
+                    val genreId = tmdbGenreIdFor(source, genre)
+                    if (!genreId.isNullOrBlank()) query += "with_genres" to genreId
+                    val langCode = TMDB_LANG_LABEL_TO_CODE[language]
+                    if (!langCode.isNullOrBlank()) query += "with_original_language" to langCode
+                }
+                "douban_movies", "douban_tvs" -> {
+                    val mappedSort = when (sort) {
+                        "最新" -> "R"
+                        "高分" -> "S"
+                        else -> "U"
+                    }
+                    query += "sort" to mappedSort
+                    if (!doubanTag.isNullOrBlank() && doubanTag != "全部") {
+                        query += "tags" to doubanTag
+                    }
+                }
+                "bangumi" -> {
+                    query += "type" to "2"
+                    query += "count" to "30"
+                    query += "sort" to bangumiSortParam(sort)
+                    if (!bangumiCat.isNullOrBlank()) query += "cat" to bangumiCat
+                }
+            }
+            return query
+        }
 
         private val TMDB_LANG_LABEL_TO_CODE = mapOf(
             "华语" to "zh", "英语" to "en", "日语" to "ja", "韩语" to "ko",

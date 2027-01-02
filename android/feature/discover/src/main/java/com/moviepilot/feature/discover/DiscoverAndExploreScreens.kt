@@ -2932,6 +2932,23 @@ private data class ExploreSourceTab(val id: String, val brand: String, val sub: 
  * 顶部 6 张品牌来源横滑卡（TMDB 电影/剧集、豆瓣电影/剧集、Bangumi 番剧、音乐榜单与专辑）
  * + 动态源筛选胶囊 + 自动无限分页海报网格 + 音乐专辑详情与播放弹窗。
  */
+/** TMDB 电影探索可选类型（对应 TMDB 电影类型 ID）。 */
+internal val EXPLORE_TMDB_MOVIE_GENRES = listOf("全部类型", "动作", "科幻", "动画", "喜剧", "剧情", "悬疑", "犯罪", "奇幻")
+
+/** TMDB 剧集探索可选类型（对应 TMDB 剧集类型 ID，与 iOS / HarmonyOS 对齐）。 */
+internal val EXPLORE_TMDB_TV_GENRES = listOf("全部类型", "动作冒险", "科幻奇幻", "动画", "喜剧", "剧情", "悬疑", "犯罪")
+
+/** Bangumi 番剧探索支持的排序档位（对齐后端 `v0/subjects` 支持的 `rank` / `date`）。 */
+internal val EXPLORE_BANGUMI_SORTS = listOf("rank" to "评分排行", "date" to "放送日期")
+
+/** 按 TMDB 来源返回对应的类型筛选档位，避免剧集页出现电影专属类型。 */
+internal fun exploreTmdbGenres(source: String): List<String> =
+    if (source == "tmdb_tvs") EXPLORE_TMDB_TV_GENRES else EXPLORE_TMDB_MOVIE_GENRES
+
+/** 切换 TMDB 电影与剧集来源时校验当前类型是否仍有效，不兼容时回退全部类型。 */
+internal fun normalizeExploreTmdbGenre(source: String, genre: String): String =
+    if (genre in exploreTmdbGenres(source)) genre else "全部类型"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExploreScreen(
@@ -2969,10 +2986,10 @@ fun ExploreScreen(
         ).filter { musicFeatureEnabled || it.id != "music" }
     }
     val tmdbSorts = listOf("热门", "最新", "高分")
-    val tmdbGenres = listOf("全部类型", "动作", "科幻", "动画", "喜剧", "剧情", "悬疑", "犯罪", "奇幻")
     val tmdbLangs = listOf("全部语言", "华语", "英语", "日语", "韩语")
     val doubanSorts = listOf("U" to "综合", "R" to "最新上线", "T" to "近期热门", "S" to "高分优先")
     val doubanTags = listOf("全部", "华语", "欧美", "韩国", "日本", "动作", "喜剧", "科幻", "悬疑")
+    val bangumiSorts = EXPLORE_BANGUMI_SORTS
     val bangumiCats = listOf("" to "全部", "1" to "TV", "3" to "剧场版", "2" to "OVA", "5" to "WEB", "0" to "其他")
     val bangumiYears = remember {
         val currentYear = java.time.LocalDate.now().year
@@ -2996,9 +3013,18 @@ fun ExploreScreen(
     var activeLang by rememberSaveable { mutableStateOf("全部语言") }
     var activeDoubanSort by rememberSaveable { mutableStateOf("U") }
     var activeDoubanTag by rememberSaveable { mutableStateOf("全部") }
+    var activeBangumiSort by rememberSaveable { mutableStateOf("rank") }
     var activeBangumiCat by rememberSaveable { mutableStateOf("") }
     var activeBangumiYear by rememberSaveable { mutableStateOf("") }
     var activeMusicFeed by rememberSaveable { mutableStateOf("douban") }
+
+    val activeTmdbGenres = exploreTmdbGenres(activeSource)
+    val effectiveGenre = normalizeExploreTmdbGenre(activeSource, activeGenre)
+    LaunchedEffect(activeSource) {
+        if (activeSource.startsWith("tmdb") && activeGenre !in activeTmdbGenres) {
+            activeGenre = "全部类型"
+        }
+    }
 
     val isPluginRecommendSource = activeSource.startsWith(PLUGIN_RECOMMEND_PREFIX)
     val pluginRecommendApiPath = remember(activeSource) {
@@ -3019,10 +3045,11 @@ fun ExploreScreen(
     val cacheKey = remember(
         activeSource,
         activeSort,
-        activeGenre,
+        effectiveGenre,
         activeLang,
         activeDoubanSort,
         activeDoubanTag,
+        activeBangumiSort,
         activeBangumiCat,
         activeBangumiYear,
         activeMusicFeed,
@@ -3031,8 +3058,8 @@ fun ExploreScreen(
             isPluginRecommendSource -> activeSource
             activeSource == "music" -> "music|$activeMusicFeed"
             activeSource.startsWith("douban") -> "$activeSource|$activeDoubanSort|$activeDoubanTag"
-            activeSource == "bangumi" -> "$activeSource|$activeSort|$activeBangumiCat|$activeBangumiYear"
-            else -> "$activeSource|$activeSort|$activeGenre|$activeLang"
+            activeSource == "bangumi" -> "$activeSource|$activeBangumiSort|$activeBangumiCat|$activeBangumiYear"
+            else -> "$activeSource|$activeSort|$effectiveGenre|$activeLang"
         }
     }
     val initialCached = remember(cacheKey) { repository.cachedExplore[cacheKey] }
@@ -3062,11 +3089,7 @@ fun ExploreScreen(
             repository.fetchRecommendByApiPath("/api/v1/discover/$activeSource?$queryParts", page = targetPage)
         }
         activeSource == "bangumi" -> {
-            val mappedSort = when (activeSort) {
-                "高分" -> "rank"
-                "最新" -> "date"
-                else -> "heat"
-            }
+            val mappedSort = MoviePilotRepository.bangumiSortParam(activeBangumiSort)
             val queryParts = buildList {
                 add("page=$targetPage")
                 add("type=2")
@@ -3080,7 +3103,7 @@ fun ExploreScreen(
         else -> repository.fetchExplore(
             source = activeSource,
             page = targetPage,
-            genre = activeGenre,
+            genre = effectiveGenre,
             sort = activeSort,
             language = activeLang,
             doubanTag = activeDoubanTag,
@@ -3341,30 +3364,34 @@ fun ExploreScreen(
                     LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(doubanTags) { tag -> NativeAdaptivePill(tag, selected = tag == activeDoubanTag, onClick = { activeDoubanTag = tag }) }
                     }
-                } else {
+                } else if (activeSource.startsWith("tmdb")) {
                     LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(tmdbSorts) { s -> NativeAdaptivePill(s, selected = s == activeSort, onClick = { activeSort = s }) }
                     }
                     Spacer(Modifier.height(if (compactHeight) 5.dp else 8.dp))
-                    if (activeSource.startsWith("tmdb")) {
-                        LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(tmdbGenres) { g -> NativeAdaptivePill(g, selected = g == activeGenre, onClick = { activeGenre = g }) }
+                    LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(activeTmdbGenres) { g -> NativeAdaptivePill(g, selected = g == effectiveGenre, onClick = { activeGenre = g }) }
+                    }
+                    Spacer(Modifier.height(if (compactHeight) 5.dp else 8.dp))
+                    LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(tmdbLangs) { l -> NativeAdaptivePill(l, selected = l == activeLang, onClick = { activeLang = l }) }
+                    }
+                } else if (activeSource == "bangumi") {
+                    LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(bangumiSorts) { (code, label) ->
+                            NativeAdaptivePill(label, selected = code == activeBangumiSort, onClick = { activeBangumiSort = code })
                         }
-                        Spacer(Modifier.height(if (compactHeight) 5.dp else 8.dp))
-                        LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(tmdbLangs) { l -> NativeAdaptivePill(l, selected = l == activeLang, onClick = { activeLang = l }) }
+                    }
+                    Spacer(Modifier.height(if (compactHeight) 5.dp else 8.dp))
+                    LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(bangumiCats) { (code, label) ->
+                            NativeAdaptivePill(label, selected = code == activeBangumiCat, onClick = { activeBangumiCat = code })
                         }
-                    } else if (activeSource == "bangumi") {
-                        LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(bangumiCats) { (code, label) ->
-                                NativeAdaptivePill(label, selected = code == activeBangumiCat, onClick = { activeBangumiCat = code })
-                            }
-                        }
-                        Spacer(Modifier.height(if (compactHeight) 5.dp else 8.dp))
-                        LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(bangumiYears) { (code, label) ->
-                                NativeAdaptivePill(label, selected = code == activeBangumiYear, onClick = { activeBangumiYear = code })
-                            }
+                    }
+                    Spacer(Modifier.height(if (compactHeight) 5.dp else 8.dp))
+                    LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(bangumiYears) { (code, label) ->
+                            NativeAdaptivePill(label, selected = code == activeBangumiYear, onClick = { activeBangumiYear = code })
                         }
                     }
                 }

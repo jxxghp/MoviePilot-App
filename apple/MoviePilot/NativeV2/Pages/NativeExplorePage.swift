@@ -147,6 +147,9 @@ struct NativeExplorePage: View {
       selectedExtraID = nil
       selectedSource = targetSource
     }
+    .onChange(of: selectedSource) { newSource in
+      normalizeTMDBFilters(for: newSource)
+    }
     .navigationDestination(
       isPresented: Binding(
         get: { contextDetailIdentity != nil },
@@ -674,16 +677,30 @@ struct NativeExplorePage: View {
       switch selectedSource {
       case .tmdbMovies:
         path = ["discover", "tmdb_movies"]
-        query.append(URLQueryItem(name: "sort_by", value: tmdbSort))
-        if !tmdbGenre.isEmpty { query.append(URLQueryItem(name: "with_genres", value: tmdbGenre)) }
+        let sortValue = tmdbSort == "first_air_date.desc" ? "release_date.desc" : tmdbSort
+        query.append(URLQueryItem(name: "sort_by", value: sortValue))
+        if sortValue == "vote_average.desc" {
+          query.append(URLQueryItem(name: "vote_count", value: Self.tmdbHighRatingMinVoteCount))
+        }
+        let validGenre = Self.tmdbMovieGenres.contains { $0.0 == tmdbGenre } ? tmdbGenre : ""
+        if !validGenre.isEmpty {
+          query.append(URLQueryItem(name: "with_genres", value: validGenre))
+        }
         if !tmdbLanguage.isEmpty {
           query.append(URLQueryItem(name: "with_original_language", value: tmdbLanguage))
         }
         fallbackType = "电影"
       case .tmdbTVs:
         path = ["discover", "tmdb_tvs"]
-        query.append(URLQueryItem(name: "sort_by", value: tmdbSort))
-        if !tmdbGenre.isEmpty { query.append(URLQueryItem(name: "with_genres", value: tmdbGenre)) }
+        let sortValue = tmdbSort == "release_date.desc" ? "first_air_date.desc" : tmdbSort
+        query.append(URLQueryItem(name: "sort_by", value: sortValue))
+        if sortValue == "vote_average.desc" {
+          query.append(URLQueryItem(name: "vote_count", value: Self.tmdbHighRatingMinVoteCount))
+        }
+        let validGenre = Self.tmdbTVGenres.contains { $0.0 == tmdbGenre } ? tmdbGenre : ""
+        if !validGenre.isEmpty {
+          query.append(URLQueryItem(name: "with_genres", value: validGenre))
+        }
         if !tmdbLanguage.isEmpty {
           query.append(URLQueryItem(name: "with_original_language", value: tmdbLanguage))
         }
@@ -717,6 +734,17 @@ struct NativeExplorePage: View {
     return rows.compactMap { $0.value?.project(fallbackType: fallbackType) }
   }
 
+  /// 切换 TMDB 电影/剧集来源时，自动对齐排序字段并清空不兼容的类型 ID。
+  private func normalizeTMDBFilters(for source: NativeExploreSourceKind) {
+    if source == .tmdbMovies {
+      if tmdbSort == "first_air_date.desc" { tmdbSort = "release_date.desc" }
+      if !Self.tmdbMovieGenres.contains(where: { $0.0 == tmdbGenre }) { tmdbGenre = "" }
+    } else if source == .tmdbTVs {
+      if tmdbSort == "release_date.desc" { tmdbSort = "first_air_date.desc" }
+      if !Self.tmdbTVGenres.contains(where: { $0.0 == tmdbGenre }) { tmdbGenre = "" }
+    }
+  }
+
   /// 同页去重保持顺序稳定。
   private func deduplicate(_ list: [NativeExploreItem]) -> [NativeExploreItem] {
     var seen: Set<String> = []
@@ -724,6 +752,9 @@ struct NativeExplorePage: View {
   }
 
   // MARK: - Built-in Filter Dictionaries
+
+  /// TMDB 高分排序时的最低评分人数下限，避免低票冷门条目占满首页。
+  private static let tmdbHighRatingMinVoteCount = "50"
 
   private static let tmdbMovieSorts: [(String, String)] = [
     ("popularity.desc", "热门"),

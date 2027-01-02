@@ -147,8 +147,7 @@ const DOUBAN_TAGS: ExploreFilterOption[] = [
 
 const BANGUMI_SORTS: ExploreFilterOption[] = [
   { value: 'rank', label: '评分排行' },
-  { value: 'date', label: '放送日期' },
-  { value: 'heat', label: '热门' }
+  { value: 'date', label: '放送日期' }
 ];
 
 const BANGUMI_CATS: ExploreFilterOption[] = [

@@ -4824,7 +4824,11 @@ export class MoviePilotRepository {
     let segments: string[] = ['discover', 'tmdb_movies'];
     if (sourceKey === 'tmdb_movies') {
       segments = ['discover', 'tmdb_movies'];
-      q['sort_by'] = sortBy || 'popularity.desc';
+      const movieSort = sortBy || 'popularity.desc';
+      q['sort_by'] = movieSort;
+      if (movieSort === 'vote_average.desc') {
+        q['vote_count'] = '50';
+      }
       if (filters && filters.genreId && filters.genreId.length > 0) {
         q['with_genres'] = filters.genreId;
       }
@@ -4835,6 +4839,9 @@ export class MoviePilotRepository {
       segments = ['discover', 'tmdb_tvs'];
       const tvSort = sortBy === 'release_date.desc' ? 'first_air_date.desc' : (sortBy || 'popularity.desc');
       q['sort_by'] = tvSort;
+      if (tvSort === 'vote_average.desc') {
+        q['vote_count'] = '50';
+      }
       if (filters && filters.genreId && filters.genreId.length > 0) {
         q['with_genres'] = filters.genreId;
       }
@@ -4857,7 +4864,7 @@ export class MoviePilotRepository {
       segments = ['discover', 'bangumi'];
       q['type'] = '2';
       q['count'] = '30';
-      q['sort'] = (filters && filters.bangumiSort) ? filters.bangumiSort : 'rank';
+      q['sort'] = (filters && filters.bangumiSort === 'date') ? 'date' : 'rank';
       if (filters && filters.bangumiCat && filters.bangumiCat.length > 0) {
         q['cat'] = filters.bangumiCat;
       }
