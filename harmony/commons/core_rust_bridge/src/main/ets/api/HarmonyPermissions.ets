@@ -182,9 +182,10 @@ export function harmonyRouteRequirement(route: string): HarmonyPermissionRequire
     case 'files':
     case 'history':
       return { category: 'manage' };
-    case 'users':
     case 'authorizations':
     case 'members_auth':
+      return {};
+    case 'users':
     case 'system_monitor':
     case 'plugins':
     case 'pluginDetail':

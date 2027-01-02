@@ -259,6 +259,21 @@ struct NativeSitesPage: View {
           .buttonStyle(.plain)
           .disabled(state == .testing)
           .accessibilityIdentifier("native-site-test-\(site.id)")
+
+          Menu {
+            siteMenuActions(site)
+          } label: {
+            Image(systemName: "ellipsis")
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(.secondary)
+              .frame(width: 32, height: 32)
+              .background(NativeTheme.chipFill, in: Circle())
+              .frame(minWidth: 44, minHeight: 44)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(L10n.text("更多操作"))
+          .accessibilityIdentifier("native-site-more-\(site.id)")
         }
 
         if let stats {
@@ -273,17 +288,23 @@ struct NativeSitesPage: View {
       inspectingSite = site
     }
     .contextMenu {
-      Button {
-        editingSite = site
-      } label: {
-        Label("编辑站点", systemImage: "pencil")
-      }
-      Divider()
-      Button(role: .destructive) {
-        pendingDeleteSite = site
-      } label: {
-        Label("删除站点", systemImage: "trash")
-      }
+      siteMenuActions(site)
+    }
+  }
+
+  /// PT 站点卡片共用的操作菜单项，供显式 `···` 按钮与长按菜单共享。
+  @ViewBuilder
+  private func siteMenuActions(_ site: NativeSiteItem) -> some View {
+    Button {
+      editingSite = site
+    } label: {
+      Label(L10n.text("编辑站点"), systemImage: "pencil")
+    }
+    Divider()
+    Button(role: .destructive) {
+      pendingDeleteSite = site
+    } label: {
+      Label(L10n.text("删除站点"), systemImage: "trash")
     }
   }
 

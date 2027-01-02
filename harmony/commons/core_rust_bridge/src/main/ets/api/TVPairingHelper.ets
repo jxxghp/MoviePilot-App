@@ -1,7 +1,7 @@
 import { http } from '@kit.NetworkKit';
 
 /**
- * Apple TV 局域网免密扫码配对目标。
+ * 电视端局域网免密扫码配对目标。
  * 严格限制目标必须位于私有局域网 IPv4、回环地址或 `.local` 域名且携带一次性配对令牌，
  * 防止公网恶意二维码套取当前会话访问令牌。
  */
@@ -45,7 +45,7 @@ export function isLocalTvPairingHost(host: string): boolean {
     (a === 192 && b === 168);
 }
 
-/** 解析并校验 Apple TV 配对二维码链接（如 `http://192.168.1.50:54321/pair?t=<token>&code=483-735`）。 */
+/** 解析并校验电视端配对二维码链接（如 `http://192.168.1.50:54321/pair?t=<token>&code=483-735`）。 */
 export function parseTvPairingTarget(raw: string): TvPairingTarget | null {
   const trimmed = raw.trim();
   if (!trimmed) { return null; }
@@ -86,14 +86,14 @@ export function parseTvPairingTarget(raw: string): TvPairingTarget | null {
   };
 }
 
-/** 向局域网 Apple TV 配对端点提交当前实例与访问令牌。 */
+/** 向局域网电视端配对端点提交当前实例与访问令牌。 */
 export async function submitTvPairingAuthorization(
   target: TvPairingTarget,
   serverUrl: string,
   accessToken: string
 ): Promise<TvPairingOutcome> {
   if (!isLocalTvPairingHost(target.host)) {
-    return { ok: false, message: '仅允许向同一局域网内的 Apple TV 发起免密配对' };
+    return { ok: false, message: '仅允许向同一局域网内的电视端发起免密配对' };
   }
   const cleanServer = serverUrl.trim().replace(/\/+$/, '');
   if (!cleanServer || !accessToken.trim()) {
@@ -130,11 +130,11 @@ export async function submitTvPairingAuthorization(
       return { ok: true, message: '' };
     }
     if (resp.responseCode === 403) {
-      return { ok: false, message: '配对二维码已过期，请在 Apple TV 上刷新二维码后重新扫描' };
+      return { ok: false, message: '配对二维码已过期，请在电视端刷新二维码后重新扫描' };
     }
-    return { ok: false, message: parsedMsg || 'Apple TV 验证失败，请刷新电视二维码后重试' };
+    return { ok: false, message: parsedMsg || '电视端验证失败，请刷新电视二维码后重试' };
   } catch {
-    return { ok: false, message: '无法连接到 Apple TV，请确认手机与电视位于同一局域网' };
+    return { ok: false, message: '无法连接到电视端，请确认手机与电视位于同一局域网' };
   } finally {
     client.destroy();
   }

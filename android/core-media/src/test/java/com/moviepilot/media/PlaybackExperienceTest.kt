@@ -336,4 +336,24 @@ class PlaybackExperienceTest {
         val visible = seekBarChapters(episode, durationMs = 2_400_000L, offsetMs = 0L)
         assertEquals(listOf("片头", "片尾", "End Credits"), visible.map { it.title })
     }
+
+    /** 下一集提示卡在长片仅最后 15 秒触发，短视频按 85% 进度兜底；快捷画面比例只在自适应与铺满裁剪间切换。 */
+    @Test fun upNextThresholdAndQuickResizeCycle() {
+        val oneHour = 3_600_000L
+        assertFalse(shouldShowVideoUpNext(positionMs = (oneHour * 0.94).toLong(), durationMs = oneHour))
+        assertFalse(shouldShowVideoUpNext(positionMs = oneHour - 16_000L, durationMs = oneHour))
+        assertTrue(shouldShowVideoUpNext(positionMs = oneHour - 15_000L, durationMs = oneHour))
+        assertTrue(shouldShowVideoUpNext(positionMs = oneHour - 1_000L, durationMs = oneHour))
+        assertFalse(shouldShowVideoUpNext(positionMs = oneHour, durationMs = oneHour))
+
+        // 短视频（20 秒）在 85% 后触发，极短片段（<=10 秒）不触发
+        assertFalse(shouldShowVideoUpNext(positionMs = 15_000L, durationMs = 20_000L))
+        assertTrue(shouldShowVideoUpNext(positionMs = 17_000L, durationMs = 20_000L))
+        assertFalse(shouldShowVideoUpNext(positionMs = 9_000L, durationMs = 10_000L))
+
+        // 画面比例快捷切换只在 0（自适应）与 1（铺满裁剪）间循环，不进入 2（拉伸填充）
+        assertEquals(1, nextQuickVideoResizeMode(0))
+        assertEquals(0, nextQuickVideoResizeMode(1))
+        assertEquals(1, nextQuickVideoResizeMode(2))
+    }
 }

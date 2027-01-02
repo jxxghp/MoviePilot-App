@@ -23,8 +23,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -49,12 +51,15 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.rustbridge.ContinueWatchingItem
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MediaServerBrowseItemDto
@@ -99,6 +104,7 @@ fun TvLibraryScreen(
     onBackdropChanged: (String?) -> Unit,
     onOpenServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
     onQuickPlayServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
+    restoreFocusNonce: Int = 0,
 ) {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("mp_tv_library_prefs", Context.MODE_PRIVATE) }
@@ -116,6 +122,13 @@ fun TvLibraryScreen(
     var shelvesByServer by remember(cache) { mutableStateOf(cached?.shelvesByServer.orEmpty()) }
     var activeSubRoute by remember { mutableStateOf<TvLibrarySubRoute?>(null) }
 
+    // 提升至二级分支上方，返回片库首页时精准保留纵向滚动位置与上次聚焦条目。
+    val hubListState = rememberLazyListState()
+    val hubFocusAnchor = remember { FocusRequester() }
+    val hubItemFocusMap = remember { mutableMapOf<String, FocusRequester>() }
+    var lastFocusedHubKey by remember { mutableStateOf<String?>(null) }
+    var wasInSubRoute by remember { mutableStateOf(false) }
+
     val heroState = remember(cache) { mutableStateOf<TvLibraryHeroItem?>(cached?.heroItem) }
 
     fun displayServerName(server: String): String =
@@ -123,6 +136,30 @@ fun TvLibraryScreen(
 
     LaunchedEffect(activeSubRoute) {
         onSubViewChanged(activeSubRoute != null)
+        if (activeSubRoute != null) {
+            wasInSubRoute = true
+        } else if (wasInSubRoute) {
+            wasInSubRoute = false
+            androidx.compose.runtime.withFrameNanos { }
+            val restored = lastFocusedHubKey?.let { key ->
+                runCatching { hubItemFocusMap[key]?.requestFocus(); true }.getOrDefault(false)
+            } ?: false
+            if (!restored) {
+                runCatching { hubFocusAnchor.requestFocus() }
+            }
+        }
+    }
+
+    LaunchedEffect(restoreFocusNonce) {
+        if (restoreFocusNonce > 0 && activeSubRoute == null) {
+            androidx.compose.runtime.withFrameNanos { }
+            val restored = lastFocusedHubKey?.let { key ->
+                runCatching { hubItemFocusMap[key]?.requestFocus(); true }.getOrDefault(false)
+            } ?: false
+            if (!restored) {
+                runCatching { hubFocusAnchor.requestFocus() }
+            }
+        }
     }
 
     LaunchedEffect(pendingSubRoute) {
@@ -201,7 +238,7 @@ fun TvLibraryScreen(
             val cliDef = async { runCatching { repository.fetchMediaServerClients() }.getOrDefault(emptyList()) }
             val libDef = async { runCatching { repository.fetchMediaServerLibraries() }.getOrDefault(emptyList()) }
             val cwDef = async { runCatching { repository.fetchContinueWatching() }.getOrDefault(emptyList()) }
-            val favDef = async { runCatching { repository.fetchMediaServerFavorites(count = 40, page = 1) }.getOrDefault(emptyList()) }
+            val favDef = async { fetchAllTvServerFavorites(repository) }
             val latDef = async { runCatching { repository.fetchMediaServerLatest() }.getOrDefault(emptyList()) }
             TvLibraryBootstrapBundle(
                 clients = cliDef.await(),
@@ -252,7 +289,7 @@ fun TvLibraryScreen(
     // 收藏变化后局部刷新收藏货架
     LaunchedEffect(repository) {
         repository.favoriteChanges.collect {
-            val fresh = runCatching { repository.fetchMediaServerFavorites(count = 40, page = 1) }.getOrNull() ?: return@collect
+            val fresh = fetchAllTvServerFavorites(repository)
             allFavorites = fresh
             cache?.libraryHub = cache?.libraryHub?.copy(favorites = allFavorites)
         }
@@ -296,6 +333,7 @@ fun TvLibraryScreen(
                 allLibraries = allLibraries,
                 initialServer = sub.initialLibrary?.server?.takeIf { it.isNotBlank() } ?: activeServer,
                 initialLibrary = sub.initialLibrary,
+                restoreFocusNonce = restoreFocusNonce,
                 onBack = { activeSubRoute = null },
                 onBackdropChanged = onBackdropChanged,
                 onOpenServerItem = onOpenServerItem,
@@ -306,6 +344,7 @@ fun TvLibraryScreen(
             TvLibraryFavoritesScreen(
                 favorites = scopedFavorites,
                 serverLabel = displayServerName(activeServer),
+                restoreFocusNonce = restoreFocusNonce,
                 onBack = { activeSubRoute = null },
                 onBackdropChanged = onBackdropChanged,
                 onOpenServerItem = onOpenServerItem,
@@ -316,6 +355,7 @@ fun TvLibraryScreen(
             TvLibraryCollectionsScreen(
                 collections = scopedCollections,
                 serverLabel = displayServerName(activeServer),
+                restoreFocusNonce = restoreFocusNonce,
                 onBack = { activeSubRoute = null },
                 onBackdropChanged = onBackdropChanged,
                 onOpenServerItem = onOpenServerItem,
@@ -333,6 +373,7 @@ fun TvLibraryScreen(
     }
 
     LazyColumn(
+        state = hubListState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 12.dp, bottom = 56.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp),
@@ -429,10 +470,12 @@ fun TvLibraryScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (hero.canDirectPlay) {
                             TvGlassPillButton(
-                                text = if (hero.isContinue) "继续播放" else "立即播放",
+                                text = if (hero.isContinue) moviePilotText("继续播放") else moviePilotText("立即播放"),
                                 icon = Icons.Rounded.PlayArrow,
                                 primary = true,
+                                modifier = Modifier.focusRequester(hubFocusAnchor),
                                 onClick = {
+                                    lastFocusedHubKey = null
                                     onQuickPlayServerItem(
                                         hero.itemId,
                                         hero.server,
@@ -442,37 +485,50 @@ fun TvLibraryScreen(
                                 },
                             )
                             TvGlassPillButton(
-                                text = "详情",
+                                text = moviePilotText("详情"),
                                 icon = Icons.Rounded.Info,
                                 onClick = { onOpenServerItem(hero.itemId, hero.server, hero.title, hero.posterUrl) },
                             )
                         } else {
                             TvGlassPillButton(
-                                text = "查看详情",
+                                text = moviePilotText("查看详情"),
                                 icon = Icons.Rounded.Info,
                                 primary = true,
+                                modifier = Modifier.focusRequester(hubFocusAnchor),
                                 onClick = { onOpenServerItem(hero.itemId, hero.server, hero.title, hero.posterUrl) },
                             )
                         }
                         if (scopedLibraries.isNotEmpty()) {
                             TvGlassPillButton(
-                                text = "浏览片库",
+                                text = moviePilotText("浏览片库"),
                                 icon = Icons.Rounded.GridView,
-                                onClick = { activeSubRoute = TvLibrarySubRoute.Browser(scopedLibraries.first()) },
+                                onClick = {
+                                    lastFocusedHubKey = "btn_browse"
+                                    activeSubRoute = TvLibrarySubRoute.Browser(scopedLibraries.first())
+                                },
+                                modifier = Modifier.focusRequester(hubItemFocusMap.getOrPut("btn_browse") { FocusRequester() }),
                             )
                         }
                         if (scopedCollections.isNotEmpty()) {
                             TvGlassPillButton(
-                                text = "合集",
+                                text = moviePilotText("合集"),
                                 icon = Icons.Rounded.ViewCarousel,
-                                onClick = { activeSubRoute = TvLibrarySubRoute.Collections },
+                                onClick = {
+                                    lastFocusedHubKey = "btn_collections"
+                                    activeSubRoute = TvLibrarySubRoute.Collections
+                                },
+                                modifier = Modifier.focusRequester(hubItemFocusMap.getOrPut("btn_collections") { FocusRequester() }),
                             )
                         }
                         if (scopedFavorites.isNotEmpty()) {
                             TvGlassPillButton(
-                                text = "收藏",
+                                text = moviePilotText("收藏"),
                                 icon = Icons.Rounded.Favorite,
-                                onClick = { activeSubRoute = TvLibrarySubRoute.Favorites },
+                                onClick = {
+                                    lastFocusedHubKey = "btn_favorites"
+                                    activeSubRoute = TvLibrarySubRoute.Favorites
+                                },
+                                modifier = Modifier.focusRequester(hubItemFocusMap.getOrPut("btn_favorites") { FocusRequester() }),
                             )
                         }
                     }
@@ -496,6 +552,7 @@ fun TvLibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         items(scopedContinue, key = { "cw_${it.server}_${it.id}" }) { cw ->
+                            val focusKey = "cw_${cw.server}_${cw.id}"
                             TvLandscapeCard(
                                 title = cw.title,
                                 subtitle = cw.subtitle.ifBlank { displayServerName(cw.server) },
@@ -503,7 +560,9 @@ fun TvLibraryScreen(
                                 badge = if (cw.percent in 1..99) "看到 ${cw.percent}%" else "",
                                 progressFraction = if (cw.percent > 0) cw.percent / 100f else null,
                                 width = 236.dp,
+                                modifier = Modifier.focusRequester(hubItemFocusMap.getOrPut(focusKey) { FocusRequester() }),
                                 onFocused = {
+                                    lastFocusedHubKey = focusKey
                                     heroState.value = cw.toTvHero()
                                     onBackdropChanged(cw.image)
                                 },
@@ -524,13 +583,16 @@ fun TvLibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         items(scopedFavorites.take(16), key = { "fav_${it.serverName}_${it.serverItemId}_${it.title}" }) { item ->
+                            val focusKey = "fav_${item.serverName}_${item.serverItemId}_${item.title}"
                             val sub = listOf(item.year, item.type).filter { it.isNotBlank() }.joinToString(" · ")
                             TvLandscapeCard(
                                 title = item.title,
                                 subtitle = sub,
                                 imageUrl = item.backdropPath?.takeIf { it.isNotBlank() } ?: item.posterPath,
                                 width = 204.dp,
+                                modifier = Modifier.focusRequester(hubItemFocusMap.getOrPut(focusKey) { FocusRequester() }),
                                 onFocused = {
+                                    lastFocusedHubKey = focusKey
                                     heroState.value = item.toTvHero()
                                     onBackdropChanged(item.backdropPath?.takeIf { it.isNotBlank() } ?: item.posterPath)
                                 },
@@ -566,13 +628,19 @@ fun TvLibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         items(scopedLibraries, key = { "mylib_${it.server}_${it.id}_${it.name}" }) { lib ->
+                            val focusKey = "mylib_${lib.server}_${lib.id}"
                             TvLibraryTileCard(
                                 library = lib,
                                 width = 214.dp,
+                                modifier = Modifier.focusRequester(hubItemFocusMap.getOrPut(focusKey) { FocusRequester() }),
                                 onFocused = {
+                                    lastFocusedHubKey = focusKey
                                     if (!lib.imageUrl.isNullOrBlank()) onBackdropChanged(lib.imageUrl)
                                 },
-                                onClick = { activeSubRoute = TvLibrarySubRoute.Browser(lib) },
+                                onClick = {
+                                    lastFocusedHubKey = focusKey
+                                    activeSubRoute = TvLibrarySubRoute.Browser(lib)
+                                },
                             )
                         }
                     }
@@ -589,13 +657,18 @@ fun TvLibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         items(scopedCollections.take(12), key = { "col_${it.server}_${it.itemId}" }) { col ->
+                            val focusKey = "col_${col.server}_${col.itemId}"
                             val img = col.backdrop ?: col.thumb ?: col.poster ?: col.imageUrl
                             TvLandscapeCard(
                                 title = col.title,
                                 subtitle = col.subtitle.ifBlank { "系列合集" },
                                 imageUrl = img,
                                 width = 218.dp,
-                                onFocused = { onBackdropChanged(img) },
+                                modifier = Modifier.focusRequester(hubItemFocusMap.getOrPut(focusKey) { FocusRequester() }),
+                                onFocused = {
+                                    lastFocusedHubKey = focusKey
+                                    onBackdropChanged(img)
+                                },
                                 onClick = { onOpenServerItem(col.itemId, col.server, col.title, col.poster ?: img) },
                             )
                         }
@@ -627,6 +700,7 @@ fun TvLibraryScreen(
                             horizontalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
                             items(shelf.items, key = { "sh_${shelf.library.id}_${it.itemId}" }) { entry ->
+                                val focusKey = "sh_${shelf.library.id}_${entry.itemId}"
                                 val img = entry.poster ?: entry.imageUrl ?: entry.thumb ?: entry.backdrop
                                 val isMusic = shelf.isMusic || entry.isMusicItem
                                 TvPosterCard(
@@ -641,7 +715,9 @@ fun TvLibraryScreen(
                                     width = if (isMusic) 154.dp else 152.dp,
                                     aspectRatio = if (isMusic) 1f else (2f / 3f),
                                     placeholderIcon = if (isMusic) Icons.Rounded.Album else null,
+                                    modifier = Modifier.focusRequester(hubItemFocusMap.getOrPut(focusKey) { FocusRequester() }),
                                     onFocused = {
+                                        lastFocusedHubKey = focusKey
                                         heroState.value = entry.toTvHero()
                                         onBackdropChanged(entry.backdrop ?: img)
                                     },
@@ -702,12 +778,18 @@ private fun TvLibraryBrowserScreen(
     allLibraries: List<MediaServerLibraryDto>,
     initialServer: String,
     initialLibrary: MediaServerLibraryDto?,
+    restoreFocusNonce: Int = 0,
     onBack: () -> Unit,
     onBackdropChanged: (String?) -> Unit,
     onOpenServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
 ) {
     fun displayServerName(server: String): String =
         if (server == "MoviePilot Local") "本地" else server
+
+    val backFocus = remember { FocusRequester() }
+    val firstGridFocus = remember { FocusRequester() }
+    var lastFocusedItemId by remember { mutableStateOf<String?>(null) }
+    val itemFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
 
     var loadedLibraries by remember(allLibraries) { mutableStateOf(allLibraries) }
     LaunchedEffect(repository, allLibraries) {
@@ -811,6 +893,22 @@ private fun TvLibraryBrowserScreen(
         loadingItems = false
     }
 
+    // 进入分库或从详情页返回二级分库时恢复焦点，避免顶栏隐藏后整屏失焦。
+    LaunchedEffect(restoreFocusNonce, loadingItems, items.isNotEmpty()) {
+        if (!loadingItems) {
+            androidx.compose.runtime.withFrameNanos { }
+            val restored = lastFocusedItemId?.let { id ->
+                runCatching { itemFocusRequesters[id]?.requestFocus(); true }.getOrDefault(false)
+            } ?: false
+            if (!restored) {
+                val landedFirst = items.isNotEmpty() && runCatching { firstGridFocus.requestFocus(); true }.getOrDefault(false)
+                if (!landedFirst) {
+                    runCatching { backFocus.requestFocus() }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(selectedLib, sortIndex, playedIndex, gridState) {
         val lib = selectedLib ?: return@LaunchedEffect
         snapshotFlow {
@@ -835,8 +933,9 @@ private fun TvLibraryBrowserScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             TvGlassPillButton(
-                text = "片库",
+                text = moviePilotText("片库"),
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                modifier = Modifier.focusRequester(backFocus),
                 onClick = onBack,
             )
 
@@ -914,9 +1013,11 @@ private fun TvLibraryBrowserScreen(
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(items, key = { "${it.server}_${it.itemId}" }) { entry ->
+                    itemsIndexed(items, key = { _, it -> "${it.server}_${it.itemId}" }) { index, entry ->
                         val poster = entry.poster ?: entry.imageUrl ?: entry.thumb ?: entry.backdrop
                         val isMusicEntry = isMusicMode || entry.isMusicItem
+                        val itemKey = "${entry.server}_${entry.itemId}"
+                        val itemFocus = itemFocusRequesters.getOrPut(itemKey) { FocusRequester() }
                         TvPosterCard(
                             title = entry.title,
                             subtitle = if (isMusicEntry) {
@@ -932,7 +1033,13 @@ private fun TvLibraryBrowserScreen(
                                 entry.isAudioTrack -> Icons.Rounded.MusicNote
                                 else -> null
                             },
-                            onFocused = { onBackdropChanged(entry.backdrop ?: poster) },
+                            modifier = Modifier
+                                .focusRequester(itemFocus)
+                                .then(if (index == 0) Modifier.focusRequester(firstGridFocus) else Modifier),
+                            onFocused = {
+                                lastFocusedItemId = itemKey
+                                onBackdropChanged(entry.backdrop ?: poster)
+                            },
                             onClick = { onOpenServerItem(entry.itemId, entry.server, entry.title, poster) },
                         )
                     }
@@ -962,12 +1069,15 @@ private fun TvLibraryBrowserScreen(
 private fun TvLibraryFavoritesScreen(
     favorites: List<MediaCardItem>,
     serverLabel: String,
+    restoreFocusNonce: Int = 0,
     onBack: () -> Unit,
     onBackdropChanged: (String?) -> Unit,
     onOpenServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
 ) {
     val filters = remember { listOf("全部", "电影", "剧集", "音乐") }
     var selectedFilter by remember { mutableStateOf("全部") }
+    val backFocus = remember { FocusRequester() }
+    val firstFavFocus = remember { FocusRequester() }
     val filtered = remember(favorites, selectedFilter) {
         when (selectedFilter) {
             "电影" -> favorites.filter { it.type.contains("电影") || it.type.equals("movie", ignoreCase = true) }
@@ -983,14 +1093,27 @@ private fun TvLibraryFavoritesScreen(
         }
     }
 
+    LaunchedEffect(restoreFocusNonce, filtered.isNotEmpty()) {
+        androidx.compose.runtime.withFrameNanos { }
+        val landedFirst = filtered.isNotEmpty() && runCatching { firstFavFocus.requestFocus(); true }.getOrDefault(false)
+        if (!landedFirst) {
+            runCatching { backFocus.requestFocus() }
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize().padding(top = 24.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            TvGlassPillButton(text = "片库", icon = Icons.AutoMirrored.Rounded.ArrowBack, onClick = onBack)
-            Text("我的收藏", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            TvGlassPillButton(
+                text = moviePilotText("片库"),
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                modifier = Modifier.focusRequester(backFocus),
+                onClick = onBack,
+            )
+            Text(moviePilotText("我的收藏"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             if (serverLabel.isNotBlank()) {
                 TvMetaPill(text = serverLabel)
             }
@@ -1011,7 +1134,7 @@ private fun TvLibraryFavoritesScreen(
                 verticalArrangement = Arrangement.spacedBy(22.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                items(filtered, key = { "allfav_${it.serverName}_${it.serverItemId}_${it.title}" }) { item ->
+                itemsIndexed(filtered, key = { _, it -> "allfav_${it.serverName}_${it.serverItemId}_${it.title}" }) { index, item ->
                     val isMusic = item.type.contains("音乐") || item.type.equals("music", ignoreCase = true)
                     TvPosterCard(
                         title = item.title,
@@ -1019,6 +1142,7 @@ private fun TvLibraryFavoritesScreen(
                         imageUrl = item.posterPath ?: item.backdropPath,
                         aspectRatio = if (isMusic) 1f else (2f / 3f),
                         placeholderIcon = if (isMusic) Icons.Rounded.MusicNote else null,
+                        modifier = if (index == 0) Modifier.focusRequester(firstFavFocus) else Modifier,
                         onFocused = { onBackdropChanged(item.backdropPath ?: item.posterPath) },
                         onClick = {
                             val sid = item.serverItemId ?: item.mediaId.orEmpty()
@@ -1037,17 +1161,32 @@ private fun TvLibraryFavoritesScreen(
 private fun TvLibraryCollectionsScreen(
     collections: List<MediaServerBrowseItemDto>,
     serverLabel: String,
+    restoreFocusNonce: Int = 0,
     onBack: () -> Unit,
     onBackdropChanged: (String?) -> Unit,
     onOpenServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
 ) {
+    val backFocus = remember { FocusRequester() }
+    val firstColFocus = remember { FocusRequester() }
+    LaunchedEffect(restoreFocusNonce, collections.isNotEmpty()) {
+        androidx.compose.runtime.withFrameNanos { }
+        val landedFirst = collections.isNotEmpty() && runCatching { firstColFocus.requestFocus(); true }.getOrDefault(false)
+        if (!landedFirst) {
+            runCatching { backFocus.requestFocus() }
+        }
+    }
     Column(modifier = Modifier.fillMaxSize().padding(top = 24.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            TvGlassPillButton(text = "片库", icon = Icons.AutoMirrored.Rounded.ArrowBack, onClick = onBack)
+            TvGlassPillButton(
+                text = moviePilotText("片库"),
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                modifier = Modifier.focusRequester(backFocus),
+                onClick = onBack,
+            )
             Text("系列合集", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             if (serverLabel.isNotBlank()) {
                 TvMetaPill(text = serverLabel)
@@ -1068,12 +1207,13 @@ private fun TvLibraryCollectionsScreen(
                 verticalArrangement = Arrangement.spacedBy(24.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                items(collections, key = { "allcol_${it.server}_${it.itemId}" }) { col ->
+                itemsIndexed(collections, key = { _, it -> "allcol_${it.server}_${it.itemId}" }) { index, col ->
                     val img = col.backdrop ?: col.thumb ?: col.poster ?: col.imageUrl
                     TvLandscapeCard(
                         title = col.title,
                         subtitle = col.subtitle.ifBlank { "系列合集" },
                         imageUrl = img,
+                        modifier = if (index == 0) Modifier.focusRequester(firstColFocus) else Modifier,
                         onFocused = { onBackdropChanged(img) },
                         onClick = { onOpenServerItem(col.itemId, col.server, col.title, col.poster ?: img) },
                     )
@@ -1081,6 +1221,16 @@ private fun TvLibraryCollectionsScreen(
             }
         }
     }
+}
+
+/** 跨服务器拉取最多两页（240 条）收藏，避免多服务器场景下前 40 条被单服占满导致其他服务器显示 0 收藏。 */
+private suspend fun fetchAllTvServerFavorites(repository: MoviePilotRepository): List<MediaCardItem> {
+    val first = runCatching { repository.fetchFavoritePage(count = 120, page = 1) }.getOrNull()
+        ?: return runCatching { repository.fetchMediaServerFavorites(count = 120, page = 1) }.getOrDefault(emptyList())
+    if (!first.hasMore) return first.items
+    val second = runCatching { repository.fetchFavoritePage(count = 120, page = 2) }.getOrNull()
+    return (first.items + second?.items.orEmpty())
+        .distinctBy { (it.serverName ?: it.source) to (it.serverItemId ?: it.resolvedId) }
 }
 
 // MARK: - 内部数据辅助模型

@@ -37,6 +37,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
@@ -115,6 +117,7 @@ import com.moviepilot.designsystem.nativePosterGridSkeletonItems
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
+import com.moviepilot.rustbridge.MEDIA_SERVER_LIBRARY_PAGE_SIZE
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MediaServerBrowseIndexEntry
 import com.moviepilot.rustbridge.MediaServerBrowseItemDto
@@ -210,9 +213,21 @@ fun MediaServerLibraryScreen(
         keyword = committedSearch,
     )
     val localLibrary = query.server == "MoviePilot Local"
-    val pager = remember(repository, query) {
+    val pager = remember(repository, query, prefs.sortOrder) {
         MediaServerBrowsePager(boundLocalLibrary = localLibrary) { startIndex ->
-            query.fetchPage(repository, startIndex)
+            repository.fetchMediaServerBrowse(
+                server = query.server,
+                libraryId = query.libraryId,
+                sortBy = query.sortBy,
+                sortOrder = prefs.sortOrder,
+                genre = query.genre,
+                year = query.year,
+                playedFilter = query.playedFilter,
+                keyword = query.keyword,
+                startIndex = startIndex,
+                limit = MEDIA_SERVER_LIBRARY_PAGE_SIZE,
+                itemType = query.itemType,
+            )
         }
     }
     val browseState by pager.state.collectAsState()
@@ -687,6 +702,21 @@ fun MediaServerLibraryScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!prefs.isDefault || committedSearch.isNotBlank()) {
+                                item(key = "filter_reset") {
+                                    NativeAdaptivePill(
+                                        title = strings.text("重置"),
+                                        selected = false,
+                                        icon = Icons.Rounded.Refresh,
+                                        tint = colors.warning,
+                                        onClick = {
+                                            updatePreferences(MediaServerLibraryPreferences())
+                                            searchText = ""
+                                            committedSearch = ""
+                                        },
+                                    )
+                                }
+                            }
                             val sorts = listOf(
                                 "date_created" to "最近入库",
                                 "premiere_date" to "发行日期",
@@ -694,10 +724,28 @@ fun MediaServerLibraryScreen(
                                 "name" to "名称排序",
                             )
                             items(sorts) { (key, label) ->
+                                val isSelected = prefs.sortBy == key
                                 NativeAdaptivePill(
                                     title = label,
-                                    selected = prefs.sortBy == key,
-                                    onClick = { updatePreferences(prefs.copy(sortBy = key)) },
+                                    selected = isSelected,
+                                    icon = if (isSelected) {
+                                        if (prefs.sortOrder == "asc") Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        if (isSelected) {
+                                            val toggled = if (prefs.sortOrder == "asc") "desc" else "asc"
+                                            updatePreferences(prefs.copy(sortOrder = toggled))
+                                        } else {
+                                            updatePreferences(
+                                                prefs.copy(
+                                                    sortBy = key,
+                                                    sortOrder = defaultMediaLibrarySortOrder(key),
+                                                ),
+                                            )
+                                        }
+                                    },
                                 )
                             }
                             items(listOf("all" to "全部状态", "unplayed" to "未观看", "played" to "已观看")) { (key, label) ->
@@ -1178,53 +1226,63 @@ private fun MediaLibraryAlphabet(
     val currentSelect by rememberUpdatedState(onSelect)
     val label = rememberMoviePilotStrings().text("媒体库首字母索引")
     BoxWithConstraints(
-        modifier = modifier.width(18.dp).semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
+        modifier = modifier.width(40.dp).semantics { contentDescription = label },
+        contentAlignment = Alignment.CenterEnd,
     ) {
         val rowHeight = minOf(maxHeight / letters.size, 13.dp)
         Column(
-            modifier = Modifier.pointerInput(available, rowHeight) {
-                var previous: String? = null
-                detectVerticalDragGestures(
-                    onDragEnd = { previous = null },
-                    onDragCancel = { previous = null },
-                ) { change, _ ->
-                    val row = (change.position.y / rowHeight.toPx()).toInt()
-                    val letter = letters.getOrNull(row)
-                    if (change.position.y >= 0f && letter != null && letter in available && letter != previous) {
-                        previous = letter
-                        currentSelect(letter, true)
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(available, rowHeight) {
+                    var previous: String? = null
+                    detectVerticalDragGestures(
+                        onDragEnd = { previous = null },
+                        onDragCancel = { previous = null },
+                    ) { change, _ ->
+                        val row = (change.position.y / rowHeight.toPx()).toInt()
+                        val letter = letters.getOrNull(row)
+                        if (change.position.y >= 0f && letter != null && letter in available && letter != previous) {
+                            previous = letter
+                            currentSelect(letter, true)
+                        }
                     }
-                }
-            },
+                },
+            horizontalAlignment = Alignment.End,
         ) {
             letters.forEach { letter ->
                 val enabled = letter in available
                 val active = letter == selected
                 Box(
-                    modifier = Modifier.fillMaxWidth().height(rowHeight)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(rowHeight)
                         .clickable(enabled = enabled) { onSelect(letter, false) }
                         .semantics { contentDescription = letter }
                         .testTag("media-library-index-$letter"),
-                    contentAlignment = Alignment.Center,
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
-                    Text(
-                        text = letter,
-                        modifier = Modifier
-                            .background(if (active) colors.accent else Color.Transparent, CircleShape)
-                            .padding(horizontal = 2.dp),
-                        style = TextStyle(shadow = Shadow(
-                            color = if (colors.isDark) Color.Black else Color.White,
-                            blurRadius = 2f,
-                        )),
-                        fontWeight = FontWeight.SemiBold,
-                        color = when {
-                            active -> Color.White
-                            enabled -> colors.textPrimary
-                            else -> colors.textMuted.copy(alpha = 0.5f)
-                        },
-                        fontSize = minOf(10f, (rowHeight.value - 2).coerceAtLeast(6f)).sp,
-                    )
+                    Box(
+                        modifier = Modifier.width(18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = letter,
+                            modifier = Modifier
+                                .background(if (active) colors.accent else Color.Transparent, CircleShape)
+                                .padding(horizontal = 2.dp),
+                            style = TextStyle(shadow = Shadow(
+                                color = if (colors.isDark) Color.Black else Color.White,
+                                blurRadius = 2f,
+                            )),
+                            fontWeight = FontWeight.SemiBold,
+                            color = when {
+                                active -> Color.White
+                                enabled -> colors.textPrimary
+                                else -> colors.textMuted.copy(alpha = 0.5f)
+                            },
+                            fontSize = minOf(10f, (rowHeight.value - 2).coerceAtLeast(6f)).sp,
+                        )
+                    }
                 }
             }
         }

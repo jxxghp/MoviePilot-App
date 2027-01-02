@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image as GlanceImage
@@ -1060,13 +1061,8 @@ private fun PluginWidgetCardContent(
 
             if (!isSmall && appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
                 GlanceSpacer(GlanceModifier.glanceWidth(6.dp))
-                GlanceText(
-                    text = "↻",
-                    style = TextStyle(
-                        color = ColorProvider(palette.accent),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
+                GlanceBox(
+                    contentAlignment = GlanceAlignment.Center,
                     modifier = GlanceModifier
                         .cornerRadius(10.dp)
                         .background(ColorProvider(palette.surfaceSecondary))
@@ -1075,8 +1071,15 @@ private fun PluginWidgetCardContent(
                                 actionParametersOf(WidgetIdParamKey to appWidgetId),
                             ),
                         )
-                        .glancePadding(horizontal = 8.dp, vertical = 3.dp),
-                )
+                        .glancePadding(horizontal = 6.dp, vertical = 4.dp),
+                ) {
+                    GlanceImage(
+                        provider = ImageProvider(R.drawable.ic_widget_refresh),
+                        contentDescription = "刷新",
+                        colorFilter = ColorFilter.tint(ColorProvider(palette.accent)),
+                        modifier = GlanceModifier.glanceSize(14.dp),
+                    )
+                }
             }
         }
 

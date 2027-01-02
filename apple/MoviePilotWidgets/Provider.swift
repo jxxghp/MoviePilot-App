@@ -286,21 +286,90 @@ struct MoviePilotNowPlayingProvider: TimelineProvider {
     }
   }
 
+  /// 播放态超过 6 小时未刷新时自动降级为暂停态，避免后台进程被系统回收后长期残留幽灵播放状态。
+  private static let playingStaleInterval: TimeInterval = 6 * 3600
+  /// 会话快照超过 24 小时未刷新时降级为空闲态。
+  private static let sessionIdleInterval: TimeInterval = 24 * 3600
+
   /// 生成当前播控状态时间线，空闲或播放变更均由宿主及交互 Intent 主动触发即时刷新。
   func getTimeline(
     in context: Context, completion: @escaping (Timeline<NowPlayingWidgetEntry>) -> Void
   ) {
-    let entry = loadCurrentEntry()
-    let nextDate = Date().addingTimeInterval(entry.snapshot.active ? 300 : 1800)
-    completion(Timeline(entries: [entry], policy: .after(nextDate)))
+    let now = Date()
+    let entry = loadCurrentEntry(at: now)
+    var entries = [entry]
+    if entry.snapshot.active, entry.snapshot.isPlaying, entry.snapshot.updatedAt > 0 {
+      let staleDate = Date(timeIntervalSince1970: entry.snapshot.updatedAt + Self.playingStaleInterval)
+      if staleDate > now {
+        var pausedSnap = entry.snapshot
+        pausedSnap.isPlaying = false
+        entries.append(
+          NowPlayingWidgetEntry(
+            date: staleDate, snapshot: pausedSnap, artworkData: entry.artworkData))
+      }
+    }
+    let nextDate = now.addingTimeInterval(entry.snapshot.active ? 300 : 1800)
+    completion(Timeline(entries: entries, policy: .after(nextDate)))
   }
 
-  private func loadCurrentEntry() -> NowPlayingWidgetEntry {
-    let snap = PluginWidgetFileStore.readNowPlaying()
+  /// 读取本地正在播放快照，并结合会话存续与时间戳新鲜度执行过期降级。
+  private func loadCurrentEntry(at now: Date = Date()) -> NowPlayingWidgetEntry {
+    let raw = PluginWidgetFileStore.readNowPlaying()
+    let snap = Self.sanitizedSnapshot(raw, at: now)
     let art =
       snap.active && !snap.artworkFileName.isEmpty
       ? PluginWidgetFileStore.readArtworkData(fileName: snap.artworkFileName) : nil
-    return NowPlayingWidgetEntry(date: Date(), snapshot: snap, artworkData: art)
+    return NowPlayingWidgetEntry(date: now, snapshot: snap, artworkData: art)
+  }
+
+  /// 检查快照是否因账号登出、凭据失效或长时间未更新而过期，按需降级为暂停或空闲态。
+  private static func sanitizedSnapshot(_ raw: NowPlayingWidgetSnapshot, at now: Date)
+    -> NowPlayingWidgetSnapshot
+  {
+    guard raw.active else {
+      var idle = raw
+      idle.isPlaying = false
+      return idle
+    }
+    if hasClearedWidgetSession(at: now) {
+      return NowPlayingWidgetSnapshot()
+    }
+    let hasContent =
+      !raw.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || !raw.pluginId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    guard hasContent, raw.updatedAt > 0 else {
+      return NowPlayingWidgetSnapshot()
+    }
+    let age = now.timeIntervalSince1970 - raw.updatedAt
+    if age > sessionIdleInterval || age < -300 {
+      return NowPlayingWidgetSnapshot()
+    }
+    var adjusted = raw
+    if adjusted.isPlaying && age > playingStaleInterval {
+      adjusted.isPlaying = false
+    }
+    return adjusted
+  }
+
+  /// 检查 App Group 索引是否已显式清空或全部会话均已过期（表示用户已登出）。
+  private static func hasClearedWidgetSession(at now: Date) -> Bool {
+    struct StoredIndex: Decodable {
+      struct StoredProfile: Decodable {
+        let credentialExpiresAt: TimeInterval
+      }
+      let profiles: [StoredProfile]
+    }
+    guard let container = PluginWidgetFileStore.sharedContainerURL() else { return false }
+    let indexURL =
+      container
+      .appendingPathComponent("MoviePilotWidgets-v1", isDirectory: true)
+      .appendingPathComponent("index.json")
+    guard FileManager.default.fileExists(atPath: indexURL.path),
+      let data = try? Data(contentsOf: indexURL),
+      let decoded = try? JSONDecoder().decode(StoredIndex.self, from: data)
+    else { return false }
+    let nowSeconds = now.timeIntervalSince1970
+    return !decoded.profiles.contains { $0.credentialExpiresAt > nowSeconds }
   }
 }
 

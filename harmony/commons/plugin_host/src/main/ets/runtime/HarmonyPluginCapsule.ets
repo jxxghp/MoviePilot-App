@@ -505,6 +505,7 @@ export struct HarmonyPluginFloatingCapsule {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_PALETTE_ID) paletteId: string = 'harmony_blue';
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @StorageLink(HarmonyAppearanceStore.KEY_PURE_BLACK) pureBlack: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_TOP_VP) safeTopVp: number = 38;
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_BOTTOM_VP) safeBottomVp: number = 28;
   @StorageLink(HarmonyPluginCapsuleManager.KEY_STATE_JSON) capsuleJson: string = '';
@@ -709,7 +710,7 @@ export struct HarmonyPluginFloatingCapsule {
           topRight: this.dockedEdge === 'right' ? 0 : 999,
           bottomRight: this.dockedEdge === 'right' ? 0 : 999
         })
-        .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId))
+        .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId, this.pureBlack))
         .border({ width: 1, color: HarmonyAppearanceStore.withAlpha(this.accentHex, '88') })
         .shadow({ radius: 12, color: '#33000000', offsetY: 4 })
         .position({
@@ -800,8 +801,8 @@ export struct HarmonyPluginFloatingCapsule {
               Button({ type: ButtonType.Circle }) {
                 this.renderInlineActionIcon(act, this.minimizedState()!.isPlaying)
               }
-              .width(25)
-              .height(25)
+              .width(40)
+              .height(40)
               .backgroundColor(Color.Transparent)
               .accessibilityText(act.label)
               .onClick(() => {
@@ -814,11 +815,12 @@ export struct HarmonyPluginFloatingCapsule {
 
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.xmark'))
-              .fontSize(12)
+              .fontSize(13)
               .fontColor([mpSecondaryText(this.isDark)])
           }
-          .width(25)
-          .height(25)
+          .width(40)
+          .height(40)
+          .margin({ left: 8 })
           .backgroundColor(Color.Transparent)
           .accessibilityText('关闭插件胶囊')
           .onClick(() => {
@@ -826,9 +828,9 @@ export struct HarmonyPluginFloatingCapsule {
             HarmonyPluginCapsuleManager.shared().closeAndDestroy();
           })
         }
-        .padding({ left: 6, right: 4, top: 5, bottom: 5 })
+        .padding({ left: 8, right: 6, top: 4, bottom: 4 })
         .borderRadius(999)
-        .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId))
+        .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId, this.pureBlack))
         .border({ width: 1, color: HarmonyAppearanceStore.withAlpha(this.accentHex, '55') })
         .shadow({ radius: 14, color: '#33000000', offsetY: 4 })
         .onAreaChange((_oldVal: Area, newVal: Area) => {

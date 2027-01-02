@@ -629,7 +629,7 @@ fun NativeGlassTopBar(
             if (onBack != null) {
                 ExpressiveHeaderActionButton(
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "返回上一级",
+                    contentDescription = moviePilotText("返回上一级"),
                     onClick = onBack,
                 )
                 Spacer(Modifier.width(12.dp))

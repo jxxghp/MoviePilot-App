@@ -1,3 +1,4 @@
+import MoviePilotCore
 import SwiftUI
 
 /// TV 发现页（纯线上影视与音乐探索，与片库彻底解耦）：
@@ -6,6 +7,7 @@ struct TVHomeView: View {
   let onOpenDetail: (TVMediaCard) -> Void
   let onOpenMusicTab: () -> Void
 
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @EnvironmentObject private var session: TVSessionManager
   @EnvironmentObject private var prefs: TVPreferencesStore
 
@@ -54,9 +56,9 @@ struct TVHomeView: View {
           } else if let errorMessage {
             TVEmptyStateView(
               icon: "sparkles.tv",
-              title: "未能加载发现内容",
+              title: L10n.text("未能加载发现内容"),
               message: errorMessage,
-              actionTitle: "重试"
+              actionTitle: L10n.text("重试")
             ) {
               Task { await loadData() }
             }
@@ -65,15 +67,15 @@ struct TVHomeView: View {
 
           if !trending.isEmpty {
             posterRail(
-              title: "本周趋势",
-              trailing: "TMDB 热度榜",
+              title: L10n.text("本周趋势"),
+              trailing: L10n.text("TMDB 热度榜"),
               cards: trending
             )
           }
 
           if !movies.isEmpty {
             posterRail(
-              title: "热门电影",
+              title: L10n.text("热门电影"),
               trailing: "\(TVFormatters.count(movies.count)) 部",
               cards: movies
             )
@@ -81,7 +83,7 @@ struct TVHomeView: View {
 
           if !tvs.isEmpty {
             posterRail(
-              title: "热门剧集",
+              title: L10n.text("热门剧集"),
               trailing: "\(TVFormatters.count(tvs.count)) 部",
               cards: tvs
             )
@@ -89,23 +91,23 @@ struct TVHomeView: View {
 
           if !doubanShowing.isEmpty {
             posterRail(
-              title: "豆瓣热映",
-              trailing: "正在热映",
+              title: L10n.text("豆瓣热映"),
+              trailing: L10n.text("正在热映"),
               cards: doubanShowing
             )
           }
 
           if !doubanTop250.isEmpty {
             posterRail(
-              title: "豆瓣 Top250",
-              trailing: "高分经典",
+              title: L10n.text("豆瓣 Top250"),
+              trailing: L10n.text("高分经典"),
               cards: doubanTop250
             )
           }
 
           if !hotMusic.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
-              TVSectionHeader(title: "热门音乐", trailingText: "豆瓣新碟")
+              TVSectionHeader(title: L10n.text("热门音乐"), trailingText: L10n.text("豆瓣新碟"))
               ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 28) {
                   ForEach(hotMusic.prefix(16)) { album in
@@ -125,8 +127,8 @@ struct TVHomeView: View {
                     }
                   }
                   TVMoreActionCard(
-                    title: "音乐厅",
-                    subtitle: "查看全部榜单",
+                    title: L10n.text("音乐厅"),
+                    subtitle: L10n.text("查看全部榜单"),
                     icon: "music.note.list",
                     width: 220,
                     height: 240
@@ -204,20 +206,20 @@ struct TVHomeView: View {
             Button {
               onOpenDetail(card)
             } label: {
-              Label("查看详情与订阅", systemImage: "sparkles")
+              Label(L10n.text("查看详情与订阅"), systemImage: "sparkles")
             }
             .buttonStyle(
               TVPillButtonStyle(variant: .primary, horizontalPadding: 34, verticalPadding: 15))
 
             if heroItems.count > 1 {
               Button {
-                withAnimation(.easeInOut(duration: 0.35)) {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
                   focusedHeroCard = nil
                   heroIndex = (heroIndex + 1) % heroItems.count
                   focusedBackdropURL = nil
                 }
               } label: {
-                Label("换一部推荐", systemImage: "chevron.right")
+                Label(L10n.text("换一部推荐"), systemImage: "chevron.right")
               }
               .buttonStyle(
                 TVPillButtonStyle(variant: .glass, horizontalPadding: 26, verticalPadding: 15))
@@ -234,7 +236,7 @@ struct TVHomeView: View {
               Capsule()
                 .fill(idx == heroIndex ? Color.white : Color.white.opacity(0.28))
                 .frame(width: idx == heroIndex ? 28 : 8, height: 6)
-                .animation(.easeInOut(duration: 0.25), value: heroIndex)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: heroIndex)
             }
           }
           .padding(.bottom, 14)
@@ -256,7 +258,7 @@ struct TVHomeView: View {
       Spacer(minLength: 360)
       HStack(spacing: 14) {
         ProgressView().tint(.white)
-        Text("正在获取影视与音乐推荐…")
+        Text(L10n.text("正在获取影视与音乐推荐…"))
           .font(.system(size: 26, weight: .semibold))
           .foregroundStyle(Color.white.opacity(0.76))
       }

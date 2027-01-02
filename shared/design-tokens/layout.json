@@ -37,6 +37,11 @@
   "cards": {
     "posterCornerRadius": 13,
     "bannerCornerRadius": 15,
+    "compactCollectionWidth": {
+      "compact": 164,
+      "wide": 200,
+      "expanded": 220
+    },
     "discoverPosterWidth": {
       "compact": 112,
       "wide": 136,

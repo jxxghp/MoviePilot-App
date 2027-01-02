@@ -1,3 +1,4 @@
+import MoviePilotCore
 import SwiftUI
 
 /// TV 端主导航外壳：原生 Apple TV 悬浮光学 Liquid Glass 顶栏（5 主页签：片库 / 发现 / 订阅 / 日历 / 音乐）+ 动态全屏路由。
@@ -13,6 +14,9 @@ struct TVMainShellView: View {
     case settings = "设置"
 
     var id: String { rawValue }
+
+    /// 本地化后的页签展示文案（保持 `rawValue` 稳定以兼容深链与单测）。
+    var localizedTitle: String { L10n.text(rawValue) }
 
     /// 本地与外部媒体库共享片库入口，无可用服务时隐藏片库。
     static func primaryTabs(hasMediaServer: Bool) -> [Tab] {
@@ -143,13 +147,29 @@ struct TVMainShellView: View {
       .focusSection()
       .zIndex(hidesFloatingTopBar ? 25 : 0)
 
-      // 悬浮 Apple TV Liquid Glass 顶栏（订阅操作浮层或片库二级浏览页展示时隐藏顶栏防止焦点泄漏）
+      // 悬浮 Apple TV Liquid Glass 顶栏 + 顶部渐变遮罩（防止滚动时下方海报标题与面部穿透干扰可读性）
       if !hidesFloatingTopBar {
-        floatingTopBar
-          .padding(.top, 14)
-          .padding(.horizontal, 84)
-          .focusSection()
-          .zIndex(10)
+        ZStack(alignment: .top) {
+          LinearGradient(
+            stops: [
+              .init(color: prefs.primaryCanvasColor.opacity(0.92), location: 0.0),
+              .init(color: prefs.primaryCanvasColor.opacity(0.68), location: 0.45),
+              .init(color: prefs.primaryCanvasColor.opacity(0.24), location: 0.78),
+              .init(color: .clear, location: 1.0),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+          )
+          .frame(height: 156)
+          .ignoresSafeArea(edges: .top)
+          .allowsHitTesting(false)
+
+          floatingTopBar
+            .padding(.top, 28)
+            .padding(.horizontal, 84)
+            .focusSection()
+        }
+        .zIndex(10)
       }
     }
     .fullScreenCover(isPresented: isShowingDetailCover) {
@@ -169,6 +189,14 @@ struct TVMainShellView: View {
             Task {
               try? await Task.sleep(for: .milliseconds(120))
               activePlaybackRequest = req
+            }
+          },
+          onPlayMusic: { tracks, idx in
+            guard tracks.indices.contains(idx) else { return }
+            detailStack.removeAll()
+            Task {
+              try? await Task.sleep(for: .milliseconds(120))
+              musicPlayer.play(track: tracks[idx], in: tracks, index: idx)
             }
           },
           onOpenDetail: { next in
@@ -255,7 +283,7 @@ struct TVMainShellView: View {
       // 中央精简 5 Tab Liquid Glass 导航胶囊（片库 / 发现 / 订阅 / 日历 / 音乐）
       HStack(spacing: 4) {
         ForEach(Tab.primaryTabs(hasMediaServer: showsLibraryTab)) { tab in
-          Button(tab.rawValue) {
+          Button(tab.localizedTitle) {
             subscribeAutoOpenSheet = false
             selectedTab = tab
           }
@@ -287,6 +315,7 @@ struct TVMainShellView: View {
             verticalPadding: 10
           )
         )
+        .accessibilityLabel(L10n.text("搜索"))
 
         Button {
           selectedTab = .settings
@@ -301,6 +330,7 @@ struct TVMainShellView: View {
             verticalPadding: 10
           )
         )
+        .accessibilityLabel(L10n.text("设置"))
 
         Button {
           session.openProfileSwitcher()
@@ -311,7 +341,7 @@ struct TVMainShellView: View {
               .foregroundStyle(.white)
               .frame(width: 28, height: 28)
               .background(Circle().fill(prefs.accentColor))
-            Text(session.activeAccount?.displayName ?? "账号")
+            Text(session.activeAccount?.displayName ?? L10n.text("账号"))
               .font(.system(size: 18, weight: .semibold))
               .lineLimit(1)
           }

@@ -328,7 +328,23 @@ struct NativeTransferHistoryPage: View {
                   .lineLimit(2)
               }
               Spacer(minLength: 4)
-              statusBadge(record.status == true)
+              HStack(spacing: 4) {
+                statusBadge(record.status == true)
+                Menu {
+                  recordMenuActions(record)
+                } label: {
+                  Image(systemName: "ellipsis")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30, height: 30)
+                    .background(NativeTheme.chipFill, in: Circle())
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(t("更多操作"))
+                .accessibilityIdentifier("native-history-more-\(record.id)")
+              }
             }
 
             HStack(spacing: 6) {
@@ -397,56 +413,62 @@ struct NativeTransferHistoryPage: View {
       }
     }
     .contextMenu {
-      if record.status == true, let dest = record.dest, !dest.isEmpty {
-        let fileName = (dest as NSString).lastPathComponent
-        if NativeMediaPlaybackLauncher.isPlayableMediaExtension(
-          (fileName as NSString).pathExtension)
-        {
-          Button {
-            Task {
-              let err = await NativeMediaPlaybackLauncher.shared.playStorageFile(
-                session: session,
-                storage: record.destStorage ?? "local",
-                path: dest,
-                fileName: fileName)
-              if let err {
-                feedback = NativeHistoryFeedback(isError: true, message: err)
-              }
+      recordMenuActions(record)
+    }
+  }
+
+  /// 整理历史记录卡片共用的操作菜单项，供显式 `···` 按钮与长按菜单共享。
+  @ViewBuilder
+  private func recordMenuActions(_ record: NativeTransferRecord) -> some View {
+    if record.status == true, let dest = record.dest, !dest.isEmpty {
+      let fileName = (dest as NSString).lastPathComponent
+      if NativeMediaPlaybackLauncher.isPlayableMediaExtension(
+        (fileName as NSString).pathExtension)
+      {
+        Button {
+          Task {
+            let err = await NativeMediaPlaybackLauncher.shared.playStorageFile(
+              session: session,
+              storage: record.destStorage ?? "local",
+              path: dest,
+              fileName: fileName)
+            if let err {
+              feedback = NativeHistoryFeedback(isError: true, message: err)
             }
-          } label: {
-            Label(t("本地播放"), systemImage: "play.fill")
           }
+        } label: {
+          Label(t("本地播放"), systemImage: "play.fill")
         }
       }
-      if canManage {
-        Button {
-          pendingReorganize = record
-        } label: {
-          Label(t("重新整理"), systemImage: "tray.and.arrow.down")
-        }
+    }
+    if canManage {
+      Button {
+        pendingReorganize = record
+      } label: {
+        Label(t("重新整理"), systemImage: "tray.and.arrow.down")
       }
-      if let dest = record.dest, !dest.isEmpty {
-        Button {
-          UIPasteboard.general.string = dest
-          feedback = NativeHistoryFeedback(isError: false, message: t("已复制目标路径。"))
-        } label: {
-          Label(t("复制目标路径"), systemImage: "doc.on.doc")
-        }
-      } else if let src = record.src, !src.isEmpty {
-        Button {
-          UIPasteboard.general.string = src
-          feedback = NativeHistoryFeedback(isError: false, message: t("已复制源路径。"))
-        } label: {
-          Label(t("复制源路径"), systemImage: "doc.on.doc")
-        }
+    }
+    if let dest = record.dest, !dest.isEmpty {
+      Button {
+        UIPasteboard.general.string = dest
+        feedback = NativeHistoryFeedback(isError: false, message: t("已复制目标路径。"))
+      } label: {
+        Label(t("复制目标路径"), systemImage: "doc.on.doc")
       }
-      if canManage {
-        Divider()
-        Button(role: .destructive) {
-          pendingDelete = record
-        } label: {
-          Label(t("删除整理记录"), systemImage: "trash")
-        }
+    } else if let src = record.src, !src.isEmpty {
+      Button {
+        UIPasteboard.general.string = src
+        feedback = NativeHistoryFeedback(isError: false, message: t("已复制源路径。"))
+      } label: {
+        Label(t("复制源路径"), systemImage: "doc.on.doc")
+      }
+    }
+    if canManage {
+      Divider()
+      Button(role: .destructive) {
+        pendingDelete = record
+      } label: {
+        Label(t("删除整理记录"), systemImage: "trash")
       }
     }
   }
@@ -1193,6 +1215,22 @@ private struct NativeTransferQueueSheet: View {
               .padding(.horizontal, 7)
               .padding(.vertical, 3)
               .background { Capsule().fill(NativeTheme.brand.opacity(0.14)) }
+            if canManage, let file = task.fileitem {
+              Button(role: .destructive) {
+                Task { await removeFromQueue(file) }
+              } label: {
+                Image(systemName: "trash")
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(NativeTheme.danger)
+                  .frame(width: 30, height: 30)
+                  .background(NativeTheme.danger.opacity(0.12), in: Circle())
+                  .frame(minWidth: 44, minHeight: 44)
+                  .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .accessibilityLabel(t("从队列移除"))
+              .accessibilityIdentifier("native-transfer-queue-remove-\(task.id)")
+            }
           }
           .contextMenu {
             if canManage, let file = task.fileitem {

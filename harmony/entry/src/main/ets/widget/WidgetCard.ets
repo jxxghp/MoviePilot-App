@@ -108,6 +108,20 @@ struct WidgetCard {
   @LocalStorageProp('snapshotState') snapshotState: string = 'unavailable';
   @LocalStorageProp('metricsJson') metricsJson: string = '[]';
   @LocalStorageProp('itemsJson') itemsJson: string = '[]';
+  @LocalStorageProp('accentHex') accentHex: string = '#317AF7';
+
+  /** 解析卡片主题强调色，无效格式回退至鸿蒙智蓝。 */
+  private resolveAccent(): string {
+    if (this.accentHex.startsWith('#') && this.accentHex.length === 7) {
+      return this.accentHex;
+    }
+    return '#317AF7';
+  }
+
+  /** 将强调色转换为带指定 2 位透明度的 ARGB 十六进制字符串。 */
+  private accentWithAlpha(alphaHex: string): string {
+    return `#${alphaHex}${this.resolveAccent().substring(1)}`;
+  }
 
   /** 只为已采样的快照渲染指标和空结果，未知或无权限不显示零值。 */
   private hasSample(): boolean {
@@ -116,7 +130,7 @@ struct WidgetCard {
 
   /** 将统计语义色映射为系统深浅色可用的颜色。 */
   private resolveToneColor(tone: string): ResourceColor {
-    if (tone === 'accent' || tone === 'primary') { return '#3B82F6'; }
+    if (tone === 'accent' || tone === 'primary') { return this.resolveAccent(); }
     if (tone === 'success') { return '#22C55E'; }
     if (tone === 'warning') { return '#F59E0B'; }
     if (tone === 'danger') { return '#EF4444'; }
@@ -164,7 +178,7 @@ struct WidgetCard {
             Text(this.title)
               .fontSize(10)
               .fontWeight(FontWeight.Medium)
-              .fontColor('#3B82F6')
+              .fontColor(this.resolveAccent())
               .maxLines(1)
               .onClick(() => {
                 postCardAction(this, {
@@ -194,19 +208,40 @@ struct WidgetCard {
               })
           }
 
-          Text(`${this.title} ⇄`)
-            .fontSize(10)
-            .fontWeight(FontWeight.Medium)
-            .fontColor('#3B82F6')
-            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-            .borderRadius(10)
-            .backgroundColor('#243B82F6')
-            .onClick(() => {
-              postCardAction(this, {
-                action: 'message',
-                params: { action: 'cycleContent' }
-              });
-            })
+          Row({ space: 4 }) {
+            Text(this.title)
+              .fontSize(10)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.resolveAccent())
+              .maxLines(1)
+            SymbolGlyph($r('sys.symbol.arrow_2_circlepath'))
+              .fontSize(12)
+              .fontColor([this.resolveAccent()])
+          }
+          .padding({ left: 8, right: 7, top: 3, bottom: 3 })
+          .borderRadius(10)
+          .backgroundColor(this.accentWithAlpha('24'))
+          .onClick(() => {
+            postCardAction(this, {
+              action: 'message',
+              params: { action: 'cycleContent' }
+            });
+          })
+
+          Stack({ alignContent: Alignment.Center }) {
+            SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+              .fontSize(12)
+              .fontColor([$r('sys.color.font_secondary')])
+          }
+          .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+          .borderRadius(10)
+          .backgroundColor($r('sys.color.comp_background_tertiary'))
+          .onClick(() => {
+            postCardAction(this, {
+              action: 'message',
+              params: { action: 'refresh' }
+            });
+          })
         }
       }
       .width('100%')
@@ -317,7 +352,7 @@ struct WidgetCard {
 
                     if (item.hasProgress) {
                       Progress({ value: item.progress, total: 100, type: ProgressType.Linear })
-                        .color('#3B82F6')
+                        .color(this.resolveAccent())
                         .width('100%')
                         .height(4)
                     }

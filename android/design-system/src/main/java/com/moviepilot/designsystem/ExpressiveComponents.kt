@@ -56,6 +56,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -123,7 +124,9 @@ fun ExpressiveHeaderActionButton(
         shape = CircleShape,
         color = containerColor,
         contentColor = contentColor,
-        modifier = modifier.size(size),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .size(size),
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
             Icon(
@@ -194,7 +197,7 @@ fun ExpressiveTintedScaffold(
                             if (onBack != null) {
                                 ExpressiveHeaderActionButton(
                                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "返回上一级",
+                                    contentDescription = moviePilotText("返回上一级"),
                                     onClick = onBack,
                                 )
                             }
@@ -225,7 +228,7 @@ fun ExpressiveTintedScaffold(
                         if (!subtitle.isNullOrBlank() && !compactHeight) {
                             Text(
                                 text = subtitle,
-                                color = colors.headerTitle.copy(alpha = 0.72f),
+                                color = colors.headerTitle.copy(alpha = if (colors.isDark) 0.72f else 0.84f),
                                 style = MaterialTheme.typography.bodySmall,
                                 textAlign = TextAlign.Center,
                                 maxLines = 1,
@@ -253,7 +256,7 @@ fun ExpressiveTintedScaffold(
                     if (onBack != null) {
                         ExpressiveHeaderActionButton(
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "返回上一级",
+                            contentDescription = moviePilotText("返回上一级"),
                             onClick = onBack,
                         )
                     }
@@ -285,7 +288,7 @@ fun ExpressiveTintedScaffold(
                             if (!subtitle.isNullOrBlank()) {
                                 Text(
                                     text = subtitle,
-                                    color = colors.headerTitle.copy(alpha = 0.72f),
+                                    color = colors.headerTitle.copy(alpha = if (colors.isDark) 0.72f else 0.84f),
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -309,7 +312,7 @@ fun ExpressiveTintedScaffold(
                             if (!subtitle.isNullOrBlank()) {
                                 Text(
                                     text = subtitle,
-                                    color = colors.headerTitle.copy(alpha = 0.72f),
+                                    color = colors.headerTitle.copy(alpha = if (colors.isDark) 0.72f else 0.84f),
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -548,8 +551,9 @@ fun ExpressiveWavySlider(
         ),
         label = "wavyShift",
     )
+    val reduceMotion = rememberReduceMotionEnabled()
     val amplitudeFactor by animateFloatAsState(
-        targetValue = if (isPlaying && !isDragging) 1f else 0f,
+        targetValue = if (isPlaying && !isDragging && !reduceMotion) 1f else 0f,
         animationSpec = tween(durationMillis = 320),
         label = "wavyAmplitude",
     )

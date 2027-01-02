@@ -37,6 +37,7 @@ struct TVPosterCardView: View {
   var onFocusChanged: ((Bool) -> Void)? = nil
   let action: () -> Void
 
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @EnvironmentObject private var session: TVSessionManager
   @EnvironmentObject private var prefs: TVPreferencesStore
   @FocusState private var isFocused: Bool
@@ -141,8 +142,10 @@ struct TVPosterCardView: View {
         }
       }
       .padding(.horizontal, 4)
-      .offset(y: isFocused ? 8 : 0)
-      .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isFocused)
+      .offset(y: (isFocused && !reduceMotion) ? 8 : 0)
+      .animation(
+        reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: isFocused
+      )
     }
     .frame(width: width, alignment: .leading)
   }
@@ -161,6 +164,7 @@ struct TVWideCardView: View {
   var onFocusChanged: ((Bool) -> Void)? = nil
   let action: () -> Void
 
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @EnvironmentObject private var session: TVSessionManager
   @EnvironmentObject private var prefs: TVPreferencesStore
   @FocusState private var isFocused: Bool
@@ -229,8 +233,10 @@ struct TVWideCardView: View {
         }
       }
       .padding(.horizontal, 4)
-      .offset(y: isFocused ? 7 : 0)
-      .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isFocused)
+      .offset(y: (isFocused && !reduceMotion) ? 7 : 0)
+      .animation(
+        reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: isFocused
+      )
     }
     .frame(width: width, alignment: .leading)
   }
@@ -245,6 +251,7 @@ struct TVSquareCardView: View {
   var onFocusChanged: ((Bool) -> Void)? = nil
   let action: () -> Void
 
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @EnvironmentObject private var session: TVSessionManager
   @FocusState private var isFocused: Bool
 
@@ -278,8 +285,10 @@ struct TVSquareCardView: View {
         }
       }
       .padding(.horizontal, 4)
-      .offset(y: isFocused ? 8 : 0)
-      .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isFocused)
+      .offset(y: (isFocused && !reduceMotion) ? 8 : 0)
+      .animation(
+        reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: isFocused
+      )
     }
     .frame(width: size, alignment: .leading)
   }

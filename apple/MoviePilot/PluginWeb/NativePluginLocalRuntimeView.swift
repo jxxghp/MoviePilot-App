@@ -475,6 +475,7 @@ struct NativePluginLocalRuntimeView: View {
       visualTokensObj = [:]
     }
 
+    let safeAreaInsets = Self.activeWindowSafeAreaInsets()
     var payload: [String: Any] = [
       "mountId": UUID().uuidString,
       "pluginId": pluginID,
@@ -485,10 +486,10 @@ struct NativePluginLocalRuntimeView: View {
       "locale": locale,
       "visualTokens": visualTokensObj,
       "safeArea": [
-        "top": 0,
-        "bottom": 16,
-        "left": 0,
-        "right": 0,
+        "top": Int(safeAreaInsets.top.rounded()),
+        "bottom": Int(safeAreaInsets.bottom.rounded()),
+        "left": Int(safeAreaInsets.left.rounded()),
+        "right": Int(safeAreaInsets.right.rounded()),
       ],
       "user": userPayload,
     ]
@@ -502,6 +503,16 @@ struct NativePluginLocalRuntimeView: View {
       payload["navKey"] = navKey
     }
     return payload
+  }
+
+  /// 读取当前活跃窗口的真实安全区边距，供 Vue 插件宿主进行顶部与底部安全区避让。
+  private static func activeWindowSafeAreaInsets() -> UIEdgeInsets {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let activeScene =
+      scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+    let keyWindow =
+      activeScene?.windows.first(where: \.isKeyWindow) ?? activeScene?.windows.first
+    return keyWindow?.safeAreaInsets ?? UIEdgeInsets(top: 0, left: 0, bottom: 16, right: 0)
   }
 
   private func bindBridgeCallbacks(for slot: PooledPluginWebView) {
@@ -900,16 +911,18 @@ struct NativePluginFloatingCapsuleOverlay: View {
         manager.closeAndRelease()
       } label: {
         Image(systemName: "xmark")
-          .font(.system(size: 11, weight: .bold))
+          .font(.system(size: 12, weight: .bold))
           .foregroundStyle(.secondary)
-          .frame(width: 23, height: 25)
+          .frame(minWidth: 38, minHeight: 40)
+          .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .accessibilityLabel("关闭插件胶囊")
+      .padding(.leading, 8)
+      .accessibilityLabel(L10n.text("关闭插件胶囊"))
     }
-    .padding(.leading, 6)
+    .padding(.leading, 8)
     .padding(.trailing, 4)
-    .padding(.vertical, 5)
+    .padding(.vertical, 3)
     .background(.ultraThinMaterial, in: Capsule())
     .overlay(
       Capsule()
@@ -965,10 +978,10 @@ struct NativePluginFloatingCapsuleOverlay: View {
       manager.dispatchAction(action.id)
     } label: {
       Image(systemName: symbolName)
-        .font(.system(size: 13, weight: .semibold))
+        .font(.system(size: 14, weight: .semibold))
         .foregroundStyle(foreground)
-        .frame(width: 25, height: 25)
-        .contentShape(Circle())
+        .frame(minWidth: 38, minHeight: 40)
+        .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .accessibilityLabel(action.label)

@@ -4,7 +4,7 @@
     "type": "entry",
     "description": "MoviePilot HarmonyOS NEXT 智慧屏独立客户端",
     "mainElement": "TvEntryAbility",
-    "deviceTypes": ["tv", "phone"],
+    "deviceTypes": ["tv"],
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",

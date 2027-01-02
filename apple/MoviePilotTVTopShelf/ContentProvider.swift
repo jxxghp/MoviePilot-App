@@ -39,6 +39,10 @@ final class ContentProvider: TVTopShelfContentProvider {
       } else {
         item.contextTitle = entry.subtitle ?? "MoviePilot"
       }
+      if let rawImageURL = entry.imageURL, let imageURL = resolvedImageURL(from: rawImageURL) {
+        item.setImageURL(imageURL, for: .screenScale1x)
+        item.setImageURL(imageURL, for: .screenScale2x)
+      }
       var comps = URLComponents()
       comps.scheme = "moviepilottv"
       comps.host = "play"
@@ -56,5 +60,18 @@ final class ContentProvider: TVTopShelfContentProvider {
     }
 
     completionHandler(TVTopShelfCarouselContent(style: .actions, items: Array(items)))
+  }
+
+  /// 校验 Top Shelf 图片地址：本地 App Group 缓存文件确认存在后直接返回，远程地址仅接受 http/https。
+  private func resolvedImageURL(from raw: String) -> URL? {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, let url = URL(string: trimmed) else { return nil }
+    if url.isFileURL {
+      return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+    guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+      url.host != nil
+    else { return nil }
+    return url
   }
 }

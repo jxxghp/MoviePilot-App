@@ -1,5 +1,6 @@
 import Foundation
 import MoviePilotAPI
+import MoviePilotCore
 import MoviePilotSession
 import SwiftUI
 
@@ -446,6 +447,7 @@ struct NativeMediaSearchPage: View {
   @State private var searchGeneration = UUID()
   @State private var recentQueries: [String] = []
   @State private var containerWidth: CGFloat = 0
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @FocusState private var searchFocused: Bool
 
@@ -783,30 +785,9 @@ struct NativeMediaSearchPage: View {
               .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
-          .accessibilityLabel("清除搜索")
+          .accessibilityLabel(L10n.text("清除搜索"))
         }
-        Button(action: submitSearch) {
-          Group {
-            if isSearching, loadedPage == 0, committedQuery?.term == trimmedQuery {
-              ProgressView().controlSize(.small).tint(.white)
-            } else {
-              Image(systemName: "arrow.right")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.white)
-            }
-          }
-          .frame(width: 34, height: 34)
-          .background(
-            trimmedQuery.isEmpty ? Color.primary.opacity(0.14) : accent,
-            in: Circle()
-          )
-          .frame(width: 44, height: 44)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(trimmedQuery.isEmpty)
-        .accessibilityLabel("搜索")
-        .accessibilityIdentifier("native-media-search-submit")
+        searchSubmitButton(accent: accent)
       }
       .padding(.leading, 14)
       .padding(.trailing, 4)
@@ -911,6 +892,36 @@ struct NativeMediaSearchPage: View {
     }
   }
 
+  /// 搜索框右侧提交按钮（独立拆分以降低主搜索栏类型检查复杂度，并按主题强调色自适应派生高对比前景）。
+  private func searchSubmitButton(accent: Color) -> some View {
+    let submitForeground: Color =
+      trimmedQuery.isEmpty
+      ? Color.primary.opacity(0.55)
+      : NativeTheme.onAccentForeground(for: accent, colorScheme: colorScheme)
+    return Button(action: submitSearch) {
+      Group {
+        if isSearching, loadedPage == 0, committedQuery?.term == trimmedQuery {
+          ProgressView().controlSize(.small).tint(submitForeground)
+        } else {
+          Image(systemName: "arrow.right")
+            .font(.caption.weight(.bold))
+            .foregroundStyle(submitForeground)
+        }
+      }
+      .frame(width: 34, height: 34)
+      .background(
+        trimmedQuery.isEmpty ? Color.primary.opacity(0.14) : accent,
+        in: Circle()
+      )
+      .frame(width: 44, height: 44)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(trimmedQuery.isEmpty)
+    .accessibilityLabel(L10n.text("搜索"))
+    .accessibilityIdentifier("native-media-search-submit")
+  }
+
   /// 媒体库分类筛选菜单（全部 / 电视剧 / 音乐）。
   private var libraryFilterMenu: some View {
     Menu {
@@ -1005,10 +1016,16 @@ struct NativeMediaSearchPage: View {
       .padding(.horizontal, 12).frame(minHeight: 36)
       .background {
         Capsule()
-          .fill(.white.opacity(selectedSources.isEmpty ? 0.08 : 0.22))
+          .fill(
+            .primary.opacity(
+              selectedSources.isEmpty
+                ? (colorScheme == .light ? 0.06 : 0.10)
+                : (colorScheme == .light ? 0.14 : 0.22)
+            )
+          )
           .overlay {
             Capsule().strokeBorder(
-              .white.opacity(selectedSources.isEmpty ? 0.14 : 0.28), lineWidth: 0.6)
+              .primary.opacity(selectedSources.isEmpty ? 0.14 : 0.28), lineWidth: 0.6)
           }
       }
       .frame(minHeight: 44).contentShape(Rectangle())

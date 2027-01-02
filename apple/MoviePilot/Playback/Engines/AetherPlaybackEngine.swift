@@ -434,6 +434,11 @@ final class AetherPlaybackEngine {
     updateSubtitleGeometry()
   }
 
+  /// 实时更新当前字幕叠加层的字号缩放倍率。
+  func setSubtitleScale(_ scale: Double) {
+    subtitles?.fontScale = CGFloat(scale)
+  }
+
   /// 音轨 ID 使用实际容器流的索引。
   func selectAudioTrack(id: String) {
     if let index = Int(id) { player.selectAudioTrack(index: index) }

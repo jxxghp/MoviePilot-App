@@ -37,6 +37,7 @@ import {
   HarmonyFormMultilineRow,
   HarmonyFormSectionHeader,
   harmonyText,
+  mpOnAccentText,
   mpPrimaryText,
   mpSecondaryText,
   HarmonyDynamicLight,
@@ -110,6 +111,8 @@ export struct HarmonyResourceSearchPage {
   private searchRevision: number = 0;
   private activeStreamCancel: (() => void) | null = null;
   @State private notice: string = '';
+  @State private noticeIsError: boolean = false;
+  @State private visibleLimit: number = 80;
 
   // 排序与 9 维 + 季集连续多选筛选（对齐 #67）
   @State private sortKey: string = 'seeders';
@@ -310,6 +313,7 @@ export struct HarmonyResourceSearchPage {
   }
 
   private clearAllFilters(): void {
+    this.visibleLimit = 80;
     this.filterSites = [];
     this.filterResolutions = [];
     this.filterPromos = [];
@@ -891,7 +895,7 @@ export struct HarmonyResourceSearchPage {
 
       Button(this.keyword.trim().length > 0 ? '应用并搜索' : '应用并浏览')
         .width('100%').height(46).borderRadius(23)
-        .backgroundColor(this.accentHex).fontColor(Color.White).fontWeight(FontWeight.Bold)
+        .backgroundColor(this.accentHex).fontColor(mpOnAccentText(this.accentHex)).fontWeight(FontWeight.Bold)
         .onClick(() => {
           this.showSiteSheet = false;
           this.runSearch();
@@ -1013,7 +1017,7 @@ export struct HarmonyResourceSearchPage {
 
       Button(this.loading ? '查看筛选结果' : `查看 ${this.filteredResources().length} 条结果`)
         .width('100%').height(46).borderRadius(23)
-        .backgroundColor(this.accentHex).fontColor(Color.White).fontWeight(FontWeight.Bold)
+        .backgroundColor(this.accentHex).fontColor(mpOnAccentText(this.accentHex)).fontWeight(FontWeight.Bold)
         .onClick(() => { this.showFilterSheet = false; })
     }.padding(20).width('100%').height('100%')
   }
@@ -1169,7 +1173,7 @@ export struct HarmonyResourceSearchPage {
           ? `批量推送 ${this.selectedVariantKeys.length} 个源至 ${this.selectedDownloader || '默认下载器'}`
           : `推送至 ${this.selectedDownloader || '默认下载器'}`))
         .width('100%').height(46).borderRadius(23)
-        .backgroundColor(this.accentHex).fontColor(Color.White).fontWeight(FontWeight.Bold)
+        .backgroundColor(this.accentHex).fontColor(mpOnAccentText(this.accentHex)).fontWeight(FontWeight.Bold)
         .enabled(!this.pushing)
         .onClick(async () => {
           if (!this.selectedItem) { return; }
@@ -1186,12 +1190,16 @@ export struct HarmonyResourceSearchPage {
           this.pushing = false;
           this.showDownloadSheet = false;
           if (list.length === 1) {
+            this.noticeIsError = okCount !== 1;
             this.notice = okCount === 1 ? '已成功推送至下载器' : '推送失败，请检查下载器配置';
           } else if (okCount === list.length) {
+            this.noticeIsError = false;
             this.notice = `已批量推送 ${okCount} 个源至下载器`;
           } else if (okCount > 0) {
+            this.noticeIsError = true;
             this.notice = `已推送 ${okCount}/${list.length} 个源，部分失败`;
           } else {
+            this.noticeIsError = true;
             this.notice = '批量推送失败，请检查下载器配置';
           }
         })
@@ -1223,7 +1231,7 @@ export struct HarmonyResourceSearchPage {
             Text(this.siteScopeLabel())
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
-              .fontColor(this.hasNonDefaultSiteScope() ? Color.White : mpPrimaryText(this.isDark))
+              .fontColor(this.hasNonDefaultSiteScope() ? mpOnAccentText(this.accentHex) : mpPrimaryText(this.isDark))
               .padding({ left: 9, right: 9, top: 5, bottom: 5 })
               .borderRadius(15)
               .backgroundColor(this.hasNonDefaultSiteScope() ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
@@ -1244,8 +1252,11 @@ export struct HarmonyResourceSearchPage {
             Button(this.keyword.trim().length > 0 ? '搜索' : '浏览')
               .height(32).padding({ left: 12, right: 12 }).borderRadius(16)
               .fontSize(13).fontWeight(FontWeight.Medium)
-              .backgroundColor(this.accentHex).fontColor(Color.White)
-              .onClick(() => this.runSearch())
+              .backgroundColor(this.accentHex).fontColor(mpOnAccentText(this.accentHex))
+              .onClick(() => {
+                this.visibleLimit = 80;
+                this.runSearch();
+              })
           }.width('100%')
         }
       }
@@ -1289,10 +1300,10 @@ export struct HarmonyResourceSearchPage {
                   .fontSize(12)
                   .lineHeight(16)
                   .fontWeight(this.facetSelectionFor(dim.key).length > 0 ? FontWeight.Medium : FontWeight.Regular)
-                  .fontColor(this.facetSelectionFor(dim.key).length > 0 ? Color.White : mpPrimaryText(this.isDark))
+                  .fontColor(this.facetSelectionFor(dim.key).length > 0 ? mpOnAccentText(this.accentHex) : mpPrimaryText(this.isDark))
                 Text('▾')
                   .fontSize(10)
-                  .fontColor(this.facetSelectionFor(dim.key).length > 0 ? Color.White : mpSecondaryText(this.isDark))
+                  .fontColor(this.facetSelectionFor(dim.key).length > 0 ? mpOnAccentText(this.accentHex) : mpSecondaryText(this.isDark))
               }
               .constraintSize({ minHeight: 32 })
               .padding({ left: 11, right: 10, top: 5, bottom: 5 })
@@ -1325,7 +1336,11 @@ export struct HarmonyResourceSearchPage {
       .width('100%')
 
       if (this.notice.length > 0) {
-        Text(this.notice).fontSize(12).fontColor('#34C759').padding({ left: 16, right: 16 }).width('100%')
+        Text(this.notice)
+          .fontSize(12)
+          .fontColor(this.noticeIsError ? '#FF453A' : '#34C759')
+          .padding({ left: 16, right: 16 })
+          .width('100%')
       }
       if (this.searchError.length > 0) {
         Row({ space: 8 }) {
@@ -1399,7 +1414,7 @@ export struct HarmonyResourceSearchPage {
         }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
       } else {
         Grid() {
-          ForEach(this.filteredResources().slice(0, 80), (row: MpResourceItem, idx: number) => {
+          ForEach(this.filteredResources().slice(0, this.visibleLimit), (row: MpResourceItem, idx: number) => {
             GridItem() {
               Column() {
                 CinematicPanel({ panelPadding: 14, cornerRadius: 18, interactive: true }) {
@@ -1432,6 +1447,9 @@ export struct HarmonyResourceSearchPage {
                       }
                       if (row.resourceType.length > 0) {
                         NativeAdaptiveBadge({ text: row.resourceType, tintHex: '#8E7BFF' })
+                      }
+                      if (this.collectSameSpecVariants(row).length > 1) {
+                        NativeAdaptiveBadge({ text: `同规格 ${this.collectSameSpecVariants(row).length} 源`, tintHex: '#F29B38' })
                       }
                     }.width('100%')
 
@@ -1490,6 +1508,10 @@ export struct HarmonyResourceSearchPage {
         })
         .onReachEnd(() => {
           HarmonyBottomNavScrollBridge.reportReachBoundary('resources', 'end');
+          const total = this.filteredResources().length;
+          if (this.visibleLimit < total) {
+            this.visibleLimit = Math.min(total, this.visibleLimit + 80);
+          }
         })
         .layoutWeight(1)
       }
@@ -1541,6 +1563,8 @@ export struct HarmonyDownloadsPage {
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @State private tasks: MpDownloadTask[] = [];
   @State private downloaders: DownloadClient[] = [];
+  @State private selectedDownloaderFilter: string = 'all';
+  @State private selectedStatusFilter: string = 'all'; // 'all' | 'active' | 'paused'
   @State private loading: boolean = true;
   @State private refreshing: boolean = false;
   @State private failed: boolean = false;
@@ -1555,6 +1579,7 @@ export struct HarmonyDownloadsPage {
   private owner: number = -1;
   private generation: number = 0;
   private editingTitle: string = '';
+  private pollTimer: number = -1;
   onBack: () => void = () => {};
 
   /** 通过当前窗口的语言覆盖读取固定文案。 */
@@ -1566,10 +1591,12 @@ export struct HarmonyDownloadsPage {
   aboutToAppear(): void {
     this.owner = MoviePilotRepository.shared().settingsSessionGeneration();
     this.loadDownloads();
+    this.startLivePolling();
   }
 
   /** 让在途回调与系统弹框失去对已退出页面的操作权。 */
   aboutToDisappear(): void {
+    this.stopLivePolling();
     this.owner = -1;
     this.generation++;
     this.showEditor = false;
@@ -1579,12 +1606,60 @@ export struct HarmonyDownloadsPage {
     this.busy = false;
   }
 
+  /** 启动 3.5 秒实时下载进度轮询，离页时立即清理。 */
+  private startLivePolling(): void {
+    this.stopLivePolling();
+    try {
+      this.pollTimer = setInterval(() => {
+        if (this.owner < 0 || this.busy || this.showEditor) { return; }
+        this.loadDownloads(true);
+      }, 3500);
+    } catch {
+      this.pollTimer = -1;
+    }
+  }
+
+  private stopLivePolling(): void {
+    if (this.pollTimer >= 0) {
+      try { clearInterval(this.pollTimer); } catch { /* ignore */ }
+      this.pollTimer = -1;
+    }
+  }
+
+  private availableDownloaderNames(): string[] {
+    const names: string[] = [];
+    for (let i = 0; i < this.tasks.length; i++) {
+      const name = (this.tasks[i].downloader ?? '').trim();
+      if (name.length > 0 && !names.includes(name)) {
+        names.push(name);
+      }
+    }
+    return names;
+  }
+
+  private filteredTasks(): MpDownloadTask[] {
+    return this.tasks.filter((task: MpDownloadTask) => {
+      if (this.selectedDownloaderFilter !== 'all' && task.downloader !== this.selectedDownloaderFilter) {
+        return false;
+      }
+      if (this.selectedStatusFilter === 'active' && this.isPaused(task.state)) {
+        return false;
+      }
+      if (this.selectedStatusFilter === 'paused' && !this.isPaused(task.state)) {
+        return false;
+      }
+      return true;
+    });
+  }
+
   /** 保留任务主体，公开品牌信息获取失败不阻塞列表。 */
-  private async loadDownloads(): Promise<void> {
+  private async loadDownloads(silent: boolean = false): Promise<void> {
     if (this.busy || this.showEditor) { return; }
     const repo = MoviePilotRepository.shared();
     const id = ++this.generation;
-    this.loading = true;
+    if (!silent) {
+      this.loading = true;
+    }
     try {
       if (this.owner !== repo.settingsSessionGeneration()) { throw new Error('登录已变化'); }
       const result = await Promise.all([repo.fetchDownloads(true), repo.downloadClients().catch((): DownloadClient[] => [])]);
@@ -1593,7 +1668,7 @@ export struct HarmonyDownloadsPage {
       this.downloaders = result[1];
       this.failed = false;
     } catch {
-      if (id === this.generation) { this.failed = true; }
+      if (id === this.generation && !silent) { this.failed = true; }
     } finally {
       if (id === this.generation) {
         this.loading = false;
@@ -1828,7 +1903,7 @@ export struct HarmonyDownloadsPage {
               if (this.draft['save_path'] && this.editor?.pathEdited()) {
                 Text(this.t('请先保存或撤销手动修改的路径')).fontSize(12).fontColor(mpSecondaryText(this.isDark))
               } else {
-                Button(this.t('预览来源归类')).fontSize(14).backgroundColor(this.accentHex).enabled(!this.busy)
+                Button(this.t('预览来源归类')).fontSize(14).backgroundColor(this.accentHex).fontColor(mpOnAccentText(this.accentHex)).enabled(!this.busy)
                   .onClick(() => { if (this.editor) { this.classify(this.editor); } })
               }
             }
@@ -1869,6 +1944,34 @@ export struct HarmonyDownloadsPage {
 
       if (this.notice.length > 0) {
         Text(this.t(this.notice)).fontSize(12).fontColor(mpPrimaryText(this.isDark)).padding({ left: 16, right: 16 }).width('100%')
+      }
+
+      if (this.tasks.length > 0) {
+        Scroll() {
+          Row({ space: 8 }) {
+            NativeAdaptivePill({ title: this.t('全部'), selected: this.selectedStatusFilter === 'all', onTap: () => { this.selectedStatusFilter = 'all'; } })
+            NativeAdaptivePill({ title: this.t('下载中'), selected: this.selectedStatusFilter === 'active', onTap: () => { this.selectedStatusFilter = 'active'; } })
+            NativeAdaptivePill({ title: this.t('已暂停'), selected: this.selectedStatusFilter === 'paused', onTap: () => { this.selectedStatusFilter = 'paused'; } })
+            if (this.availableDownloaderNames().length > 1) {
+              NativeAdaptivePill({
+                title: this.t('全部下载器'),
+                selected: this.selectedDownloaderFilter === 'all',
+                onTap: () => { this.selectedDownloaderFilter = 'all'; }
+              })
+              ForEach(this.availableDownloaderNames(), (dlName: string) => {
+                NativeAdaptivePill({
+                  title: dlName,
+                  selected: this.selectedDownloaderFilter === dlName,
+                  onTap: () => { this.selectedDownloaderFilter = dlName; }
+                })
+              }, (dlName: string) => `dlf_${dlName}`)
+            }
+          }
+          .padding({ left: 16, right: 16 })
+        }
+        .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
+        .scrollBar(BarState.Off)
+        .width('100%')
       }
 
       if (this.loading && this.tasks.length === 0) {
@@ -1920,7 +2023,7 @@ export struct HarmonyDownloadsPage {
       } else {
         Refresh({ refreshing: $$this.refreshing }) {
           Grid() {
-          ForEach(this.tasks, (task: MpDownloadTask) => {
+          ForEach(this.filteredTasks(), (task: MpDownloadTask) => {
             GridItem() {
               Column() {
               CinematicPanel({ panelPadding: 15, cornerRadius: 18, interactive: true }) {
@@ -1953,9 +2056,20 @@ export struct HarmonyDownloadsPage {
                     Row({ space: 10 }) {
                       Blank()
                       Button(this.t(this.isPaused(task.state) ? '恢复' : '暂停'))
-                        .height(32).padding({ left: 14, right: 14 }).borderRadius(16).fontSize(12)
+                        .height(34).padding({ left: 14, right: 14 }).borderRadius(17).fontSize(12)
                         .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).fontColor(mpPrimaryText(this.isDark))
                         .onClick(() => { this.changeTask(task, false); })
+                      Button() {
+                        SymbolGlyph($r('sys.symbol.dot_grid_2x2'))
+                          .fontSize(15)
+                          .fontColor([mpPrimaryText(this.isDark)])
+                      }
+                        .width(40)
+                        .height(34)
+                        .borderRadius(17)
+                        .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                        .accessibilityText(this.t('更多任务操作'))
+                        .bindMenu(this.downloadTaskMenuBuilder(task))
                     }.width('100%')
                   }
                 }

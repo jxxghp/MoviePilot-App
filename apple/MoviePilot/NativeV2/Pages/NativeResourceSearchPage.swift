@@ -51,6 +51,7 @@ struct NativeResourceSearchPage: View {
   let target: NativeResourceSearchTarget
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.verticalSizeClass) private var verticalSizeClass
   @State private var keyword: String
   @State private var sites: [NativeSearchSite] = []
@@ -130,9 +131,12 @@ struct NativeResourceSearchPage: View {
           } else if displayedResults.isEmpty {
             emptyCard
           } else {
+            let specCounts = sameSpecCounts(in: displayedResults)
             LazyVStack(spacing: 11) {
               ForEach(displayedResults) { item in
-                resourceCard(item)
+                let key = Self.resourceSpecKey(item)
+                let count = key.isEmpty ? 1 : (specCounts[key] ?? 1)
+                resourceCard(item, sameSpecCount: count)
               }
               if canLoadMore, !isLoading, case .lastResults = target, queryMode != .lastResults {
                 loadMoreFooter
@@ -453,6 +457,8 @@ struct NativeResourceSearchPage: View {
               .accessibilityIdentifier("native-resource-search-site-\(site.id)")
             }
           } label: {
+            let accentForeground = NativeTheme.onAccentForeground(
+              for: appearance.accentColor, colorScheme: colorScheme)
             HStack(spacing: 3) {
               Text(scopeLabel(for: siteScope))
                 .font(.caption2.weight(.semibold))
@@ -460,7 +466,7 @@ struct NativeResourceSearchPage: View {
               Image(systemName: "chevron.down")
                 .font(.system(size: 8, weight: .bold))
             }
-            .foregroundStyle(isDefaultScope ? NativeTheme.chipText : .white)
+            .foregroundStyle(isDefaultScope ? NativeTheme.chipText : accentForeground)
             .padding(.horizontal, 9)
             .frame(minHeight: 32)
             .background(
@@ -474,11 +480,13 @@ struct NativeResourceSearchPage: View {
         Button {
           submitSearch()
         } label: {
+          let submitAccentForeground = NativeTheme.onAccentForeground(
+            for: appearance.accentColor, colorScheme: colorScheme)
           HStack(spacing: 4) {
             if isLoading {
               ProgressView()
                 .controlSize(.mini)
-                .tint(hasKeyword ? .white : .primary)
+                .tint(hasKeyword ? submitAccentForeground : .primary)
             } else {
               Text(hasKeyword ? "搜索" : (canBrowseSingleSite ? "浏览" : "搜索"))
                 .font(.caption.weight(.semibold))
@@ -486,7 +494,7 @@ struct NativeResourceSearchPage: View {
           }
           .foregroundStyle(
             hasKeyword
-              ? Color.white
+              ? submitAccentForeground
               : (canBrowseSingleSite ? Color.primary : Color.primary.opacity(0.62))
           )
           .padding(.horizontal, 12)
@@ -703,8 +711,8 @@ struct NativeResourceSearchPage: View {
     }
   }
 
-  /// 整张卡片即可点击弹出下载确认窗（顶部标明所属识别媒体，去除卡片内部多余下载按钮）。
-  private func resourceCard(_ item: NativeResourceContext) -> some View {
+  /// 整张卡片即可点击弹出下载确认窗（顶部标明所属识别媒体，多源同规格时展示「同规格 N 源」胶囊徽章）。
+  private func resourceCard(_ item: NativeResourceContext, sameSpecCount: Int = 1) -> some View {
     let mediaHeading = item.recognizedMediaTitle ?? fallbackTargetTitle
     return Button {
       selectedForDownload = item
@@ -749,6 +757,9 @@ struct NativeResourceSearchPage: View {
           HStack(spacing: 6) {
             if let siteName = resolvedSiteName(for: item) {
               NativeAdaptiveBadge(siteName, tint: appearance.accentColor, filled: true)
+            }
+            if sameSpecCount > 1 {
+              NativeAdaptiveBadge(L10n.format("同规格 %d 源", sameSpecCount), tint: NativeTheme.info)
             }
             if let promo = item.promoBadge {
               NativeAdaptiveBadge(promo, tint: NativeTheme.success)
@@ -886,24 +897,39 @@ struct NativeResourceSearchPage: View {
     }
   }
 
+  /// 计算种子的同规格聚合键（同片名/季集/分辨率/版本/编码/制作组）。
+  private static func resourceSpecKey(_ ctx: NativeResourceContext) -> String {
+    let titleKey =
+      (ctx.recognizedMediaTitle ?? ctx.torrent.title ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let season = (ctx.meta?.seasonEpisode ?? "").lowercased()
+    let pix = ctx.pixBadge.lowercased()
+    let edition = (ctx.meta?.edition ?? "").lowercased()
+    let encode = (ctx.meta?.videoEncode ?? "").lowercased()
+    let team = (ctx.meta?.resourceTeam ?? "").lowercased()
+    let raw = "\(titleKey)|\(season)|\(pix)|\(edition)|\(encode)|\(team)"
+    return raw.replacingOccurrences(of: "|", with: "").isEmpty ? "" : raw
+  }
+
+  /// 统计当前可见结果列表中各规格聚合键对应的源数量。
+  private func sameSpecCounts(in items: [NativeResourceContext]) -> [String: Int] {
+    var counts: [String: Int] = [:]
+    for item in items {
+      let key = Self.resourceSpecKey(item)
+      if !key.isEmpty {
+        counts[key, default: 0] += 1
+      }
+    }
+    return counts
+  }
+
   /// 查找当前检索结果中与选中种子同规格（同片名/季集/分辨率/版本/编码/制作组，且含主源）的候选站点源列表。
   private func sameSpecSiblings(for primary: NativeResourceContext) -> [NativeResourceContext] {
-    func specKey(_ ctx: NativeResourceContext) -> String {
-      let titleKey =
-        (ctx.recognizedMediaTitle ?? ctx.torrent.title ?? "")
-        .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-      let season = (ctx.meta?.seasonEpisode ?? "").lowercased()
-      let pix = ctx.pixBadge.lowercased()
-      let edition = (ctx.meta?.edition ?? "").lowercased()
-      let encode = (ctx.meta?.videoEncode ?? "").lowercased()
-      let team = (ctx.meta?.resourceTeam ?? "").lowercased()
-      return "\(titleKey)|\(season)|\(pix)|\(edition)|\(encode)|\(team)"
-    }
-    let primaryKey = specKey(primary)
-    guard !primaryKey.replacingOccurrences(of: "|", with: "").isEmpty else { return [primary] }
+    let primaryKey = Self.resourceSpecKey(primary)
+    guard !primaryKey.isEmpty else { return [primary] }
     var out: [NativeResourceContext] = [primary]
     for candidate in displayedResults where candidate.id != primary.id {
-      if specKey(candidate) == primaryKey {
+      if Self.resourceSpecKey(candidate) == primaryKey {
         out.append(candidate)
       }
     }
@@ -1333,6 +1359,7 @@ private struct NativeDownloadConfirmSheet: View {
   let onAdded: (String) -> Void
 
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.colorScheme) private var colorScheme
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var downloaders: [String] = []
   @State private var paths: [NativeDownloadPathOption] = []
@@ -1637,9 +1664,11 @@ private struct NativeDownloadConfirmSheet: View {
             Button {
               Task { await submitDownload() }
             } label: {
+              let submitForeground = NativeTheme.onAccentForeground(
+                for: appearance.accentColor, colorScheme: colorScheme)
               HStack(spacing: 8) {
                 if isSubmitting {
-                  ProgressView().controlSize(.small).tint(.white)
+                  ProgressView().controlSize(.small).tint(submitForeground)
                 } else {
                   Image(systemName: "arrow.down.circle.fill").font(.body.weight(.semibold))
                 }
@@ -1651,7 +1680,7 @@ private struct NativeDownloadConfirmSheet: View {
                 )
                 .font(.subheadline.weight(.bold))
               }
-              .foregroundStyle(.white)
+              .foregroundStyle(submitForeground)
               .frame(maxWidth: .infinity, minHeight: 48)
               .background(appearance.accentColor, in: Capsule())
             }

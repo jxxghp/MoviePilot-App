@@ -375,9 +375,16 @@ struct NativeSettingsHubPage: View {
     let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
     return settingsGroup(t("账号安全")) {
       navRow(
-        title: t("连接电视端"), subtitle: t("扫一扫免密授权 Apple TV / Android TV / 鸿蒙智慧屏"), symbol: "appletv",
+        title: t("连接电视端"), subtitle: t("扫一扫免密授权电视端"), symbol: "tv",
         id: "native-settings-tv-pairing"
       ) { showsTVPairing = true }
+      settingsRowDivider
+      navRow(
+        title: t("渠道授权"),
+        subtitle: snapshot.user.isSuperuser ? t("审批与个人绑定码") : t("个人渠道绑定码"),
+        symbol: "person.badge.key",
+        id: "native-settings-channel-auth"
+      ) { onNavigate(.membersAndAuth(.channelAuth)) }
       settingsRowDivider
       if NativePasskeyAuthenticator.isAvailable {
         navRow(
@@ -743,7 +750,7 @@ struct NativeChannelAuthorizationPage: View {
       .refreshable { if isSuperuser { await loadAuthorizations() } }
       .modifier(NativeSoftTopScrollEdge())
     }
-    .navigationTitle(showsNavigationTitle ? "渠道授权" : "")
+    .navigationTitle(showsNavigationTitle ? L10n.text("渠道授权") : "")
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .toolbar {
@@ -768,7 +775,7 @@ struct NativeChannelAuthorizationPage: View {
             }
             .tint(.primary)
             .disabled(channels.isEmpty)
-            .accessibilityLabel("新增渠道授权")
+            .accessibilityLabel(L10n.text("新增渠道授权"))
             .accessibilityIdentifier("native-auth-add")
           }
         }
@@ -1298,7 +1305,7 @@ private struct NativeChannelAuthCreateSheet: View {
           .padding(.vertical, 14)
         }
       }
-      .navigationTitle("新增渠道授权")
+      .navigationTitle(L10n.text("新增渠道授权"))
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
       .toolbar {
@@ -1528,7 +1535,7 @@ private struct NativeChannelAuthEditSheet: View {
           .padding(.vertical, 14)
         }
       }
-      .navigationTitle("审批与权限")
+      .navigationTitle(L10n.text("审批与权限"))
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
       .toolbar {
@@ -1878,7 +1885,7 @@ struct NativeSubscribeSearchSettingsPage: View {
       .refreshable { await loadAll(force: true) }
       .modifier(NativeSoftTopScrollEdge())
     }
-    .navigationTitle("订阅与搜索")
+    .navigationTitle(L10n.text("订阅与搜索"))
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .toolbar {
@@ -2375,7 +2382,7 @@ struct NativeMediaSourceSettingsPage: View {
       .scrollIndicators(.hidden)
       .modifier(NativeSoftTopScrollEdge())
     }
-    .navigationTitle("媒体数据源")
+    .navigationTitle(L10n.text("媒体数据源"))
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .toolbar {
@@ -2710,7 +2717,7 @@ struct NativeDownloadersManagePage: View {
       .refreshable { await load() }
       .modifier(NativeSoftTopScrollEdge())
     }
-    .navigationTitle("下载器")
+    .navigationTitle(L10n.text("下载器"))
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .toolbar {
@@ -2721,7 +2728,7 @@ struct NativeDownloadersManagePage: View {
           Image(systemName: "plus")
         }
         .tint(.primary)
-        .accessibilityLabel("新增下载器")
+        .accessibilityLabel(L10n.text("新增下载器"))
         .disabled(isLoading || isSaving || !hasLoaded)
       }
     }
@@ -3256,7 +3263,7 @@ struct NativeMediaServersManagePage: View {
       .refreshable { await load() }
       .modifier(NativeSoftTopScrollEdge())
     }
-    .navigationTitle("媒体服务器")
+    .navigationTitle(L10n.text("媒体服务器"))
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .toolbar {
@@ -3267,7 +3274,7 @@ struct NativeMediaServersManagePage: View {
           Image(systemName: "plus")
         }
         .tint(.primary)
-        .accessibilityLabel("新增媒体服务器")
+        .accessibilityLabel(L10n.text("新增媒体服务器"))
         .disabled(isLoading || isSaving || !hasLoaded)
       }
     }
@@ -4099,7 +4106,7 @@ struct NativePlaybackPreferencesPage: View {
       .scrollIndicators(.hidden)
       .modifier(NativeSoftTopScrollEdge())
     }
-    .navigationTitle("播放偏好")
+    .navigationTitle(L10n.text("播放偏好"))
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .sheet(isPresented: $showsSubtitleFonts) { NativeSubtitleFontsSheet() }
@@ -4340,7 +4347,7 @@ private struct NativeMediaServerAccountBindingsSection: View {
                 .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("刷新媒体服务器绑定状态")
+            .accessibilityLabel(L10n.text("刷新媒体服务器绑定状态"))
           }
         }
         .padding(.horizontal, 8)
@@ -5811,7 +5818,7 @@ struct NativeServerUpdateSheet: View {
         }
         .scrollIndicators(.hidden)
       }
-      .navigationTitle("服务器更新")
+      .navigationTitle(L10n.text("服务器更新"))
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
       .toolbar {

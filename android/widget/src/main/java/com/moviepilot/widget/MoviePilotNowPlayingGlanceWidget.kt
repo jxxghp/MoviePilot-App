@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
@@ -330,7 +331,8 @@ private fun NowPlayingWidgetContent(
                 ArtworkBox(artwork = artwork, sizeDp = 44, radiusDp = 12, palette = palette)
                 Spacer(GlanceModifier.defaultWeight())
                 ControlChip(
-                    label = if (state.isPlaying) "⏸" else "▶",
+                    iconRes = if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
+                    contentDescription = if (state.isPlaying) "暂停" else "播放",
                     action = NowPlayingWidgetStore.ACTION_MEDIA_TOGGLE,
                     pluginId = state.pluginId,
                     emphasized = true,
@@ -355,6 +357,18 @@ private fun NowPlayingWidgetContent(
                     fontSize = 11.sp,
                 ),
             )
+            if (progress != null) {
+                Spacer(GlanceModifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = progress,
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .cornerRadius(1.5.dp),
+                    color = ColorProvider(palette.accent),
+                    backgroundColor = ColorProvider(palette.divider),
+                )
+            }
         }
     } else if (!isLarge) {
         Row(
@@ -525,13 +539,11 @@ private fun ArtworkBox(
                 .background(ColorProvider(palette.surfaceSecondary)),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = "♪",
-                style = TextStyle(
-                    color = ColorProvider(palette.accent),
-                    fontSize = (sizeDp * 0.36f).sp,
-                    fontWeight = FontWeight.Bold,
-                ),
+            Image(
+                provider = ImageProvider(R.drawable.ic_widget_music_note),
+                contentDescription = "音乐",
+                colorFilter = ColorFilter.tint(ColorProvider(palette.accent)),
+                modifier = GlanceModifier.size((sizeDp * 0.44f).dp),
             )
         }
     }
@@ -548,7 +560,8 @@ private fun NowPlayingControlBar(
     ) {
         if (state.hasLike) {
             ControlChip(
-                label = if (state.liked) "♥" else "♡",
+                iconRes = if (state.liked) R.drawable.ic_widget_heart_filled else R.drawable.ic_widget_heart_outline,
+                contentDescription = if (state.liked) "取消喜欢" else "喜欢",
                 action = NowPlayingWidgetStore.ACTION_MEDIA_LIKE,
                 pluginId = state.pluginId,
                 emphasized = false,
@@ -559,7 +572,8 @@ private fun NowPlayingControlBar(
         }
         if (state.canPrev) {
             ControlChip(
-                label = "⏮",
+                iconRes = R.drawable.ic_widget_prev,
+                contentDescription = "上一首",
                 action = NowPlayingWidgetStore.ACTION_MEDIA_PREV,
                 pluginId = state.pluginId,
                 emphasized = false,
@@ -568,7 +582,8 @@ private fun NowPlayingControlBar(
             Spacer(GlanceModifier.width(8.dp))
         }
         ControlChip(
-            label = if (state.isPlaying) "⏸" else "▶",
+            iconRes = if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
+            contentDescription = if (state.isPlaying) "暂停" else "播放",
             action = NowPlayingWidgetStore.ACTION_MEDIA_TOGGLE,
             pluginId = state.pluginId,
             emphasized = true,
@@ -577,7 +592,8 @@ private fun NowPlayingControlBar(
         if (state.canNext) {
             Spacer(GlanceModifier.width(8.dp))
             ControlChip(
-                label = "⏭",
+                iconRes = R.drawable.ic_widget_next,
+                contentDescription = "下一首",
                 action = NowPlayingWidgetStore.ACTION_MEDIA_NEXT,
                 pluginId = state.pluginId,
                 emphasized = false,
@@ -589,26 +605,21 @@ private fun NowPlayingControlBar(
 
 @Composable
 private fun ControlChip(
-    label: String,
+    iconRes: Int,
+    contentDescription: String,
     action: String,
     pluginId: String,
     emphasized: Boolean,
     palette: GlanceSemanticPalette,
     customTint: Color? = null,
 ) {
-    Text(
-        text = label,
-        style = TextStyle(
-            color = ColorProvider(
-                when {
-                    emphasized -> Color.White
-                    customTint != null -> customTint
-                    else -> palette.textPrimary
-                },
-            ),
-            fontSize = if (emphasized) 14.sp else 13.sp,
-            fontWeight = FontWeight.Bold,
-        ),
+    val iconTint = when {
+        emphasized -> Color.White
+        customTint != null -> customTint
+        else -> palette.textPrimary
+    }
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = GlanceModifier
             .cornerRadius(12.dp)
             .background(ColorProvider(if (emphasized) palette.accent else palette.surfaceSecondary))
@@ -620,8 +631,15 @@ private fun ControlChip(
                     ),
                 ),
             )
-            .padding(horizontal = if (emphasized) 14.dp else 10.dp, vertical = 5.dp),
-    )
+            .padding(horizontal = if (emphasized) 14.dp else 10.dp, vertical = 6.dp),
+    ) {
+        Image(
+            provider = ImageProvider(iconRes),
+            contentDescription = contentDescription,
+            colorFilter = ColorFilter.tint(ColorProvider(iconTint)),
+            modifier = GlanceModifier.size(if (emphasized) 18.dp else 16.dp),
+        )
+    }
 }
 
 /** 正在播放桌面小组件广播接收器：同时响应系统刷新与 `ACTION_NOW_PLAYING_UPDATED` 秒级更新广播。 */

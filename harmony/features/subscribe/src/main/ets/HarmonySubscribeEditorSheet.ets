@@ -4,7 +4,8 @@ import {
   MpSubscribeOption,
   MpSiteItem,
   MpServiceConfig,
-  MpFilterRuleGroup
+  MpFilterRuleGroup,
+  MpDirectoryConfig
 } from '@moviepilot/core_rust_bridge';
 import {
   CinematicPanel,
@@ -16,6 +17,7 @@ import {
   HarmonyFormDivider,
   HarmonyFormSectionHeader,
   HarmonyFormInputRow,
+  HarmonyFormMultilineRow,
   HarmonyFormToggleRow,
   mpPrimaryText,
   mpSecondaryText
@@ -122,12 +124,16 @@ export struct HarmonySubscribeEditorSheet {
   @Prop enableFiles: boolean = false;
   onOpenFiles: (target: MpSubscribeItem) => void = () => {};
   onDismiss: () => void = () => {};
+  onDirtyChange: (dirty: boolean) => void = () => {};
   onSaved: (updated: MpSubscribeItem, message: string) => void = () => {};
   onDeleted: (deleted: MpSubscribeItem) => void = () => {};
 
   @State private edQuality: string = '';
   @State private edResolution: string = '';
   @State private edEffect: string = '';
+  @State private customQualityMode: boolean = false;
+  @State private customResolutionMode: boolean = false;
+  @State private customEffectMode: boolean = false;
   @State private edAudioQuality: string = '';
   @State private edAudioFormat: string = '';
   @State private edMinBitrate: number = 0;
@@ -153,6 +159,7 @@ export struct HarmonySubscribeEditorSheet {
   @State private edInterval: string | null = null;
   @State private categories: MpSubscribeOption[] = [];
   @State private episodeGroups: MpSubscribeOption[] = [];
+  @State private savePathOptions: MpSubscribeOption[] = [];
   @State private allSites: MpSiteItem[] = [];
   @State private allDownloaders: MpServiceConfig[] = [];
   @State private allRuleGroups: MpFilterRuleGroup[] = [];
@@ -161,6 +168,8 @@ export struct HarmonySubscribeEditorSheet {
   @State private isSaving: boolean = false;
   @State private deletingSubscribe: boolean = false;
   @State private errorTip: string = '';
+  private initialDraftSignature: string = '';
+  private lastNotifiedDirty: boolean = false;
 
   /** 首次打开前核对媒体类型，关闭音乐时不发起辅助请求。 */
   aboutToAppear(): void {
@@ -214,9 +223,96 @@ export struct HarmonySubscribeEditorSheet {
     this.edCustomWords = sub.customWords ?? '';
     this.edSearchImdb = Boolean(sub.searchImdbid);
     this.edInterval = (sub.interval ?? 0) > 0 ? String(sub.interval) : null;
+    if (typeof hasEditorPreset === 'function') {
+      this.customQualityMode = this.edQuality.length > 0 && !hasEditorPreset(EDITOR_QUALITY_OPTIONS, this.edQuality);
+      this.customResolutionMode = this.edResolution.length > 0 && !hasEditorPreset(EDITOR_RESOLUTION_OPTIONS, this.edResolution);
+      this.customEffectMode = this.edEffect.length > 0 && !hasEditorPreset(EDITOR_EFFECT_OPTIONS, this.edEffect);
+    }
+    if (typeof this.draftSignature === 'function') {
+      this.initialDraftSignature = this.draftSignature();
+    }
+    this.lastNotifiedDirty = false;
+    if (typeof this.onDirtyChange === 'function') {
+      this.onDirtyChange(false);
+    }
   }
 
-  /** 编辑音乐订阅和默认规则时只读取音乐订阅范围。 */
+  /** 生成当前草稿快照，用于判断是否存在未保存变更。 */
+  private draftSignature(): string {
+    return JSON.stringify([
+      this.edQuality,
+      this.edResolution,
+      this.edEffect,
+      this.edAudioQuality,
+      this.edAudioFormat,
+      this.edMinBitrate,
+      this.edMinBitDepth,
+      this.edMinSampleRate,
+      this.edBestVersion,
+      this.edBestVersionFull,
+      this.edShowEditDialog,
+      this.edKeyword,
+      this.edTotalEp,
+      this.edStartEp,
+      this.edSeason,
+      this.edEpGroup,
+      this.edSavePath,
+      this.edDownloader,
+      this.edSites.slice().sort((a: number, b: number) => a - b),
+      this.edFilterGroups.slice().sort(),
+      this.edInclude,
+      this.edExclude,
+      this.edMediaCategory,
+      this.edCustomWords,
+      this.edSearchImdb,
+      this.edInterval
+    ]);
+  }
+
+  /** 判断表单草稿是否相对初始值发生了修改。 */
+  private isDirty(): boolean {
+    return this.initialDraftSignature.length > 0 && this.draftSignature() !== this.initialDraftSignature;
+  }
+
+  /** 将当前未保存状态同步给外层半模态，拦截下拉误关闭。 */
+  private syncDirtyState(): void {
+    const dirty = this.isDirty();
+    if (dirty !== this.lastNotifiedDirty) {
+      this.lastNotifiedDirty = dirty;
+      this.onDirtyChange(dirty);
+    }
+  }
+
+  /** 点击取消时如有未保存修改先弹出原生确认弹窗。 */
+  private requestDismiss(): void {
+    if (this.isSaving || this.deletingSubscribe) { return; }
+    if (!this.isDirty()) {
+      this.onDirtyChange(false);
+      this.onDismiss();
+      return;
+    }
+    this.getUIContext().showAlertDialog({
+      title: '放弃未保存的修改？',
+      message: '当前订阅规则有未保存的改动，关闭后将会丢失。',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '继续编辑',
+        action: () => {}
+      },
+      secondaryButton: {
+        value: '放弃修改',
+        fontColor: '#E84855',
+        action: () => {
+          this.lastNotifiedDirty = false;
+          this.onDirtyChange(false);
+          this.onDismiss();
+        }
+      }
+    });
+  }
+
+  /** 编辑音乐订阅和默认规则时只读取音乐订阅范围，并拉取保存路径快捷目录。 */
   private async loadAuxiliaryOptions(): Promise<void> {
     const repo = MoviePilotRepository.shared();
     const ruleGroups = await repo.fetchFilterRuleGroups();
@@ -226,6 +322,19 @@ export struct HarmonySubscribeEditorSheet {
       this.allSites = sites.filter((s: MpSiteItem) => s.isActive);
       const dls = await repo.fetchDownloaders();
       this.allDownloaders = dls.filter((d: MpServiceConfig) => d.enabled);
+      const dirs = await repo.fetchDirectories().catch((): MpDirectoryConfig[] => []);
+      const pathOpts: MpSubscribeOption[] = [];
+      const seenPaths = new Set<string>();
+      for (let i = 0; i < dirs.length; i++) {
+        const d = dirs[i];
+        const rawPath = (d.downloadPath ?? '').trim();
+        if (rawPath.length > 0 && !seenPaths.has(rawPath)) {
+          seenPaths.add(rawPath);
+          const title = (d.name ?? '').trim().length > 0 ? `${d.name.trim()} · ${rawPath}` : rawPath;
+          pathOpts.push({ value: rawPath, label: title });
+        }
+      }
+      this.savePathOptions = pathOpts;
     }
   }
 
@@ -236,6 +345,7 @@ export struct HarmonySubscribeEditorSheet {
     } else {
       this.edSites = [...this.edSites, siteId];
     }
+    this.syncDirtyState();
   }
 
   /** 增删当前草稿里的优先级规则组。 */
@@ -245,6 +355,7 @@ export struct HarmonySubscribeEditorSheet {
     } else {
       this.edFilterGroups = [...this.edFilterGroups, name];
     }
+    this.syncDirtyState();
   }
 
   /** 仅关闭自定义时跟随系统，空输入和超界值不能触发保存。 */
@@ -336,6 +447,13 @@ export struct HarmonySubscribeEditorSheet {
         const res = await repo.saveDefaultSubscribeConfig(this.item.type, updated);
         this.isSaving = false;
         if (res.ok) {
+          if (typeof this.draftSignature === 'function') {
+            this.initialDraftSignature = this.draftSignature();
+          }
+          this.lastNotifiedDirty = false;
+          if (typeof this.onDirtyChange === 'function') {
+            this.onDirtyChange(false);
+          }
           this.onSaved(updated, res.message);
           this.onDismiss();
         } else {
@@ -345,6 +463,13 @@ export struct HarmonySubscribeEditorSheet {
         const ok = await repo.saveSubscription(updated);
         this.isSaving = false;
         if (ok) {
+          if (typeof this.draftSignature === 'function') {
+            this.initialDraftSignature = this.draftSignature();
+          }
+          this.lastNotifiedDirty = false;
+          if (typeof this.onDirtyChange === 'function') {
+            this.onDirtyChange(false);
+          }
           this.onSaved(updated, '订阅规则已更新');
           this.onDismiss();
         } else {
@@ -377,6 +502,8 @@ export struct HarmonySubscribeEditorSheet {
           const ok = await MoviePilotRepository.shared().deleteSubscribe(this.item.id);
           this.deletingSubscribe = false;
           if (ok) {
+            this.lastNotifiedDirty = false;
+            this.onDirtyChange(false);
             this.onDeleted(this.item);
             this.onDismiss();
           } else {
@@ -385,6 +512,46 @@ export struct HarmonySubscribeEditorSheet {
         }
       }
     });
+  }
+
+  /** 影视质量/分辨率/特效选项，支持切换「自定义」并输入自定义正则。 */
+  @Builder
+  customFilterOptions(
+    title: string,
+    options: MpSubscribeOption[],
+    selected: string,
+    customMode: boolean,
+    placeholder: string,
+    choose: (value: string, isCustom: boolean) => void,
+    onCustomInput: (val: string) => void
+  ) {
+    Text(title).fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+    Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+      ForEach(options, (option: MpSubscribeOption) => {
+        NativeAdaptivePill({
+          title: option.label,
+          selected: !customMode && selected === option.value,
+          onTap: () => { choose(option.value, false); }
+        })
+      }, (option: MpSubscribeOption) => title + '_' + option.value + '_' + String(!customMode && selected === option.value))
+      NativeAdaptivePill({
+        title: '自定义',
+        selected: customMode || (selected.length > 0 && !hasEditorPreset(options, selected)),
+        onTap: () => { choose(selected, true); }
+      })
+    }
+    if (customMode || (selected.length > 0 && !hasEditorPreset(options, selected))) {
+      TextInput({ text: selected, placeholder: placeholder })
+        .width('100%')
+        .height(40)
+        .fontSize(13)
+        .fontColor(mpPrimaryText(this.isDark))
+        .placeholderColor(mpSecondaryText(this.isDark))
+        .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+        .borderRadius(12)
+        .cancelButton({ style: CancelButtonStyle.INPUT })
+        .onChange((val: string) => { onCustomInput(val); })
+    }
   }
 
   /** 影视与音乐沿用相同的换行选择布局，保留非预设值直至用户主动改选。 */
@@ -427,7 +594,7 @@ export struct HarmonySubscribeEditorSheet {
         cancelText: '取消',
         actionText: this.isSaving ? '保存中' : '保存',
         actionEnabled: !this.isSaving && !this.deletingSubscribe && this.validDraft(),
-        onCancel: () => { if (!this.isSaving && !this.deletingSubscribe) { this.onDismiss(); } },
+        onCancel: () => { this.requestDismiss(); },
         onAction: () => { this.handleSave(); }
       })
 
@@ -484,7 +651,7 @@ export struct HarmonySubscribeEditorSheet {
                     label: '搜索关键词',
                     value: this.edKeyword,
                     placeholder: '默认使用片名',
-                    onChange: (v: string) => { this.edKeyword = v; }
+                    onChange: (v: string) => { this.edKeyword = v; this.syncDirtyState(); }
                   })
                 }
 
@@ -498,7 +665,7 @@ export struct HarmonySubscribeEditorSheet {
                     errorText: this.validNumber(this.edTotalEp) ? '' : '请填写非负整数',
                     placeholder: '自动',
                     inputType: InputType.Number,
-                    onChange: (v: string) => { this.edTotalEp = v; }
+                    onChange: (v: string) => { this.edTotalEp = v; this.syncDirtyState(); }
                   })
                   HarmonyFormDivider()
                   HarmonyFormInputRow({
@@ -507,7 +674,7 @@ export struct HarmonySubscribeEditorSheet {
                     errorText: this.validNumber(this.edStartEp) ? '' : '请填写非负整数',
                     placeholder: '1',
                     inputType: InputType.Number,
-                    onChange: (v: string) => { this.edStartEp = v; }
+                    onChange: (v: string) => { this.edStartEp = v; this.syncDirtyState(); }
                   })
                   HarmonyFormDivider()
                   HarmonyFormInputRow({
@@ -516,17 +683,17 @@ export struct HarmonySubscribeEditorSheet {
                     errorText: this.validSeason() ? '' : '可填 0–100，0 为特别篇',
                     placeholder: '0~100',
                     inputType: InputType.Number,
-                    onChange: (v: string) => { this.edSeason = v; }
+                    onChange: (v: string) => { this.edSeason = v; this.syncDirtyState(); }
                   })
                   HarmonyFormDivider()
                   HarmonyFormInputRow({
                     label: '指定剧集组',
                     value: this.edEpGroup,
                     placeholder: '留空使用默认分组',
-                    onChange: (v: string) => { this.edEpGroup = v; }
+                    onChange: (v: string) => { this.edEpGroup = v; this.syncDirtyState(); }
                   })
                   if (this.episodeGroups.length > 0) {
-                    this.suggestions(this.episodeGroups, this.edEpGroup, (value: string) => { this.edEpGroup = value; })
+                    this.suggestions(this.episodeGroups, this.edEpGroup, (value: string) => { this.edEpGroup = value; this.syncDirtyState(); })
                   }
                 }
               }.width('100%')
@@ -538,22 +705,40 @@ export struct HarmonySubscribeEditorSheet {
             Column({ space: 12 }) {
               if (this.item.type === '音乐') {
                 this.filterOptions('音质等级', EDITOR_AUDIO_QUALITY_OPTIONS, this.edAudioQuality,
-                  (value: string) => { this.edAudioQuality = value; })
+                  (value: string) => { this.edAudioQuality = value; this.syncDirtyState(); })
                 this.filterOptions('音频格式', EDITOR_AUDIO_FORMAT_OPTIONS, this.edAudioFormat,
-                  (value: string) => { this.edAudioFormat = value; })
+                  (value: string) => { this.edAudioFormat = value; this.syncDirtyState(); })
                 this.filterOptions('最低码率', EDITOR_AUDIO_BITRATE_OPTIONS, String(this.edMinBitrate),
-                  (value: string) => { this.edMinBitrate = Number(value); })
+                  (value: string) => { this.edMinBitrate = Number(value); this.syncDirtyState(); })
                 this.filterOptions('最低位深', EDITOR_AUDIO_BIT_DEPTH_OPTIONS, String(this.edMinBitDepth),
-                  (value: string) => { this.edMinBitDepth = Number(value); })
+                  (value: string) => { this.edMinBitDepth = Number(value); this.syncDirtyState(); })
                 this.filterOptions('最低采样率', EDITOR_AUDIO_SAMPLE_RATE_OPTIONS, String(this.edMinSampleRate),
-                  (value: string) => { this.edMinSampleRate = Number(value); })
+                  (value: string) => { this.edMinSampleRate = Number(value); this.syncDirtyState(); })
               } else {
-                this.filterOptions('质量', EDITOR_QUALITY_OPTIONS, this.edQuality,
-                  (value: string) => { this.edQuality = value; })
-                this.filterOptions('分辨率', EDITOR_RESOLUTION_OPTIONS, this.edResolution,
-                  (value: string) => { this.edResolution = value; })
-                this.filterOptions('特效', EDITOR_EFFECT_OPTIONS, this.edEffect,
-                  (value: string) => { this.edEffect = value; })
+                this.customFilterOptions('质量', EDITOR_QUALITY_OPTIONS, this.edQuality, this.customQualityMode,
+                  '输入自定义质量正则，如 Remux|WEB-?DL',
+                  (value: string, isCustom: boolean) => {
+                    this.customQualityMode = isCustom;
+                    if (!isCustom) { this.edQuality = value; }
+                    this.syncDirtyState();
+                  },
+                  (val: string) => { this.edQuality = val; this.syncDirtyState(); })
+                this.customFilterOptions('分辨率', EDITOR_RESOLUTION_OPTIONS, this.edResolution, this.customResolutionMode,
+                  '输入自定义分辨率正则，如 4K|2160p',
+                  (value: string, isCustom: boolean) => {
+                    this.customResolutionMode = isCustom;
+                    if (!isCustom) { this.edResolution = value; }
+                    this.syncDirtyState();
+                  },
+                  (val: string) => { this.edResolution = val; this.syncDirtyState(); })
+                this.customFilterOptions('特效', EDITOR_EFFECT_OPTIONS, this.edEffect, this.customEffectMode,
+                  '输入自定义特效正则，如 HDR10\\+|Atmos',
+                  (value: string, isCustom: boolean) => {
+                    this.customEffectMode = isCustom;
+                    if (!isCustom) { this.edEffect = value; }
+                    this.syncDirtyState();
+                  },
+                  (val: string) => { this.edEffect = val; this.syncDirtyState(); })
               }
 
               if (this.resourceSearchEnable) {
@@ -565,6 +750,7 @@ export struct HarmonySubscribeEditorSheet {
                     .onChange((v: boolean) => {
                       this.edBestVersion = v;
                       if (!v) { this.edBestVersionFull = false; }
+                      this.syncDirtyState();
                     })
                 }.width('100%')
 
@@ -574,7 +760,7 @@ export struct HarmonySubscribeEditorSheet {
                     Text('全集洗版（仅整季合集）').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
                     Toggle({ type: ToggleType.Switch, isOn: this.edBestVersionFull })
                       .selectedColor(this.accentHex)
-                      .onChange((v: boolean) => { this.edBestVersionFull = v; })
+                      .onChange((v: boolean) => { this.edBestVersionFull = v; this.syncDirtyState(); })
                   }.width('100%')
                 }
               }
@@ -584,7 +770,7 @@ export struct HarmonySubscribeEditorSheet {
                   Text('订阅时弹出更多规则编辑框').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
                   Toggle({ type: ToggleType.Switch, isOn: this.edShowEditDialog })
                     .selectedColor(this.accentHex)
-                    .onChange((v: boolean) => { this.edShowEditDialog = v; })
+                    .onChange((v: boolean) => { this.edShowEditDialog = v; this.syncDirtyState(); })
                 }.width('100%')
               }
             }
@@ -602,7 +788,7 @@ export struct HarmonySubscribeEditorSheet {
                       value: 'downloader',
                       title: '默认',
                       selected: this.edDownloader.length === 0,
-                      onTap: () => { this.edDownloader = ''; }
+                      onTap: () => { this.edDownloader = ''; this.syncDirtyState(); }
                     })
                     ForEach(this.allDownloaders, (dl: MpServiceConfig) => {
                       HarmonyEntityLogoPill({
@@ -610,7 +796,7 @@ export struct HarmonySubscribeEditorSheet {
                         value: dl.type || dl.name,
                         title: dl.name,
                         selected: this.edDownloader === dl.name,
-                        onTap: () => { this.edDownloader = dl.name; }
+                        onTap: () => { this.edDownloader = dl.name; this.syncDirtyState(); }
                       })
                     }, (dl: MpServiceConfig) => `ed_dl_${dl.name}`)
                   }
@@ -624,8 +810,14 @@ export struct HarmonySubscribeEditorSheet {
                   label: '保存路径',
                   value: this.edSavePath,
                   placeholder: '留空遵循目录配置',
-                  onChange: (v: string) => { this.edSavePath = v; }
+                  onChange: (v: string) => { this.edSavePath = v; this.syncDirtyState(); }
                 })
+                if (this.savePathOptions.length > 0) {
+                  this.suggestions(this.savePathOptions, this.edSavePath, (value: string) => {
+                    this.edSavePath = value;
+                    this.syncDirtyState();
+                  })
+                }
               }.width('100%')
             }
           }
@@ -647,7 +839,7 @@ export struct HarmonySubscribeEditorSheet {
                     NativeAdaptivePill({
                       title: '跟随系统',
                       selected: this.edSites.length === 0,
-                      onTap: () => { this.edSites = []; }
+                      onTap: () => { this.edSites = []; this.syncDirtyState(); }
                     })
                     ForEach(this.allSites, (s: MpSiteItem) => {
                       HarmonyEntityLogoPill({
@@ -678,7 +870,7 @@ export struct HarmonySubscribeEditorSheet {
                   NativeAdaptivePill({
                     title: '跟随系统',
                     selected: this.edFilterGroups.length === 0,
-                    onTap: () => { this.edFilterGroups = []; }
+                    onTap: () => { this.edFilterGroups = []; this.syncDirtyState(); }
                   })
                   ForEach(this.allRuleGroups, (g: MpFilterRuleGroup) => {
                     NativeAdaptivePill({
@@ -696,7 +888,7 @@ export struct HarmonySubscribeEditorSheet {
                   Text('使用 IMDB ID 精确搜索').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
                   Toggle({ type: ToggleType.Switch, isOn: this.edSearchImdb })
                     .selectedColor(this.accentHex)
-                    .onChange((v: boolean) => { this.edSearchImdb = v; })
+                    .onChange((v: boolean) => { this.edSearchImdb = v; this.syncDirtyState(); })
                 }.width('100%')
               }
               if (this.resourceSearchEnable) {
@@ -706,7 +898,7 @@ export struct HarmonySubscribeEditorSheet {
                   subtitle: this.edInterval === null ? '跟随系统' : '',
                   checked: this.edInterval !== null,
                   enabledToggle: !this.isSaving,
-                  onChange: (enabled: boolean) => { this.edInterval = enabled ? (this.edInterval ?? '24') : null; }
+                  onChange: (enabled: boolean) => { this.edInterval = enabled ? (this.edInterval ?? '24') : null; this.syncDirtyState(); }
                 })
                 if (this.edInterval !== null) {
                   HarmonyFormDivider()
@@ -717,7 +909,7 @@ export struct HarmonySubscribeEditorSheet {
                     inputType: InputType.Number,
                     enabledInput: !this.isSaving,
                     errorText: this.validInterval() ? '' : '请输入 1–8760 的整数小时',
-                    onChange: (v: string) => { this.edInterval = v; }
+                    onChange: (v: string) => { this.edInterval = v; this.syncDirtyState(); }
                   })
                 }
               }
@@ -731,14 +923,14 @@ export struct HarmonySubscribeEditorSheet {
                 label: '包含规则',
                 value: this.edInclude,
                 placeholder: '支持正则，如 中字|HDR',
-                onChange: (v: string) => { this.edInclude = v; }
+                onChange: (v: string) => { this.edInclude = v; this.syncDirtyState(); }
               })
               HarmonyFormDivider()
               HarmonyFormInputRow({
                 label: '排除规则',
                 value: this.edExclude,
                 placeholder: '支持正则，如 国语|CAM',
-                onChange: (v: string) => { this.edExclude = v; }
+                onChange: (v: string) => { this.edExclude = v; this.syncDirtyState(); }
               })
               if (!this.isDefaultRule) {
                 HarmonyFormDivider()
@@ -746,18 +938,19 @@ export struct HarmonySubscribeEditorSheet {
                   label: '自定义类别',
                   value: this.edMediaCategory,
                   placeholder: '留空自动识别',
-                  onChange: (v: string) => { this.edMediaCategory = v; }
+                  onChange: (v: string) => { this.edMediaCategory = v; this.syncDirtyState(); }
                 })
                 if (this.categories.length > 0) {
-                  this.suggestions(this.categories, this.edMediaCategory, (value: string) => { this.edMediaCategory = value; })
+                  this.suggestions(this.categories, this.edMediaCategory, (value: string) => { this.edMediaCategory = value; this.syncDirtyState(); })
                 }
                 if (this.item.type !== '音乐') {
                   HarmonyFormDivider()
-                  HarmonyFormInputRow({
+                  HarmonyFormMultilineRow({
                     label: '自定义识别词',
                     value: this.edCustomWords,
-                    placeholder: '支持 @global 替换规则',
-                    onChange: (v: string) => { this.edCustomWords = v; }
+                    placeholder: '支持 @global 替换规则，可多行输入',
+                    minAreaHeight: 84,
+                    onChange: (v: string) => { this.edCustomWords = v; this.syncDirtyState(); }
                   })
                 }
               }

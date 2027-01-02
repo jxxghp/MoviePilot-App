@@ -184,6 +184,7 @@ final class TVSessionManager: ObservableObject {
       var req = URLRequest(
         url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
       req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+      CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &req, for: address)
       guard let (_, response) = try? await TVNetworkSession.shared.data(for: req),
         let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
         self.activeToken == token, self.activeOrigin == expectedOrigin
@@ -279,6 +280,7 @@ final class TVSessionManager: ObservableObject {
       guard let url = comps?.url else { return baseline }
       var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
       req.setValue("application/json", forHTTPHeaderField: "Accept")
+      CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &req, for: address)
       guard let (data, response) = try? await TVNetworkSession.shared.data(for: req),
         let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
         self.activeAccount?.serverURL == serverURL
@@ -298,9 +300,50 @@ final class TVSessionManager: ObservableObject {
     return await task.value
   }
 
+  /// 从手机配对 JSON 载荷中解析可选的 Cloudflare Access 令牌（兼容 `cf_access_token` 与 `cf-access-token` 字段）。
+  nonisolated static func parsePairingCloudflareToken(from payload: [String: Any]) -> String? {
+    let candidates = [
+      payload["cf-access-token"] as? String,
+      payload["cf_access_token"] as? String,
+      payload["cfAccessToken"] as? String,
+    ]
+    for raw in candidates {
+      if let clean = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !clean.isEmpty {
+        return clean
+      }
+    }
+    return nil
+  }
+
+  /// 将配对收到的 Cloudflare Access 令牌按规范化源键持久化到 Keychain 注册表。
+  func storeCloudflareAccessToken(_ token: String?, for address: ServerAddress) {
+    guard let clean = token?.trimmingCharacters(in: .whitespacesAndNewlines), !clean.isEmpty else {
+      return
+    }
+    let origin = CloudflareAccessProtocol.normalizedOriginKey(for: address)
+    let session = CloudflareAccessSession(
+      serverOrigin: origin,
+      accessToken: clean,
+      clientId: "tv-paired",
+      tokenEndpoint: ""
+    )
+    CloudflareAccessCredentialRegistry.shared.store(session, persist: true)
+  }
+
+  /// 读取当前活跃实例对应的 Cloudflare Access 令牌，供播放器代理与外挂字幕同源透传。
+  func activeCloudflareAccessToken(for targetURL: URL) -> String? {
+    guard let address = activeServerAddress, address.contains(targetURL) else { return nil }
+    return CloudflareAccessCredentialRegistry.shared.accessToken(for: address)
+  }
+
   /// 使用账号密码直连 `POST /api/v1/login/access-token` 登录并保存到 Keychain。
   @discardableResult
-  func login(serverURL: String, username: String, password: String) async -> Bool {
+  func login(
+    serverURL: String,
+    username: String,
+    password: String,
+    cfAccessToken: String? = nil
+  ) async -> Bool {
     let normalized = Self.normalizeServerURL(serverURL)
     let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !normalized.isEmpty, let address = try? ServerAddress(normalized) else {
@@ -321,6 +364,13 @@ final class TVSessionManager: ObservableObject {
       var req = URLRequest(url: tokenURL)
       req.httpMethod = "POST"
       req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+      if let cleanCF = cfAccessToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !cleanCF.isEmpty
+      {
+        req.setValue(cleanCF, forHTTPHeaderField: "cf-access-token")
+      } else {
+        CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &req, for: address)
+      }
       let formItems = [
         URLQueryItem(name: "username", value: cleanUser),
         URLQueryItem(name: "password", value: password),
@@ -368,6 +418,7 @@ final class TVSessionManager: ObservableObject {
         return false
       }
 
+      storeCloudflareAccessToken(cfAccessToken, for: address)
       try installSession(
         serverURL: address.url.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
         userID: dto.userId ?? 0,
@@ -385,9 +436,13 @@ final class TVSessionManager: ObservableObject {
     }
   }
 
-  /// 使用手机扫码传递的已有 Bearer Token 验证身份并直接配对登录。
+  /// 使用手机扫码传递的已有 Bearer Token（及可选 Cloudflare Access 令牌）验证身份并直接配对登录。
   @discardableResult
-  func loginWithToken(serverURL: String, accessToken: String) async -> Bool {
+  func loginWithToken(
+    serverURL: String,
+    accessToken: String,
+    cfAccessToken: String? = nil
+  ) async -> Bool {
     let normalized = Self.normalizeServerURL(serverURL)
     guard let address = try? ServerAddress(normalized), !accessToken.isEmpty else {
       loginError = "配对信息不完整"
@@ -401,6 +456,13 @@ final class TVSessionManager: ObservableObject {
       let currentURL = address.url.appendingPathComponent("api/v1/user/current")
       var req = URLRequest(url: currentURL)
       req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+      if let cleanCF = cfAccessToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !cleanCF.isEmpty
+      {
+        req.setValue(cleanCF, forHTTPHeaderField: "cf-access-token")
+      } else {
+        CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &req, for: address)
+      }
       let httpSession = TVNetworkSession.makeEphemeral()
       defer { httpSession.finishTasksAndInvalidate() }
       let (data, response) = try await httpSession.data(for: req)
@@ -419,6 +481,7 @@ final class TVSessionManager: ObservableObject {
         }
       }
       let user = (try? JSONDecoder().decode(UserDTO.self, from: data))
+      storeCloudflareAccessToken(cfAccessToken, for: address)
       try installSession(
         serverURL: address.url.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
         userID: user?.id ?? 0,
@@ -522,6 +585,11 @@ final class TVSessionManager: ObservableObject {
     if let current = activeAccount {
       tokenStore.remove(current.id)
       accounts.removeAll { $0.id == current.id }
+      if let addr = try? ServerAddress(current.serverURL),
+        !accounts.contains(where: { (try? ServerAddress($0.serverURL))?.origin == addr.origin })
+      {
+        CloudflareAccessCredentialRegistry.shared.clear(for: addr, persist: true)
+      }
     }
     activeAccount = nil
     activeToken = nil
@@ -835,13 +903,16 @@ final class TVSessionManager: ObservableObject {
       }
 
       pairingStatusMessage = "正在验证手机提交的连接…"
+      let cfToken = Self.parsePairingCloudflareToken(from: obj)
       let ok: Bool
       if let accessToken = obj["access_token"] as? String, !accessToken.isEmpty {
-        ok = await loginWithToken(serverURL: serverURL, accessToken: accessToken)
+        ok = await loginWithToken(
+          serverURL: serverURL, accessToken: accessToken, cfAccessToken: cfToken)
       } else {
         let user = obj["username"] as? String ?? ""
         let pass = obj["password"] as? String ?? ""
-        ok = await login(serverURL: serverURL, username: user, password: pass)
+        ok = await login(
+          serverURL: serverURL, username: user, password: pass, cfAccessToken: cfToken)
       }
       if ok {
         pairingToken = ""

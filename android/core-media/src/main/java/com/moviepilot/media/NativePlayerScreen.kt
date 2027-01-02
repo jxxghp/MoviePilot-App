@@ -18,6 +18,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Rational
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent as AndroidKeyEvent
 import android.view.SurfaceView
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -28,6 +29,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -560,11 +563,13 @@ private fun rememberArtworkPlayerPalette(
         extracted = derived ?: fallback
     }
 
-    val animCanvas by animateColorAsState(extracted.canvas, tween(420), label = "playerCanvas")
-    val animAccent by animateColorAsState(extracted.accent, tween(420), label = "playerAccent")
-    val animOnAccent by animateColorAsState(extracted.onAccent, tween(420), label = "playerOnAccent")
-    val animDock by animateColorAsState(extracted.dock, tween(420), label = "playerDock")
-    val animBtn by animateColorAsState(extracted.buttonBg, tween(420), label = "playerBtn")
+    val reduceMotion = rememberReduceMotion()
+    val paletteAnimMs = if (reduceMotion) 0 else 420
+    val animCanvas by animateColorAsState(extracted.canvas, tween(paletteAnimMs), label = "playerCanvas")
+    val animAccent by animateColorAsState(extracted.accent, tween(paletteAnimMs), label = "playerAccent")
+    val animOnAccent by animateColorAsState(extracted.onAccent, tween(paletteAnimMs), label = "playerOnAccent")
+    val animDock by animateColorAsState(extracted.dock, tween(paletteAnimMs), label = "playerDock")
+    val animBtn by animateColorAsState(extracted.buttonBg, tween(paletteAnimMs), label = "playerBtn")
     return PlayerExpressivePalette(animCanvas, animAccent, animOnAccent, animDock, animBtn)
 }
 
@@ -624,8 +629,23 @@ private data class ResolvedTrackChoice(
     val isDisable: Boolean = false,
 )
 
-/** 画面模式的顺序与 MPV 缩放策略一致。 */
+/** 画面模式的顺序与 MPV 缩放策略一致（保留索引 2 拉伸模式以兼容历史配置）。 */
 private val VIDEO_RESIZE_MODES = listOf("自适应", "铺满裁剪", "拉伸填充")
+
+/** 快捷画面比例按钮仅在等比适应（0）与等比铺满裁剪（1）之间切换，不进入拉伸变形。 */
+internal fun nextQuickVideoResizeMode(currentIndex: Int): Int = if (currentIndex == 1) 0 else 1
+
+/** 仅在片尾最后 15 秒触发下一集提示卡；30 秒以内短视频按 85% 进度兜底，避免长片提前数分钟弹出。 */
+internal fun shouldShowVideoUpNext(positionMs: Long, durationMs: Long): Boolean {
+    if (durationMs <= 10_000L || positionMs <= 0L) return false
+    val remainingMs = durationMs - positionMs
+    if (remainingMs <= 0L) return false
+    return if (durationMs >= 30_000L) {
+        remainingMs in 1L..15_000L
+    } else {
+        (positionMs.toFloat() / durationMs.toFloat()) >= 0.85f || remainingMs in 1L..3_500L
+    }
+}
 
 /** 支持的全量倍速档位（与播放偏好页一致）。 */
 val PLAYER_SUPPORTED_SPEEDS: List<Float> = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
@@ -1758,7 +1778,7 @@ fun NativeMediaPlayerOverlay(
         )
     }
 
-    val canMinimizeAudio = request.isAudio && playbackPrefs.keepMusicMiniBar && onMinimizeToMiniBar != null
+    val canMinimizeAudio = request.isAudio && (isTelevision || playbackPrefs.keepMusicMiniBar) && onMinimizeToMiniBar != null
     PlayerBackAndCommonTimersEffect(
         controller = controller,
         canMinimizeAudio = canMinimizeAudio,
@@ -1824,7 +1844,10 @@ private fun PlayerBackAndCommonTimersEffect(
         ui.hudMessage = "屏幕已锁定，请点击左下角锁图标解锁"
     }
     BackHandler(enabled = !ui.isLocked) {
-        if (!request.isAudio && isTelevision && ui.anySheetOpen) {
+        if (request.isAudio && ui.anySheetOpen) {
+            ui.dismissSheetsOnPipEnter()
+            ui.bumpInteraction()
+        } else if (!request.isAudio && isTelevision && ui.anySheetOpen) {
             // 独立窗口弹层先由自身处理返回；同窗口抽屉在这里关闭，绝不直接退出。
             ui.dismissSheetsOnPipEnter()
             ui.bumpInteraction()
@@ -2456,6 +2479,7 @@ private fun SpeedSelectorBottomSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .background(if (selected) colors.activeIndicator else colors.surfaceContainerLow)
+                            .remoteFocusHighlight(RoundedCornerShape(16.dp))
                             .clickable { onSelectSpeed(idx, spd) }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2497,8 +2521,19 @@ private fun NativeAudioPlayerStage(
     val session = controller.session
     val ui = controller.ui
     val cfg = LocalConfiguration.current
+    val isTelevision = rememberIsTelevision()
+    val reduceMotion = rememberReduceMotion()
     val isLandscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE || cfg.screenWidthDp > cfg.screenHeightDp
     val compactHeight = cfg.screenHeightDp < 480
+    val playButtonFocus = remember { FocusRequester() }
+    val handledMediaDownTimes = remember { mutableMapOf<Int, Long>() }
+
+    LaunchedEffect(isTelevision, ui.anySheetOpen) {
+        if (isTelevision && !ui.anySheetOpen) {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { playButtonFocus.requestFocus() }
+        }
+    }
 
     val displayRequest = remember(request, session.embeddedAudioMeta) {
         EmbeddedAudioMetadataFetcher.applyToRequest(request, session.embeddedAudioMeta)
@@ -2616,10 +2651,72 @@ private fun NativeAudioPlayerStage(
         Unit
     }
 
+    val audioRemoteKeyModifier = if (isTelevision) {
+        Modifier.onPreviewKeyEvent { keyEvent ->
+            val native = keyEvent.nativeKeyEvent
+            val code = native.keyCode
+            if (native.action == AndroidKeyEvent.ACTION_UP) {
+                val handledTime = handledMediaDownTimes.remove(code)
+                return@onPreviewKeyEvent handledTime == native.downTime
+            }
+            if (native.action != AndroidKeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+            if (handledMediaDownTimes[code] == native.downTime) return@onPreviewKeyEvent true
+            if (native.repeatCount > 0 || native.isCanceled) return@onPreviewKeyEvent false
+            val handled = when (code) {
+                AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> {
+                    controller.activePlay()
+                    ui.hudMessage = "继续播放"
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    controller.activePause()
+                    ui.hudMessage = "已暂停"
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, AndroidKeyEvent.KEYCODE_HEADSETHOOK -> {
+                    if (controller.activeIsPlaying()) {
+                        controller.activePause()
+                        ui.hudMessage = "已暂停"
+                    } else {
+                        controller.activePlay()
+                        ui.hudMessage = "继续播放"
+                    }
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_MEDIA_NEXT -> {
+                    onNextTrack()
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                    onPreviousTrack()
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
+                    val target = (controller.activeCurrentPositionMs() - 10_000L).coerceAtLeast(0L)
+                    controller.activeSeekTo(target)
+                    ui.hudMessage = "快退 10 秒"
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                    val target = (controller.activeCurrentPositionMs() + 10_000L).coerceAtMost(session.durationMs)
+                    controller.activeSeekTo(target)
+                    ui.hudMessage = "快进 10 秒"
+                    true
+                }
+                else -> false
+            }
+            if (handled) handledMediaDownTimes[code] = native.downTime
+            handled
+        }.focusGroup()
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(playerPalette.canvas),
+            .background(playerPalette.canvas)
+            .then(audioRemoteKeyModifier),
     ) {
         if (isLandscape) {
             AudioLandscapeBody(
@@ -2629,6 +2726,9 @@ private fun NativeAudioPlayerStage(
                 playerPalette = playerPalette,
                 compactHeight = compactHeight,
                 canMinimizeAudio = canMinimizeAudio,
+                isTelevision = isTelevision,
+                reduceMotion = reduceMotion,
+                playButtonFocus = playButtonFocus,
                 lrcLines = lrcLines,
                 plainLyricsLines = plainLyricsLines,
                 lrcListState = lrcListState,
@@ -2648,6 +2748,9 @@ private fun NativeAudioPlayerStage(
                 resolvedArtworkModel = resolvedArtworkModel,
                 playerPalette = playerPalette,
                 canMinimizeAudio = canMinimizeAudio,
+                isTelevision = isTelevision,
+                reduceMotion = reduceMotion,
+                playButtonFocus = playButtonFocus,
                 lrcLines = lrcLines,
                 plainLyricsLines = plainLyricsLines,
                 lrcListState = lrcListState,
@@ -2750,7 +2853,7 @@ private fun AudioTopBar(
             onClick = onBackOrMinimize,
             shape = CircleShape,
             color = playerPalette.dock,
-            modifier = Modifier.size(btnSz),
+            modifier = Modifier.size(btnSz).remoteFocusHighlight(CircleShape),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -2774,7 +2877,7 @@ private fun AudioTopBar(
                 onClick = { showMenu = true },
                 shape = CircleShape,
                 color = if (speedActive) playerPalette.accent else playerPalette.dock,
-                modifier = Modifier.size(btnSz),
+                modifier = Modifier.size(btnSz).remoteFocusHighlight(CircleShape),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -2792,6 +2895,7 @@ private fun AudioTopBar(
                 DropdownMenuItem(
                     text = { Text(if (showLyricsView) "返回封面视图" else "全屏歌词视图") },
                     leadingIcon = { Icon(Icons.Rounded.Lyrics, contentDescription = null) },
+                    modifier = Modifier.remoteFocusHighlight(RoundedCornerShape(8.dp)),
                     onClick = {
                         showMenu = false
                         onToggleLyrics()
@@ -2801,6 +2905,7 @@ private fun AudioTopBar(
                     DropdownMenuItem(
                         text = { Text("播放队列") },
                         leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null) },
+                        modifier = Modifier.remoteFocusHighlight(RoundedCornerShape(8.dp)),
                         onClick = {
                             showMenu = false
                             onOpenQueue()
@@ -2810,6 +2915,7 @@ private fun AudioTopBar(
                 DropdownMenuItem(
                     text = { Text("播放速度 ($currentSpeedLabel)") },
                     leadingIcon = { Icon(Icons.Rounded.Speed, contentDescription = null) },
+                    modifier = Modifier.remoteFocusHighlight(RoundedCornerShape(8.dp)),
                     onClick = {
                         showMenu = false
                         onOpenSpeed()
@@ -2819,6 +2925,7 @@ private fun AudioTopBar(
                 DropdownMenuItem(
                     text = { Text("停止并关闭") },
                     leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },
+                    modifier = Modifier.remoteFocusHighlight(RoundedCornerShape(8.dp)),
                     onClick = {
                         showMenu = false
                         onStopAndClose()
@@ -2836,6 +2943,7 @@ private fun AudioTransportRow(
     isPlaying: Boolean,
     hasMultiQueue: Boolean,
     playerPalette: PlayerExpressivePalette,
+    playButtonFocus: FocusRequester? = null,
     onPrevious: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
@@ -2854,7 +2962,7 @@ private fun AudioTransportRow(
             onClick = onPrevious,
             shape = CircleShape,
             color = playerPalette.buttonBg,
-            modifier = Modifier.size(sideBtnSz),
+            modifier = Modifier.size(sideBtnSz).remoteFocusHighlight(CircleShape),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -2874,13 +2982,16 @@ private fun AudioTransportRow(
             width = playW,
             height = playH,
             iconSize = playIconSz,
+            modifier = Modifier
+                .then(if (playButtonFocus != null) Modifier.focusRequester(playButtonFocus) else Modifier)
+                .remoteFocusHighlight(RoundedCornerShape(if (isPlaying) 22.dp else (playH / 2)), fillOnFocus = false),
         )
 
         Surface(
             onClick = onNext,
             shape = CircleShape,
             color = playerPalette.buttonBg,
-            modifier = Modifier.size(sideBtnSz),
+            modifier = Modifier.size(sideBtnSz).remoteFocusHighlight(CircleShape),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -2894,6 +3005,96 @@ private fun AudioTransportRow(
     }
 }
 
+/** Android TV 音频底部操作坞：在保留分组胶囊形态的同时为每个遥控器焦点项提供高对比白环。 */
+@Composable
+private fun TvAudioGroupedActionDock(
+    actions: List<ExpressiveDockAction>,
+    dockColor: Color,
+    buttonColor: Color,
+    activeButtonColor: Color,
+    iconColor: Color,
+    activeIconColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .background(dockColor, RoundedCornerShape(30.dp))
+            .padding(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        actions.forEachIndexed { idx, action ->
+            val shape = when {
+                actions.size == 1 -> CircleShape
+                idx == 0 -> RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 10.dp, bottomEnd = 10.dp)
+                idx == actions.lastIndex -> RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 24.dp, bottomEnd = 24.dp)
+                else -> RoundedCornerShape(10.dp)
+            }
+            Surface(
+                onClick = action.onClick,
+                shape = shape,
+                color = if (action.active) activeButtonColor else buttonColor,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .remoteFocusHighlight(shape, fillOnFocus = !action.active),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = action.icon,
+                        contentDescription = action.contentDescription,
+                        tint = if (action.active) activeIconColor else iconColor,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 为 TV 音频进度条提供方向键左右 10 秒步进与确认键播控支持。 */
+private fun Modifier.tvAudioSeekTrackControl(
+    isTelevision: Boolean,
+    controller: PlayerRuntimeController,
+): Modifier {
+    if (!isTelevision) return this
+    return this
+        .remoteFocusHighlight(RoundedCornerShape(12.dp))
+        .onPreviewKeyEvent { keyEvent ->
+            val native = keyEvent.nativeKeyEvent
+            if (native.action != AndroidKeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+            when (native.keyCode) {
+                AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                    val target = (controller.activeCurrentPositionMs() - 10_000L).coerceAtLeast(0L)
+                    controller.activeSeekTo(target)
+                    controller.ui.hudMessage = "跳转至 ${formatDurationMs(target)}"
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    val target = (controller.activeCurrentPositionMs() + 10_000L).coerceAtMost(controller.session.durationMs)
+                    controller.activeSeekTo(target)
+                    controller.ui.hudMessage = "跳转至 ${formatDurationMs(target)}"
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                AndroidKeyEvent.KEYCODE_ENTER,
+                AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
+                -> {
+                    if (controller.activeIsPlaying()) {
+                        controller.activePause()
+                        controller.ui.hudMessage = "已暂停"
+                    } else {
+                        controller.activePlay()
+                        controller.ui.hudMessage = "继续播放"
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        .focusable()
+}
+
 /** 在横屏下并排展示封面与音频播放控件。 */
 @Composable
 private fun AudioLandscapeBody(
@@ -2903,6 +3104,9 @@ private fun AudioLandscapeBody(
     playerPalette: PlayerExpressivePalette,
     compactHeight: Boolean,
     canMinimizeAudio: Boolean,
+    isTelevision: Boolean,
+    reduceMotion: Boolean,
+    playButtonFocus: FocusRequester,
     lrcLines: List<LrcLine>,
     plainLyricsLines: List<String>,
     lrcListState: LazyListState,
@@ -2990,7 +3194,10 @@ private fun AudioLandscapeBody(
 
             AnimatedContent(
                 targetState = ui.showLyricsView,
-                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+                transitionSpec = {
+                    if (reduceMotion) EnterTransition.None togetherWith ExitTransition.None
+                    else fadeIn(tween(220)) togetherWith fadeOut(tween(160))
+                },
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 label = "audioLandscapeStage",
             ) { lyricsMode ->
@@ -3032,7 +3239,11 @@ private fun AudioLandscapeBody(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.clickable { ui.showLyricsView = true },
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .remoteFocusHighlight(RoundedCornerShape(10.dp))
+                                    .clickable { ui.showLyricsView = true }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                         }
                     }
@@ -3070,25 +3281,36 @@ private fun AudioLandscapeBody(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(formatDurationMs(displayPositionMs), color = playerPalette.onCanvas.copy(alpha = 0.78f), fontSize = 12.sp)
-                ExpressiveWavySlider(
-                    value = if (ui.draggingProgress >= 0f) ui.draggingProgress else progress,
-                    onValueChange = { ui.draggingProgress = it },
-                    onValueChangeFinished = {
-                        if (ui.draggingProgress >= 0f) {
-                            controller.activeSeekTo((ui.draggingProgress * session.durationMs).toLong())
-                            ui.draggingProgress = -1f
-                        }
-                    },
-                    isPlaying = controller.isPlaying,
-                    activeColor = playerPalette.accent,
-                    inactiveColor = playerPalette.onCanvas.copy(alpha = 0.24f),
-                    modifier = Modifier.weight(1f),
-                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvAudioSeekTrackControl(isTelevision, controller)
+                        .padding(horizontal = if (isTelevision) 6.dp else 0.dp),
+                ) {
+                    ExpressiveWavySlider(
+                        value = if (ui.draggingProgress >= 0f) ui.draggingProgress else progress,
+                        onValueChange = { ui.draggingProgress = it },
+                        onValueChangeFinished = {
+                            if (ui.draggingProgress >= 0f) {
+                                controller.activeSeekTo((ui.draggingProgress * session.durationMs).toLong())
+                                ui.draggingProgress = -1f
+                            }
+                        },
+                        isPlaying = controller.isPlaying,
+                        activeColor = playerPalette.accent,
+                        inactiveColor = playerPalette.onCanvas.copy(alpha = 0.24f),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Text(
                     text = rightDurationLabel,
                     color = playerPalette.onCanvas.copy(alpha = 0.74f),
                     fontSize = 12.sp,
-                    modifier = Modifier.clickable { ui.showRemainingTime = !ui.showRemainingTime },
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .remoteFocusHighlight(RoundedCornerShape(8.dp))
+                        .clickable { ui.showRemainingTime = !ui.showRemainingTime }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
                 )
             }
 
@@ -3097,20 +3319,33 @@ private fun AudioLandscapeBody(
                 isPlaying = controller.isPlaying,
                 hasMultiQueue = controller.request.queue.size > 1,
                 playerPalette = playerPalette,
+                playButtonFocus = if (isTelevision) playButtonFocus else null,
                 onPrevious = onPreviousTrack,
                 onTogglePlay = { if (controller.activeIsPlaying()) controller.activePause() else controller.activePlay() },
                 onNext = onNextTrack,
             )
 
-            ExpressiveGroupedActionDock(
-                actions = audioDockActions,
-                dockColor = playerPalette.dock,
-                buttonColor = playerPalette.buttonBg.copy(alpha = 0.55f),
-                activeButtonColor = playerPalette.accent,
-                iconColor = playerPalette.onButtonBg.copy(alpha = 0.90f),
-                activeIconColor = playerPalette.onAccent,
-                modifier = Modifier.fillMaxWidth(0.90f),
-            )
+            if (isTelevision) {
+                TvAudioGroupedActionDock(
+                    actions = audioDockActions,
+                    dockColor = playerPalette.dock,
+                    buttonColor = playerPalette.buttonBg.copy(alpha = 0.55f),
+                    activeButtonColor = playerPalette.accent,
+                    iconColor = playerPalette.onButtonBg.copy(alpha = 0.90f),
+                    activeIconColor = playerPalette.onAccent,
+                    modifier = Modifier.fillMaxWidth(0.90f),
+                )
+            } else {
+                ExpressiveGroupedActionDock(
+                    actions = audioDockActions,
+                    dockColor = playerPalette.dock,
+                    buttonColor = playerPalette.buttonBg.copy(alpha = 0.55f),
+                    activeButtonColor = playerPalette.accent,
+                    iconColor = playerPalette.onButtonBg.copy(alpha = 0.90f),
+                    activeIconColor = playerPalette.onAccent,
+                    modifier = Modifier.fillMaxWidth(0.90f),
+                )
+            }
         }
     }
 }
@@ -3123,6 +3358,9 @@ private fun AudioPortraitBody(
     resolvedArtworkModel: Any?,
     playerPalette: PlayerExpressivePalette,
     canMinimizeAudio: Boolean,
+    isTelevision: Boolean,
+    reduceMotion: Boolean,
+    playButtonFocus: FocusRequester,
     lrcLines: List<LrcLine>,
     plainLyricsLines: List<String>,
     lrcListState: LazyListState,
@@ -3171,7 +3409,10 @@ private fun AudioPortraitBody(
 
         AnimatedContent(
             targetState = ui.showLyricsView,
-            transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
+            transitionSpec = {
+                if (reduceMotion) EnterTransition.None togetherWith ExitTransition.None
+                else fadeIn(tween(240)) togetherWith fadeOut(tween(180))
+            },
             modifier = Modifier.fillMaxWidth().weight(1f),
             label = "audioPlayerStage",
         ) { lyricsMode ->
@@ -3239,7 +3480,11 @@ private fun AudioPortraitBody(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.clickable { ui.showLyricsView = true },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .remoteFocusHighlight(RoundedCornerShape(10.dp))
+                                .clickable { ui.showLyricsView = true }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
                 }
@@ -3295,19 +3540,26 @@ private fun AudioPortraitBody(
 
         Spacer(Modifier.height(14.dp))
 
-        ExpressiveWavySlider(
-            value = if (ui.draggingProgress >= 0f) ui.draggingProgress else progress,
-            onValueChange = { ui.draggingProgress = it },
-            onValueChangeFinished = {
-                if (ui.draggingProgress >= 0f) {
-                    controller.activeSeekTo((ui.draggingProgress * session.durationMs).toLong())
-                    ui.draggingProgress = -1f
-                }
-            },
-            isPlaying = controller.isPlaying,
-            activeColor = playerPalette.accent,
-            inactiveColor = playerPalette.onCanvas.copy(alpha = 0.24f),
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .tvAudioSeekTrackControl(isTelevision, controller)
+                .padding(horizontal = if (isTelevision) 6.dp else 0.dp),
+        ) {
+            ExpressiveWavySlider(
+                value = if (ui.draggingProgress >= 0f) ui.draggingProgress else progress,
+                onValueChange = { ui.draggingProgress = it },
+                onValueChangeFinished = {
+                    if (ui.draggingProgress >= 0f) {
+                        controller.activeSeekTo((ui.draggingProgress * session.durationMs).toLong())
+                        ui.draggingProgress = -1f
+                    }
+                },
+                isPlaying = controller.isPlaying,
+                activeColor = playerPalette.accent,
+                inactiveColor = playerPalette.onCanvas.copy(alpha = 0.24f),
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -3317,7 +3569,11 @@ private fun AudioPortraitBody(
                 text = rightDurationLabel,
                 color = playerPalette.onCanvas.copy(alpha = 0.74f),
                 fontSize = 12.sp,
-                modifier = Modifier.clickable { ui.showRemainingTime = !ui.showRemainingTime },
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .remoteFocusHighlight(RoundedCornerShape(8.dp))
+                    .clickable { ui.showRemainingTime = !ui.showRemainingTime }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
             )
         }
 
@@ -3328,6 +3584,7 @@ private fun AudioPortraitBody(
             isPlaying = controller.isPlaying,
             hasMultiQueue = controller.request.queue.size > 1,
             playerPalette = playerPalette,
+            playButtonFocus = if (isTelevision) playButtonFocus else null,
             onPrevious = onPreviousTrack,
             onTogglePlay = { if (controller.activeIsPlaying()) controller.activePause() else controller.activePlay() },
             onNext = onNextTrack,
@@ -3335,15 +3592,27 @@ private fun AudioPortraitBody(
 
         Spacer(Modifier.height(24.dp))
 
-        ExpressiveGroupedActionDock(
-            actions = audioDockActions,
-            dockColor = playerPalette.dock,
-            buttonColor = playerPalette.buttonBg.copy(alpha = 0.55f),
-            activeButtonColor = playerPalette.accent,
-            iconColor = playerPalette.onButtonBg.copy(alpha = 0.90f),
-            activeIconColor = playerPalette.onAccent,
-            modifier = Modifier.fillMaxWidth(0.84f),
-        )
+        if (isTelevision) {
+            TvAudioGroupedActionDock(
+                actions = audioDockActions,
+                dockColor = playerPalette.dock,
+                buttonColor = playerPalette.buttonBg.copy(alpha = 0.55f),
+                activeButtonColor = playerPalette.accent,
+                iconColor = playerPalette.onButtonBg.copy(alpha = 0.90f),
+                activeIconColor = playerPalette.onAccent,
+                modifier = Modifier.fillMaxWidth(0.84f),
+            )
+        } else {
+            ExpressiveGroupedActionDock(
+                actions = audioDockActions,
+                dockColor = playerPalette.dock,
+                buttonColor = playerPalette.buttonBg.copy(alpha = 0.55f),
+                activeButtonColor = playerPalette.accent,
+                iconColor = playerPalette.onButtonBg.copy(alpha = 0.90f),
+                activeIconColor = playerPalette.onAccent,
+                modifier = Modifier.fillMaxWidth(0.84f),
+            )
+        }
 
         Spacer(Modifier.height(8.dp))
     }
@@ -3379,7 +3648,11 @@ private fun AudioLyricsListContent(
                     fontSize = if (active) activeSz else inactiveSz,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                     lineHeight = if (isPortrait) 28.sp else (if (compact) 22.sp else 26.sp),
-                    modifier = Modifier.clickable { onSeekTo(line.timeMs) },
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .remoteFocusHighlight(RoundedCornerShape(10.dp))
+                        .clickable { onSeekTo(line.timeMs) }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
         }
@@ -3449,6 +3722,7 @@ private fun AudioQueueBottomSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .background(if (current) colors.activeIndicator else colors.surfaceContainerLow)
+                            .remoteFocusHighlight(RoundedCornerShape(16.dp))
                             .clickable { onSelectTrack(track.copy(queue = list, queueIndex = idx)) }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -3914,14 +4188,11 @@ private fun NativeVideoPlayerStage(
         )
     }
 
-    val progress = (session.positionMs.toFloat() / session.durationMs.toFloat()).coerceIn(0f, 1f)
-    val remainingMs = (session.durationMs - session.positionMs).coerceAtLeast(0L)
     val showUpNextCard = !ui.isInPipMode &&
         controller.hasNextVideoEpisode &&
         controller.nextVideoEpisode != null &&
         !session.upNextCancelled &&
-        session.durationMs > 10_000L &&
-        (progress >= 0.93f || remainingMs in 1L..3_500L)
+        shouldShowVideoUpNext(session.positionMs, session.durationMs)
 
     Box(
         modifier = Modifier
@@ -4682,16 +4953,15 @@ private fun videoResizeModeIcon(resizeModeIndex: Int): ImageVector = when (resiz
     else -> Icons.Rounded.AspectRatio
 }
 
-/** 切换下一画面填充模式（自适应 -> 铺满裁剪 -> 拉伸填充）。 */
+/** 在等比自适应与等比铺满裁剪间切换，不进入拉伸变形。 */
 private fun cycleVideoResizeMode(controller: PlayerRuntimeController) {
     val ui = controller.ui
-    val next = (ui.resizeModeIndex + 1) % VIDEO_RESIZE_MODES.size
+    val next = nextQuickVideoResizeMode(ui.resizeModeIndex)
     ui.resizeModeIndex = next
     controller.session.mpvEngineHolder?.setResizeMode(next)
     val modeLabel = VIDEO_RESIZE_MODES[next]
     ui.hudMessage = when (next) {
         1 -> "画面已铺满裁剪"
-        2 -> "画面已拉伸填充"
         else -> "画面已恢复$modeLabel"
     }
     ui.bumpInteraction()
@@ -4853,13 +5123,14 @@ private fun BlurayRemoteKey(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val reduceMotion = rememberReduceMotion()
     val background by animateColorAsState(
         targetValue = if (pressed && enabled) {
             Color(0xFF4DD0E1).copy(alpha = 0.55f)
         } else {
             Color.White.copy(alpha = if (enabled) 0.10f else 0.04f)
         },
-        animationSpec = tween(durationMillis = 90),
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 90),
         label = "blurayRemoteKeyBg",
     )
     IconButton(
@@ -5770,10 +6041,11 @@ private fun VideoUpNextCardOverlay(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
+    val reduceMotion = rememberReduceMotion()
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 2 },
-        exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 2 },
+        enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 2 },
+        exit = if (reduceMotion) ExitTransition.None else fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 2 },
         modifier = modifier
             .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.End))
             .padding(end = 20.dp, bottom = if (controlsVisible) (if (compactVideoHeight) 110.dp else 148.dp) else 28.dp),
@@ -5863,12 +6135,13 @@ private fun VideoRightSideDrawer(
     }
     val maxPanelHeight = (cfg.screenHeightDp - 28).coerceAtLeast(180).dp
     val isTelevision = rememberIsTelevision()
+    val reduceMotion = rememberReduceMotion()
     val closeFocus = remember { FocusRequester() }
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150)),
+        enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(180)),
+        exit = if (reduceMotion) ExitTransition.None else fadeOut(tween(150)),
         modifier = Modifier.fillMaxSize(),
     ) {
         LaunchedEffect(visible, isTelevision, focusResetKey) {
@@ -5902,8 +6175,8 @@ private fun VideoRightSideDrawer(
         ) {
             AnimatedVisibility(
                 visible = visible,
-                enter = slideInHorizontally(tween(220)) { it } + fadeIn(tween(160)),
-                exit = slideOutHorizontally(tween(170)) { it } + fadeOut(tween(120)),
+                enter = if (reduceMotion) EnterTransition.None else slideInHorizontally(tween(220)) { it } + fadeIn(tween(160)),
+                exit = if (reduceMotion) ExitTransition.None else slideOutHorizontally(tween(170)) { it } + fadeOut(tween(120)),
             ) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),

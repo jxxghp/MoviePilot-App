@@ -789,6 +789,7 @@ export class HarmonyWidgetSyncService {
     entry['subtitle'] = strVal(raw, 'subtitle', strVal(raw, 'message', ''));
     entry['kind'] = strVal(raw, 'kind', 'metrics');
     entry['accentHex'] = strVal(raw, 'accentHex', strVal(raw, 'accent_hex', '#317AF7'));
+    entry['posterUrl'] = strVal(raw, 'posterUrl', strVal(raw, 'poster_url', strVal(raw, 'imageUrl', strVal(raw, 'image_url', ''))));
     const rawUpdatedAt = raw['updatedAt'];
     entry['updatedAt'] = typeof rawUpdatedAt === 'number'
       ? new Date(Number(rawUpdatedAt) * (Number(rawUpdatedAt) < 1000000000000 ? 1000 : 1)).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
@@ -815,10 +816,22 @@ export class HarmonyWidgetSyncService {
     activeGeneration: number,
     readStatus: NativeWidgetReadStatus
   ): Record<string, Object> {
+    let appAccent = '#317AF7';
+    try {
+      if (typeof AppStorage !== 'undefined' && typeof AppStorage.get === 'function') {
+        const storedAccent = AppStorage.get<string>('mp_accent_hex');
+        if (storedAccent && storedAccent.length > 0) {
+          appAccent = storedAccent;
+        }
+      }
+    } catch {
+      // ignore in headless FormExtension or isolated runtime
+    }
     if (binding.formName === 'MoviePilotNowPlayingWidget') {
       const out: Record<string, Object> = {
         'formId': binding.formId,
         'dimension': binding.dimension,
+        'accentHex': appAccent,
         'active': false,
         'pluginId': '',
         'pluginName': '',
@@ -871,7 +884,8 @@ export class HarmonyWidgetSyncService {
         'title': 'MoviePilot 插件',
         'subtitle': '打开 MoviePilot 自动同步已启用插件卡片',
         'kind': 'metrics',
-        'accentHex': '#317AF7',
+        'accentHex': appAccent,
+        'posterUrl': '',
         'updatedAt': '',
         'metricsJson': '[]',
         'itemsJson': '[]',
@@ -899,7 +913,8 @@ export class HarmonyWidgetSyncService {
           out['title'] = strVal(chosen, 'title', '插件');
           out['subtitle'] = strVal(chosen, 'subtitle', '');
           out['kind'] = strVal(chosen, 'kind', 'metrics');
-          out['accentHex'] = strVal(chosen, 'accentHex', '#317AF7');
+          out['accentHex'] = strVal(chosen, 'accentHex', appAccent);
+          out['posterUrl'] = strVal(chosen, 'posterUrl', strVal(chosen, 'imageUrl', ''));
           out['updatedAt'] = strVal(chosen, 'updatedAt', '');
           out['metricsJson'] = strVal(chosen, 'metricsJson', '[]');
           out['itemsJson'] = strVal(chosen, 'itemsJson', '[]');
@@ -931,6 +946,7 @@ export class HarmonyWidgetSyncService {
     const out: Record<string, Object> = {
       'formId': binding.formId,
       'dimension': binding.dimension,
+      'accentHex': appAccent,
       'content': content,
       'title': title,
       'deepLink': deepLink,

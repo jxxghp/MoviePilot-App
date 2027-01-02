@@ -41,6 +41,63 @@ export function mpMutedText(isDark: boolean): string {
   return HarmonyThemeColors.mutedText(isDark);
 }
 
+/** 计算给定 sRGB 十六进制颜色的相对亮度（0~1），解析失败返回 0。 */
+function srgbRelativeLuminance(hex: string): number {
+  const clean = hex.trim().replace(/^#/, '');
+  const rgb = clean.length === 8 ? clean.substring(2) : clean;
+  if (rgb.length !== 6) {
+    return 0;
+  }
+  const rRaw = parseInt(rgb.substring(0, 2), 16);
+  const gRaw = parseInt(rgb.substring(2, 4), 16);
+  const bRaw = parseInt(rgb.substring(4, 6), 16);
+  if (Number.isNaN(rRaw) || Number.isNaN(gRaw) || Number.isNaN(bRaw)) {
+    return 0;
+  }
+  const toLinear = (channel: number): number => {
+    const s = channel / 255.0;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * toLinear(rRaw) + 0.7152 * toLinear(gRaw) + 0.0722 * toLinear(bRaw);
+}
+
+/**
+ * 计算强调色实底上的可读前景色：
+ * 按 WCAG sRGB 相对亮度判定，高亮度强调色（relative luminance > 0.45）返回深炭色 `#0C1018`，否则返回纯白 `#FFFFFF`。
+ */
+export function mpOnAccentText(accentHex: string): string {
+  return srgbRelativeLuminance(accentHex) > 0.45 ? '#0C1018' : '#FFFFFF';
+}
+
+/** 将浅色模式下亮度过高的柔色按比例压暗，确保在纯白底上满足 WCAG AA（>= 4.5:1）对比度。 */
+function darkenHexForLightSurface(hex: string): string {
+  const clean = hex.trim().replace(/^#/, '');
+  const rgb = clean.length === 8 ? clean.substring(2) : clean;
+  if (rgb.length !== 6) {
+    return hex;
+  }
+  const r0 = parseInt(rgb.substring(0, 2), 16);
+  const g0 = parseInt(rgb.substring(2, 4), 16);
+  const b0 = parseInt(rgb.substring(4, 6), 16);
+  if (Number.isNaN(r0) || Number.isNaN(g0) || Number.isNaN(b0)) {
+    return hex;
+  }
+  // WCAG AA on #FFFFFF: (1 + 0.05) / (L + 0.05) >= 4.5 => L <= 0.1833
+  if (srgbRelativeLuminance(hex) <= 0.18) {
+    return `#${rgb.toUpperCase()}`;
+  }
+  const toHex = (v: number): string => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0').toUpperCase();
+  let factor = 0.85;
+  while (factor >= 0.25) {
+    const candidate = `#${toHex(r0 * factor)}${toHex(g0 * factor)}${toHex(b0 * factor)}`;
+    if (srgbRelativeLuminance(candidate) <= 0.175) {
+      return candidate;
+    }
+    factor -= 0.08;
+  }
+  return `#${toHex(r0 * 0.25)}${toHex(g0 * 0.25)}${toHex(b0 * 0.25)}`;
+}
+
 /**
  * 鸿蒙原生画布背景（`CinematicAmbientGradient`）：
  * 采用鸿蒙专属色系的分层深/浅画布，开启「顶部光感微光」时呈现克制柔和的鸿蒙顶部氛围光。
@@ -148,6 +205,7 @@ export struct CinematicPanel {
   @StorageLink(HarmonyAppearanceStore.KEY_PALETTE_ID) paletteId: string = 'harmony_blue';
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_PURE_BLACK) pureBlack: boolean = false;
   @Prop panelPadding: number = GeneratedDesignTokens.PANEL_PADDING_VP;
   @Prop cornerRadius: number = 18;
   @Prop surfaceRole: HarmonySurfaceRole = 'card';
@@ -173,7 +231,8 @@ export struct CinematicPanel {
       this.cornerRadius,
       this.accentHex,
       this.interactive,
-      this.dynamicLight
+      this.dynamicLight,
+      this.pureBlack
     ))
     .hoverEffect(this.interactive ? HoverEffect.Highlight : HoverEffect.None)
   }
@@ -254,6 +313,7 @@ export struct NativeTopStatusBarBlur {
  */
 @Component
 export struct NativeBackHeader {
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
@@ -295,6 +355,9 @@ export struct NativeBackHeader {
       }
       .width(this.isCompact() ? 36 : 40)
       .height(this.isCompact() ? 36 : 40)
+      .responseRegion(this.isCompact()
+        ? { x: -6, y: -6, width: 48, height: 48 }
+        : { x: -4, y: -4, width: 48, height: 48 })
       .backgroundColor(Color.Transparent)
       .attributeModifier(new HarmonySurfaceModifier(
         this.isDark,
@@ -305,7 +368,7 @@ export struct NativeBackHeader {
         this.dynamicLight
       ))
       .hoverEffect(HoverEffect.Highlight)
-      .accessibilityText(this.backAccessibility)
+      .accessibilityText(harmonyText(this.locale, this.getUIContext(), this.backAccessibility))
       .onClick(() => this.onBack())
       }
 
@@ -337,6 +400,9 @@ export struct NativeBackHeader {
         }
         .width(this.isCompact() ? 36 : 40)
         .height(this.isCompact() ? 36 : 40)
+        .responseRegion(this.isCompact()
+          ? { x: -6, y: -6, width: 48, height: 48 }
+          : { x: -4, y: -4, width: 48, height: 48 })
         .backgroundColor(Color.Transparent)
         .attributeModifier(new HarmonySurfaceModifier(
           this.isDark,
@@ -347,7 +413,7 @@ export struct NativeBackHeader {
           this.dynamicLight
         ))
         .hoverEffect(HoverEffect.Highlight)
-        .accessibilityText(this.secondaryAccessibility)
+        .accessibilityText(harmonyText(this.locale, this.getUIContext(), this.secondaryAccessibility))
         .onClick(() => this.onSecondaryClick())
       }
 
@@ -361,6 +427,9 @@ export struct NativeBackHeader {
         }
         .width(this.isCompact() ? 36 : 40)
         .height(this.isCompact() ? 36 : 40)
+        .responseRegion(this.isCompact()
+          ? { x: -6, y: -6, width: 48, height: 48 }
+          : { x: -4, y: -4, width: 48, height: 48 })
         .backgroundColor(Color.Transparent)
         .attributeModifier(new HarmonySurfaceModifier(
           this.isDark,
@@ -371,13 +440,13 @@ export struct NativeBackHeader {
           this.dynamicLight
         ))
         .hoverEffect(HoverEffect.Highlight)
-        .accessibilityText(this.trailingAccessibility)
+        .accessibilityText(harmonyText(this.locale, this.getUIContext(), this.trailingAccessibility))
         .onClick(() => this.onTrailingClick())
       } else if (this.trailingText.length > 0) {
         Button(this.trailingText)
           .fontSize(13)
           .fontWeight(FontWeight.Bold)
-          .fontColor(this.trailingPrimary ? Color.White : mpPrimaryText(this.isDark))
+          .fontColor(this.trailingPrimary ? mpOnAccentText(this.accentHex) : mpPrimaryText(this.isDark))
           .constraintSize({ minHeight: this.isCompact() ? 34 : 38 })
           .padding({ left: 16, right: 16, top: 6, bottom: 6 })
           .borderRadius(this.isCompact() ? 17 : 19)
@@ -415,6 +484,7 @@ export struct NativeBackHeader {
  */
 @Component
 export struct HarmonyPageHeader {
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
@@ -461,6 +531,9 @@ export struct HarmonyPageHeader {
     }
     .width(this.isCompact() ? 36 : 40)
     .height(this.isCompact() ? 36 : 40)
+    .responseRegion(this.isCompact()
+      ? { x: -6, y: -6, width: 48, height: 48 }
+      : { x: -4, y: -4, width: 48, height: 48 })
     .backgroundColor(Color.Transparent)
     .attributeModifier(new HarmonySurfaceModifier(
       this.isDark,
@@ -471,7 +544,7 @@ export struct HarmonyPageHeader {
       this.dynamicLight
     ))
     .hoverEffect(HoverEffect.Highlight)
-    .accessibilityText(a11yText)
+    .accessibilityText(harmonyText(this.locale, this.getUIContext(), a11yText))
     .onClick(() => onTap())
   }
 
@@ -630,7 +703,7 @@ export struct HarmonyPillTabBar {
         Text(label)
           .fontSize(GeneratedDesignTokens.PILL_TAB_FONT_FP)
           .fontWeight(this.selectedIndex === idx ? FontWeight.Bold : FontWeight.Medium)
-          .fontColor(this.selectedIndex === idx ? Color.White : mpSecondaryText(this.isDark))
+          .fontColor(this.selectedIndex === idx ? mpOnAccentText(this.accentHex) : mpSecondaryText(this.isDark))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
@@ -732,7 +805,7 @@ export struct HarmonySegmentedSwitch {
             Text(label)
               .fontSize(GeneratedDesignTokens.SEGMENTED_FONT_FP)
               .fontWeight(this.selectedIndex === idx ? FontWeight.Bold : FontWeight.Medium)
-              .fontColor(this.selectedIndex === idx ? Color.White : mpSecondaryText(this.isDark))
+              .fontColor(this.selectedIndex === idx ? mpOnAccentText(this.accentHex) : mpSecondaryText(this.isDark))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
@@ -817,7 +890,7 @@ export struct HarmonySheetHeader {
           .fontWeight(this.actionSecondary ? FontWeight.Medium : FontWeight.Bold)
           .fontColor(this.actionSecondary
             ? mpPrimaryText(this.isDark)
-            : (this.actionEnabled ? Color.White : mpSecondaryText(this.isDark)))
+            : (this.actionEnabled ? mpOnAccentText(this.accentHex) : mpSecondaryText(this.isDark)))
           .backgroundColor(this.actionSecondary
             ? HarmonyThemeColors.chipFill(this.isDark)
             : (this.actionEnabled ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark)))
@@ -1037,6 +1110,7 @@ export struct HarmonyBottomNavBar {
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @Prop selectedTab: HarmonyMainTab = 'discover';
+  @Prop searchSelected: boolean = false;
   @Prop @Watch('onCollapsedChanged') collapsed: boolean = false;
   @Prop userInitial: string = 'A';
   @Prop userAvatar: string = '';
@@ -1113,6 +1187,10 @@ export struct HarmonyBottomNavBar {
     return this.visualCollapsed ? this.barHeightVp() : this.expandedCapsuleWidthVp();
   }
 
+  private isTabHighlighted(tab: HarmonyMainTab): boolean {
+    return !this.searchSelected && this.selectedTab === tab;
+  }
+
   @Builder
   private tabIconBuilder(tab: HarmonyMainTab, active: boolean) {
     if (tab === 'dashboard') {
@@ -1131,7 +1209,7 @@ export struct HarmonyBottomNavBar {
         Text(this.userInitial)
           .fontSize(11)
           .fontWeight(FontWeight.Bold)
-          .fontColor(Color.White)
+          .fontColor(mpOnAccentText(this.accentHex))
           .width(22)
           .height(22)
           .textAlign(TextAlign.Center)
@@ -1152,20 +1230,20 @@ export struct HarmonyBottomNavBar {
           Row({ space: 2 }) {
             ForEach(this.visibleTabs(), (tab: HarmonyMainTab) => {
               Column({ space: 2 }) {
-                this.tabIconBuilder(tab, this.selectedTab === tab)
+                this.tabIconBuilder(tab, this.isTabHighlighted(tab))
                 Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext()))
                   .fontSize(GeneratedDesignTokens.NAV_LABEL_FONT_FP)
-                  .fontWeight(this.selectedTab === tab ? FontWeight.Bold : FontWeight.Medium)
-                  .fontColor(this.selectedTab === tab ? this.accentHex : (this.isDark ? '#CCFFFFFF' : '#C4111827'))
+                  .fontWeight(this.isTabHighlighted(tab) ? FontWeight.Bold : FontWeight.Medium)
+                  .fontColor(this.isTabHighlighted(tab) ? this.accentHex : (this.isDark ? '#CCFFFFFF' : '#C4111827'))
               }
               .layoutWeight(1)
-              .height(this.isCompact() ? 44 : 50)
+              .constraintSize({ minHeight: this.isCompact() ? 44 : 50 })
               .justifyContent(FlexAlign.Center)
               .borderRadius(this.isCompact() ? 22 : 25)
-              .backgroundColor(this.selectedTab === tab
+              .backgroundColor(this.isTabHighlighted(tab)
                 ? HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '3A' : '1E')
                 : Color.Transparent)
-              .border(this.selectedTab === tab
+              .border(this.isTabHighlighted(tab)
                 ? {
                   width: 0.75,
                   color: HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '5A' : '32'),
@@ -1184,8 +1262,10 @@ export struct HarmonyBottomNavBar {
                   .outline({ width: 2, color: this.accentHex, radius: this.isCompact() ? 22 : 25 })
                 }
               })
-              .accessibilitySelected(this.selectedTab === tab)
-              .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext()))
+              .accessibilitySelected(this.isTabHighlighted(tab))
+              .accessibilityText(this.isTabHighlighted(tab)
+                ? harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext())
+                : harmonyMainTabLabel(tab, this.locale, this.getUIContext()))
               .onClick(() => this.onTabClick(tab))
             }, (tab: HarmonyMainTab) => tab)
           }
@@ -1200,7 +1280,7 @@ export struct HarmonyBottomNavBar {
           .hitTestBehavior(this.visualCollapsed ? HitTestMode.None : HitTestMode.Default)
 
           Stack({ alignContent: Alignment.Center }) {
-            this.tabIconBuilder(this.selectedTab, true)
+            this.tabIconBuilder(this.selectedTab, !this.searchSelected)
           }
           .width(this.barHeightVp())
           .height(this.barHeightVp())
@@ -1232,9 +1312,16 @@ export struct HarmonyBottomNavBar {
 
         if (this.canSearch) {
           Stack({ alignContent: Alignment.Center }) {
+            if (this.searchSelected) {
+              Column()
+                .width('100%')
+                .height('100%')
+                .borderRadius(this.barHeightVp() / 2)
+                .backgroundColor(this.accentHex)
+            }
             SymbolGlyph($r('sys.symbol.magnifyingglass'))
               .fontSize(this.isCompact() ? 19 : 22)
-              .fontColor([this.isDark ? '#F2FFFFFF' : '#E6111827'])
+              .fontColor([this.searchSelected ? mpOnAccentText(this.accentHex) : (this.isDark ? '#F2FFFFFF' : '#E6111827')])
           }
           .width(this.barHeightVp())
           .height(this.barHeightVp())
@@ -1258,6 +1345,7 @@ export struct HarmonyBottomNavBar {
               .outline({ width: 2, color: this.accentHex, radius: this.barHeightVp() / 2 })
             }
           })
+          .accessibilitySelected(this.searchSelected)
           .accessibilityText(harmonyText(this.locale, this.getUIContext(), '全局搜索'))
           .onClick(() => this.onSearchClick())
         }
@@ -1291,6 +1379,7 @@ export struct HarmonySideNavRail {
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_BOTTOM_VP) safeBottomVp: number = 16;
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_LEFT_VP) safeLeftVp: number = 0;
   @Prop selectedTab: HarmonyMainTab = 'discover';
+  @Prop searchSelected: boolean = false;
   @Prop userInitial: string = 'A';
   @Prop userAvatar: string = '';
   @Prop canDiscover: boolean = true;
@@ -1321,21 +1410,31 @@ export struct HarmonySideNavRail {
     return this.windowHeightVp > 0 && this.windowHeightVp < 520;
   }
 
+  private isRailTabHighlighted(tab: HarmonyMainTab): boolean {
+    return !this.searchSelected && this.selectedTab === tab;
+  }
+
   build() {
     Column({ space: this.isCompact() ? 4 : 10 }) {
       if (this.canSearch) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.magnifyingglass'))
             .fontSize(this.isCompact() ? 18 : 20)
-            .fontColor([Color.White])
+            .fontColor([this.searchSelected ? mpOnAccentText(this.accentHex) : mpPrimaryText(this.isDark)])
         }
         .width(this.isCompact() ? 38 : 44)
         .height(this.isCompact() ? 38 : 44)
-        .backgroundColor(this.accentHex)
+        .backgroundColor(this.searchSelected ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
+        .border({
+          width: this.searchSelected ? 0 : 0.75,
+          color: this.searchSelected ? Color.Transparent : HarmonyThemeColors.borderSubtle(this.isDark),
+          radius: this.isCompact() ? 19 : 22
+        })
         .margin({
           top: this.isCompact() ? Math.max(10, this.safeTopVp) : Math.max(20, this.safeTopVp + 10),
           bottom: this.isCompact() ? 4 : 12
         })
+        .accessibilitySelected(this.searchSelected)
         .accessibilityText(harmonyText(this.locale, this.getUIContext(), '全局搜索'))
         .hoverEffect(HoverEffect.Highlight)
         .onClick(() => this.onSearchClick())
@@ -1353,15 +1452,15 @@ export struct HarmonySideNavRail {
                     .borderRadius(this.isCompact() ? 10 : 12)
                     .objectFit(ImageFit.Cover)
                     .border({
-                      width: this.selectedTab === tab ? 1.8 : 0.8,
-                      color: this.selectedTab === tab ? this.accentHex : HarmonyThemeColors.borderSubtle(this.isDark),
+                      width: this.isRailTabHighlighted(tab) ? 1.8 : 0.8,
+                      color: this.isRailTabHighlighted(tab) ? this.accentHex : HarmonyThemeColors.borderSubtle(this.isDark),
                       radius: this.isCompact() ? 10 : 12
                     })
                 } else {
                   Text(this.userInitial)
                     .fontSize(this.isCompact() ? 10 : 11)
                     .fontWeight(FontWeight.Bold)
-                    .fontColor(Color.White)
+                    .fontColor(mpOnAccentText(this.accentHex))
                     .width(this.isCompact() ? 20 : 24)
                     .height(this.isCompact() ? 20 : 24)
                     .textAlign(TextAlign.Center)
@@ -1369,25 +1468,25 @@ export struct HarmonySideNavRail {
                     .backgroundColor(this.accentHex)
                 }
               } else {
-                SymbolGlyph($r(this.tabSymbol(tab, this.selectedTab === tab)))
+                SymbolGlyph($r(this.tabSymbol(tab, this.isRailTabHighlighted(tab))))
                   .fontSize(this.isCompact() ? 19 : 22)
-                  .fontColor([this.selectedTab === tab ? this.accentHex : mpSecondaryText(this.isDark)])
+                  .fontColor([this.isRailTabHighlighted(tab) ? this.accentHex : mpSecondaryText(this.isDark)])
               }
               Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext()))
                 .fontSize(this.isCompact() ? 10 : 11)
-                .fontWeight(this.selectedTab === tab ? FontWeight.Bold : FontWeight.Regular)
-                .fontColor(this.selectedTab === tab ? this.accentHex : mpSecondaryText(this.isDark))
+                .fontWeight(this.isRailTabHighlighted(tab) ? FontWeight.Bold : FontWeight.Regular)
+                .fontColor(this.isRailTabHighlighted(tab) ? this.accentHex : mpSecondaryText(this.isDark))
             }
             .width(this.isCompact() ? 60 : 64)
-            .height(this.isCompact() ? 44 : 56)
+            .constraintSize({ minHeight: this.isCompact() ? 44 : 56 })
             .justifyContent(FlexAlign.Center)
             .borderRadius(this.isCompact() ? 14 : 18)
-            .backgroundColor(this.selectedTab === tab
+            .backgroundColor(this.isRailTabHighlighted(tab)
               ? HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '30' : '1E')
               : Color.Transparent)
             .border({
-              width: this.selectedTab === tab ? 0.75 : 0,
-              color: this.selectedTab === tab
+              width: this.isRailTabHighlighted(tab) ? 0.75 : 0,
+              color: this.isRailTabHighlighted(tab)
                 ? HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '66' : '44')
                 : Color.Transparent,
               radius: this.isCompact() ? 14 : 18
@@ -1402,8 +1501,10 @@ export struct HarmonySideNavRail {
                 .outline({ width: 2, color: this.accentHex, radius: this.isCompact() ? 14 : 18 })
               }
             })
-            .accessibilitySelected(this.selectedTab === tab)
-            .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext()))
+            .accessibilitySelected(this.isRailTabHighlighted(tab))
+            .accessibilityText(this.isRailTabHighlighted(tab)
+              ? harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext())
+              : harmonyMainTabLabel(tab, this.locale, this.getUIContext()))
             .onClick(() => this.onTabClick(tab))
           }, (tab: HarmonyMainTab) => tab)
         }
@@ -2156,11 +2257,18 @@ export struct NativeAdaptiveBadge {
     return this.tintHex.length > 0 ? this.tintHex : this.accentHex;
   }
 
-  /** 为非填充柔底徽标提供符合 WCAG AA 的可读文字色，避免暗色模式深蓝或高饱和字看不清。 */
+  /** 为非填充柔底徽标提供符合 WCAG AA 的可读文字色，暗色提亮、浅色压暗高亮度粉彩色。 */
   private resolvedSoftTextColor(): string {
     const tint = this.resolvedTint().toUpperCase();
     if (!this.isDark) {
-      return tint;
+      if (tint === '#75E6A3' || tint === '#34C759' || tint === '#3DC78F') { return '#0E733B'; }
+      if (tint === '#75C7FF' || tint === '#64A2FF' || tint === '#47A3FA') { return '#1560BD'; }
+      if (tint === '#FFCC6B' || tint === '#F2A33D' || tint === '#F29B38' || tint === '#F5C451') { return '#9A5200'; }
+      if (tint === '#FF8A94' || tint === '#EB6B9E') { return '#C4202B'; }
+      if (tint === '#D6BDFF' || tint === '#9E7AF5') { return '#6638C7'; }
+      if (tint === '#75D6E6') { return '#0A6C86'; }
+      if (tint === '#F58FBD') { return '#BA266D'; }
+      return darkenHexForLightSurface(tint);
     }
     if (tint === '#317AF7' || tint === '#64A2FF') { return '#8FD3FF'; }
     if (tint === '#34C759' || tint === '#3DC78F') { return '#8CF0B4'; }
@@ -2175,7 +2283,7 @@ export struct NativeAdaptiveBadge {
       .fontSize(GeneratedDesignTokens.BADGE_FONT_FP)
       .lineHeight(GeneratedDesignTokens.BADGE_LINE_HEIGHT_FP)
       .fontWeight(FontWeight.Medium)
-      .fontColor(this.filled ? Color.White : this.resolvedSoftTextColor())
+      .fontColor(this.filled ? mpOnAccentText(this.resolvedTint()) : this.resolvedSoftTextColor())
       .padding({
         left: GeneratedDesignTokens.BADGE_PAD_H_VP,
         right: GeneratedDesignTokens.BADGE_PAD_H_VP,
@@ -2214,19 +2322,19 @@ export struct NativeAdaptivePill {
       if (this.leadingSymbol.length > 0) {
         SymbolGlyph($r(this.leadingSymbol))
           .fontSize(14)
-          .fontColor([this.selected ? Color.White : mpPrimaryText(this.isDark)])
+          .fontColor([this.selected ? mpOnAccentText(this.accentHex) : mpPrimaryText(this.isDark)])
       }
       Text(this.title)
         .fontSize(GeneratedDesignTokens.FILTER_CHIP_FONT_FP)
         .lineHeight(GeneratedDesignTokens.FILTER_CHIP_LINE_HEIGHT_FP)
         .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
-        .fontColor(this.selected ? Color.White : mpPrimaryText(this.isDark))
+        .fontColor(this.selected ? mpOnAccentText(this.accentHex) : mpPrimaryText(this.isDark))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.trailingSymbol.length > 0) {
         SymbolGlyph($r(this.trailingSymbol))
           .fontSize(12)
-          .fontColor([this.selected ? Color.White : mpPrimaryText(this.isDark)])
+          .fontColor([this.selected ? mpOnAccentText(this.accentHex) : mpPrimaryText(this.isDark)])
       }
     }
       .constraintSize({ minHeight: GeneratedDesignTokens.FILTER_CHIP_MIN_HEIGHT_VP })

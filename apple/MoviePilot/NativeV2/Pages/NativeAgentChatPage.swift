@@ -1179,6 +1179,7 @@ struct NativeAgentChatPage: View {
   let session: NativeSession
 
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
+  @Environment(\.colorScheme) private var colorScheme
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @ObservedObject private var store: NativeAgentChatStore
   @ObservedObject private var petStore: NativeAgentPetStore
@@ -1680,7 +1681,10 @@ struct NativeAgentChatPage: View {
           if !message.content.isEmpty {
             Text(message.content)
               .font(.subheadline)
-              .foregroundStyle(.white)
+              .foregroundStyle(
+                NativeTheme.onAccentForeground(
+                  for: appearance.accentColor, colorScheme: colorScheme)
+              )
               .padding(.horizontal, 14)
               .padding(.vertical, 10)
               .background(
@@ -1978,8 +1982,11 @@ struct NativeAgentChatPage: View {
               Image(systemName: "xmark.circle.fill")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .frame(minWidth: 28, minHeight: 28)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(L10n.text("移除附件"))
           }
           .padding(.horizontal, 10).padding(.vertical, 6)
           .background(NativeTheme.chipFill, in: Capsule())
@@ -2108,7 +2115,8 @@ struct NativeAgentChatPage: View {
         } label: {
           composerActionIcon(
             systemName: "stop.fill",
-            foreground: .white,
+            foreground: NativeTheme.onAccentForeground(
+              for: NativeTheme.danger, colorScheme: colorScheme),
             background: NativeTheme.danger,
             symbolSize: 13,
             weight: .bold
@@ -2123,7 +2131,10 @@ struct NativeAgentChatPage: View {
         } label: {
           composerActionIcon(
             systemName: "arrow.up",
-            foreground: canSend ? .white : Self.composerDisabledForeground,
+            foreground: canSend
+              ? NativeTheme.onAccentForeground(
+                for: appearance.accentColor, colorScheme: colorScheme)
+              : Self.composerDisabledForeground,
             background: canSend ? appearance.accentColor : Self.composerDisabledFill,
             border: canSend ? nil : Self.composerDisabledBorder,
             weight: .bold
@@ -2144,60 +2155,68 @@ struct NativeAgentChatPage: View {
 
   // MARK: - 历史会话弹层
 
-  /// 使用已有全局渐变弹窗呈现本地未确认对话和可继续翻页的服务端目录。
+  /// 使用已有全局渐变弹窗呈现本地未确认对话和可继续翻页的服务端目录，支持左滑与显式按钮删除会话。
   private var sessionsSheet: some View {
     NavigationStack {
       ZStack {
         CinematicBackground()
-        ScrollView {
-          let pendingOnly = store.pendingSessionIDs.filter { id in
-            !sessions.contains { $0.sessionID == id }
-          }
-          VStack(alignment: .leading, spacing: 12) {
-            if !pendingOnly.isEmpty {
-              CinematicPanel(padding: 0) {
-                VStack(spacing: 0) {
-                  ForEach(Array(pendingOnly.enumerated()), id: \.element) { idx, sessionID in
-                    if idx > 0 { CinematicFormDivider() }
-                    Button {
-                      showsSessionsSheet = false
-                      Task { await openSession(sessionID) }
-                    } label: {
-                      HStack(spacing: 10) {
-                        Text("对话 \(idx + 1)")
-                          .font(.subheadline.weight(.semibold))
-                          .foregroundStyle(.primary)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right")
-                          .font(.caption2.weight(.semibold))
-                          .foregroundStyle(.secondary.opacity(0.55))
-                      }
-                      .padding(.horizontal, 15).padding(.vertical, 11)
-                      .contentShape(Rectangle())
+        let pendingOnly = store.pendingSessionIDs.filter { id in
+          !sessions.contains { $0.sessionID == id }
+        }
+        List {
+          if !pendingOnly.isEmpty {
+            Section {
+              ForEach(Array(pendingOnly.enumerated()), id: \.element) { idx, sessionID in
+                Button {
+                  showsSessionsSheet = false
+                  Task { await openSession(sessionID) }
+                } label: {
+                  CinematicPanel(padding: 0) {
+                    HStack(spacing: 10) {
+                      Text("对话 \(idx + 1)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                      Spacer(minLength: 0)
+                      Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary.opacity(0.55))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("native-agent-pending-session-\(sessionID)")
+                    .padding(.horizontal, 15).padding(.vertical, 11)
+                    .contentShape(Rectangle())
                   }
                 }
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 4, leading: CinematicStyle.margin, bottom: 4, trailing: CinematicStyle.margin))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .accessibilityIdentifier("native-agent-pending-session-\(sessionID)")
               }
             }
-            if isLoadingSessions && sessions.isEmpty && pendingOnly.isEmpty {
-              NativeCardListSkeletonView(count: 4, style: .groupedIconList, showsIcon: false)
-                .transition(.opacity)
-            } else if sessions.isEmpty && pendingOnly.isEmpty && store.failedSessionPage == nil {
-              CinematicPanel {
-                VStack(spacing: 8) {
-                  Image(systemName: "bubble.left.and.bubble.right")
-                    .font(.largeTitle).foregroundStyle(.secondary)
-                  Text("暂无历史会话").font(.headline)
-                }
-                .frame(maxWidth: .infinity, minHeight: 140)
+          }
+
+          if isLoadingSessions && sessions.isEmpty && pendingOnly.isEmpty {
+            NativeCardListSkeletonView(count: 4, style: .groupedIconList, showsIcon: false)
+              .transition(.opacity)
+              .listRowInsets(EdgeInsets(top: 8, leading: CinematicStyle.margin, bottom: 8, trailing: CinematicStyle.margin))
+              .listRowSeparator(.hidden)
+              .listRowBackground(Color.clear)
+          } else if sessions.isEmpty && pendingOnly.isEmpty && store.failedSessionPage == nil {
+            CinematicPanel {
+              VStack(spacing: 8) {
+                Image(systemName: "bubble.left.and.bubble.right")
+                  .font(.largeTitle).foregroundStyle(.secondary)
+                Text(L10n.text("暂无历史会话")).font(.headline)
               }
-            } else if !sessions.isEmpty {
-              CinematicPanel(padding: 0) {
-                VStack(spacing: 0) {
-                  ForEach(Array(sessions.enumerated()), id: \.element.id) { idx, item in
-                    if idx > 0 { CinematicFormDivider() }
+              .frame(maxWidth: .infinity, minHeight: 140)
+            }
+            .listRowInsets(EdgeInsets(top: 8, leading: CinematicStyle.margin, bottom: 8, trailing: CinematicStyle.margin))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+          } else if !sessions.isEmpty {
+            Section {
+              ForEach(sessions) { item in
+                CinematicPanel(padding: 0) {
+                  HStack(spacing: 6) {
                     Button {
                       showsSessionsSheet = false
                       Task { await openSession(item.sessionID) }
@@ -2219,43 +2238,72 @@ struct NativeAgentChatPage: View {
                         if item.sessionID == activeSessionID {
                           NativeAdaptiveBadge("当前", tint: appearance.accentColor)
                         }
-                        Image(systemName: "chevron.right")
-                          .font(.caption2.weight(.semibold))
-                          .foregroundStyle(.secondary.opacity(0.55))
                       }
-                      .padding(.horizontal, 15).padding(.vertical, 11)
+                      .padding(.leading, 15).padding(.vertical, 11)
                       .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .contextMenu {
-                      Button(role: .destructive) {
-                        pendingDeleteSession = item
-                      } label: {
-                        Label("删除会话", systemImage: "trash")
-                      }
+
+                    Button(role: .destructive) {
+                      pendingDeleteSession = item
+                    } label: {
+                      Image(systemName: "trash")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(NativeTheme.danger)
+                        .frame(width: 30, height: 30)
+                        .background(NativeTheme.danger.opacity(0.12), in: Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .accessibilityIdentifier("native-agent-session-\(item.sessionID)")
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 6)
+                    .accessibilityLabel(L10n.text("删除会话"))
+                    .accessibilityIdentifier("native-agent-session-delete-\(item.sessionID)")
                   }
                 }
+                .contextMenu {
+                  Button(role: .destructive) {
+                    pendingDeleteSession = item
+                  } label: {
+                    Label(L10n.text("删除会话"), systemImage: "trash")
+                  }
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                  Button(role: .destructive) {
+                    pendingDeleteSession = item
+                  } label: {
+                    Label(L10n.text("删除"), systemImage: "trash")
+                  }
+                }
+                .listRowInsets(EdgeInsets(top: 5, leading: CinematicStyle.margin, bottom: 5, trailing: CinematicStyle.margin))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .accessibilityIdentifier("native-agent-session-\(item.sessionID)")
               }
-            }
-            if isLoadingSessions && !sessions.isEmpty {
-              ProgressView().frame(maxWidth: .infinity, minHeight: 44)
-            } else if store.hasOlderSessions || store.failedSessionPage != nil {
-              Button(
-                store.failedSessionPage != nil ? "目录读取失败，重试" : "查看更早会话"
-              ) {
-                Task { await store.loadSessions(older: store.failedSessionPage != 1) }
-              }
-              .frame(maxWidth: .infinity, minHeight: 44)
-              .accessibilityIdentifier("native-agent-sessions-next-page")
             }
           }
-          .frame(maxWidth: 680)
-          .padding(.horizontal, CinematicStyle.margin).padding(.vertical, 14)
-          .frame(maxWidth: .infinity)
+
+          if isLoadingSessions && !sessions.isEmpty {
+            ProgressView().frame(maxWidth: .infinity, minHeight: 44)
+              .listRowSeparator(.hidden)
+              .listRowBackground(Color.clear)
+          } else if store.hasOlderSessions || store.failedSessionPage != nil {
+            Button(
+              store.failedSessionPage != nil ? L10n.text("目录读取失败，重试") : L10n.text("查看更早会话")
+            ) {
+              Task { await store.loadSessions(older: store.failedSessionPage != 1) }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .accessibilityIdentifier("native-agent-sessions-next-page")
+          }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         .scrollIndicators(.hidden)
+        .frame(maxWidth: 680)
+        .frame(maxWidth: .infinity)
         .accessibilityIdentifier("native-agent-sessions-scroll")
       }
       .navigationTitle("历史会话")

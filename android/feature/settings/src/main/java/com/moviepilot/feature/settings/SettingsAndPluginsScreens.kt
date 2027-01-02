@@ -1,6 +1,8 @@
 package com.moviepilot.feature.settings
 
 import android.Manifest
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -41,6 +43,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -69,6 +76,8 @@ import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -339,6 +348,148 @@ fun SettingsHubScreen(
         )
     }
 
+    var showChannelAuthSheet by remember { mutableStateOf(false) }
+    if (showChannelAuthSheet) {
+        NativeGlassSheet(onDismissRequest = { showChannelAuthSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 640.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = strings.text("渠道授权"),
+                        color = colors.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    TextButton(onClick = { showChannelAuthSheet = false }) {
+                        Text(strings.text("完成"), color = colors.textSecondary)
+                    }
+                }
+                ChannelAuthorizationScreen(
+                    repository = repository,
+                    isAdmin = isAdmin,
+                    onBack = { showChannelAuthSheet = false },
+                    embedded = true,
+                )
+            }
+        }
+    }
+
+    var showWidgetSheet by remember { mutableStateOf(false) }
+    var isSyncingWidgets by remember { mutableStateOf(false) }
+    if (showWidgetSheet) {
+        fun pinWidget(receiverClassName: String, displayName: String) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                scope.launch { snackbar?.showSnackbar(strings.text("当前系统版本不支持一键固定桌面小组件，请在系统桌面手动添加")) }
+                return
+            }
+            val manager = AppWidgetManager.getInstance(context)
+            if (!manager.isRequestPinAppWidgetSupported) {
+                scope.launch { snackbar?.showSnackbar(strings.text("当前桌面启动器不支持一键添加小组件，请在桌面长按手动添加")) }
+                return
+            }
+            val provider = ComponentName(context.packageName, receiverClassName)
+            val requested = runCatching { manager.requestPinAppWidget(provider, null, null) }.getOrDefault(false)
+            scope.launch {
+                snackbar?.showSnackbar(
+                    if (requested) strings.text("已向桌面发起添加「%@」请求", displayName)
+                    else strings.text("无法添加到桌面，请在系统桌面手动添加"),
+                )
+            }
+        }
+        NativeGlassSheet(onDismissRequest = { showWidgetSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = strings.text("桌面小组件"),
+                        color = colors.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    TextButton(onClick = { showWidgetSheet = false }) {
+                        Text(strings.text("完成"), color = colors.textSecondary)
+                    }
+                }
+                Text(
+                    text = strings.text("一键同步最新媒体库与下载器快照至桌面小组件，或直接固定小组件到主屏幕。"),
+                    color = colors.textSecondary,
+                    fontSize = 13.sp,
+                )
+                Button(
+                    onClick = {
+                        if (isSyncingWidgets) return@Button
+                        isSyncingWidgets = true
+                        scope.launch {
+                            val ok = runCatching { repository.syncAppWidgetSnapshot() }.getOrDefault(false)
+                            isSyncingWidgets = false
+                            snackbar?.showSnackbar(
+                                if (ok) strings.text("已同步桌面小组件快照")
+                                else strings.text("小组件快照同步失败，请稍后重试"),
+                            )
+                        }
+                    },
+                    enabled = !isSyncingWidgets,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    if (isSyncingWidgets) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.primaryButtonFg)
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.text("正在同步小组件…"), fontWeight = FontWeight.SemiBold)
+                    } else {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.text("立即同步小组件快照"), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                CinematicPanel(padding = 0.dp, cornerRadius = 18.dp, showsShadow = false) {
+                    Column {
+                        SettingsRow(
+                            icon = Icons.Outlined.Widgets,
+                            title = strings.text("添加概览小组件"),
+                            value = strings.text("片库 · 速度 · 订阅"),
+                            onClick = { pinWidget("com.moviepilot.widget.MoviePilotWidgetReceiver", "MoviePilot 概览") },
+                        )
+                        NativeSettingsDivider()
+                        SettingsRow(
+                            icon = Icons.Outlined.PlayCircle,
+                            title = strings.text("添加正在播放小组件"),
+                            value = strings.text("音乐与播放控制"),
+                            onClick = { pinWidget("com.moviepilot.widget.MoviePilotNowPlayingWidgetReceiver", "正在播放") },
+                        )
+                        NativeSettingsDivider()
+                        SettingsRow(
+                            icon = Icons.Outlined.Extension,
+                            title = strings.text("添加插件小组件"),
+                            value = strings.text("自定义插件卡片"),
+                            onClick = { pinWidget("com.moviepilot.widget.MoviePilotPluginWidgetReceiver", "插件卡片") },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+
     val initialSummary = remember { repository.cachedSettingsSummary }
     var stats by remember { mutableStateOf(initialSummary?.stats ?: repository.cachedDashboard?.stats ?: DashboardStatsDto()) }
     var activeSitesCount by remember { mutableIntStateOf(initialSummary?.activeSitesCount ?: 0) }
@@ -605,6 +756,13 @@ fun SettingsHubScreen(
                                     )
                                 }
                                 NativeSettingsDivider()
+                                SettingsRow(
+                                    icon = Icons.Outlined.Widgets,
+                                    title = strings.text("桌面小组件"),
+                                    value = strings.text("同步与固定"),
+                                    onClick = { showWidgetSheet = true },
+                                )
+                                NativeSettingsDivider()
                                 NativeLanguageSettingsRow()
                             }
                         }
@@ -656,6 +814,15 @@ fun SettingsHubScreen(
                                 )
                                 NativeSettingsDivider()
                                 SettingsRow(Icons.Outlined.Key, strings.text("通行密钥"), strings.text("登录密钥"), onClick = { showPasskeySettings = true })
+                                if (!isAdmin) {
+                                    NativeSettingsDivider()
+                                    SettingsRow(
+                                        icon = Icons.Outlined.Group,
+                                        title = strings.text("渠道授权"),
+                                        value = strings.text("机器人私聊绑定"),
+                                        onClick = { showChannelAuthSheet = true },
+                                    )
+                                }
                                 if (canAuthorizeGitHub) {
                                     NativeSettingsDivider()
                                     SettingsRow(
@@ -925,9 +1092,6 @@ fun AppearanceSettingsScreen(onBack: () -> Unit) {
                                         }
                                     }
                                 }
-                            }
-                            repeat(paletteCols - row.size) {
-                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
@@ -1427,7 +1591,35 @@ fun PluginsCenterScreen(
 
             Spacer(Modifier.height(12.dp))
 
-            if (pagerState.currentPage == 1) {
+            var installedStatusFilter by rememberSaveable { mutableStateOf("全部") }
+            var marketStatusFilter by rememberSaveable { mutableStateOf("全部") }
+            val isTabletPlugins = LocalConfiguration.current.screenWidthDp >= 600
+
+            if (pagerState.currentPage == 0) {
+                val runningCount = installedPlugins.count { it.state }
+                val disabledCount = installedPlugins.count { !it.state }
+                val updatableCount = installedPlugins.count { it.hasUpdate }
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = margin),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val itemsSpec = listOf(
+                        "全部" to installedPlugins.size,
+                        "运行中" to runningCount,
+                        "未启用" to disabledCount,
+                        "可更新" to updatableCount,
+                    )
+                    items(itemsSpec) { (label, count) ->
+                        NativeAdaptivePill(
+                            title = "$label ($count)",
+                            selected = installedStatusFilter == label,
+                            onClick = { installedStatusFilter = label },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1441,6 +1633,13 @@ fun PluginsCenterScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        items(listOf("全部", "可更新", "运行中", "未启用")) { status ->
+                            NativeAdaptivePill(
+                                title = status,
+                                selected = marketStatusFilter == status,
+                                onClick = { marketStatusFilter = status },
+                            )
+                        }
                         item {
                             MarketFacetPill("author", "作者", marketAuthors.map { it to it }, selectedMarketAuthors) {
                                 selectedMarketAuthors = it
@@ -1477,7 +1676,20 @@ fun PluginsCenterScreen(
             HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { pageIdx ->
                 val raw = if (pageIdx == 0) installedPlugins else marketPlugins
                 val pageSort = if (pageIdx == 0) installedSort else marketSort
-                val filtered = if (pageIdx == 1) raw else remember(raw, searchQuery, pageSort) {
+                val filtered = if (pageIdx == 1) {
+                    remember(raw, marketStatusFilter, installedPlugins) {
+                        val installedMap = installedPlugins.associateBy { it.id.lowercase() }
+                        when (marketStatusFilter) {
+                            "可更新" -> raw.filter { p -> p.hasUpdate || installedMap[p.id.lowercase()]?.hasUpdate == true }
+                            "运行中" -> raw.filter { p -> installedMap[p.id.lowercase()]?.state == true }
+                            "未启用" -> raw.filter { p ->
+                                val inst = installedMap[p.id.lowercase()]
+                                inst != null && !inst.state
+                            }
+                            else -> raw
+                        }
+                    }
+                } else remember(raw, searchQuery, pageSort, installedStatusFilter) {
                     val q = searchQuery.trim().lowercase()
                     val searched = if (q.isEmpty()) raw else raw.filter { p ->
                         p.name.lowercase().contains(q) ||
@@ -1485,7 +1697,12 @@ fun PluginsCenterScreen(
                             p.author.lowercase().contains(q) ||
                             p.labels.any { it.lowercase().contains(q) }
                     }
-                    val faceted = searched
+                    val faceted = when (installedStatusFilter) {
+                        "运行中" -> searched.filter { it.state }
+                        "未启用" -> searched.filter { !it.state }
+                        "可更新" -> searched.filter { it.hasUpdate }
+                        else -> searched
+                    }
                     when (pageSort) {
                         "latest" -> faceted.sortedWith { a, b ->
                             when {
@@ -1518,8 +1735,116 @@ fun PluginsCenterScreen(
                         NativeCardListSkeleton(
                             style = SkeletonCardStyle.PluginCard,
                             count = 5,
+                            columns = if (isTabletPlugins) 2 else 1,
                             contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomOverlayInset + 28.dp),
                         )
+                    } else if (isTabletPlugins) {
+                        val gridState = rememberLazyGridState()
+                        LaunchedEffect(loadedQuery, pageIdx) {
+                            if (pageIdx == 1) gridState.scrollToItem(0)
+                        }
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(2),
+                            contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomOverlayInset + 28.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            if (filtered.isEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    CinematicPanel(padding = 24.dp, showsShadow = false) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.Extension, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(36.dp))
+                                            Text(
+                                                text = if (searchQuery.isNotBlank() || (pageIdx == 1 && (hasMarketFacetFilters || marketStatusFilter != "全部")) || (pageIdx == 0 && installedStatusFilter != "全部")) "未找到匹配的插件" else if (pageIdx == 0) "暂未安装插件" else "暂无可用市场插件",
+                                                color = colors.textPrimary,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            Text(
+                                                text = if (pageIdx == 1 && (hasMarketFacetFilters || marketStatusFilter != "全部")) "可调整状态、作者、标签或仓库条件后重试。" else if (searchQuery.isNotBlank()) "可尝试其他插件名称、作者或标签关键词。" else if (pageIdx == 0) "切换至「插件市场」即可一键安装官方与社区插件。" else "下拉可重新同步插件仓库。",
+                                                color = colors.textSecondary,
+                                                fontSize = 12.sp,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            gridItems(filtered, key = { it.id }) { plugin ->
+                                val isInstalling = installingIds[plugin.id] == true
+                                PluginCardItem(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    plugin = plugin,
+                                    authorAvatarUrl = repository.resolveImageUrl(
+                                        resolvePluginAuthorAvatarUrl(plugin.authorUrl, plugin.author),
+                                        maxWidth = 64,
+                                    ),
+                                    isInstalledContext = pageIdx == 0,
+                                    isInstalling = isInstalling,
+                                    onCardClick = {
+                                        if (pageIdx == 1) {
+                                            val installedMatch = installedPlugins.find { it.id.equals(plugin.id, ignoreCase = true) }
+                                            marketInstallSheetPlugin = plugin.copy(
+                                                installed = plugin.installed || installedMatch != null,
+                                                hasUpdate = plugin.hasUpdate || installedMatch?.hasUpdate == true,
+                                            )
+                                        } else {
+                                            onOpenPluginDetail(plugin, false)
+                                        }
+                                    },
+                                    onCardLongClick = null,
+                                    onInstallOrUpdate = {
+                                        scope.launch {
+                                            installingIds[plugin.id] = true
+                                            val (ok, msg) = repository.installPlugin(
+                                                pluginId = plugin.id,
+                                                repoUrl = plugin.repoUrl,
+                                                force = plugin.hasUpdate || plugin.installed,
+                                            )
+                                            if (ok) {
+                                                reloadBoth(
+                                                    forceRefresh = true,
+                                                    updatedPluginId = plugin.id,
+                                                    updatedSourcePluginId = plugin.sourcePluginId,
+                                                )
+                                            }
+                                            installingIds.remove(plugin.id)
+                                            snackbar?.showSnackbar(msg)
+                                        }
+                                    },
+                                    onMoreClick = { actionSheetPlugin = plugin },
+                                )
+                            }
+                            if (pageIdx == 1 && marketFailed) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    TextButton(onClick = { scope.launch { loadTab(false, false) } }) { Text("加载失败，重试") }
+                                }
+                            } else if (pageIdx == 1 && marketPlugins.size < (marketHead?.total ?: 0)) {
+                                item(key = "market-footer-grid-" + marketPlugins.size, span = { GridItemSpan(maxLineSpan) }) {
+                                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator()
+                                    }
+                                    LaunchedEffect(marketQuery, loadedQuery, isLoadingMarket, pagerState.currentPage, marketHead) {
+                                        val expected = pluginSession ?: return@LaunchedEffect
+                                        if (pagerState.currentPage != 1 || loadedQuery != marketQuery || isLoadingMarket) return@LaunchedEffect
+                                        val sequence = readState.latestMarketSequence
+                                        val more = repository.fetchPluginMarketPage(marketQuery, marketPlugins.size / 20 + 1)
+                                        if (sequence != readState.latestMarketSequence || !repository.isPluginFormSessionCurrent(expected)) return@LaunchedEffect
+                                        when {
+                                            more == null -> marketFailed = true
+                                            more.revision != marketHead?.revision -> loadTab(false, false)
+                                            more.items.isEmpty() -> marketFailed = true
+                                            else -> marketPlugins = marketPlugins + more.items
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         val listState = rememberLazyListState()
                         LaunchedEffect(loadedQuery, pageIdx) {
@@ -2438,9 +2763,19 @@ private fun PluginDetailContent(
             userId = auth?.identity?.id ?: 1,
             userName = auth?.identity?.name ?: "admin",
             avatar = auth?.identity?.avatar.orEmpty(),
-            isSuperuser = auth?.identity?.isSuperuser ?: true,
+            isSuperuser = auth?.identity?.isSuperuser ?: false,
             originCookies = repository.exportOriginCookieEntries(),
             cloudflareAccessToken = auth?.let { repository.buildPlaybackHeaders(it.serverUrl)["cf-access-token"] },
+            userLevel = auth?.identity?.level,
+            permissions = auth?.permissions?.let { p ->
+                mapOf(
+                    "discovery" to p.discovery,
+                    "search" to p.search,
+                    "subscribe" to p.subscribe,
+                    "manage" to p.manage,
+                    "admin" to p.admin,
+                )
+            },
         )
     }
 

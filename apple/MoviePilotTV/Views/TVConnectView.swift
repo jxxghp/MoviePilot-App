@@ -1,3 +1,4 @@
+import MoviePilotCore
 import SwiftUI
 
 /// TV 连接与登录入口页：Liquid Glass 悬浮手机扫码配对面板 + 极简无框局域网自动发现实例列表。
@@ -38,10 +39,10 @@ struct TVConnectView: View {
                 .font(.system(size: 30, weight: .bold))
                 .foregroundStyle(Color.white.opacity(0.92))
             }
-            Text("连接你的家庭影院")
+            Text(L10n.text("连接你的家庭影院"))
               .font(.system(size: 54, weight: .bold))
               .foregroundStyle(.white)
-            Text("使用手机扫描左侧二维码快速配对，或选择局域网内自动发现的服务实例。")
+            Text(L10n.text("使用手机扫描左侧二维码快速配对，或选择局域网内自动发现的服务实例。"))
               .font(.system(size: 22))
               .foregroundStyle(Color.white.opacity(0.66))
               .lineSpacing(4)
@@ -51,7 +52,7 @@ struct TVConnectView: View {
           // 局域网发现列表
           VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-              Text("局域网发现")
+              Text(L10n.text("局域网发现"))
                 .font(.system(size: 21, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.84))
               if session.isScanningLAN {
@@ -61,7 +62,7 @@ struct TVConnectView: View {
               Button {
                 session.startLANDiscovery()
               } label: {
-                Label("重新扫描", systemImage: "arrow.clockwise")
+                Label(L10n.text("重新扫描"), systemImage: "arrow.clockwise")
                   .font(.system(size: 17, weight: .semibold))
               }
               .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 9))
@@ -74,8 +75,8 @@ struct TVConnectView: View {
                   .foregroundStyle(Color.white.opacity(0.42))
                 Text(
                   session.isScanningLAN
-                    ? "正在探测局域网内的 MoviePilot 实例…"
-                    : "暂未发现局域网广播实例，可使用扫码或手动输入地址。"
+                    ? L10n.text("正在探测局域网内的 MoviePilot 实例…")
+                    : L10n.text("暂未发现局域网广播实例，可使用扫码或手动输入地址。")
                 )
                 .font(.system(size: 19))
                 .foregroundStyle(Color.white.opacity(0.58))
@@ -124,7 +125,7 @@ struct TVConnectView: View {
             Button {
               showManualForm = true
             } label: {
-              Label("手动输入地址与账号", systemImage: "keyboard")
+              Label(L10n.text("手动输入地址与账号"), systemImage: "keyboard")
             }
             .buttonStyle(TVPillButtonStyle(variant: .primary, horizontalPadding: 32, verticalPadding: 15))
             .focused($manualConnectFocused)
@@ -133,7 +134,7 @@ struct TVConnectView: View {
               Button {
                 session.switchToAccount(session.accounts[0])
               } label: {
-                Label("返回 \(session.accounts[0].displayName)", systemImage: "person.crop.circle")
+                Label("\(L10n.text("返回")) \(session.accounts[0].displayName)", systemImage: "person.crop.circle")
               }
               .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 26, verticalPadding: 15))
             }
@@ -171,7 +172,7 @@ struct TVConnectView: View {
         Image(systemName: "qrcode.viewfinder")
           .font(.system(size: 24, weight: .semibold))
           .foregroundStyle(prefs.accentColor)
-        Text("手机扫码快速配对")
+        Text(L10n.text("手机扫码快速配对"))
           .font(.system(size: 26, weight: .bold))
           .foregroundStyle(.white)
       }
@@ -197,7 +198,7 @@ struct TVConnectView: View {
           .font(.system(size: 36, weight: .bold, design: .monospaced))
           .tracking(5)
           .foregroundStyle(.white)
-        Text(session.pairingStatusMessage ?? "等待手机扫码…")
+        Text(session.pairingStatusMessage ?? L10n.text("等待手机扫码…"))
           .font(.system(size: 19))
           .foregroundStyle(Color.white.opacity(0.74))
         Text("\(TVFormatters.duration(seconds: session.pairingSecondsLeft)) 后自动刷新")
@@ -209,7 +210,7 @@ struct TVConnectView: View {
       Button {
         session.startPairingServer()
       } label: {
-        Label("刷新二维码", systemImage: "arrow.triangle.2.circlepath")
+        Label(L10n.text("刷新二维码"), systemImage: "arrow.triangle.2.circlepath")
           .font(.system(size: 18, weight: .semibold))
       }
       .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 24, verticalPadding: 11))
@@ -223,16 +224,16 @@ struct TVConnectView: View {
       TVAmbientBackground()
       VStack(alignment: .leading, spacing: 26) {
         HStack {
-          Text("手动连接 MoviePilot")
+          Text(L10n.text("手动连接 MoviePilot"))
             .font(.system(size: 40, weight: .bold))
             .foregroundStyle(.white)
           Spacer()
-          Button("关闭") { showManualForm = false }
+          Button(L10n.text("关闭")) { showManualForm = false }
             .buttonStyle(TVPillButtonStyle(variant: .glass))
         }
 
         VStack(alignment: .leading, spacing: 14) {
-          Text("服务地址")
+          Text(L10n.text("服务地址"))
             .font(.system(size: 20, weight: .medium))
             .foregroundStyle(Color.white.opacity(0.75))
           TextField("http://192.168.1.20:3000", text: $manualServer)
@@ -248,7 +249,7 @@ struct TVConnectView: View {
               if !manualServer.hasPrefix("http") { manualServer = "http://" + manualServer }
             }
             .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 8))
-            Toggle("信任自签名 HTTPS 证书", isOn: $prefs.allowSelfSignedTLS)
+            Toggle(L10n.text("信任自签名 HTTPS 证书"), isOn: $prefs.allowSelfSignedTLS)
               .font(.system(size: 19))
               .frame(maxWidth: 360)
           }
@@ -256,19 +257,19 @@ struct TVConnectView: View {
 
         HStack(spacing: 24) {
           VStack(alignment: .leading, spacing: 10) {
-            Text("用户名")
+            Text(L10n.text("用户名"))
               .font(.system(size: 20, weight: .medium))
               .foregroundStyle(Color.white.opacity(0.75))
-            TextField("用户名", text: $manualUsername)
+            TextField(L10n.text("用户名"), text: $manualUsername)
               .textInputAutocapitalization(.never)
               .autocorrectionDisabled()
               .font(.system(size: 24))
           }
           VStack(alignment: .leading, spacing: 10) {
-            Text("密码")
+            Text(L10n.text("密码"))
               .font(.system(size: 20, weight: .medium))
               .foregroundStyle(Color.white.opacity(0.75))
-            SecureField("密码", text: $manualPassword)
+            SecureField(L10n.text("密码"), text: $manualPassword)
               .font(.system(size: 24))
           }
         }
@@ -291,7 +292,7 @@ struct TVConnectView: View {
             if session.isLoggingIn {
               ProgressView().tint(.black)
             } else {
-              Text("连接并登录")
+              Text(L10n.text("连接并登录"))
             }
           }
           .buttonStyle(TVPillButtonStyle(variant: .primary, horizontalPadding: 44, verticalPadding: 16))

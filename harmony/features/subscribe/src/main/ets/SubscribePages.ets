@@ -53,9 +53,72 @@ import {
   mpPrimaryText,
   mpSecondaryText,
   mpMutedText,
+  mpOnAccentText,
   HarmonyDynamicLight,
   HarmonyBottomNavScrollBridge
 } from '@moviepilot/design_system';
+
+/** 从社区分享规则 JSON 中提炼最多 3 个可读规则徽章。 */
+function extractShareRuleBadges(sh: MpSubscribeShareItem): string[] {
+  const badges: string[] = [];
+  if (!sh.rawJson || sh.rawJson.length < 2) { return badges; }
+  try {
+    const rec = JSON.parse(sh.rawJson) as Record<string, Object>;
+    const pushUnique = (label: string): void => {
+      const clean = label.trim();
+      if (clean.length > 0 && badges.length < 3 && badges.indexOf(clean) < 0) {
+        badges.push(clean);
+      }
+    };
+    const rawRes = rec['resolution'] !== undefined && rec['resolution'] !== null ? String(rec['resolution']).trim() : '';
+    if (rawRes.length > 0) {
+      const lowRes = rawRes.toLowerCase();
+      if (lowRes.includes('2160') || lowRes.includes('4k')) { pushUnique('4K'); }
+      else if (lowRes.includes('1080')) { pushUnique('1080p'); }
+      else if (lowRes.includes('720')) { pushUnique('720p'); }
+      else { pushUnique(rawRes.length > 10 ? rawRes.substring(0, 10) : rawRes); }
+    }
+    const rawQual = rec['quality'] !== undefined && rec['quality'] !== null ? String(rec['quality']).trim() : '';
+    if (rawQual.length > 0) {
+      const lowQ = rawQual.toLowerCase();
+      if (lowQ.includes('remux')) { pushUnique('Remux'); }
+      else if (lowQ.includes('blu') && lowQ.includes('hevc')) { pushUnique('蓝光原盘'); }
+      else if (lowQ.includes('blu')) { pushUnique('BluRay'); }
+      else if (lowQ.includes('web')) { pushUnique('WEB-DL'); }
+      else if (lowQ.includes('265') || lowQ.includes('hevc')) { pushUnique('H265'); }
+      else if (lowQ.includes('264') || lowQ.includes('avc')) { pushUnique('H264'); }
+      else { pushUnique(rawQual.length > 10 ? rawQual.substring(0, 10) : rawQual); }
+    }
+    const rawEffect = rec['effect'] !== undefined && rec['effect'] !== null ? String(rec['effect']).trim() : '';
+    if (rawEffect.length > 0) {
+      const lowE = rawEffect.toLowerCase();
+      if (lowE.includes('vision') || lowE.includes('dovi')) { pushUnique('杜比视界'); }
+      else if (lowE.includes('atmos')) { pushUnique('全景声'); }
+      else if (lowE.includes('hdr')) { pushUnique('HDR'); }
+      else if (lowE.includes('sdr')) { pushUnique('SDR'); }
+      else { pushUnique(rawEffect.length > 10 ? rawEffect.substring(0, 10) : rawEffect); }
+    }
+    const bestVer = rec['best_version'];
+    if (bestVer === true || bestVer === 1 || String(bestVer) === '1') {
+      pushUnique('洗版');
+    }
+    const rawInclude = rec['include'] !== undefined && rec['include'] !== null ? String(rec['include']).trim() : '';
+    if (rawInclude.length > 0) {
+      const compactInc = rawInclude.length > 10 ? `${rawInclude.substring(0, 10)}…` : rawInclude;
+      pushUnique(`含:${compactInc}`);
+    }
+    const rawSeason = rec['season'];
+    if (rawSeason !== undefined && rawSeason !== null && sh.type === '电视剧') {
+      const sNum = Number(rawSeason);
+      if (Number.isFinite(sNum) && sNum >= 0) {
+        pushUnique(`S${String(Math.trunc(sNum)).padStart(2, '0')}`);
+      }
+    }
+  } catch {
+    // ignore malformed share json
+  }
+  return badges;
+}
 
 /** 从路径中提取文件分辨率标签。 */
 function inferPathResolutionTag(rawText: string): string {
@@ -125,6 +188,7 @@ export struct HarmonySubscriptionsPage {
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @StorageProp('mp_subscriptions_refresh_rev') @Watch('onSubscriptionsRefreshRevChanged') subscriptionsRefreshRev: number = 0;
+  @StorageProp('mp_tab_scroll_top_nonce') @Watch('onTabScrollTopNonceChanged') tabScrollTopNonce: number = 0;
   @StorageProp(MoviePilotRepository.KEY_DASHBOARD_SESSION) @Watch('onPopularSessionChanged') popularSession: number = -1;
   @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) resourceSearchEnable: boolean = true;
   @Prop canCalendar: boolean = false;
@@ -211,6 +275,7 @@ export struct HarmonySubscriptionsPage {
   @State private showEditor: boolean = false;
   @State private editingSub: MpSubscribeItem | null = null;
   @State private editingDefault: boolean = false;
+  @State private editorDirty: boolean = false;
   private editorRequest: number = 0;
   private pendingFiles: MpSubscribeItem | null = null;
 
@@ -289,6 +354,19 @@ export struct HarmonySubscriptionsPage {
       if (this.filter === '音乐') { this.filter = '全部'; }
       if (this.historyTypeIndex === 2) { this.historyTypeIndex = 0; this.reloadHistoryFirstPage(); }
       this.historyItems = this.historyItems.filter((item: MpSubscribeItem) => MoviePilotRepository.allowsMediaType(item.type));
+    }
+  }
+
+  /** 重复点击底部当前根 Tab 时滚回订阅列表顶部。 */
+  private onTabScrollTopNonceChanged(): void {
+    if (this.showBack) { return; }
+    const target = AppStorage.get<string>('mp_tab_scroll_top_target') ?? '';
+    if (target === 'subscribe') {
+      try {
+        this.mineGridScroller.scrollToIndex(0, true);
+      } catch {
+        // ignore scroller errors when inactive
+      }
     }
   }
 
@@ -425,9 +503,11 @@ export struct HarmonySubscriptionsPage {
       this.subTypeCounts = result.typeCounts;
       this.subHasMore = result.hasMore;
       this.subPage = 2;
+      this.pruneSelectedIdsToVisible();
     } catch {
       if (gen !== this.subGeneration) { return; }
       this.items = [];
+      this.selectedIds = [];
       this.subTotal = 0;
       this.subHasMore = false;
       this.subLoadFailed = true;
@@ -493,6 +573,7 @@ export struct HarmonySubscriptionsPage {
       const next = this.subscriptionQuery.trim();
       if (next !== this.committedQuery) {
         this.committedQuery = next;
+        this.selectedIds = [];
         if (next.length > 0 && this.isSortMode) { this.isSortMode = false; }
         this.loadSubscriptions();
       }
@@ -580,6 +661,16 @@ export struct HarmonySubscriptionsPage {
     this.selectedIds = [];
   }
 
+  /** 将多选集合裁剪到当前可见列表内，确保筛除或隐藏项绝不会被误批量操作。 */
+  private pruneSelectedIdsToVisible(): void {
+    if (this.selectedIds.length === 0) { return; }
+    const visibleSet = new Set<number>(this.items.map((it: MpSubscribeItem): number => it.id));
+    const filtered = this.selectedIds.filter((id: number) => visibleSet.has(id));
+    if (filtered.length !== this.selectedIds.length) {
+      this.selectedIds = filtered;
+    }
+  }
+
   private isSubSelected(id: number): boolean {
     return this.selectedIds.indexOf(id) >= 0;
   }
@@ -598,16 +689,13 @@ export struct HarmonySubscriptionsPage {
     if (allSelected) {
       this.selectedIds = [];
     } else {
-      const next = this.selectedIds.slice();
-      for (let i = 0; i < loadedIds.length; i++) {
-        if (next.indexOf(loadedIds[i]) < 0) { next.push(loadedIds[i]); }
-      }
-      this.selectedIds = next;
+      this.selectedIds = loadedIds.slice();
     }
   }
 
-  /** 批量更新勾选订阅的运行状态（R 启用 / S 暂停）。 */
+  /** 批量更新勾选订阅的运行状态（R 启用 / S 暂停），仅对当前可见已选项生效。 */
   private async batchUpdateSelectedState(state: string): Promise<void> {
+    this.pruneSelectedIdsToVisible();
     if (this.isBatchMutating || this.selectedIds.length === 0) { return; }
     this.isBatchMutating = true;
     const ids = this.selectedIds.slice();
@@ -625,8 +713,9 @@ export struct HarmonySubscriptionsPage {
     }
   }
 
-  /** 弹出系统原生二次确认框后批量取消已选订阅。 */
+  /** 弹出系统原生二次确认框后批量取消当前可见已选订阅。 */
   private confirmBatchDeleteSelected(): void {
+    this.pruneSelectedIdsToVisible();
     if (this.isBatchMutating || this.selectedIds.length === 0) { return; }
     const count = this.selectedIds.length;
     this.getUIContext().showAlertDialog({
@@ -649,6 +738,7 @@ export struct HarmonySubscriptionsPage {
   }
 
   private async performBatchDeleteSelected(): Promise<void> {
+    this.pruneSelectedIdsToVisible();
     if (this.isBatchMutating || this.selectedIds.length === 0) { return; }
     this.isBatchMutating = true;
     const ids = this.selectedIds.slice();
@@ -665,6 +755,103 @@ export struct HarmonySubscriptionsPage {
     } finally {
       this.isBatchMutating = false;
     }
+  }
+
+  /** 使用系统原生弹窗确认取消单条订阅。 */
+  private confirmDeleteSubscription(sub: MpSubscribeItem): void {
+    this.getUIContext().showAlertDialog({
+      title: '确认取消订阅',
+      message: `确定要取消订阅「${sub.name}」吗？此操作无法撤销。`,
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '保留订阅',
+        action: () => {}
+      },
+      secondaryButton: {
+        value: '确认删除',
+        fontColor: '#E84855',
+        action: async () => {
+          const ok = await MoviePilotRepository.shared().deleteSubscribe(sub.id);
+          this.showShortToast(ok ? `已删除订阅「${sub.name}」` : '删除失败');
+          if (this.showFilesSheet && this.filesTargetSub?.id === sub.id) {
+            this.showFilesSheet = false;
+          }
+          await this.loadSubscriptions();
+        }
+      }
+    });
+  }
+
+  /** 使用系统原生弹窗确认删除订阅历史记录。 */
+  private confirmDeleteHistoryItem(sub: MpSubscribeItem): void {
+    this.getUIContext().showAlertDialog({
+      title: '删除订阅历史',
+      message: `确认删除「${sub.name}」的订阅历史记录吗？`,
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        action: () => {}
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: '#FF453A',
+        action: () => {
+          this.confirmDeleteHistorySub = sub;
+          this.confirmDeleteHistoryAction();
+        }
+      }
+    });
+  }
+
+  /** 使用系统原生弹窗确认复用社区分享订阅。 */
+  private confirmForkShareItem(sh: MpSubscribeShareItem): void {
+    if (this.forkingShareId !== -1) { return; }
+    const shareLabel = sh.shareTitle || sh.name;
+    this.getUIContext().showAlertDialog({
+      title: harmonyText(this.locale, this.getUIContext(), '复用订阅'),
+      message: harmonyText(this.locale, this.getUIContext(), '将「%@」的过滤规则添加到我的订阅列表吗？', shareLabel),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: harmonyText(this.locale, this.getUIContext(), '取消'),
+        action: () => {}
+      },
+      secondaryButton: {
+        value: harmonyText(this.locale, this.getUIContext(), '确认复用'),
+        fontColor: this.accentHex,
+        action: () => {
+          this.handleForkShare(sh);
+        }
+      }
+    });
+  }
+
+  /** 下拉关闭规则编辑器时，若存在未保存修改先弹出原生确认框。 */
+  private handleEditorWillDismiss(action: DismissSheetAction): void {
+    if (!this.editorDirty) {
+      action.dismiss();
+      return;
+    }
+    this.getUIContext().showAlertDialog({
+      title: '放弃未保存的修改？',
+      message: '当前订阅规则有未保存的改动，关闭后将会丢失。',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '继续编辑',
+        action: () => {}
+      },
+      secondaryButton: {
+        value: '放弃修改',
+        fontColor: '#E84855',
+        action: () => {
+          this.editorDirty = false;
+          action.dismiss();
+        }
+      }
+    });
   }
 
   private showShortToast(message: string): void {
@@ -1213,6 +1400,7 @@ export struct HarmonySubscriptionsPage {
     }
     this.editingDefault = isDefault;
     this.editingSub = detail;
+    this.editorDirty = false;
     this.showEditor = true;
   }
 
@@ -1222,6 +1410,7 @@ export struct HarmonySubscriptionsPage {
     this.pendingFiles = null;
     this.editingSub = null;
     this.editingDefault = false;
+    this.editorDirty = false;
     if (target && MoviePilotRepository.allowsMediaType(target.type)) { this.openFilesSheet(target); }
   }
 
@@ -1260,6 +1449,7 @@ export struct HarmonySubscriptionsPage {
           .onClick(() => {
             if (this.statusFilter !== opt.value) {
               this.statusFilter = opt.value;
+              this.selectedIds = [];
               if (opt.value !== 'all' && this.isSortMode) { this.isSortMode = false; }
               this.loadSubscriptions();
             }
@@ -1339,8 +1529,7 @@ export struct HarmonySubscriptionsPage {
       MenuItem({ content: '取消订阅' })
         .contentFontColor('#E84855')
         .onClick(() => {
-          this.confirmDeleteSub = sub;
-          this.showDeleteConfirm = true;
+          this.confirmDeleteSubscription(sub);
         })
     }
   }
@@ -1355,9 +1544,16 @@ export struct HarmonySubscriptionsPage {
         enableFiles: !this.editingDefault,
         onOpenFiles: (target: MpSubscribeItem) => {
           this.pendingFiles = target;
+          this.editorDirty = false;
           this.showEditor = false;
         },
-        onDismiss: () => { this.showEditor = false; },
+        onDirtyChange: (dirty: boolean) => {
+          this.editorDirty = dirty;
+        },
+        onDismiss: () => {
+          this.editorDirty = false;
+          this.showEditor = false;
+        },
         onSaved: (updated: MpSubscribeItem, message: string) => {
           this.feedbackMsg = message || '订阅规则已更新';
           if (updated.id > 0) { this.loadSubscriptions(); }
@@ -1546,11 +1742,11 @@ export struct HarmonySubscriptionsPage {
           Row({ space: 4 }) {
             SymbolGlyph($r('sys.symbol.play_fill'))
               .fontSize(12)
-              .fontColor([Color.White])
+              .fontColor([mpOnAccentText(this.accentHex)])
             Text('立即播放')
               .fontSize(12)
               .fontWeight(FontWeight.Bold)
-              .fontColor(Color.White)
+              .fontColor(mpOnAccentText(this.accentHex))
           }
           .padding({ left: 10, right: 11, top: 5, bottom: 5 })
           .borderRadius(12)
@@ -1577,11 +1773,11 @@ export struct HarmonySubscriptionsPage {
           Row({ space: 4 }) {
             SymbolGlyph($r('sys.symbol.play_fill'))
               .fontSize(12)
-              .fontColor([Color.White])
+              .fontColor([mpOnAccentText(this.accentHex)])
             Text('立即播放')
               .fontSize(12)
               .fontWeight(FontWeight.Bold)
-              .fontColor(Color.White)
+              .fontColor(mpOnAccentText(this.accentHex))
           }
           .padding({ left: 10, right: 11, top: 5, bottom: 5 })
           .borderRadius(12)
@@ -1723,6 +1919,56 @@ export struct HarmonySubscriptionsPage {
                     }
                     .width('100%')
                   }
+                }
+
+                // 快捷操作行：无需退回列表即可编辑规则、搜索、切换状态或取消订阅
+                if (this.filesTargetSub) {
+                  Scroll() {
+                    Row({ space: 8 }) {
+                      NativeAdaptivePill({
+                        title: '编辑规则',
+                        onTap: () => {
+                          const target = this.filesTargetSub;
+                          if (!target) { return; }
+                          this.showFilesSheet = false;
+                          setTimeout(() => {
+                            this.openEditor(target.type, target.id);
+                          }, 120);
+                        }
+                      })
+                      if (this.resourceSearchEnable) {
+                        NativeAdaptivePill({
+                          title: this.searchingSubId === this.filesTargetSub.id ? '搜索中…' : '立即搜索',
+                          onTap: () => {
+                            if (this.filesTargetSub) {
+                              this.triggerSubSearch(this.filesTargetSub);
+                            }
+                          }
+                        })
+                      }
+                      NativeAdaptivePill({
+                        title: (this.filesInfo?.subscribe ?? this.filesTargetSub)!.state === 'S' ? '恢复订阅' : '暂停订阅',
+                        onTap: async () => {
+                          const target = this.filesInfo?.subscribe ?? this.filesTargetSub;
+                          if (!target) { return; }
+                          await MoviePilotRepository.shared().toggleSubscribeState(target);
+                          await Promise.all([this.reloadFilesSheet(target.id), this.loadSubscriptions()]);
+                        }
+                      })
+                      NativeAdaptivePill({
+                        title: '刷新文件',
+                        onTap: () => {
+                          if (this.filesTargetSub) {
+                            this.reloadFilesSheet(this.filesTargetSub.id);
+                          }
+                        }
+                      })
+                    }
+                  }
+                  .scrollable(ScrollDirection.Horizontal)
+                  .align(Alignment.Start)
+                  .scrollBar(BarState.Off)
+                  .width('100%')
                 }
               }
               .width('100%')
@@ -1968,7 +2214,7 @@ export struct HarmonySubscriptionsPage {
           Button(harmonyText(this.locale, this.getUIContext(), '确认复用'))
             .layoutWeight(1).height(46).borderRadius(23)
             .backgroundColor(this.accentHex)
-            .fontColor(Color.White)
+            .fontColor(mpOnAccentText(this.accentHex))
             .fontWeight(FontWeight.Bold)
             .onClick(() => {
               const target = this.pendingForkShare;
@@ -2405,8 +2651,7 @@ export struct HarmonySubscriptionsPage {
                         .backgroundColor(HarmonyAppearanceStore.withAlpha('#FF453A', this.isDark ? '26' : '16'))
                         .accessibilityText(`删除订阅历史 ${sub.name}`)
                         .onClick(() => {
-                          this.confirmDeleteHistorySub = sub;
-                          this.showHistoryDeleteConfirm = true;
+                          this.confirmDeleteHistoryItem(sub);
                         })
                       }
                       .width('100%')
@@ -2516,6 +2761,7 @@ export struct HarmonySubscriptionsPage {
 
   /** 按入口组装订阅页面，并在广场分区间切换原生内容。 */
   build() {
+    Stack({ alignContent: Alignment.Bottom }) {
     Column({ space: 10 }) {
       if (this.showBack) {
         NativeBackHeader({
@@ -2575,6 +2821,7 @@ export struct HarmonySubscriptionsPage {
                   onTap: () => {
                     if (this.filter !== tab) {
                       this.filter = tab;
+                      this.selectedIds = [];
                       if (this.isSortMode && subscribeOrderConfigKey(tab) === null) {
                         this.isSortMode = false;
                       }
@@ -2629,7 +2876,7 @@ export struct HarmonySubscriptionsPage {
               Button() {
                 SymbolGlyph($r('sys.symbol.arrow_up_circle'))
                   .fontSize(17)
-                  .fontColor([this.isSortMode ? Color.White : mpPrimaryText(this.isDark)])
+                  .fontColor([this.isSortMode ? mpOnAccentText(this.accentHex) : mpPrimaryText(this.isDark)])
               }
               .width(38)
               .height(38)
@@ -2642,7 +2889,7 @@ export struct HarmonySubscriptionsPage {
             Button() {
               SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
                 .fontSize(18)
-                .fontColor([this.isBatchMode ? Color.White : mpPrimaryText(this.isDark)])
+                .fontColor([this.isBatchMode ? mpOnAccentText(this.accentHex) : mpPrimaryText(this.isDark)])
             }
             .width(38)
             .height(38)
@@ -2665,32 +2912,6 @@ export struct HarmonySubscriptionsPage {
                 title: '完成',
                 selected: true,
                 onTap: () => { this.isSortMode = false; }
-              })
-            }
-            .width('100%')
-            .padding({ left: 16, right: 16 })
-          } else if (this.isBatchMode) {
-            Row({ space: 8 }) {
-              Text(`已选 ${this.selectedIds.length} 项`)
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(mpPrimaryText(this.isDark))
-              Blank()
-              NativeAdaptivePill({
-                title: '全选',
-                onTap: () => { this.toggleSelectAllLoaded(); }
-              })
-              NativeAdaptivePill({
-                title: '启用',
-                onTap: () => { this.batchUpdateSelectedState('R'); }
-              })
-              NativeAdaptivePill({
-                title: '暂停',
-                onTap: () => { this.batchUpdateSelectedState('S'); }
-              })
-              NativeAdaptivePill({
-                title: '取消订阅',
-                onTap: () => { this.confirmBatchDeleteSelected(); }
               })
             }
             .width('100%')
@@ -2736,7 +2957,8 @@ export struct HarmonySubscriptionsPage {
                     HarmonySubscribeRowCard({
                       sub: sub,
                       airRefreshToken: this.airRefreshToken,
-                      hideStatusBadge: this.isBatchMode || this.isSortMode
+                      hideStatusBadge: this.isBatchMode || this.isSortMode,
+                      showMoreButton: !this.isBatchMode && !this.isSortMode
                     })
                     .width('100%')
                     .border({
@@ -2762,7 +2984,7 @@ export struct HarmonySubscriptionsPage {
                       .padding(8)
                       .onClick(() => { this.toggleSelectSub(sub.id); })
                     } else if (this.isSortMode) {
-                      Row({ space: 4 }) {
+                      Row({ space: 6 }) {
                         Text(`#${index + 1}`)
                           .fontSize(11)
                           .fontWeight(FontWeight.Bold)
@@ -2772,12 +2994,12 @@ export struct HarmonySubscriptionsPage {
                           .backgroundColor('#AA000000')
                         Button() {
                           SymbolGlyph($r('sys.symbol.chevron_up'))
-                            .fontSize(14)
+                            .fontSize(16)
                             .fontColor([Color.White])
                         }
-                        .width(30)
-                        .height(30)
-                        .borderRadius(15)
+                        .width(44)
+                        .height(44)
+                        .borderRadius(22)
                         .backgroundColor('#AA000000')
                         .enabled(index > 0 && !this.isSavingOrder)
                         .opacity(index > 0 ? 1 : 0.4)
@@ -2785,12 +3007,12 @@ export struct HarmonySubscriptionsPage {
                         .onClick(() => { this.moveSubscriptionInSortMode(index, -1); })
                         Button() {
                           SymbolGlyph($r('sys.symbol.chevron_down'))
-                            .fontSize(14)
+                            .fontSize(16)
                             .fontColor([Color.White])
                         }
-                        .width(30)
-                        .height(30)
-                        .borderRadius(15)
+                        .width(44)
+                        .height(44)
+                        .borderRadius(22)
                         .backgroundColor('#AA000000')
                         .enabled(index < this.items.length - 1 && !this.isSavingOrder)
                         .opacity(index < this.items.length - 1 ? 1 : 0.4)
@@ -2798,6 +3020,20 @@ export struct HarmonySubscriptionsPage {
                         .onClick(() => { this.moveSubscriptionInSortMode(index, 1); })
                       }
                       .padding(6)
+                    } else {
+                      Button({ type: ButtonType.Circle }) {
+                        SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
+                          .fontSize(14)
+                          .fontColor(['#F8FAFC'])
+                      }
+                      .width(30)
+                      .height(30)
+                      .margin({ top: 10, right: 10 })
+                      .responseRegion({ x: -7, y: -7, width: 44, height: 44 })
+                      .backgroundColor('#8F0A0F18')
+                      .border({ width: 0.75, color: '#38FFFFFF' })
+                      .accessibilityText('更多操作 ' + sub.name)
+                      .bindMenu(this.subscribeCardMenuBuilder(sub))
                     }
                   }.width('100%')
                 }
@@ -2835,7 +3071,7 @@ export struct HarmonySubscriptionsPage {
             .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
             .columnsGap(12)
             .rowsGap(12)
-            .padding({ left: 16, right: 16, top: 4, bottom: this.showBack ? 40 : 128 })
+            .padding({ left: 16, right: 16, top: 4, bottom: this.isBatchMode ? (this.showBack ? 112 : 192) : (this.showBack ? 40 : 128) })
             .scrollBar(BarState.Off)
             .onDidScroll(() => {
               if (!this.showBack) {
@@ -2986,6 +3222,18 @@ export struct HarmonySubscriptionsPage {
                               .width('100%')
                           }
 
+                          if (extractShareRuleBadges(sh).length > 0) {
+                            Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+                              ForEach(extractShareRuleBadges(sh), (badge: string) => {
+                                NativeAdaptiveBadge({
+                                  text: badge,
+                                  tintHex: badge === '洗版' ? '#9333EA' : this.accentHex
+                                })
+                              }, (badge: string) => `sh_rule_${sh.id}_${badge}`)
+                            }
+                            .width('100%')
+                          }
+
                           Row({ space: 8 }) {
                             Text(harmonyText(this.locale, this.getUIContext(), '分享者：%@', sh.shareUser) +
                               ' · ' + harmonyText(this.locale, this.getUIContext(), sh.type) + (sh.year ? ' · ' + sh.year : ''))
@@ -2998,21 +3246,18 @@ export struct HarmonySubscriptionsPage {
                             Row({ space: 4 }) {
                               SymbolGlyph($r('sys.symbol.plus'))
                                 .fontSize(12)
-                                .fontColor([Color.White])
+                                .fontColor([mpOnAccentText(this.accentHex)])
                               Text(harmonyText(this.locale, this.getUIContext(), this.forkingShareId === sh.id ? '复用中…' : '复用订阅'))
                                 .fontSize(12)
                                 .fontWeight(FontWeight.Bold)
-                                .fontColor(Color.White)
+                                .fontColor(mpOnAccentText(this.accentHex))
                             }
                             .padding({ left: 10, right: 12, top: 5, bottom: 5 })
                             .borderRadius(14)
                             .backgroundColor(this.accentHex)
                             .opacity(this.forkingShareId === sh.id ? 0.6 : 1)
                             .onClick(() => {
-                              if (this.forkingShareId === -1) {
-                                this.pendingForkShare = sh;
-                                this.showForkConfirm = true;
-                              }
+                              this.confirmForkShareItem(sh);
                             })
                           }
                           .width('100%')
@@ -3083,6 +3328,7 @@ export struct HarmonySubscriptionsPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       }))
       Blank().width(0).height(0).bindSheet($$this.showEditor, this.editorSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
+        onWillDismiss: (action: DismissSheetAction) => { this.handleEditorWillDismiss(action); },
         onDisappear: () => { this.finishEditing(); },
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
@@ -3121,6 +3367,88 @@ export struct HarmonySubscriptionsPage {
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       }))
+    }
+    .width('100%')
+    .height('100%')
+
+    if (this.initialMode === 'mine' && this.mainTabIndex === 0 && this.isBatchMode) {
+      Column() {
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Text(`已选 ${this.selectedIds.length} 项`)
+              .fontSize(13)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(mpPrimaryText(this.isDark))
+            Blank()
+            Button('全选')
+              .height(34)
+              .fontSize(12)
+              .fontColor(mpPrimaryText(this.isDark))
+              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+              .borderRadius(17)
+              .padding({ left: 12, right: 12 })
+              .enabled(this.items.length > 0 && !this.isBatchMutating)
+              .opacity(this.items.length > 0 && !this.isBatchMutating ? 1 : 0.4)
+              .onClick(() => { this.toggleSelectAllLoaded(); })
+            Button('完成')
+              .height(34)
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(mpOnAccentText(this.accentHex))
+              .backgroundColor(this.accentHex)
+              .borderRadius(17)
+              .padding({ left: 12, right: 12 })
+              .onClick(() => { this.toggleBatchMode(); })
+          }
+          .width('100%')
+
+          Row({ space: 8 }) {
+            Button('启用')
+              .layoutWeight(1)
+              .height(38)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(mpPrimaryText(this.isDark))
+              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+              .borderRadius(19)
+              .enabled(this.selectedIds.length > 0 && !this.isBatchMutating)
+              .opacity(this.selectedIds.length > 0 && !this.isBatchMutating ? 1 : 0.4)
+              .onClick(() => { this.batchUpdateSelectedState('R'); })
+            Button('暂停')
+              .layoutWeight(1)
+              .height(38)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(mpPrimaryText(this.isDark))
+              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+              .borderRadius(19)
+              .enabled(this.selectedIds.length > 0 && !this.isBatchMutating)
+              .opacity(this.selectedIds.length > 0 && !this.isBatchMutating ? 1 : 0.4)
+              .onClick(() => { this.batchUpdateSelectedState('S'); })
+            Button('取消订阅')
+              .layoutWeight(1)
+              .height(38)
+              .fontSize(13)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(Color.White)
+              .backgroundColor('#E84855')
+              .borderRadius(19)
+              .enabled(this.selectedIds.length > 0 && !this.isBatchMutating)
+              .opacity(this.selectedIds.length > 0 && !this.isBatchMutating ? 1 : 0.4)
+              .onClick(() => { this.confirmBatchDeleteSelected(); })
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+        .borderRadius(20)
+        .backgroundColor(HarmonyThemeColors.cardElevated(this.isDark))
+        .border({ width: 0.75, color: HarmonyThemeColors.borderSubtle(this.isDark) })
+        .shadow({ radius: 18, color: this.isDark ? '#80000000' : '#26000000', offsetX: 0, offsetY: 6 })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: this.showBack ? 18 : 98 })
+    }
     }
     .width('100%')
     .height('100%')
@@ -3230,6 +3558,7 @@ struct HarmonySubscribeRowCard {
   };
   @Prop airRefreshToken: number = 0;
   @Prop hideStatusBadge: boolean = false;
+  @Prop showMoreButton: boolean = false;
   @State private posterTone: SubscribePosterTone | null = null;
   @State private backdropReady: boolean = false;
   @State private cardHeightVp: number = 134;
@@ -3453,6 +3782,7 @@ struct HarmonySubscribeRowCard {
             }
           }
           .width('100%')
+          .padding({ right: this.showMoreButton && !this.hideStatusBadge ? 34 : 0 })
 
           Row({ space: 6 }) {
             Text(`${this.sub.year ? this.sub.year + ' · ' : ''}${this.sub.type}`)

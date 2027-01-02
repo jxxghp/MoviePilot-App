@@ -161,6 +161,15 @@ struct NativeFileManagerPage: View {
       .modifier(NativeSoftTopScrollEdge())
       .accessibilityIdentifier("native-files-scroll")
     }
+    .safeAreaInset(edge: .bottom) {
+      if isSelecting {
+        batchActionTray
+          .padding(.horizontal, CinematicStyle.margin)
+          .padding(.bottom, 8)
+          .transition(.move(edge: .bottom).combined(with: .opacity))
+      }
+    }
+    .animation(.easeInOut(duration: 0.2), value: isSelecting)
     .navigationTitle(isSelecting ? t("已选 %d 项", selectedItems.count) : t("文件管理"))
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
@@ -356,6 +365,113 @@ struct NativeFileManagerPage: View {
 
   private var allDisplayedSelected: Bool {
     !sortedItems.isEmpty && sortedItems.allSatisfy { selectedIDs.contains($0.id) }
+  }
+
+  /// 当前多选目标是否满足重命名条件（单选支持任意文件/目录重命名，多选支持媒体文件智能批量重命名）。
+  private var canBatchRenameSelected: Bool {
+    guard canManage, !selectedItems.isEmpty else { return false }
+    if selectedItems.count == 1 { return true }
+    return selectedItems.allSatisfy { !$0.isDirectory }
+      && selectedItems.allSatisfy { Self.recognizeCategories.contains(category(of: $0)) }
+  }
+
+  /// 多选模式下底部悬浮批量操作栏（整理 / 重命名 / 删除 / 全选），全部按钮提供 >=44pt 触控热区。
+  private var batchActionTray: some View {
+    let targets = selectedItems
+    let hasSelection = !targets.isEmpty
+    let hasTransferable = targets.contains { Self.transferCategories.contains(category(of: $0)) }
+    return HStack(spacing: 6) {
+      batchTrayButton(
+        title: t("整理"),
+        systemImage: "tray.and.arrow.down",
+        tint: NativeTheme.brand,
+        disabled: !hasTransferable,
+        accessibilityID: "native-files-batch-transfer"
+      ) {
+        beginTransfer(targets)
+      }
+
+      if canManage {
+        batchTrayButton(
+          title: t("重命名"),
+          systemImage: "pencil",
+          tint: .primary,
+          disabled: !canBatchRenameSelected,
+          accessibilityID: "native-files-batch-rename"
+        ) {
+          if targets.count == 1, let first = targets.first {
+            pendingRename = first
+          } else if targets.count > 1 {
+            batchRenameRequest = NativeFileBatchRenameRequest(items: targets)
+          }
+        }
+
+        batchTrayButton(
+          title: t("删除"),
+          systemImage: "trash",
+          tint: NativeTheme.danger,
+          disabled: !hasSelection,
+          role: .destructive,
+          accessibilityID: "native-files-batch-delete"
+        ) {
+          beginDelete(targets)
+        }
+      }
+
+      batchTrayButton(
+        title: t(allDisplayedSelected ? "取消全选" : "全选"),
+        systemImage: allDisplayedSelected ? "checklist.unchecked" : "checklist.checked",
+        tint: .primary,
+        disabled: sortedItems.isEmpty,
+        accessibilityID: "native-files-batch-select-all"
+      ) {
+        if allDisplayedSelected {
+          selectedIDs = []
+        } else {
+          selectedIDs = Set(sortedItems.map(\.id))
+        }
+      }
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 6)
+    .frame(maxWidth: 540)
+    .background {
+      RoundedRectangle(cornerRadius: 22, style: .continuous)
+        .fill(.ultraThinMaterial)
+        .overlay {
+          RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .strokeBorder(NativeTheme.chipBorder, lineWidth: 0.7)
+        }
+    }
+    .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+    .accessibilityIdentifier("native-files-batch-tray")
+  }
+
+  /// 批量操作栏单个标准按钮，确保纵向与横向点击热区均不小于 44pt。
+  private func batchTrayButton(
+    title: String,
+    systemImage: String,
+    tint: Color,
+    disabled: Bool,
+    role: ButtonRole? = nil,
+    accessibilityID: String,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(role: role, action: action) {
+      VStack(spacing: 3) {
+        Image(systemName: systemImage)
+          .font(.system(size: 16, weight: .semibold))
+        Text(title)
+          .font(.caption2.weight(.semibold))
+          .lineLimit(1)
+      }
+      .foregroundStyle(disabled ? Color.secondary.opacity(0.45) : tint)
+      .frame(maxWidth: .infinity, minHeight: 46)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(disabled)
+    .accessibilityIdentifier(accessibilityID)
   }
 
   /// 结束多选时一并清除被筛选隐藏的选择。
@@ -1001,7 +1117,7 @@ struct NativeFileManagerPage: View {
           Image(systemName: "ellipsis")
             .font(.body.weight(.semibold))
             .foregroundStyle(.secondary)
-            .frame(width: 36, height: 36)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
         .accessibilityLabel(t("更多操作"))

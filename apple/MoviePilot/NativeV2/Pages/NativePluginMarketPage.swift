@@ -32,6 +32,7 @@ struct NativePluginMarketPage: View {
   let session: NativeSession
 
   @Environment(\.openURL) private var openURL
+  @Environment(\.colorScheme) private var colorScheme
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var installedFilter: InstalledFilter = .all
   @State private var sortMode: SortMode = .defaultOrder
@@ -138,10 +139,10 @@ struct NativePluginMarketPage: View {
 
   private var contentWithNavigation: some View {
     scrollContent
-      .navigationTitle("插件")
+      .navigationTitle(L10n.text("插件"))
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
-      .searchable(text: $searchText, prompt: "搜索已安装插件、作者或标签")
+      .searchable(text: $searchText, prompt: L10n.text("搜索已安装插件、作者或标签"))
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           Button {
@@ -150,7 +151,7 @@ struct NativePluginMarketPage: View {
             Image(systemName: "storefront")
           }
           .tint(.primary)
-          .accessibilityLabel("插件市场")
+          .accessibilityLabel(L10n.text("插件市场"))
           .accessibilityIdentifier("native-plugin-open-store")
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -319,28 +320,28 @@ struct NativePluginMarketPage: View {
   /// 右上角过滤与排序菜单（收纳状态过滤、排序与刷新）。
   private var filterToolbarMenu: some View {
     Menu {
-      Section("状态过滤") {
+      Section(L10n.text("状态过滤")) {
         ForEach(InstalledFilter.allCases) { option in
           Button {
             installedFilter = option
           } label: {
             if installedFilter == option {
-              Label(option.rawValue, systemImage: "checkmark")
+              Label(L10n.text(option.rawValue), systemImage: "checkmark")
             } else {
-              Text(option.rawValue)
+              Text(L10n.text(option.rawValue))
             }
           }
         }
       }
-      Section("排序方式") {
+      Section(L10n.text("排序方式")) {
         ForEach(SortMode.allCases) { option in
           Button {
             sortMode = option
           } label: {
             if sortMode == option {
-              Label(option.rawValue, systemImage: "checkmark")
+              Label(L10n.text(option.rawValue), systemImage: "checkmark")
             } else {
-              Text(option.rawValue)
+              Text(L10n.text(option.rawValue))
             }
           }
         }
@@ -348,7 +349,7 @@ struct NativePluginMarketPage: View {
       Button {
         orderEditor = InstalledOrderEditorTarget(items: filteredItems, scope: session.scope)
       } label: {
-        Label("调整插件顺序", systemImage: "arrow.up.arrow.down")
+        Label(L10n.text("调整插件顺序"), systemImage: "arrow.up.arrow.down")
       }
       .disabled(sortMode != .defaultOrder || filteredItems.count < 2)
       .accessibilityIdentifier("native-plugin-order-menu")
@@ -356,14 +357,14 @@ struct NativePluginMarketPage: View {
       Button {
         reloadToken += 1
       } label: {
-        Label("刷新列表", systemImage: "arrow.triangle.2.circlepath")
+        Label(L10n.text("刷新列表"), systemImage: "arrow.triangle.2.circlepath")
       }
     } label: {
       Image(
         systemName: installedFilter == .all
           ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
     }
-    .accessibilityLabel("筛选与排序")
+    .accessibilityLabel(L10n.text("筛选与排序"))
     .accessibilityIdentifier("native-plugin-market-filter-menu")
   }
 
@@ -468,7 +469,7 @@ struct NativePluginMarketPage: View {
     return false
   }
 
-  /// 已安装插件卡片 + 完整长按运维菜单（含分身、关于与源绑定、日志、重载、运行能力、数据摘要、实例管理）。
+  /// 已安装插件卡片 + 显式 `···` 与完整长按运维菜单（含分身、关于与源绑定、日志、重载、运行能力、数据摘要、实例管理）。
   private func installedPluginCard(_ plugin: NativeMarketPluginRecord) -> some View {
     let isMutating = mutatingID == plugin.id
     let downloads = resolvedDownloads(for: plugin)
@@ -481,7 +482,23 @@ struct NativePluginMarketPage: View {
       isMutating: isMutating,
       downloads: downloads,
       effectiveRating: effectiveRating,
-      onQuickUpdate: plugin.hasUpdate ? { pendingInstall = plugin } : nil
+      onQuickUpdate: plugin.hasUpdate ? { pendingInstall = plugin } : nil,
+      trailingMenu: AnyView(
+        Menu {
+          installedPluginMenuActions(plugin)
+        } label: {
+          Image(systemName: "ellipsis")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: 30, height: 30)
+            .background(NativeTheme.chipFill, in: Circle())
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L10n.text("更多操作"))
+        .accessibilityIdentifier("native-installed-more-\(plugin.id)")
+      )
     )
     .onTapGesture {
       guard mutatingID == nil else { return }
@@ -495,87 +512,93 @@ struct NativePluginMarketPage: View {
       }
     }
     .contextMenu {
-      if plugin.hasPage {
-        Button {
-          DispatchQueue.main.async {
-            if isVuePlugin(plugin) {
-              vueSheetTarget = VueSheetTarget(plugin: plugin, surface: .config)
-            } else {
-              openForm(for: plugin)
-            }
-          }
-        } label: {
-          Label("设置", systemImage: "slider.horizontal.3")
-        }
-      }
-      Button {
-        detailTarget = plugin
-      } label: {
-        Label("关于与源管理", systemImage: "info.circle")
-      }
-      if !plugin.isInstance {
-        Button {
-          cloneTarget = plugin
-        } label: {
-          Label("创建分身", systemImage: "plus.square.on.square")
-        }
-      }
-      Button {
-        versionHistoryTarget = plugin
-      } label: {
-        Label("版本历史", systemImage: "clock.arrow.circlepath")
-      }
-      Button {
-        logTarget = plugin
-      } label: {
-        Label("查看日志", systemImage: "doc.plaintext")
-      }
-      if let homeURL = plugin.projectHomeURL {
-        Button {
-          openURL(homeURL)
-        } label: {
-          Label("项目主页", systemImage: "safari")
-        }
-      }
-
-      Menu {
-        Button {
-          Task { await reloadPlugin(plugin) }
-        } label: {
-          Label("重新加载插件", systemImage: "arrow.clockwise")
-        }
-        Button {
-          capabilitiesTarget = plugin
-        } label: {
-          Label("运行能力", systemImage: "cpu")
-        }
-        Button {
-          dataSummaryTarget = plugin
-        } label: {
-          Label("数据摘要", systemImage: "cylinder.split.1x2")
-        }
-        Button {
-          instanceManageTarget = plugin
-        } label: {
-          Label("实例管理", systemImage: "square.stack.3d.up")
-        }
-      } label: {
-        Label("高级运维", systemImage: "wrench.and.screwdriver")
-      }
-
-      Divider()
-      Button {
-        pendingReset = plugin
-      } label: {
-        Label("重置插件", systemImage: "arrow.counterclockwise")
-      }
-      Button(role: .destructive) {
-        pendingUninstall = plugin
-      } label: {
-        Label("卸载插件", systemImage: "trash")
-      }
+      installedPluginMenuActions(plugin)
     }
     .accessibilityIdentifier("native-installed-card-\(plugin.id)")
+  }
+
+  /// 已安装插件卡片共用的运维菜单项，供显式 `···` 按钮与长按菜单共享。
+  @ViewBuilder
+  private func installedPluginMenuActions(_ plugin: NativeMarketPluginRecord) -> some View {
+    if plugin.hasPage {
+      Button {
+        DispatchQueue.main.async {
+          if isVuePlugin(plugin) {
+            vueSheetTarget = VueSheetTarget(plugin: plugin, surface: .config)
+          } else {
+            openForm(for: plugin)
+          }
+        }
+      } label: {
+        Label(L10n.text("设置"), systemImage: "slider.horizontal.3")
+      }
+    }
+    Button {
+      detailTarget = plugin
+    } label: {
+      Label(L10n.text("关于与源管理"), systemImage: "info.circle")
+    }
+    if !plugin.isInstance {
+      Button {
+        cloneTarget = plugin
+      } label: {
+        Label(L10n.text("创建分身"), systemImage: "plus.square.on.square")
+      }
+    }
+    Button {
+      versionHistoryTarget = plugin
+    } label: {
+      Label(L10n.text("版本历史"), systemImage: "clock.arrow.circlepath")
+    }
+    Button {
+      logTarget = plugin
+    } label: {
+      Label(L10n.text("查看日志"), systemImage: "doc.plaintext")
+    }
+    if let homeURL = plugin.projectHomeURL {
+      Button {
+        openURL(homeURL)
+      } label: {
+        Label(L10n.text("项目主页"), systemImage: "safari")
+      }
+    }
+
+    Menu {
+      Button {
+        Task { await reloadPlugin(plugin) }
+      } label: {
+        Label(L10n.text("重新加载插件"), systemImage: "arrow.clockwise")
+      }
+      Button {
+        capabilitiesTarget = plugin
+      } label: {
+        Label(L10n.text("运行能力"), systemImage: "cpu")
+      }
+      Button {
+        dataSummaryTarget = plugin
+      } label: {
+        Label(L10n.text("数据摘要"), systemImage: "cylinder.split.1x2")
+      }
+      Button {
+        instanceManageTarget = plugin
+      } label: {
+        Label(L10n.text("实例管理"), systemImage: "square.stack.3d.up")
+      }
+    } label: {
+      Label(L10n.text("高级运维"), systemImage: "wrench.and.screwdriver")
+    }
+
+    Divider()
+    Button {
+      pendingReset = plugin
+    } label: {
+      Label(L10n.text("重置插件"), systemImage: "arrow.counterclockwise")
+    }
+    Button(role: .destructive) {
+      pendingUninstall = plugin
+    } label: {
+      Label(L10n.text("卸载插件"), systemImage: "trash")
+    }
   }
 
   private func feedbackBanner(_ feedback: NativePluginMarketFeedback) -> some View {
@@ -605,14 +628,16 @@ struct NativePluginMarketPage: View {
         Image(systemName: "puzzlepiece.extension")
           .font(.largeTitle)
           .foregroundStyle(.secondary)
-        Text(installedPlugins.isEmpty ? "尚未安装任何插件" : "暂无匹配的已安装插件")
+        Text(L10n.text(installedPlugins.isEmpty ? "尚未安装任何插件" : "暂无匹配的已安装插件"))
           .font(.headline)
         Button {
           navigate(to: .store)
         } label: {
-          Label("前往插件市场探索", systemImage: "storefront")
+          Label(L10n.text("前往插件市场探索"), systemImage: "storefront")
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(
+              NativeTheme.onAccentForeground(for: appearance.accentColor, colorScheme: colorScheme)
+            )
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
             .background { Capsule().fill(appearance.accentColor) }
@@ -626,8 +651,9 @@ struct NativePluginMarketPage: View {
   private var failureCard: some View {
     CinematicPanel {
       VStack(alignment: .leading, spacing: 10) {
-        Label("暂时无法载入插件列表", systemImage: "exclamationmark.triangle").font(.headline)
-        Button("重试") { reloadToken += 1 }
+        Label(L10n.text("暂时无法载入插件列表"), systemImage: "exclamationmark.triangle")
+          .font(.headline)
+        Button(L10n.text("重试")) { reloadToken += 1 }
           .frame(minHeight: 44)
           .accessibilityIdentifier("native-plugin-market-retry")
       }
@@ -1380,6 +1406,8 @@ private struct NativePluginStorePage: View {
   let onMutated: (_ updatedPluginID: String?, _ updatedSourcePluginID: String?) -> Void
 
   @Environment(\.openURL) private var openURL
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @State private var containerWidth: CGFloat = 0
   @State private var marketFilter: MarketFilter = .all
   @State private var sortMode: NativePluginMarketPage.SortMode = .defaultOrder
   @State private var marketPlugins: [NativeMarketPluginRecord] = []
@@ -1405,6 +1433,9 @@ private struct NativePluginStorePage: View {
   @State private var feedback: NativePluginMarketFeedback?
 
   var body: some View {
+    let resolvedWidth = NativeDeviceLayout.resolvedContainerWidth(containerWidth)
+    let columnCount = NativeDeviceLayout.cardGridCount(
+      for: resolvedWidth, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
     ZStack {
       CinematicBackground()
       ScrollView {
@@ -1424,8 +1455,11 @@ private struct NativePluginStorePage: View {
                 } label: {
                   Image(systemName: "xmark").font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L10n.text("关闭提示"))
               }
             }
           }
@@ -1433,13 +1467,18 @@ private struct NativePluginStorePage: View {
             facetFilters
           }
           if isLoading && marketPlugins.isEmpty {
-            NativeCardListSkeletonView(count: 5, style: .pluginCard)
-              .transition(.opacity)
+            NativeCardListSkeletonView(
+              count: columnCount * 3,
+              style: .pluginCard,
+              columns: columnCount
+            )
+            .transition(.opacity)
           } else if loadFailed && marketPlugins.isEmpty {
             CinematicPanel {
               VStack(alignment: .leading, spacing: 10) {
-                Label("暂时无法载入插件市场", systemImage: "exclamationmark.triangle").font(.headline)
-                Button("重试") { reloadToken += 1 }.frame(minHeight: 44)
+                Label(L10n.text("暂时无法载入插件市场"), systemImage: "exclamationmark.triangle")
+                  .font(.headline)
+                Button(L10n.text("重试")) { reloadToken += 1 }.frame(minHeight: 44)
               }
               .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -1449,10 +1488,10 @@ private struct NativePluginStorePage: View {
                 Image(systemName: "storefront")
                   .font(.largeTitle)
                   .foregroundStyle(.secondary)
-                Text(hasSelectedFacets ? "没有符合所选筛选条件的插件" : "暂无匹配的市场插件")
+                Text(L10n.text(hasSelectedFacets ? "没有符合所选筛选条件的插件" : "暂无匹配的市场插件"))
                   .font(.headline)
                 if hasSelectedFacets {
-                  Button("清除全部筛选", action: clearAllFacets)
+                  Button(L10n.text("清除全部筛选"), action: clearAllFacets)
                     .font(.subheadline.weight(.semibold))
                     .buttonStyle(.plain)
                     .foregroundStyle(NativeTheme.brand)
@@ -1461,7 +1500,9 @@ private struct NativePluginStorePage: View {
               .frame(maxWidth: .infinity, minHeight: 160)
             }
           } else {
-            LazyVStack(spacing: 12) {
+            let gridColumns = Array(
+              repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: columnCount)
+            LazyVGrid(columns: gridColumns, spacing: 12) {
               ForEach(marketPlugins) { plugin in
                 let downloads = resolvedDownloads(for: plugin)
                 let rating = resolvedRating(for: plugin)
@@ -1481,61 +1522,64 @@ private struct NativePluginStorePage: View {
                     detailTarget = plugin
                   } label: {
                     Label(
-                      plugin.installed ? (plugin.hasUpdate ? "更新插件" : "插件详情") : "安装插件",
+                      L10n.text(
+                        plugin.installed ? (plugin.hasUpdate ? "更新插件" : "插件详情") : "安装插件"),
                       systemImage: plugin.installed ? "info.circle" : "arrow.down.to.line")
                   }
                   Button {
                     versionHistoryTarget = plugin
                   } label: {
-                    Label("版本历史", systemImage: "clock.arrow.circlepath")
+                    Label(L10n.text("版本历史"), systemImage: "clock.arrow.circlepath")
                   }
                   if let homeURL = plugin.projectHomeURL {
                     Button {
                       openURL(homeURL)
                     } label: {
-                      Label("项目主页", systemImage: "safari")
+                      Label(L10n.text("项目主页"), systemImage: "safari")
                     }
                   }
                 }
-
                 .accessibilityIdentifier("native-market-card-\(plugin.id)")
               }
-              if loadFailed {
-                Button("重试") { reloadToken += 1 }
-              } else if marketHasMore {
-                // 尾项在视口内时自动续页，短页面会继续出现新的尾项直至铺满。
-                ProgressView().tint(.primary).padding(.vertical, 10)
-                  .id("\(generation)-\(marketPage)")
-                  .onAppear { Task { await loadMore() } }
-              }
+            }
+            if loadFailed {
+              Button(L10n.text("重试")) { reloadToken += 1 }
+                .frame(maxWidth: .infinity, minHeight: 44)
+            } else if marketHasMore {
+              // 尾项在视口内时自动续页，短页面会继续出现新的尾项直至铺满。
+              ProgressView().tint(.primary).padding(.vertical, 10)
+                .frame(maxWidth: .infinity)
+                .id("\(generation)-\(marketPage)")
+                .onAppear { Task { await loadMore() } }
             }
           }
         }
-        .frame(maxWidth: 820)
-        .padding(.horizontal, CinematicStyle.margin)
+        .frame(maxWidth: resolvedWidth >= 740 ? 1180 : 820)
+        .padding(.horizontal, NativeDeviceLayout.horizontalMargin(for: resolvedWidth))
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity)
       }
+      .nativeTrackContainerWidth($containerWidth)
       .scrollIndicators(.hidden)
       .refreshable { await load(forceMarket: true, forceRefresh: true) }
       .modifier(NativeSoftTopScrollEdge())
     }
-    .navigationTitle("插件市场")
+    .navigationTitle(L10n.text("插件市场"))
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
-    .searchable(text: $searchText, prompt: "搜索插件名称、作者或标签")
+    .searchable(text: $searchText, prompt: L10n.text("搜索插件名称、作者或标签"))
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
-          Section("市场筛选") {
+          Section(L10n.text("市场筛选")) {
             ForEach(MarketFilter.allCases) { option in
               Button {
                 marketFilter = option
               } label: {
                 if marketFilter == option {
-                  Label(option.rawValue, systemImage: "checkmark")
+                  Label(L10n.text(option.rawValue), systemImage: "checkmark")
                 } else {
-                  Text(option.rawValue)
+                  Text(L10n.text(option.rawValue))
                 }
               }
             }
@@ -1960,6 +2004,7 @@ private struct NativePluginCardSurface: View {
   let downloads: Int
   let effectiveRating: Double
   var onQuickUpdate: (() -> Void)? = nil
+  var trailingMenu: AnyView? = nil
   @Environment(\.colorScheme) private var colorScheme
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var extractedAccent: PluginCardAccentRGB?
@@ -2000,7 +2045,7 @@ private struct NativePluginCardSurface: View {
             .foregroundStyle(isInactive ? Color.secondary : Color.primary)
             .lineLimit(1)
           if plugin.isInstance {
-            Text("分身")
+            Text(L10n.text("分身"))
               .font(.system(size: 10, weight: .semibold))
               .foregroundStyle(NativeTheme.info)
               .padding(.horizontal, 5.5)
@@ -2121,9 +2166,13 @@ private struct NativePluginCardSurface: View {
               .foregroundStyle(.primary.opacity(0.88))
           }
         }
+        if let trailingMenu {
+          trailingMenu
+        }
       }
-      .padding(.horizontal, 14)
-      .frame(minHeight: 38)
+      .padding(.leading, 14)
+      .padding(.trailing, trailingMenu == nil ? 14 : 6)
+      .frame(minHeight: trailingMenu == nil ? 38 : 44)
       .background(isDark ? Color.black.opacity(0.06) : Color.black.opacity(0.025))
     }
 

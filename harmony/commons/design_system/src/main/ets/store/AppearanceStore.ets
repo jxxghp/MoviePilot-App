@@ -56,7 +56,7 @@ export const HARMONY_PALETTES: HarmonyPalettePreset[] = [
     titleZh: '丹霞琥珀',
     subtitleZh: '暖金暮光',
     accentDark: '#F29B38',
-    accentLight: '#C96A0A',
+    accentLight: '#9E4E00',
     headerTintDark: '#261A0E',
     headerTintLight: '#FCEFE0',
     canvasDark: '#100D0A',

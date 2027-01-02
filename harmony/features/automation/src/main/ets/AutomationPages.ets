@@ -33,6 +33,7 @@ import {
   HarmonyFormToggleRow,
   HarmonyFormValueRow,
   HarmonyFormSearchBar,
+  mpOnAccentText,
   mpPrimaryText,
   mpSecondaryText,
   HarmonyDynamicLight,
@@ -128,6 +129,9 @@ export struct HarmonyWorkflowCanvasPage {
   @State private failedSharePage: number = 0;
   @State private sharesHaveMore: boolean = false;
   @State private shareDraft: string = '';
+  @State private deletedNodeBackup: MpWorkflowActionNode | null = null;
+  @State private deletedEdgesBackup: MpWorkflowFlowEdge[] = [];
+  private undoDeleteTimer: number = -1;
   private shareName: string = '';
   private appliedShareName: string = '';
   private shareOwner: number = -1;
@@ -200,11 +204,17 @@ export struct HarmonyWorkflowCanvasPage {
 
   private onCanvasModeChanged(): void {
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_IMMERSIVE_CANVAS_ACTIVE, this.canvasMode);
+    AppStorage.setOrCreate<boolean>('mp_workflow_canvas_active', this.canvasMode);
   }
 
   /** 离开页面时使仍在读取的社区工作流失效，并复位全屏画布底栏隐藏标记。 */
   aboutToDisappear(): void {
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_IMMERSIVE_CANVAS_ACTIVE, false);
+    AppStorage.setOrCreate<boolean>('mp_workflow_canvas_active', false);
+    if (this.undoDeleteTimer >= 0) {
+      clearTimeout(this.undoDeleteTimer);
+      this.undoDeleteTimer = -1;
+    }
     this.shareGeneration += 1;
     this.loadingShares = false;
     this.loadingMoreShares = false;
@@ -542,7 +552,7 @@ export struct HarmonyWorkflowCanvasPage {
         this.canvasWorkflow = detail;
       } else {
         this.canvasWorkflow = detail;
-        this.canvasNodes = detail.actions ? detail.actions.slice() : [];
+        this.canvasNodes = detail.actions ? normalizeNonOverlappingNodes(detail.actions) : [];
         this.canvasEdges = detail.flows ? detail.flows.slice() : [];
         this.canvasDetailLoaded = true;
       }
@@ -742,16 +752,126 @@ export struct HarmonyWorkflowCanvasPage {
     this.drawEdges();
   }
 
-  /** 删除选中节点及关联连线；仅在详情完整时允许变更。 */
+  /** 删除选中节点前进行二次确认，并保留 5 秒可撤销快照。 */
+  private confirmDeleteSelectedNode(): void {
+    if (!this.canvasDetailLoaded || this.canvasSaving) { return; }
+    const target = this.selectedNodeObj();
+    if (!target) { return; }
+    this.getUIContext().showAlertDialog({
+      title: '删除节点',
+      message: `确定删除动作节点「${target.name}」及其关联连线吗？`,
+      autoCancel: true,
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: {
+        value: '删除',
+        fontColor: '#E84855',
+        action: () => { this.deleteSelectedNode(); }
+      }
+    });
+  }
+
+  /** 删除选中节点及关联连线，保留 5 秒撤销窗口；仅在详情完整时允许变更。 */
   private deleteSelectedNode(): void {
     if (!this.canvasDetailLoaded || this.canvasSaving) { return; }
     if (this.selectedNodeId.length === 0) { return; }
     const removing = this.selectedNodeId;
+    const removedNode = this.canvasNodes.find((n: MpWorkflowActionNode) => n.id === removing) ?? null;
+    const removedEdges = this.canvasEdges.filter((e: MpWorkflowFlowEdge) => e.source === removing || e.target === removing);
     this.canvasNodes = this.canvasNodes.filter((n: MpWorkflowActionNode) => n.id !== removing);
     this.canvasEdges = this.canvasEdges.filter((e: MpWorkflowFlowEdge) => e.source !== removing && e.target !== removing);
     this.selectedNodeId = '';
     this.canvasDirty = true;
+    this.deletedNodeBackup = removedNode;
+    this.deletedEdgesBackup = removedEdges;
+    if (this.undoDeleteTimer >= 0) {
+      clearTimeout(this.undoDeleteTimer);
+    }
+    this.undoDeleteTimer = setTimeout(() => {
+      this.deletedNodeBackup = null;
+      this.deletedEdgesBackup = [];
+      this.undoDeleteTimer = -1;
+    }, 5000);
     this.drawEdges();
+  }
+
+  /** 撤销最近一次节点删除并恢复其关联连线。 */
+  private undoDeleteNode(): void {
+    if (!this.deletedNodeBackup) { return; }
+    if (this.undoDeleteTimer >= 0) {
+      clearTimeout(this.undoDeleteTimer);
+      this.undoDeleteTimer = -1;
+    }
+    this.canvasNodes = this.canvasNodes.concat([this.deletedNodeBackup]);
+    this.canvasEdges = this.canvasEdges.concat(this.deletedEdgesBackup);
+    this.selectedNodeId = this.deletedNodeBackup.id;
+    this.deletedNodeBackup = null;
+    this.deletedEdgesBackup = [];
+    this.canvasDirty = true;
+    this.drawEdges();
+  }
+
+  /** 根据全部节点边界自动居中适配画布视口。 */
+  private fitCanvasViewport(): void {
+    if (this.canvasNodes.length === 0) {
+      this.scaleVal = 0.88;
+      this.offsetX = 18;
+      this.offsetY = 24;
+      this.drawEdges();
+      return;
+    }
+    let minX = this.canvasNodes[0].posX;
+    let maxX = this.canvasNodes[0].posX + NODE_CARD_W;
+    let minY = this.canvasNodes[0].posY;
+    let maxY = this.canvasNodes[0].posY + NODE_CARD_H;
+    for (let i = 1; i < this.canvasNodes.length; i++) {
+      const n = this.canvasNodes[i];
+      if (n.posX < minX) { minX = n.posX; }
+      if (n.posX + NODE_CARD_W > maxX) { maxX = n.posX + NODE_CARD_W; }
+      if (n.posY < minY) { minY = n.posY; }
+      if (n.posY + NODE_CARD_H > maxY) { maxY = n.posY + NODE_CARD_H; }
+    }
+    const contentW = Math.max(NODE_CARD_W, maxX - minX);
+    const contentH = Math.max(NODE_CARD_H, maxY - minY);
+    const viewW = Math.max(280, this.windowWidthVp - 32);
+    const viewH = Math.max(260, this.windowHeightVp - 280);
+    const rawScale = Math.min((viewW - 40) / contentW, (viewH - 40) / contentH);
+    const nextScale = Math.max(0.5, Math.min(1.25, Number(rawScale.toFixed(2))));
+    this.scaleVal = nextScale;
+    this.offsetX = Math.round((viewW - contentW * nextScale) * 0.5 - minX * nextScale);
+    this.offsetY = Math.round((viewH - contentH * nextScale) * 0.5 - minY * nextScale);
+    this.drawEdges();
+  }
+
+  /** 返回工作流列表前保护未保存的画布修改。 */
+  private handleCanvasBack(): void {
+    if (!this.canvasDirty) {
+      this.leaveCanvasToList();
+      return;
+    }
+    this.getUIContext().showAlertDialog({
+      title: '放弃未保存的修改？',
+      message: '当前工作流画布有尚未保存的更改，离开后将丢失本次编辑。',
+      autoCancel: true,
+      primaryButton: { value: '继续编辑', action: () => {} },
+      secondaryButton: {
+        value: '放弃并返回',
+        fontColor: '#E84855',
+        action: () => { this.leaveCanvasToList(); }
+      }
+    });
+  }
+
+  private leaveCanvasToList(): void {
+    if (this.undoDeleteTimer >= 0) {
+      clearTimeout(this.undoDeleteTimer);
+      this.undoDeleteTimer = -1;
+    }
+    this.deletedNodeBackup = null;
+    this.deletedEdgesBackup = [];
+    this.canvasDirty = false;
+    this.canvasRequestId++;
+    this.canvasMode = false;
+    this.loadWorkflows();
   }
 
   /** 使用详情版本提交节点定义；失败时保留草稿，成功后本地版本递增。 */
@@ -1219,9 +1339,7 @@ export struct HarmonyWorkflowCanvasPage {
           trailingText: this.canvasSaving ? '保存中' : '保存',
           trailingPrimary: true,
           onBack: () => {
-            this.canvasRequestId++;
-            this.canvasMode = false;
-            this.loadWorkflows();
+            this.handleCanvasBack();
           },
           onSecondaryClick: () => {
             if (!this.canvasDetailLoaded || this.canvasSaving) {
@@ -1246,19 +1364,21 @@ export struct HarmonyWorkflowCanvasPage {
           }
           Blank()
           Button('-')
-            .width(30).height(28).borderRadius(14)
-            .fontSize(14).fontWeight(FontWeight.Bold)
+            .width(44).height(44).borderRadius(22)
+            .fontSize(16).fontWeight(FontWeight.Bold)
             .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
             .fontColor(mpPrimaryText(this.isDark))
+            .accessibilityText('缩小画布')
             .onClick(() => {
               this.scaleVal = Math.max(0.5, Number((this.scaleVal - 0.12).toFixed(2)));
               this.drawEdges();
             })
           Text(`${Math.round(this.scaleVal * 100)}%`)
             .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.accentHex)
-            .padding({ left: 6, right: 6, top: 4, bottom: 4 })
-            .borderRadius(10)
+            .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+            .borderRadius(12)
             .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+            .accessibilityText('重置画布缩放')
             .onClick(() => {
               this.scaleVal = 0.88;
               this.offsetX = 18;
@@ -1266,17 +1386,41 @@ export struct HarmonyWorkflowCanvasPage {
               this.drawEdges();
             })
           Button('+')
-            .width(30).height(28).borderRadius(14)
-            .fontSize(14).fontWeight(FontWeight.Bold)
+            .width(44).height(44).borderRadius(22)
+            .fontSize(16).fontWeight(FontWeight.Bold)
             .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
             .fontColor(mpPrimaryText(this.isDark))
+            .accessibilityText('放大画布')
             .onClick(() => {
               this.scaleVal = Math.min(1.6, Number((this.scaleVal + 0.12).toFixed(2)));
               this.drawEdges();
             })
+          Button('居中适配')
+            .height(44).padding({ left: 12, right: 12 }).borderRadius(22)
+            .fontSize(12).fontWeight(FontWeight.Medium)
+            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+            .fontColor(mpPrimaryText(this.isDark))
+            .accessibilityText('居中适配画布')
+            .onClick(() => { this.fitCanvasViewport(); })
         }
         .width('100%')
         .padding({ left: 16, right: 16 })
+
+        if (this.deletedNodeBackup !== null) {
+          Row({ space: 10 }) {
+            Text(`已删除节点「${this.deletedNodeBackup.name}」`)
+              .fontSize(12).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+            Button('撤销')
+              .height(30).padding({ left: 12, right: 12 }).borderRadius(15)
+              .fontSize(12).fontWeight(FontWeight.Bold)
+              .fontColor(mpOnAccentText(this.accentHex))
+              .backgroundColor(this.accentHex)
+              .onClick(() => { this.undoDeleteNode(); })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+          .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+        }
 
         if (this.notice.length > 0) {
           Text(this.notice).fontSize(12).fontColor('#34C759').padding({ left: 16, right: 16 }).width('100%')
@@ -1306,7 +1450,7 @@ export struct HarmonyWorkflowCanvasPage {
                 .fontSize(14).fontColor(mpSecondaryText(this.isDark)).textAlign(TextAlign.Center)
               Button('重新加载详情')
                 .height(38).padding({ left: 18, right: 18 }).borderRadius(19)
-                .backgroundColor(this.accentHex).fontColor(Color.White).fontSize(13).fontWeight(FontWeight.Bold)
+                .backgroundColor(this.accentHex).fontColor(mpOnAccentText(this.accentHex)).fontSize(13).fontWeight(FontWeight.Bold)
                 .onClick(() => { this.retryCanvasDetail(); })
             }
             .width('100%').height('100%').padding(28)
@@ -1487,11 +1631,11 @@ export struct HarmonyWorkflowCanvasPage {
                     onTap: () => { this.showLinkSheet = true; }
                   })
                   Button('删除节点')
-                    .height(30).padding({ left: 12, right: 12 }).borderRadius(15)
+                    .height(34).padding({ left: 12, right: 12 }).borderRadius(17)
                     .fontSize(12).fontWeight(FontWeight.Medium)
                     .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
                     .fontColor('#E84855')
-                    .onClick(() => this.deleteSelectedNode())
+                    .onClick(() => this.confirmDeleteSelectedNode())
                 }.width('100%')
               }
             }
@@ -1560,7 +1704,7 @@ export struct HarmonyWorkflowCanvasPage {
                       Text(this.workflowLoadError).fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark))
                       Button('重试')
                         .height(38).padding({ left: 18, right: 18 }).borderRadius(19)
-                        .backgroundColor(this.accentHex).fontColor(Color.White).fontSize(13).fontWeight(FontWeight.Bold)
+                        .backgroundColor(this.accentHex).fontColor(mpOnAccentText(this.accentHex)).fontSize(13).fontWeight(FontWeight.Bold)
                         .onClick(() => { this.loadWorkflows(); })
                     } else {
                       Text('暂无已配置工作流').fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
@@ -1568,7 +1712,7 @@ export struct HarmonyWorkflowCanvasPage {
                         .fontSize(12).fontColor(mpSecondaryText(this.isDark)).textAlign(TextAlign.Center)
                       Button('新建工作流')
                         .height(38).padding({ left: 18, right: 18 }).borderRadius(19)
-                        .backgroundColor(this.accentHex).fontColor(Color.White).fontSize(13).fontWeight(FontWeight.Bold)
+                        .backgroundColor(this.accentHex).fontColor(mpOnAccentText(this.accentHex)).fontSize(13).fontWeight(FontWeight.Bold)
                         .onClick(() => this.openCreateWorkflow())
                     }
                   }.width('100%').alignItems(HorizontalAlign.Center)
@@ -1615,13 +1759,24 @@ export struct HarmonyWorkflowCanvasPage {
                               Text(`已执行 ${wf.runCount} 次`).fontSize(12).fontColor(mpSecondaryText(this.isDark))
                             }.width('100%')
 
-                            Row() {
+                            Row({ space: 8 }) {
                               Blank()
                               NativeAdaptivePill({
                                 title: '运行',
                                 selected: false,
                                 onTap: () => { this.handleRun(wf, true); }
                               })
+                              Button() {
+                                SymbolGlyph($r('sys.symbol.dot_grid_2x2'))
+                                  .fontSize(15)
+                                  .fontColor([mpPrimaryText(this.isDark)])
+                              }
+                              .width(40)
+                              .height(36)
+                              .borderRadius(18)
+                              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                              .accessibilityText('更多工作流操作')
+                              .bindMenu(this.workflowCardMenuBuilder(wf))
                             }.width('100%')
                           }
                         }
@@ -2268,6 +2423,76 @@ export struct HarmonySitesPage {
     }
   }
 
+  /** 计算近 8 条站点历史记录的最大流量基数（用于柱状图归一化）。 */
+  private siteHistoryChartRecords(): MpSiteUserDataRecord[] {
+    return this.siteHistory.slice(0, 8).reverse();
+  }
+
+  private siteHistoryChartMaxBytes(): number {
+    const rows = this.siteHistoryChartRecords();
+    let peak = 1;
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].upload > peak) { peak = rows[i].upload; }
+      if (rows[i].download > peak) { peak = rows[i].download; }
+    }
+    return peak;
+  }
+
+  /** 轻量原生 ArkUI 站点历史上传/下载双柱趋势图。 */
+  @Builder
+  private siteHistoryTrendChartBuilder() {
+    CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+      Column({ space: 10 }) {
+        Row({ space: 12 }) {
+          Text('上传 / 下载历史趋势')
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(mpPrimaryText(this.isDark))
+            .layoutWeight(1)
+          Row({ space: 4 }) {
+            Circle().width(8).height(8).fill('#34C759')
+            Text('上传').fontSize(11).fontColor(mpSecondaryText(this.isDark))
+          }
+          Row({ space: 4 }) {
+            Circle().width(8).height(8).fill('#EE6896')
+            Text('下载').fontSize(11).fontColor(mpSecondaryText(this.isDark))
+          }
+        }.width('100%')
+
+        Row({ space: 6 }) {
+          ForEach(this.siteHistoryChartRecords(), (rec: MpSiteUserDataRecord, idx: number) => {
+            Column({ space: 4 }) {
+              Row({ space: 3 }) {
+                Column()
+                  .width(9)
+                  .height(Math.max(6, Math.round((rec.upload / this.siteHistoryChartMaxBytes()) * 72)))
+                  .borderRadius(4)
+                  .backgroundColor('#34C759')
+                Column()
+                  .width(9)
+                  .height(Math.max(6, Math.round((rec.download / this.siteHistoryChartMaxBytes()) * 72)))
+                  .borderRadius(4)
+                  .backgroundColor('#EE6896')
+              }
+              .height(74)
+              .alignItems(VerticalAlign.Bottom)
+
+              Text(rec.updatedDay.length >= 5 ? rec.updatedDay.slice(-5) : (rec.updatedDay || `D${idx + 1}`))
+                .fontSize(10)
+                .fontColor(mpSecondaryText(this.isDark))
+                .maxLines(1)
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Center)
+          }, (rec: MpSiteUserDataRecord, idx: number) => `shc_${idx}_${rec.updatedDay}_${rec.upload}_${rec.download}`)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Bottom)
+      }
+      .width('100%')
+    }
+  }
+
   /** 展示当前站点统计及管理操作。 */
   @Builder
   siteDetailSheetBuilder() {
@@ -2456,6 +2681,7 @@ export struct HarmonySitesPage {
                   .width('100%')
               }
             } else {
+              this.siteHistoryTrendChartBuilder()
               CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
                 Column() {
                   ForEach(this.recentHistoryRecords(), (rec: MpSiteUserDataRecord, idx: number) => {
@@ -2846,6 +3072,17 @@ export struct HarmonySitesPage {
                         selected: false,
                         onTap: () => { this.runSiteConnectivityTest(s); }
                       })
+                      Button() {
+                        SymbolGlyph($r('sys.symbol.dot_grid_2x2'))
+                          .fontSize(15)
+                          .fontColor([mpPrimaryText(this.isDark)])
+                      }
+                      .width(40)
+                      .height(36)
+                      .borderRadius(18)
+                      .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                      .accessibilityText('更多站点操作')
+                      .bindMenu(this.siteCardMenuBuilder(s))
                     }.width('100%')
 
                     Row({ space: 8 }) {

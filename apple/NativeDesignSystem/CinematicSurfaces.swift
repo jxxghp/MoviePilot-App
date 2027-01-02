@@ -60,60 +60,26 @@ enum NativeTheme {
       })
   }
 
-  // MARK: - 语义状态文字与图标色（浅色深饱和高对比，深色柔和明亮）
-  static let success = adaptive(
-    light: UIColor(red: 0.08, green: 0.54, blue: 0.28, alpha: 1),
-    dark: UIColor(red: 0.46, green: 0.90, blue: 0.64, alpha: 1))
-  static let warning = adaptive(
-    light: UIColor(red: 0.74, green: 0.42, blue: 0.03, alpha: 1),
-    dark: UIColor(red: 1.00, green: 0.80, blue: 0.42, alpha: 1))
-  static let danger = adaptive(
-    light: UIColor(red: 0.80, green: 0.16, blue: 0.20, alpha: 1),
-    dark: UIColor(red: 1.00, green: 0.54, blue: 0.58, alpha: 1))
-  static let info = adaptive(
-    light: UIColor(red: 0.10, green: 0.44, blue: 0.84, alpha: 1),
-    dark: UIColor(red: 0.46, green: 0.78, blue: 1.00, alpha: 1))
-  static let brand = adaptive(
-    light: UIColor(red: 0.40, green: 0.22, blue: 0.78, alpha: 1),
-    dark: UIColor(red: 0.84, green: 0.74, blue: 1.00, alpha: 1))
-  static let pink = adaptive(
-    light: UIColor(red: 0.76, green: 0.18, blue: 0.46, alpha: 1),
-    dark: UIColor(red: 0.96, green: 0.56, blue: 0.74, alpha: 1))
-  static let cyan = adaptive(
-    light: UIColor(red: 0.05, green: 0.50, blue: 0.62, alpha: 1),
-    dark: UIColor(red: 0.46, green: 0.84, blue: 0.90, alpha: 1))
+  // MARK: - 语义状态文字与图标色（由 GeneratedDesignTokens.Semantic 单一事实源驱动，浅色对比度 >= 5.0:1）
+  static let success = GeneratedDesignTokens.Semantic.success
+  static let warning = GeneratedDesignTokens.Semantic.warning
+  static let danger = GeneratedDesignTokens.Semantic.danger
+  static let info = GeneratedDesignTokens.Semantic.info
+  static let brand = GeneratedDesignTokens.Semantic.brand
+  static let pink = GeneratedDesignTokens.Semantic.pink
+  static let cyan = GeneratedDesignTokens.Semantic.cyan
 
   // MARK: - 胶囊 / 角标 / 输入框 / 次级文案
-  static let chipFill = adaptive(
-    light: UIColor(white: 0.0, alpha: 0.055),
-    dark: UIColor(white: 1.0, alpha: 0.09))
-  static let chipBorder = adaptive(
-    light: UIColor(white: 0.0, alpha: 0.11),
-    dark: UIColor(white: 1.0, alpha: 0.15))
-  static let chipText = adaptive(
-    light: UIColor(white: 0.14, alpha: 0.88),
-    dark: UIColor(white: 1.0, alpha: 0.86))
-  static let badgeFill = adaptive(
-    light: UIColor(white: 0.0, alpha: 0.06),
-    dark: UIColor(white: 1.0, alpha: 0.10))
-  static let badgeMutedText = adaptive(
-    light: UIColor(white: 0.28, alpha: 0.82),
-    dark: UIColor(white: 1.0, alpha: 0.68))
-  static let fieldFill = adaptive(
-    light: UIColor(white: 0.0, alpha: 0.055),
-    dark: UIColor(white: 1.0, alpha: 0.09))
-  static let fieldBorder = adaptive(
-    light: UIColor(white: 0.0, alpha: 0.10),
-    dark: UIColor(white: 1.0, alpha: 0.14))
-  static let primaryButtonBackground = adaptive(
-    light: UIColor(red: 0.12, green: 0.12, blue: 0.16, alpha: 1),
-    dark: UIColor(white: 1.0, alpha: 0.94))
-  static let primaryButtonForeground = adaptive(
-    light: UIColor.white,
-    dark: UIColor(red: 0.12, green: 0.10, blue: 0.16, alpha: 1))
-  static let divider = adaptive(
-    light: UIColor(white: 0.0, alpha: 0.085),
-    dark: UIColor(white: 1.0, alpha: 0.085))
+  static let chipFill = GeneratedDesignTokens.Semantic.chipFill
+  static let chipBorder = GeneratedDesignTokens.Semantic.chipBorder
+  static let chipText = GeneratedDesignTokens.Semantic.chipText
+  static let badgeFill = GeneratedDesignTokens.Semantic.badgeFill
+  static let badgeMutedText = GeneratedDesignTokens.Semantic.badgeMutedText
+  static let fieldFill = GeneratedDesignTokens.Semantic.fieldFill
+  static let fieldBorder = GeneratedDesignTokens.Semantic.fieldBorder
+  static let primaryButtonBackground = GeneratedDesignTokens.Semantic.primaryButtonBackground
+  static let primaryButtonForeground = GeneratedDesignTokens.Semantic.primaryButtonForeground
+  static let divider = GeneratedDesignTokens.Semantic.divider
 
   /// 根据给定底色在当前色彩模式下的 sRGB 相对亮度自动派生高对比前景色（纯白或深墨色），保障实色徽章/胶囊/主按钮满足 WCAG AA 可读性。
   static func onAccentForeground(for background: Color, colorScheme: ColorScheme) -> Color {
@@ -619,26 +585,31 @@ struct NativeTopNavigationBarModifier: ViewModifier {
 struct NativeHeroNavigationBarModifier: ViewModifier {
   let scrollProgress: CGFloat
   let scrolledTitle: String
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   @ViewBuilder
   func body(content: Content) -> some View {
+    let showBar = scrollProgress > 0.52
+    let activeBarScheme: ColorScheme = showBar ? colorScheme : .dark
     if #available(iOS 26, *) {
       content
         .navigationTitle("")
         .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(activeBarScheme, for: .navigationBar)
     } else {
-      let showBar = scrollProgress > 0.52
       let showTitle = scrollProgress > 0.62
       if reduceTransparency {
         content
           .navigationTitle(showTitle ? scrolledTitle : "")
           .toolbarBackground(showBar ? .visible : .hidden, for: .navigationBar)
+          .toolbarColorScheme(activeBarScheme, for: .navigationBar)
       } else {
         content
           .navigationTitle(showTitle ? scrolledTitle : "")
           .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
           .toolbarBackground(showBar ? .visible : .hidden, for: .navigationBar)
+          .toolbarColorScheme(activeBarScheme, for: .navigationBar)
       }
     }
   }
@@ -718,11 +689,11 @@ extension View {
 /// Cinematic 单一视觉体系的基础常量；不读取旧版主题、主色或壁纸偏好。
 @MainActor
 enum CinematicStyle {
-  static let margin: CGFloat = 20
-  static let radius: CGFloat = 24
-  static let background = Color(red: 0.22, green: 0.16, blue: 0.20)
-  static let solidSurface = Color(red: 0.27, green: 0.21, blue: 0.28)
-  static let separator = Color.white.opacity(0.085)
+  static let margin: CGFloat = GeneratedDesignTokens.Metrics.marginCompact
+  static let radius: CGFloat = GeneratedDesignTokens.Metrics.panelCornerRadius
+  static let background = GeneratedDesignTokens.Semantic.fallbackBackground
+  static let solidSurface = GeneratedDesignTokens.Semantic.solidSurface
+  static let separator = GeneratedDesignTokens.Semantic.divider
 }
 
 /// 动态壁纸的前台活跃态与低电量模式观察器：
@@ -1831,25 +1802,27 @@ struct NativeMediaDetailSkeletonView: View {
               cornerRadius: 10
             )
           }
-          NativeSkeletonBlock(width: 180, height: 14, cornerRadius: 6)
-          HStack(spacing: 8) {
-            NativeSkeletonBlock(width: 46, height: 22, cornerRadius: 11)
-            ForEach(0..<3, id: \.self) { _ in
-              NativeSkeletonBlock(width: 52, height: 24, cornerRadius: 12)
-            }
-          }
+          NativeSkeletonBlock(width: 44, height: 16, cornerRadius: 4)
+          NativeSkeletonBlock(width: 210, height: 13, cornerRadius: 5)
+          NativeSkeletonBlock(width: 128, height: 12, cornerRadius: 5)
         }
         .padding(.horizontal, horizontalMargin)
-        .padding(.bottom, isCompactLandscape ? 8 : 16)
+        .padding(.bottom, isCompactLandscape ? 8 : 14)
         .frame(maxWidth: 1020, minHeight: heroHeight, alignment: .bottom)
         .frame(maxWidth: .infinity)
       }
 
       VStack(alignment: .leading, spacing: isCompactLandscape ? 16 : 24) {
-        HStack(spacing: 10) {
-          NativeSkeletonBlock(height: 48, cornerRadius: 24)
-          NativeSkeletonBlock(height: 48, cornerRadius: 24)
+        VStack(spacing: isCompactLandscape ? 8 : 10) {
+          NativeSkeletonBlock(height: isCompactLandscape ? 44 : 50, cornerRadius: 25)
+            .frame(maxWidth: 460)
+          HStack(spacing: 22) {
+            NativeSkeletonBlock(width: 28, height: 28, cornerRadius: 14)
+            NativeSkeletonBlock(width: 28, height: 28, cornerRadius: 14)
+            NativeSkeletonBlock(width: 28, height: 28, cornerRadius: 14)
+          }
         }
+        .frame(maxWidth: .infinity)
 
         VStack(alignment: .leading, spacing: 8) {
           NativeSkeletonBlock(width: 76, height: 16, cornerRadius: 5)
@@ -2800,5 +2773,228 @@ struct NativeSubscriptionsHubSkeletonView: View {
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+// MARK: - 详情页影院播放胶囊与极简次级操作组件
+
+/// 居中克制分级描边小标签（如 `PG-13`、`TV-MA`），贴合 ClearLogo 下方呈现。
+@MainActor
+struct CinemaCertificationBadge: View {
+  let text: String
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let isLight = colorScheme == .light
+    Text(text)
+      .font(.caption2.weight(.semibold))
+      .foregroundStyle(isLight ? Color.primary.opacity(0.76) : Color.white.opacity(0.84))
+      .padding(.horizontal, 6.5)
+      .padding(.vertical, 2)
+      .overlay {
+        RoundedRectangle(cornerRadius: 4, style: .continuous)
+          .strokeBorder(
+            isLight ? Color.primary.opacity(0.32) : Color.white.opacity(0.36),
+            lineWidth: 0.8
+          )
+      }
+  }
+}
+
+/// 居中极简「从头播放」图标：逆时针圆环箭头内嵌微型实心播放三角。
+@MainActor
+struct CinemaReplayPlayIcon: View {
+  var ringSize: CGFloat = 20
+  var triangleSize: CGFloat = 7.5
+
+  var body: some View {
+    ZStack {
+      Image(systemName: "arrow.counterclockwise")
+        .font(.system(size: ringSize, weight: .regular))
+      Image(systemName: "play.fill")
+        .font(.system(size: triangleSize, weight: .bold))
+        .offset(x: 0.6, y: 1.2)
+    }
+  }
+}
+
+/// 详情页顶部导航栏右侧「···」菜单图标：iOS 26+ 复用系统液态玻璃圆钮，旧系统采用轻磨砂圆底。
+@MainActor
+struct CinemaTopBarEllipsisLabel: View {
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    if #available(iOS 26, *) {
+      Image(systemName: "ellipsis")
+        .font(.body.weight(.semibold))
+        .foregroundStyle(.primary)
+    } else {
+      Image(systemName: "ellipsis")
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(.primary)
+        .frame(width: 34, height: 34)
+        .background(.ultraThinMaterial, in: Circle())
+        .overlay {
+          Circle()
+            .strokeBorder(
+              colorScheme == .light ? Color.black.opacity(0.10) : Color.white.opacity(0.18),
+              lineWidth: 0.6
+            )
+        }
+        .contentShape(Circle())
+    }
+  }
+}
+
+/// 详情页一级白色宽胶囊播放按钮，支持内嵌续播进度浅灰填充与等宽 `HH:MM:SS` 时间码。
+@MainActor
+struct CinemaPlayProgressPillLabel: View {
+  let title: String
+  var timecode: String? = nil
+  var useDotSeparator: Bool = false
+  var progressFraction: Double = 0
+  var isLoading: Bool = false
+  var isCompactLandscape: Bool = false
+
+  @Environment(\.colorScheme) private var colorScheme
+
+  private static let inkColor = Color(red: 0.10, green: 0.10, blue: 0.13)
+
+  var body: some View {
+    let height: CGFloat = isCompactLandscape ? 44 : 50
+    let clampedProgress = min(max(progressFraction, 0), 1)
+    let isLight = colorScheme == .light
+
+    HStack(spacing: 8) {
+      if isLoading {
+        ProgressView()
+          .controlSize(.small)
+          .tint(Self.inkColor)
+      } else {
+        Image(systemName: "play.fill")
+          .font(.system(size: isCompactLandscape ? 13.5 : 14.5, weight: .bold))
+      }
+
+      Text(title)
+        .font(.system(size: isCompactLandscape ? 15 : 16, weight: .bold))
+        .lineLimit(1)
+
+      if let timecode, !timecode.isEmpty {
+        if useDotSeparator {
+          Text("·")
+            .font(.system(size: isCompactLandscape ? 14 : 15, weight: .semibold))
+            .opacity(0.50)
+          Text(timecode)
+            .font(.system(size: isCompactLandscape ? 14 : 15, weight: .semibold).monospacedDigit())
+            .opacity(0.76)
+            .lineLimit(1)
+        } else {
+          Text(timecode)
+            .font(.system(size: isCompactLandscape ? 14 : 15, weight: .semibold).monospacedDigit())
+            .opacity(0.76)
+            .lineLimit(1)
+            .padding(.leading, 2)
+        }
+      }
+    }
+    .foregroundStyle(Self.inkColor)
+    .padding(.horizontal, 20)
+    .frame(maxWidth: 460)
+    .frame(height: height)
+    .background {
+      ZStack {
+        Capsule()
+          .fill(Color.white)
+
+        if clampedProgress > 0 {
+          GeometryReader { geo in
+            Rectangle()
+              .fill(Color.black.opacity(isLight ? 0.075 : 0.11))
+              .frame(width: geo.size.width * clampedProgress)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .clipShape(Capsule())
+          .allowsHitTesting(false)
+        }
+      }
+      .overlay {
+        Capsule()
+          .strokeBorder(
+            isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.18),
+            lineWidth: 0.7
+          )
+      }
+      .shadow(
+        color: isLight ? Color.black.opacity(0.07) : .clear,
+        radius: 12,
+        y: 4
+      )
+    }
+    .contentShape(Capsule())
+    .frame(maxWidth: .infinity)
+  }
+}
+
+/// 详情页未入库时的一级居中宽胶囊按钮（纯白主按钮 / 已订阅翡翠绿主按钮）。
+@MainActor
+struct CinemaPrimaryActionPillLabel: View {
+  let title: String
+  let symbol: String
+  var isSubscribedStyle: Bool = false
+  var isLoading: Bool = false
+  var isCompactLandscape: Bool = false
+
+  @Environment(\.colorScheme) private var colorScheme
+
+  private static let inkColor = Color(red: 0.10, green: 0.10, blue: 0.13)
+
+  var body: some View {
+    let height: CGFloat = isCompactLandscape ? 44 : 50
+    let isLight = colorScheme == .light
+    let emeraldFill = NativeTheme.success
+    let fg: Color =
+      isSubscribedStyle
+      ? NativeTheme.onAccentForeground(for: emeraldFill, colorScheme: colorScheme)
+      : Self.inkColor
+
+    HStack(spacing: 8) {
+      if isLoading {
+        ProgressView()
+          .controlSize(.small)
+          .tint(fg)
+      } else {
+        Image(systemName: symbol)
+          .font(.system(size: isCompactLandscape ? 14 : 15, weight: .bold))
+      }
+
+      Text(title)
+        .font(.system(size: isCompactLandscape ? 15 : 16, weight: .bold))
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
+    }
+    .foregroundStyle(fg)
+    .padding(.horizontal, 20)
+    .frame(maxWidth: 460)
+    .frame(height: height)
+    .background {
+      Capsule()
+        .fill(isSubscribedStyle ? emeraldFill : Color.white)
+        .overlay {
+          Capsule()
+            .strokeBorder(
+              isSubscribedStyle
+                ? Color.white.opacity(0.18)
+                : (isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.18)),
+              lineWidth: 0.7
+            )
+        }
+        .shadow(
+          color: isLight ? Color.black.opacity(0.07) : .clear,
+          radius: 12,
+          y: 4
+        )
+    }
+    .contentShape(Capsule())
+    .frame(maxWidth: .infinity)
   }
 }

@@ -20,22 +20,27 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.MusicAlbumDto
@@ -64,8 +69,9 @@ fun TvHomeScreen(
     var doubanTop250 by remember(cache) { mutableStateOf(cached?.doubanTop250.orEmpty()) }
     var hotMusic by remember(cache) { mutableStateOf(cached?.hotMusic.orEmpty()) }
     val heroMediaState = remember(cache) { mutableStateOf(cached?.heroMedia) }
+    var retryNonce by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(repository, cache) {
+    LaunchedEffect(repository, cache, retryNonce) {
         val existing = cache?.discover
         if (existing != null) {
             val bg = existing.heroMedia?.backdropPath?.takeIf { it.isNotBlank() }
@@ -122,8 +128,28 @@ fun TvHomeScreen(
     val isEmptyAll = trending.isEmpty() && movies.isEmpty() && tvs.isEmpty() &&
         doubanShowing.isEmpty() && doubanTop250.isEmpty() && hotMusic.isEmpty()
     if (isEmptyAll) {
+        val retryFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { retryFocus.requestFocus() }
+        }
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("当前未能加载发现榜单，请稍后重试", color = TvPalette.TextSecondary, fontSize = 15.sp)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text("当前未能加载发现榜单，请稍后重试", color = TvPalette.TextSecondary, fontSize = 15.sp)
+                TvGlassPillButton(
+                    text = moviePilotText("重试"),
+                    icon = Icons.Rounded.Refresh,
+                    primary = true,
+                    modifier = Modifier.focusRequester(retryFocus),
+                    onClick = {
+                        cache?.discover = null
+                        retryNonce++
+                    },
+                )
+            }
         }
         return
     }

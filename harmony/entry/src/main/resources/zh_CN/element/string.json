@@ -21,6 +21,10 @@
       "value": "单曲"
     },
     {
+      "name": "mp_01488992",
+      "value": "暂不支持打开此文件格式，仅支持音视频文件播放。"
+    },
+    {
       "name": "mp_014b4d16",
       "value": "保存密码"
     },
@@ -77,6 +81,10 @@
       "value": "硬件解码优先"
     },
     {
+      "name": "mp_02ea47a6",
+      "value": "按用户名或邮箱筛选"
+    },
+    {
       "name": "mp_02f782c5",
       "value": "旗舰光感"
     },
@@ -103,6 +111,10 @@
     {
       "name": "mp_04c2d3ae",
       "value": "小组件后台刷新暂不可用"
+    },
+    {
+      "name": "mp_055f0f5f",
+      "value": "仅管理员可访问下载器管理。"
     },
     {
       "name": "mp_05c46fa3",
@@ -171,6 +183,10 @@
     {
       "name": "mp_08716a72",
       "value": "正在缓冲存储文件：%s…"
+    },
+    {
+      "name": "mp_088836f4",
+      "value": "横屏"
     },
     {
       "name": "mp_08dce40f",
@@ -245,6 +261,10 @@
       "value": "复制目标路径"
     },
     {
+      "name": "mp_0a930716",
+      "value": "更多任务操作"
+    },
+    {
       "name": "mp_0abe26f8",
       "value": "战争政治"
     },
@@ -297,6 +317,10 @@
       "value": "无法恢复系统音频会话，请手动继续播放。"
     },
     {
+      "name": "mp_0eaa71c7",
+      "value": "专辑封面已加载"
+    },
+    {
       "name": "mp_0eb7a887",
       "value": "保留源文件与媒体库整理文件"
     },
@@ -345,6 +369,14 @@
       "value": "优先 1080p"
     },
     {
+      "name": "mp_10_5f37044c",
+      "value": "快退 10 秒"
+    },
+    {
+      "name": "mp_10_e1c57af0",
+      "value": "快进 10 秒"
+    },
+    {
       "name": "mp_10_e4d73412",
       "value": "后退 10 秒"
     },
@@ -389,6 +421,10 @@
       "value": "返回"
     },
     {
+      "name": "mp_11e98240",
+      "value": "手机扫码快速配对"
+    },
+    {
       "name": "mp_1204486f",
       "value": "音乐中心"
     },
@@ -403,6 +439,10 @@
     {
       "name": "mp_122c3f28",
       "value": "保存偏移到服务端"
+    },
+    {
+      "name": "mp_12883952",
+      "value": "当前筛选下没有匹配的下载任务"
     },
     {
       "name": "mp_129e7f33",
@@ -425,12 +465,20 @@
       "value": "暂停"
     },
     {
+      "name": "mp_13143e50",
+      "value": "锁定屏幕"
+    },
+    {
       "name": "mp_1350781c",
       "value": "暖阳琥珀"
     },
     {
       "name": "mp_135f634f",
       "value": "动画"
+    },
+    {
+      "name": "mp_13794d21",
+      "value": "编辑规则"
     },
     {
       "name": "mp_13a0b222",
@@ -483,6 +531,10 @@
     {
       "name": "mp_15af8908",
       "value": "刮削失败"
+    },
+    {
+      "name": "mp_15b24b98",
+      "value": "确定取消该订阅吗？"
     },
     {
       "name": "mp_162b89da",
@@ -557,6 +609,10 @@
       "value": "%s，页内分类"
     },
     {
+      "name": "mp_188d0207",
+      "value": "在线媒体"
+    },
+    {
       "name": "mp_18b1353a",
       "value": "请输入服务根地址，不要包含查询参数或 # 后的页面路径。"
     },
@@ -607,6 +663,10 @@
     {
       "name": "mp_19ead8f5",
       "value": "字体设置暂不可用，请重试。"
+    },
+    {
+      "name": "mp_1_0x_c6090bad",
+      "value": "正常速度 (1.0x)"
     },
     {
       "name": "mp_1_12_9f3386d4",
@@ -673,6 +733,10 @@
       "value": "桌面、锁屏与今天视图"
     },
     {
+      "name": "mp_1bc54f66",
+      "value": "编辑订阅"
+    },
+    {
       "name": "mp_1bddd5aa",
       "value": "请在对应服务登录后，重新启用小组件资料。"
     },
@@ -683,6 +747,10 @@
     {
       "name": "mp_1be7ae4f",
       "value": "名称"
+    },
+    {
+      "name": "mp_1c62952b",
+      "value": "曲目列表"
     },
     {
       "name": "mp_1cd80fd7",
@@ -717,6 +785,14 @@
       "value": "隐藏的模块不会在「发现」页中显示，可随时重新开启。"
     },
     {
+      "name": "mp_1e24a82f",
+      "value": "仅管理员可访问订阅与搜索设置。"
+    },
+    {
+      "name": "mp_1e996ca0",
+      "value": "无法连接到电视端，请确认手机与电视位于同一局域网"
+    },
+    {
       "name": "mp_1ea226c7",
       "value": "已执行「%s」"
     },
@@ -743,6 +819,10 @@
     {
       "name": "mp_1eeca736",
       "value": "输入新文件名"
+    },
+    {
+      "name": "mp_1f27cb18",
+      "value": "刷新二维码"
     },
     {
       "name": "mp_1f46b078",
@@ -841,6 +921,10 @@
       "value": "删除历史记录及源文件"
     },
     {
+      "name": "mp_23952565",
+      "value": "所选版本不可用"
+    },
+    {
       "name": "mp_23aa052b",
       "value": "选择共享"
     },
@@ -883,6 +967,10 @@
     {
       "name": "mp_24a8a57e",
       "value": "制作组/字幕组"
+    },
+    {
+      "name": "mp_24aea4b8",
+      "value": "开启弹幕"
     },
     {
       "name": "mp_24c380e3",
@@ -931,6 +1019,10 @@
     {
       "name": "mp_26acae04",
       "value": "取消收藏"
+    },
+    {
+      "name": "mp_26cf9afd",
+      "value": "上一集"
     },
     {
       "name": "mp_26d6bbe5",
@@ -1011,6 +1103,10 @@
     {
       "name": "mp_28fb7ced",
       "value": "断开"
+    },
+    {
+      "name": "mp_28febba2",
+      "value": "执行"
     },
     {
       "name": "mp_2918633a",
@@ -1109,6 +1205,10 @@
       "value": "媒体库首字母索引"
     },
     {
+      "name": "mp_2bf686f6",
+      "value": "对准电视端屏幕上的配对二维码"
+    },
+    {
       "name": "mp_2c056f18",
       "value": "连接失败"
     },
@@ -1165,6 +1265,10 @@
       "value": "无法定位到此字母"
     },
     {
+      "name": "mp_2ecbc116",
+      "value": "日历"
+    },
+    {
       "name": "mp_2f116b7d",
       "value": "切换"
     },
@@ -1195,6 +1299,10 @@
     {
       "name": "mp_30196140",
       "value": "确认复用"
+    },
+    {
+      "name": "mp_30341253",
+      "value": "后台任务与执行状态"
     },
     {
       "name": "mp_3052e114",
@@ -1231,6 +1339,10 @@
     {
       "name": "mp_30b2c979",
       "value": "深色"
+    },
+    {
+      "name": "mp_31049264",
+      "value": "确定移除该服务连接及本地保存的登录凭据吗？"
     },
     {
       "name": "mp_31666400",
@@ -1271,6 +1383,10 @@
     {
       "name": "mp_32bc332f",
       "value": "局域网直连"
+    },
+    {
+      "name": "mp_33194a99",
+      "value": "扫码授权"
     },
     {
       "name": "mp_33236a45",
@@ -1321,6 +1437,10 @@
       "value": "无法连接服务，请重试或更改地址。"
     },
     {
+      "name": "mp_3488ded2",
+      "value": "正在运行"
+    },
+    {
       "name": "mp_348e7686",
       "value": "剩余 %s"
     },
@@ -1335,6 +1455,10 @@
     {
       "name": "mp_35456c55",
       "value": "请求过于频繁，请稍后再试。"
+    },
+    {
+      "name": "mp_3549f465",
+      "value": "电视端配对成功"
     },
     {
       "name": "mp_35888510",
@@ -1355,6 +1479,14 @@
     {
       "name": "mp_368edb50",
       "value": "动作冒险"
+    },
+    {
+      "name": "mp_36a9aa29",
+      "value": "服务端未启用智能助手。"
+    },
+    {
+      "name": "mp_36aef583",
+      "value": "手动输入地址与账号"
     },
     {
       "name": "mp_36bd217f",
@@ -1425,6 +1557,10 @@
       "value": "名称排序"
     },
     {
+      "name": "mp_3937a65e",
+      "value": "当前账号没有播放媒体库条目的权限。"
+    },
+    {
       "name": "mp_394d4c33",
       "value": "请输入身份验证器验证码。"
     },
@@ -1445,6 +1581,10 @@
       "value": "单集"
     },
     {
+      "name": "mp_39fd1c21",
+      "value": "旧转码清理未确认"
+    },
+    {
       "name": "mp_3_3eb12c9a",
       "value": "新添加的种子或订阅下载会实时显示在这里（每 3 秒自动刷新）。"
     },
@@ -1455,6 +1595,10 @@
     {
       "name": "mp_3a105015",
       "value": "已授"
+    },
+    {
+      "name": "mp_3a481bc7",
+      "value": "继续编辑"
     },
     {
       "name": "mp_3a81536e",
@@ -1477,12 +1621,20 @@
       "value": "当前存储或后端版本不支持在线流式播放「%s」，请升级后端或检查存储配置"
     },
     {
+      "name": "mp_3abc2248",
+      "value": "自定义渠道"
+    },
+    {
       "name": "mp_3ac4649d",
       "value": "确认删除「%s」？请选择需要同步清理的文件范围："
     },
     {
       "name": "mp_3ba3ae75",
       "value": "自定义监控组件"
+    },
+    {
+      "name": "mp_3bae626d",
+      "value": "请先完成服务登录。"
     },
     {
       "name": "mp_3be4ccb2",
@@ -1509,6 +1661,10 @@
       "value": "电视电影"
     },
     {
+      "name": "mp_3cc7a5af",
+      "value": "已锁定"
+    },
+    {
       "name": "mp_3d014f36",
       "value": "当前整理队列空闲，新下载完成将自动入队识别刮削。"
     },
@@ -1527,6 +1683,10 @@
     {
       "name": "mp_3d41b23b",
       "value": "继续观看"
+    },
+    {
+      "name": "mp_3dd5429e",
+      "value": "画面已适应"
     },
     {
       "name": "mp_3dec7f67",
@@ -1591,6 +1751,10 @@
     {
       "name": "mp_3f8d8bf6",
       "value": "普通成员"
+    },
+    {
+      "name": "mp_3fa5fbe6",
+      "value": "重置插件"
     },
     {
       "name": "mp_3fa69858",
@@ -1701,6 +1865,14 @@
       "value": "星夜紫玫"
     },
     {
+      "name": "mp_44180bb3",
+      "value": "局域网发现"
+    },
+    {
+      "name": "mp_44665836",
+      "value": "实际解码 · %s"
+    },
+    {
       "name": "mp_44ceb013",
       "value": "最新优先"
     },
@@ -1723,6 +1895,10 @@
     {
       "name": "mp_4584cd2c",
       "value": "新文件名"
+    },
+    {
+      "name": "mp_459cd823",
+      "value": "系统通知未开启，可前往系统设置允许通知。"
     },
     {
       "name": "mp_45b9874b",
@@ -1787,6 +1963,10 @@
     {
       "name": "mp_4771a689",
       "value": "删除记录、源文件和媒体库文件"
+    },
+    {
+      "name": "mp_47ba684c",
+      "value": "适应屏幕"
     },
     {
       "name": "mp_47ecda81",
@@ -1875,6 +2055,10 @@
     {
       "name": "mp_4b86a8d3",
       "value": "目标目录"
+    },
+    {
+      "name": "mp_4b91b6cb",
+      "value": "你可能喜欢"
     },
     {
       "name": "mp_4ba33872",
@@ -2037,6 +2221,10 @@
       "value": "删除记录和源文件"
     },
     {
+      "name": "mp_500caa74",
+      "value": "投屏与隔空播放"
+    },
+    {
       "name": "mp_5020d33a",
       "value": "重新识别"
     },
@@ -2161,8 +2349,16 @@
       "value": "播放正片"
     },
     {
+      "name": "mp_560c03c3",
+      "value": "加载失败，点击重试"
+    },
+    {
       "name": "mp_564901bc",
       "value": "已创建文件夹「%s」。"
+    },
+    {
+      "name": "mp_567c1e44",
+      "value": "不支持的通知操作。"
     },
     {
       "name": "mp_567cb450",
@@ -2193,6 +2389,10 @@
       "value": "自动（跟随目录配置）"
     },
     {
+      "name": "mp_57c3a66a",
+      "value": "即将播放下一集"
+    },
+    {
       "name": "mp_57fce0c4",
       "value": "待审批"
     },
@@ -2213,12 +2413,20 @@
       "value": "整理与目录"
     },
     {
+      "name": "mp_58f70206",
+      "value": "仅管理员可访问系统模块设置。"
+    },
+    {
       "name": "mp_591f3aa5",
       "value": "移动"
     },
     {
       "name": "mp_5939b702",
       "value": "自定义我的模块"
+    },
+    {
+      "name": "mp_5939e886",
+      "value": "当前账号没有访问影视详情的权限。"
     },
     {
       "name": "mp_5965384f",
@@ -2263,6 +2471,10 @@
     {
       "name": "mp_5a781bec",
       "value": "继续收听？"
+    },
+    {
+      "name": "mp_5a7e9da4",
+      "value": "全屏歌词视图"
     },
     {
       "name": "mp_5aa0eefe",
@@ -2313,8 +2525,16 @@
       "value": "当前安装"
     },
     {
+      "name": "mp_5c954b4c",
+      "value": "仅管理员可访问用户管理。"
+    },
+    {
       "name": "mp_5c9ae271",
       "value": "限速与做种"
+    },
+    {
+      "name": "mp_5cbb7475",
+      "value": "画面已填充"
     },
     {
       "name": "mp_5ccb4684",
@@ -2327,6 +2547,10 @@
     {
       "name": "mp_5d9fd0a8",
       "value": "下载任务设置"
+    },
+    {
+      "name": "mp_5dfb7092",
+      "value": "自定义存储"
     },
     {
       "name": "mp_5e308f6f",
@@ -2373,6 +2597,10 @@
       "value": "完成的订阅会显示在这里"
     },
     {
+      "name": "mp_5fda817f",
+      "value": "解锁屏幕"
+    },
+    {
       "name": "mp_600c360b",
       "value": "正在识别「%s」…"
     },
@@ -2403,6 +2631,10 @@
     {
       "name": "mp_613305fc",
       "value": "字号大小"
+    },
+    {
+      "name": "mp_6153a08d",
+      "value": "新增用户"
     },
     {
       "name": "mp_6158ff4d",
@@ -2481,8 +2713,16 @@
       "value": "订阅历史"
     },
     {
+      "name": "mp_64ce57fb",
+      "value": "无法加载当前媒体流，请检查网络连接后重试。"
+    },
+    {
       "name": "mp_64ddae31",
       "value": "自动 · %s"
+    },
+    {
+      "name": "mp_64edd632",
+      "value": "展开全部"
     },
     {
       "name": "mp_64f2b4a7",
@@ -2513,6 +2753,10 @@
       "value": "上次采样"
     },
     {
+      "name": "mp_65f14fef",
+      "value": "发现订阅"
+    },
+    {
       "name": "mp_65f4d52d",
       "value": "音乐刮削"
     },
@@ -2535,6 +2779,14 @@
     {
       "name": "mp_66450abd",
       "value": "智能识别推荐命名"
+    },
+    {
+      "name": "mp_6661a5ba",
+      "value": "当前账号没有访问搜索页的权限。"
+    },
+    {
+      "name": "mp_668d8bff",
+      "value": "当前视频仅包含一条音轨"
     },
     {
       "name": "mp_66b4e346",
@@ -2657,6 +2909,10 @@
       "value": "已关闭锁屏后台保活"
     },
     {
+      "name": "mp_6ae7cc66",
+      "value": "外挂字幕加载失败，可在菜单中点击重试"
+    },
+    {
       "name": "mp_6af274b8",
       "value": "文件夹名称"
     },
@@ -2685,12 +2941,24 @@
       "value": "关闭"
     },
     {
+      "name": "mp_6c16f214",
+      "value": "当前账号没有访问订阅日历的权限。"
+    },
+    {
       "name": "mp_6c25c679",
       "value": "暂无下载任务"
     },
     {
       "name": "mp_6c2c7047",
       "value": "%s · %s"
+    },
+    {
+      "name": "mp_6c41e2b0",
+      "value": "正在加载外挂字幕…"
+    },
+    {
+      "name": "mp_6c4cd98a",
+      "value": "后台服务"
     },
     {
       "name": "mp_6c85e1de",
@@ -2717,12 +2985,20 @@
       "value": "通用偏好"
     },
     {
+      "name": "mp_6d7a63b7",
+      "value": "暂无同步歌词"
+    },
+    {
       "name": "mp_6d941b90",
       "value": "留空使用 %s"
     },
     {
       "name": "mp_6da021f2",
       "value": "硬链接"
+    },
+    {
+      "name": "mp_6daf316e",
+      "value": "外观与布局"
     },
     {
       "name": "mp_6db9e6f1",
@@ -2741,6 +3017,10 @@
       "value": "删除下载任务"
     },
     {
+      "name": "mp_6e809a57",
+      "value": "当前账号没有搜索站点资源的权限。"
+    },
+    {
       "name": "mp_6ed2d0f9",
       "value": "解绑账号"
     },
@@ -2757,6 +3037,10 @@
       "value": "超级管理员"
     },
     {
+      "name": "mp_6fba3837",
+      "value": "播放版本"
+    },
+    {
       "name": "mp_6fec0191",
       "value": "热门榜单与社区分享"
     },
@@ -2765,12 +3049,20 @@
       "value": "插件图标已加载"
     },
     {
+      "name": "mp_703c7fdd",
+      "value": "正在连接…"
+    },
+    {
       "name": "mp_70459b0d",
       "value": "源：%s"
     },
     {
       "name": "mp_70b20820",
       "value": "选择"
+    },
+    {
+      "name": "mp_70cac825",
+      "value": "播放信息"
     },
     {
       "name": "mp_7185bdf9",
@@ -2785,6 +3077,10 @@
       "value": "新增标签"
     },
     {
+      "name": "mp_71f9788c",
+      "value": "字幕：%s"
+    },
+    {
       "name": "mp_72220398",
       "value": "图片筛选偏好"
     },
@@ -2795,6 +3091,10 @@
     {
       "name": "mp_7262b781",
       "value": "页面准备完成后会自动进入，也可以立即重试或切换服务地址。"
+    },
+    {
+      "name": "mp_7277f5c3",
+      "value": "将二维码或条形码放入框内扫描"
     },
     {
       "name": "mp_72ab398f",
@@ -2845,6 +3145,10 @@
       "value": "暂无已启用的媒体服务器"
     },
     {
+      "name": "mp_742481fe",
+      "value": "原画"
+    },
+    {
       "name": "mp_743aaf95",
       "value": "已选择"
     },
@@ -2853,12 +3157,20 @@
       "value": "全部服务器"
     },
     {
+      "name": "mp_74b0d1f6",
+      "value": "未锁定"
+    },
+    {
       "name": "mp_74b154be",
       "value": "自定义路径"
     },
     {
       "name": "mp_74cebe19",
       "value": "新名称不能为空"
+    },
+    {
+      "name": "mp_74f16389",
+      "value": "当前账号没有访问发现页的权限。"
     },
     {
       "name": "mp_751a4284",
@@ -2945,6 +3257,10 @@
       "value": "按来源分类"
     },
     {
+      "name": "mp_78d58991",
+      "value": "收起到迷你播放条"
+    },
+    {
       "name": "mp_78fe5b03",
       "value": "取消全选"
     },
@@ -2985,6 +3301,10 @@
       "value": "近 7 天 %d 项"
     },
     {
+      "name": "mp_7a18f431",
+      "value": "删除已保存的服务"
+    },
+    {
       "name": "mp_7a5c0fd3",
       "value": "播放进度"
     },
@@ -3005,12 +3325,24 @@
       "value": "已填充智能识别命名。"
     },
     {
+      "name": "mp_7b15e5e8",
+      "value": "清除"
+    },
+    {
       "name": "mp_7b189487",
       "value": "暂停下载任务"
     },
     {
+      "name": "mp_7b1a92f8",
+      "value": "暂不支持打开文件夹，请选择具体的音视频文件。"
+    },
+    {
       "name": "mp_7b36766b",
       "value": "滚动速度"
+    },
+    {
+      "name": "mp_7b3a48e2",
+      "value": "重新扫描"
     },
     {
       "name": "mp_7bc92602",
@@ -3031,6 +3363,10 @@
     {
       "name": "mp_7c6286bb",
       "value": "输入新名称"
+    },
+    {
+      "name": "mp_7c7be25b",
+      "value": "当前账号没有访问整理历史的权限。"
     },
     {
       "name": "mp_7cc6bcdf",
@@ -3109,6 +3445,10 @@
       "value": "查看更多%s"
     },
     {
+      "name": "mp_80dc3d1e",
+      "value": "暂停订阅"
+    },
+    {
       "name": "mp_80ec9e2b",
       "value": "浅色"
     },
@@ -3177,6 +3517,10 @@
       "value": "此光盘受保护，无法播放。"
     },
     {
+      "name": "mp_84174c18",
+      "value": "将清理图片与插件本地缓存，不影响账号登录与服务器数据。"
+    },
+    {
       "name": "mp_8483cd2b",
       "value": "工作台"
     },
@@ -3205,8 +3549,16 @@
       "value": "通知与入库记录"
     },
     {
+      "name": "mp_853acd92",
+      "value": "上一章节"
+    },
+    {
       "name": "mp_854a9a88",
       "value": "彩色弹幕"
+    },
+    {
+      "name": "mp_857e8636",
+      "value": "无法加载片库内容"
     },
     {
       "name": "mp_85aa66fd",
@@ -3309,6 +3661,10 @@
       "value": "自动刮削元数据"
     },
     {
+      "name": "mp_89630335",
+      "value": "浏览分季"
+    },
+    {
       "name": "mp_89752c1f",
       "value": "网络测试"
     },
@@ -3319,6 +3675,10 @@
     {
       "name": "mp_89a13d65",
       "value": "已复用「%s」到我的订阅。"
+    },
+    {
+      "name": "mp_89b67992",
+      "value": "确定重置该插件的配置与数据吗？此操作不可撤销。"
     },
     {
       "name": "mp_89c02519",
@@ -3335,6 +3695,10 @@
     {
       "name": "mp_8a0c8397",
       "value": "上移"
+    },
+    {
+      "name": "mp_8a201e94",
+      "value": "当前曲目暂未附带歌词"
     },
     {
       "name": "mp_8a391350",
@@ -3421,6 +3785,14 @@
       "value": "通知与智能"
     },
     {
+      "name": "mp_8e190e70",
+      "value": "正在向电视端同步登录态…"
+    },
+    {
+      "name": "mp_8e48c9ea",
+      "value": "下一集"
+    },
+    {
       "name": "mp_8f085bab",
       "value": "已保存的服务"
     },
@@ -3477,6 +3849,10 @@
       "value": "海报分辨率"
     },
     {
+      "name": "mp_9185ec40",
+      "value": "暂无匹配的用户"
+    },
+    {
       "name": "mp_91da0396",
       "value": "快捷前缀"
     },
@@ -3513,12 +3889,20 @@
       "value": "开关显隐并调整主机监控模块展示顺序"
     },
     {
+      "name": "mp_9331bfde",
+      "value": "暂无可展示的小组件数据"
+    },
+    {
       "name": "mp_935cd54e",
       "value": "删除文件"
     },
     {
       "name": "mp_936694b4",
       "value": "更多播放选项"
+    },
+    {
+      "name": "mp_93782433",
+      "value": "恢复订阅"
     },
     {
       "name": "mp_93a127ce",
@@ -3533,12 +3917,20 @@
       "value": "此账号需要尚未接入的验证方式。"
     },
     {
+      "name": "mp_93e0356a",
+      "value": "当前账号没有访问音乐中心的权限。"
+    },
+    {
       "name": "mp_93e4284e",
       "value": "使用外部播放器打开"
     },
     {
       "name": "mp_940c8865",
       "value": "间隔"
+    },
+    {
+      "name": "mp_94191ce2",
+      "value": "添加"
     },
     {
       "name": "mp_942134a3",
@@ -3553,8 +3945,16 @@
       "value": "选择站点"
     },
     {
+      "name": "mp_9524a5ab",
+      "value": "无可用字幕"
+    },
+    {
       "name": "mp_952e3d7c",
       "value": "下载器路径"
+    },
+    {
+      "name": "mp_95966d53",
+      "value": "默认音轨"
     },
     {
       "name": "mp_95cf3cd4",
@@ -3563,6 +3963,10 @@
     {
       "name": "mp_95e94231",
       "value": "文件排列顺序 %s"
+    },
+    {
+      "name": "mp_96412d59",
+      "value": "当前：铺满裁剪"
     },
     {
       "name": "mp_967cbff5",
@@ -3589,8 +3993,16 @@
       "value": "已重命名为「%s」。"
     },
     {
+      "name": "mp_9812aa5e",
+      "value": "暂时无法读取插件小组件"
+    },
+    {
       "name": "mp_982942dd",
       "value": "暂时无法载入整理历史"
+    },
+    {
+      "name": "mp_983e0383",
+      "value": "换一部推荐"
     },
     {
       "name": "mp_98939191",
@@ -3603,6 +4015,14 @@
     {
       "name": "mp_992e823e",
       "value": "视频/音频编码"
+    },
+    {
+      "name": "mp_99340c4a",
+      "value": "无法读取该本地音视频文件，请确认文件已下载到本机。"
+    },
+    {
+      "name": "mp_99854c7c",
+      "value": "正在播放"
     },
     {
       "name": "mp_999d7122",
@@ -3661,8 +4081,16 @@
       "value": "可点击路径栏右侧的排序下拉切换筛选条件。"
     },
     {
+      "name": "mp_9c1a553e",
+      "value": "仅管理员可访问媒体源设置。"
+    },
+    {
       "name": "mp_9c1dbf12",
       "value": "文件保存"
+    },
+    {
+      "name": "mp_9c50df2a",
+      "value": "直接添加渠道授权"
     },
     {
       "name": "mp_9c51c398",
@@ -3741,12 +4169,20 @@
       "value": "将电影、电视剧和季的图片来源全部设为「跟随模块」。保存设置后生效。"
     },
     {
+      "name": "mp_9eed0cb6",
+      "value": "外挂字幕加载失败，请再次点击重试"
+    },
+    {
       "name": "mp_9f206633",
       "value": "请更新兼容前端后，在通知中心查看这条消息。"
     },
     {
       "name": "mp_9f7ff8ca",
       "value": "当前设备架构不支持蓝光菜单，可直接播放正片"
+    },
+    {
+      "name": "mp_9fb6165d",
+      "value": "仅洗版"
     },
     {
       "name": "mp_9ff1f078",
@@ -3777,12 +4213,20 @@
       "value": "删除已保存的服务？"
     },
     {
+      "name": "mp_a18878a2",
+      "value": "热门订阅"
+    },
+    {
       "name": "mp_a191935b",
       "value": "恢复默认"
     },
     {
       "name": "mp_a1aaf352",
       "value": "用户名"
+    },
+    {
+      "name": "mp_a1e812e3",
+      "value": "仅管理员可访问媒体服务器管理。"
     },
     {
       "name": "mp_a210a9b6",
@@ -3861,6 +4305,14 @@
       "value": "清除指定媒体"
     },
     {
+      "name": "mp_a460c398",
+      "value": "刷新队列"
+    },
+    {
+      "name": "mp_a462b6f2",
+      "value": "暂时没有后台服务"
+    },
+    {
       "name": "mp_a4640958",
       "value": "无法读取蓝光光盘，请检查文件或文件夹。"
     },
@@ -3879,6 +4331,10 @@
     {
       "name": "mp_a4f86772",
       "value": "离线，点击重试"
+    },
+    {
+      "name": "mp_a4fe5926",
+      "value": "适应"
     },
     {
       "name": "mp_a5205f23",
@@ -3933,6 +4389,10 @@
       "value": "当前签名使用主屏幕通知"
     },
     {
+      "name": "mp_a69928ae",
+      "value": "全部收藏"
+    },
+    {
       "name": "mp_a6df3858",
       "value": "检查更新"
     },
@@ -3973,6 +4433,10 @@
       "value": "指定值"
     },
     {
+      "name": "mp_a7d28b80",
+      "value": "请确认"
+    },
+    {
       "name": "mp_a7db207f",
       "value": "电视剧"
     },
@@ -4005,6 +4469,10 @@
       "value": "重新绑定"
     },
     {
+      "name": "mp_a8bdba98",
+      "value": "授权登录电视端"
+    },
+    {
       "name": "mp_a8dc064b",
       "value": "季目录"
     },
@@ -4015,6 +4483,10 @@
     {
       "name": "mp_a95436c3",
       "value": "上次播放到 %s。"
+    },
+    {
+      "name": "mp_a9cfe024",
+      "value": "正在切换版本…"
     },
     {
       "name": "mp_a_z_8f255721",
@@ -4049,8 +4521,16 @@
       "value": "已安装 · 市场"
     },
     {
+      "name": "mp_ab55dc7f",
+      "value": "下一章节"
+    },
+    {
       "name": "mp_ab5b27de",
       "value": "移除本机资料？"
+    },
+    {
+      "name": "mp_ab5c60c8",
+      "value": "系列合集"
     },
     {
       "name": "mp_ab6b454b",
@@ -4099,6 +4579,10 @@
     {
       "name": "mp_acc35bb4",
       "value": "页面资源未能完成加载，请检查连接后重试。"
+    },
+    {
+      "name": "mp_accc56d7",
+      "value": "原盘菜单"
     },
     {
       "name": "mp_acf014bf",
@@ -4193,8 +4677,28 @@
       "value": "APNs 提醒"
     },
     {
+      "name": "mp_apns_637c0c8f",
+      "value": "当前安装包签名未启用 APNs 推送能力，请使用支持推送能力的证书签名后开启。"
+    },
+    {
       "name": "mp_apns_6a627c59",
       "value": "系统未能注册 APNs。请检查签名能力，或使用主屏幕通知。"
+    },
+    {
+      "name": "mp_apns_8e038be2",
+      "value": "已开启 APNs 推送，本机设备已成功注册到服务端。"
+    },
+    {
+      "name": "mp_apns_apppush_d193ef9b",
+      "value": "APNs 设备注册失败，请检查后端 AppPush 渠道配置后重试。"
+    },
+    {
+      "name": "mp_apns_cde567dd",
+      "value": "系统未能注册 APNs 推送，请检查签名推送能力或网络后重试。"
+    },
+    {
+      "name": "mp_apns_d68333ad",
+      "value": "未能准备好 APNs 注册参数，请重新开启推送。"
     },
     {
       "name": "mp_app_08c8a84f",
@@ -4219,6 +4723,10 @@
     {
       "name": "mp_app_7c65e74c",
       "value": "打开 App"
+    },
+    {
+      "name": "mp_app_8edeabc5",
+      "value": "当前服务器已关闭 APP 资源搜索功能。"
     },
     {
       "name": "mp_app_985402c4",
@@ -4265,8 +4773,20 @@
       "value": "请更新实例的前端资源后，再使用 App 通行密钥登录。"
     },
     {
+      "name": "mp_apple_apns_88301159",
+      "value": "未能从 Apple 获取本机 APNs 令牌，请确认签名已包含推送能力且网络畅通后重试。"
+    },
+    {
       "name": "mp_apple_apns_server_c371983a",
       "value": "免费 Apple 个人签名没有 APNs 能力。主屏幕通知使用相同的私有 Server，无需开发者账号。"
+    },
+    {
+      "name": "mp_apple_tv_android_tv_e9445150",
+      "value": "扫一扫免密授权 Apple TV / Android TV / 鸿蒙智慧屏"
+    },
+    {
+      "name": "mp_apppush_4915a4ba",
+      "value": "无法开启系统通知，请检查后端 AppPush 渠道与系统设置。"
     },
     {
       "name": "mp_apppush_52bb00c6",
@@ -4285,6 +4805,10 @@
       "value": "实例 AppPush 当前使用 %s。请在后台配置相同地址，或选择“使用实例配置”后绑定。"
     },
     {
+      "name": "mp_apppush_f316753e",
+      "value": "后端通知服务返回失败，请检查 AppPush 渠道配置。"
+    },
+    {
       "name": "mp_ass_43d9c16b",
       "value": "忽略 ASS 字幕特效样式"
     },
@@ -4301,12 +4825,20 @@
       "value": "展开"
     },
     {
+      "name": "mp_b109d834",
+      "value": "取消订阅"
+    },
+    {
       "name": "mp_b10aa223",
       "value": "确认执行来源归类？"
     },
     {
       "name": "mp_b13b09ae",
       "value": "当前整理队列为空"
+    },
+    {
+      "name": "mp_b1495df7",
+      "value": "正在切换至 %s"
     },
     {
       "name": "mp_b14f03f5",
@@ -4337,6 +4869,10 @@
       "value": "添加服务"
     },
     {
+      "name": "mp_b3131a75",
+      "value": "当前偏移"
+    },
+    {
       "name": "mp_b3542290",
       "value": "制作组"
     },
@@ -4363,6 +4899,10 @@
     {
       "name": "mp_b4672d23",
       "value": "页面状态"
+    },
+    {
+      "name": "mp_b4d1da54",
+      "value": "上一周"
     },
     {
       "name": "mp_b4d9b610",
@@ -4419,6 +4959,10 @@
     {
       "name": "mp_b651c4d8",
       "value": "插件推荐榜单"
+    },
+    {
+      "name": "mp_b65c4ee7",
+      "value": "登录密钥"
     },
     {
       "name": "mp_b68b59e8",
@@ -4545,6 +5089,10 @@
       "value": "重新连接"
     },
     {
+      "name": "mp_bacea782",
+      "value": "下一首"
+    },
+    {
       "name": "mp_background_302286dd",
       "value": "另存为 background 文件，不替换主背景图。"
     },
@@ -4593,6 +5141,10 @@
       "value": "系统没有提供有效本地文件"
     },
     {
+      "name": "mp_bc5fde4f",
+      "value": "无法读取专辑封面。"
+    },
+    {
       "name": "mp_bc728216",
       "value": "已入库"
     },
@@ -4603,6 +5155,10 @@
     {
       "name": "mp_bc7fec36",
       "value": "暂时无法载入更多作品"
+    },
+    {
+      "name": "mp_bc82cd3c",
+      "value": "当前暂无播放中的插件音频"
     },
     {
       "name": "mp_bca94a63",
@@ -4653,8 +5209,16 @@
       "value": "密码仅在本机安全保存，验证码不会保存。"
     },
     {
+      "name": "mp_bdmv_65685808",
+      "value": "蓝光原盘 · 检测到 BDMV"
+    },
+    {
       "name": "mp_be3ec1ce",
       "value": "无法识别所选本地媒体格式。"
+    },
+    {
+      "name": "mp_be54280f",
+      "value": "当前账号没有播放存储文件的权限。"
     },
     {
       "name": "mp_be577c3b",
@@ -4717,6 +5281,10 @@
       "value": "退出多选"
     },
     {
+      "name": "mp_c1ac3cc2",
+      "value": "确认清理"
+    },
+    {
       "name": "mp_c1c0ec5c",
       "value": "删除记录和媒体库文件"
     },
@@ -4731,6 +5299,18 @@
     {
       "name": "mp_c2868a12",
       "value": "筛选下载器"
+    },
+    {
+      "name": "mp_c29d139e",
+      "value": "本地媒体库"
+    },
+    {
+      "name": "mp_c2b36696",
+      "value": "新增渠道授权"
+    },
+    {
+      "name": "mp_c2e47456",
+      "value": "仅允许向同一局域网内的电视端发起免密配对"
     },
     {
       "name": "mp_c2e7e96e",
@@ -4809,6 +5389,10 @@
       "value": "资源"
     },
     {
+      "name": "mp_c620893e",
+      "value": "关闭提示"
+    },
+    {
       "name": "mp_c6215495",
       "value": "解绑恢复自动匹配"
     },
@@ -4843,6 +5427,10 @@
     {
       "name": "mp_c6c4880a",
       "value": "恢复任务"
+    },
+    {
+      "name": "mp_c72907b3",
+      "value": "下一周"
     },
     {
       "name": "mp_c753c38b",
@@ -4883,6 +5471,10 @@
     {
       "name": "mp_c87cbd5f",
       "value": "监控"
+    },
+    {
+      "name": "mp_c87d8376",
+      "value": "当前账号没有访问文件管理的权限。"
     },
     {
       "name": "mp_c8a1058f",
@@ -4941,12 +5533,20 @@
       "value": "管理片库模块"
     },
     {
+      "name": "mp_ca3cbd92",
+      "value": "专辑封面加载中"
+    },
+    {
       "name": "mp_ca7a714a",
       "value": "下载器分类"
     },
     {
       "name": "mp_ca8a6342",
       "value": "选择识别媒体"
+    },
+    {
+      "name": "mp_cab09f64",
+      "value": "仅管理员可访问插件中心。"
     },
     {
       "name": "mp_cb042c78",
@@ -5033,8 +5633,20 @@
       "value": "核心配置"
     },
     {
+      "name": "mp_cd60d618",
+      "value": "谁正在观看？"
+    },
+    {
+      "name": "mp_cd993848",
+      "value": "可以清除筛选条件查看全部下载器队列。"
+    },
+    {
       "name": "mp_cd99b225",
       "value": "语言"
+    },
+    {
+      "name": "mp_cdb14463",
+      "value": "当前：自适应"
     },
     {
       "name": "mp_cdc02134",
@@ -5077,6 +5689,10 @@
       "value": "删除失败，请检查登录密码后重试。"
     },
     {
+      "name": "mp_cfc44a3b",
+      "value": "画质 · 原画"
+    },
+    {
       "name": "mp_cloudflare_a5b966cd",
       "value": "Cloudflare"
     },
@@ -5085,8 +5701,40 @@
       "value": "通过 Cloudflare Access 认证"
     },
     {
+      "name": "mp_cloudflare_access_046e97a3",
+      "value": "已清除 Cloudflare Access 授权"
+    },
+    {
+      "name": "mp_cloudflare_access_160cc716",
+      "value": "Cloudflare Access 回调校验失败，请重试。"
+    },
+    {
       "name": "mp_cloudflare_access_177daf12",
       "value": "Cloudflare Access 已授权"
+    },
+    {
+      "name": "mp_cloudflare_access_24b5a09c",
+      "value": "已获取 Cloudflare Access 网关凭据"
+    },
+    {
+      "name": "mp_cloudflare_access_392a0214",
+      "value": "需要先完成 Cloudflare Access 验证。"
+    },
+    {
+      "name": "mp_cloudflare_access_50738bc4",
+      "value": "Cloudflare Access 认证成功"
+    },
+    {
+      "name": "mp_cloudflare_access_6f489d2f",
+      "value": "Cloudflare Access 认证成功，请继续登录"
+    },
+    {
+      "name": "mp_cloudflare_access_71f69839",
+      "value": "未能换取 Cloudflare Access 访问令牌，请重试。"
+    },
+    {
+      "name": "mp_cloudflare_access_80434b54",
+      "value": "Cloudflare Access 认证失败，请重试。"
     },
     {
       "name": "mp_cloudflare_access_968d4266",
@@ -5097,12 +5745,96 @@
       "value": "重新进行 Cloudflare Access 认证"
     },
     {
+      "name": "mp_cloudflare_access_a2a6ecf1",
+      "value": "当前服务位于 Cloudflare Access 保护后，请先完成网关授权再连接。"
+    },
+    {
+      "name": "mp_cloudflare_access_access_10effb57",
+      "value": "Cloudflare Access 未返回有效 access_token"
+    },
+    {
+      "name": "mp_cloudflare_access_access_a663320e",
+      "value": "Cloudflare Access 动态客户端注册失败，请检查 Access 应用策略。"
+    },
+    {
+      "name": "mp_cloudflare_access_b422ce15",
+      "value": "已取消 Cloudflare Access 认证。"
+    },
+    {
+      "name": "mp_cloudflare_access_bde9f99a",
+      "value": "Cloudflare Access 认证失败"
+    },
+    {
+      "name": "mp_cloudflare_access_bfc60c03",
+      "value": "Cloudflare Access 认证成功，正在连接服务…"
+    },
+    {
+      "name": "mp_cloudflare_access_c045f9f5",
+      "value": "Cloudflare Access 认证等待超时，请重试"
+    },
+    {
+      "name": "mp_cloudflare_access_c6c48b0a",
+      "value": "已清除当前服务的 Cloudflare Access 授权。"
+    },
+    {
+      "name": "mp_cloudflare_access_client_2be09b24",
+      "value": "Cloudflare Access 注册响应缺少 client_id"
+    },
+    {
+      "name": "mp_cloudflare_access_cloudf_8effefe4",
+      "value": "检测到 Cloudflare Access 网关拦截，请先完成 Cloudflare Access 认证。"
+    },
+    {
+      "name": "mp_cloudflare_access_cloudf_b026f99c",
+      "value": "Cloudflare Access 认证失败，请确认服务已开启 Cloudflare Access OAuth。"
+    },
+    {
+      "name": "mp_cloudflare_access_cloudf_be0c3fce",
+      "value": "检测到 Cloudflare Access 网关验证，请先完成 Cloudflare Access 认证。"
+    },
+    {
+      "name": "mp_cloudflare_access_cloudf_c6c9cc0d",
+      "value": "检测到 Cloudflare Access 网关拦截，请先点击下方「通过 Cloudflare Access 认证」"
+    },
+    {
+      "name": "mp_cloudflare_access_cloudf_edf117b4",
+      "value": "检测到 Cloudflare Access 网关拦截，请先完成 Cloudflare Access 认证"
+    },
+    {
+      "name": "mp_cloudflare_access_d593bff0",
+      "value": "已清除当前服务的 Cloudflare Access 授权"
+    },
+    {
+      "name": "mp_cloudflare_access_dcb303b4",
+      "value": "Cloudflare Access 回调校验失败，请重试"
+    },
+    {
       "name": "mp_cloudflare_access_e90242be",
       "value": "检测到 Cloudflare Access 验证要求"
     },
     {
+      "name": "mp_cloudflare_access_ea20150c",
+      "value": "当前服务要求 Cloudflare Access 授权"
+    },
+    {
       "name": "mp_cloudflare_access_feea4208",
       "value": "清除 Cloudflare Access 授权"
+    },
+    {
+      "name": "mp_cloudflare_access_oauth_816e6680",
+      "value": "Cloudflare Access 未提供动态客户端注册端点，请检查 OAuth 应用配置"
+    },
+    {
+      "name": "mp_cloudflare_access_oauth__421b988e",
+      "value": "未能发现 Cloudflare Access OAuth 元数据，请确认服务已开启 Cloudflare Access OAuth 认证。"
+    },
+    {
+      "name": "mp_cloudflare_access_oauth__b7b12608",
+      "value": "未能发现 Cloudflare Access OAuth 元数据，请确认服务已开启 Cloudflare Access OAuth"
+    },
+    {
+      "name": "mp_cloudflare_access_oauth__decb5bc8",
+      "value": "若服务部署在 Cloudflare Access 网关后，可先完成 OAuth 授权；不影响 MoviePilot 账号令牌。"
     },
     {
       "name": "mp_cloudflare_access_oauth_e04d0fbf",
@@ -5133,6 +5865,10 @@
       "value": "通知与个性化"
     },
     {
+      "name": "mp_d0ca85c3",
+      "value": "铺满屏幕"
+    },
+    {
       "name": "mp_d0d89915",
       "value": "强制软件解码"
     },
@@ -5161,6 +5897,10 @@
       "value": "音轨"
     },
     {
+      "name": "mp_d1e72d99",
+      "value": "转码加载失败，已切回原画"
+    },
+    {
       "name": "mp_d1edda3e",
       "value": "启用当前账号"
     },
@@ -5183,6 +5923,10 @@
     {
       "name": "mp_d30fc804",
       "value": "长按可查看操作"
+    },
+    {
+      "name": "mp_d319af5a",
+      "value": "播放队列"
     },
     {
       "name": "mp_d32927cc",
@@ -5269,6 +6013,10 @@
       "value": "页面仍在加载，正在等待连接和页面资源就绪。"
     },
     {
+      "name": "mp_d5cf29ae",
+      "value": "竖屏"
+    },
+    {
       "name": "mp_d5d8edd1",
       "value": "界面语言"
     },
@@ -5337,6 +6085,10 @@
       "value": "强制刷新弹幕"
     },
     {
+      "name": "mp_d8c8ed15",
+      "value": "当前账号没有访问站点管理的权限。"
+    },
+    {
       "name": "mp_d90c753c",
       "value": "常用工具"
     },
@@ -5359,6 +6111,14 @@
     {
       "name": "mp_d96ad3a8",
       "value": "按二级分类子目录"
+    },
+    {
+      "name": "mp_d9851ada",
+      "value": "返回封面视图"
+    },
+    {
+      "name": "mp_d989e551",
+      "value": "停用"
     },
     {
       "name": "mp_d996d7ab",
@@ -5413,6 +6173,10 @@
       "value": "已绑 %d"
     },
     {
+      "name": "mp_d_2bae8cc3",
+      "value": "章节 %d"
+    },
+    {
       "name": "mp_d_2c79c8ba",
       "value": "登录尝试过于频繁，请在 %d 秒后重试。"
     },
@@ -5439,6 +6203,10 @@
     {
       "name": "mp_d_47257e7b",
       "value": "下载管理 (%d)"
+    },
+    {
+      "name": "mp_d_4ddd3f8e",
+      "value": "共 %d 个"
     },
     {
       "name": "mp_d_4f31e75c",
@@ -5513,6 +6281,10 @@
       "value": "确认删除 %d 项"
     },
     {
+      "name": "mp_d_aa0b0951",
+      "value": "可直接从 %d%% 继续播放正片，也可以进入完整蓝光菜单。"
+    },
+    {
       "name": "mp_d_af82eaf6",
       "value": "● 已授 %d"
     },
@@ -5531,6 +6303,14 @@
     {
       "name": "mp_d_b9a40087",
       "value": "看到 %d%%"
+    },
+    {
+      "name": "mp_d_c2ba6cbd",
+      "value": "%d 秒后自动播放"
+    },
+    {
+      "name": "mp_d_c5b2d28f",
+      "value": "当前第 %d 个"
     },
     {
       "name": "mp_d_c7fdff6e",
@@ -5573,6 +6353,10 @@
       "value": "智能重命名 (%d)"
     },
     {
+      "name": "mp_d_e599799e",
+      "value": "从 %d%% 接着看正片"
+    },
+    {
       "name": "mp_d_e646f1c9",
       "value": "还有 %d 集未看"
     },
@@ -5613,6 +6397,14 @@
       "value": "请先在系统设置中开启通知权限"
     },
     {
+      "name": "mp_da5ad847",
+      "value": "当前账号没有访问探索页的权限。"
+    },
+    {
+      "name": "mp_dacaca6a",
+      "value": "当前账号没有访问下载管理的权限。"
+    },
+    {
       "name": "mp_db1dab7b",
       "value": "留空使用默认"
     },
@@ -5643,6 +6435,10 @@
     {
       "name": "mp_dc366956",
       "value": "未成功"
+    },
+    {
+      "name": "mp_dcb7b5e8",
+      "value": "长按编辑小组件，选择要固定的已启用插件卡片"
     },
     {
       "name": "mp_dcc20da0",
@@ -5689,8 +6485,16 @@
       "value": "登录或服务器已切换。为防止修改其他实例，请关闭并重新打开设置。"
     },
     {
+      "name": "mp_ddfad028",
+      "value": "内嵌歌词（纯文本，无时间轴）"
+    },
+    {
       "name": "mp_de0ce7ec",
       "value": "当前下载器类型尚未支持安全编辑；所有字段均为只读。请更新应用或服务器后重试。"
+    },
+    {
+      "name": "mp_de3d12a8",
+      "value": "部分配置含自定义组件，可使用兼容弹窗完整编辑保存。"
     },
     {
       "name": "mp_de82a284",
@@ -5711,6 +6515,10 @@
     {
       "name": "mp_dns_daec2d0d",
       "value": "无法解析服务地址，请检查主机名及当前网络的 DNS 设置。"
+    },
+    {
+      "name": "mp_dp_cffe40a8",
+      "value": "%dp 加载失败，已切回原画"
     },
     {
       "name": "mp_e0498999",
@@ -5761,6 +6569,10 @@
       "value": "做种时长"
     },
     {
+      "name": "mp_e19586d5",
+      "value": "切换成员"
+    },
+    {
       "name": "mp_e1a45720",
       "value": "自动爬虫"
     },
@@ -5777,6 +6589,10 @@
       "value": "查看全部%s"
     },
     {
+      "name": "mp_e29d895f",
+      "value": "浏览完整碟片菜单"
+    },
+    {
       "name": "mp_e2a97512",
       "value": "直流播放"
     },
@@ -5787,6 +6603,14 @@
     {
       "name": "mp_e30e3415",
       "value": "节点自动化"
+    },
+    {
+      "name": "mp_e31056b2",
+      "value": "当前有未保存的修改，确定放弃并返回吗？"
+    },
+    {
+      "name": "mp_e31ef097",
+      "value": "选集"
     },
     {
       "name": "mp_e3526937",
@@ -5813,6 +6637,10 @@
       "value": "铺满"
     },
     {
+      "name": "mp_e434cfd9",
+      "value": "停止并关闭"
+    },
+    {
       "name": "mp_e46c3100",
       "value": "搜索媒体"
     },
@@ -5837,6 +6665,10 @@
       "value": "彻底删除记录、源文件与媒体库文件"
     },
     {
+      "name": "mp_e54d3bce",
+      "value": "章节"
+    },
+    {
       "name": "mp_e56477bb",
       "value": "应用市场有可用更新"
     },
@@ -5859,6 +6691,10 @@
     {
       "name": "mp_e69f57ee",
       "value": "背景图分辨率"
+    },
+    {
+      "name": "mp_e6a518a6",
+      "value": "点击打开插件"
     },
     {
       "name": "mp_e6b5aa09",
@@ -5917,6 +6753,10 @@
       "value": "恐怖"
     },
     {
+      "name": "mp_e8fa515a",
+      "value": "上一首"
+    },
+    {
       "name": "mp_e9111376",
       "value": "大小 ↓"
     },
@@ -5939,6 +6779,10 @@
     {
       "name": "mp_e9663b94",
       "value": "权限角色"
+    },
+    {
+      "name": "mp_e971e96b",
+      "value": "居中适配"
     },
     {
       "name": "mp_e97e9cef",
@@ -5975,6 +6819,10 @@
     {
       "name": "mp_ea3281a4",
       "value": "页面尚未恢复绘制，请重新打开。未确认的操作不会自动重试。"
+    },
+    {
+      "name": "mp_ea7d2b48",
+      "value": "关闭弹幕"
     },
     {
       "name": "mp_ea8443d8",
@@ -6015,6 +6863,10 @@
     {
       "name": "mp_ec86bf74",
       "value": "最新入库"
+    },
+    {
+      "name": "mp_ecb7f55e",
+      "value": "仅管理员可访问系统诊断工具。"
     },
     {
       "name": "mp_ecc9c7bb",
@@ -6065,6 +6917,10 @@
       "value": "已切换至 %s"
     },
     {
+      "name": "mp_edaf4b99",
+      "value": "当前账号没有访问订阅中心的权限。"
+    },
+    {
       "name": "mp_eddba291",
       "value": "删除失败，请稍后重试。"
     },
@@ -6101,6 +6957,10 @@
       "value": "复制授权码"
     },
     {
+      "name": "mp_ef678e6f",
+      "value": "订阅规则"
+    },
+    {
       "name": "mp_ef84e765",
       "value": "管理员"
     },
@@ -6111,6 +6971,22 @@
     {
       "name": "mp_efd9aa2e",
       "value": "下载状态"
+    },
+    {
+      "name": "mp_efe64d02",
+      "value": "切换媒体服务器"
+    },
+    {
+      "name": "mp_emby_3454164f",
+      "value": "Emby 画质 · %s"
+    },
+    {
+      "name": "mp_emby_ff389972",
+      "value": "未获取到新的 Emby 播放会话，保留当前画质"
+    },
+    {
+      "name": "mp_emby_hls_d6cf2d9b",
+      "value": "Emby 转码 · HLS"
     },
     {
       "name": "mp_emby_jellyfin_plex_377a4835",
@@ -6173,6 +7049,10 @@
       "value": "订阅广场"
     },
     {
+      "name": "mp_f1da64e3",
+      "value": "取消录音"
+    },
+    {
       "name": "mp_f1f14f8c",
       "value": "自定义发现模块"
     },
@@ -6217,8 +7097,16 @@
       "value": "整理请求失败，请重试"
     },
     {
+      "name": "mp_f32e7465",
+      "value": "画质 · %s"
+    },
+    {
       "name": "mp_f3543ee2",
       "value": "按路径顺序"
+    },
+    {
+      "name": "mp_f368b4f2",
+      "value": "等待画面"
     },
     {
       "name": "mp_f3931487",
@@ -6227,6 +7115,10 @@
     {
       "name": "mp_f3940ada",
       "value": "切换实例"
+    },
+    {
+      "name": "mp_f39585de",
+      "value": "无法访问蓝光目录，已直接继续播放"
     },
     {
       "name": "mp_f3a651e8",
@@ -6257,6 +7149,14 @@
       "value": "站点管理"
     },
     {
+      "name": "mp_f40ce8cd",
+      "value": "当前账号没有访问工作流的权限。"
+    },
+    {
+      "name": "mp_f435166a",
+      "value": "当前窗口无法切换方向"
+    },
+    {
       "name": "mp_f4513001",
       "value": "%s · 已是最新"
     },
@@ -6281,6 +7181,10 @@
       "value": "批量管理"
     },
     {
+      "name": "mp_f5235e6c",
+      "value": "选段"
+    },
+    {
       "name": "mp_f526c899",
       "value": "确定"
     },
@@ -6289,8 +7193,16 @@
       "value": "自动检查更新"
     },
     {
+      "name": "mp_f5571051",
+      "value": "连接你的家庭影院"
+    },
+    {
       "name": "mp_f567539b",
       "value": "未知艺人"
+    },
+    {
+      "name": "mp_f598157f",
+      "value": "切换横竖屏"
     },
     {
       "name": "mp_f5f4160a",
@@ -6313,6 +7225,10 @@
       "value": "%s，已选中"
     },
     {
+      "name": "mp_f6bd6350",
+      "value": "当前账号没有访问订阅分享的权限。"
+    },
+    {
       "name": "mp_f6d211c8",
       "value": "已发送继续下载指令。"
     },
@@ -6323,6 +7239,14 @@
     {
       "name": "mp_f74efb4f",
       "value": "小组件"
+    },
+    {
+      "name": "mp_f7578004",
+      "value": "切换全屏歌词"
+    },
+    {
+      "name": "mp_f78d037a",
+      "value": "正常"
     },
     {
       "name": "mp_f79b3cea",
@@ -6537,6 +7461,14 @@
       "value": "时间 ↑"
     },
     {
+      "name": "mp_fce156be",
+      "value": "正在加载监控数据…"
+    },
+    {
+      "name": "mp_fcf3a358",
+      "value": "本周排期总览"
+    },
+    {
       "name": "mp_fd099e4d",
       "value": "此插件没有配置项"
     },
@@ -6655,6 +7587,10 @@
     {
       "name": "mp_ffd10865",
       "value": "夜间模式 / 人声增强"
+    },
+    {
+      "name": "mp_ffee45ca",
+      "value": "回到今天"
     },
     {
       "name": "mp_github_09419830",
@@ -6809,6 +7745,10 @@
       "value": "当前设备架构无法读取 ISO 镜像"
     },
     {
+      "name": "mp_iso_b3c60905",
+      "value": "蓝光 ISO 镜像"
+    },
+    {
       "name": "mp_iso_b651dfde",
       "value": "当前存储不支持 ISO 随机读取"
     },
@@ -6869,6 +7809,10 @@
       "value": "当前服务端版本暂不支持原生通行密钥，请先将 MoviePilot 升级到最新版本。"
     },
     {
+      "name": "mp_moviepilot_25c7c51e",
+      "value": "点击打开 MoviePilot"
+    },
+    {
       "name": "mp_moviepilot_44bc8971",
       "value": "打开 MoviePilot"
     },
@@ -6895,6 +7839,10 @@
     {
       "name": "mp_moviepilot_6b736b19",
       "value": "MoviePilot 实例配置"
+    },
+    {
+      "name": "mp_moviepilot_7bfb64f1",
+      "value": "请先连接并登录 MoviePilot 服务，登录后将自动前往目标页面。"
     },
     {
       "name": "mp_moviepilot_87d8dff1",
@@ -6929,6 +7877,10 @@
       "value": "请更新 MoviePilot 服务并启用 AppPush 渠道"
     },
     {
+      "name": "mp_moviepilot_b841a4be",
+      "value": "当前存储或后端版本暂不支持在线流式播放，请升级 MoviePilot 后端或检查存储配置。"
+    },
+    {
       "name": "mp_moviepilot_c99aa416",
       "value": "允许 MoviePilot 主卡片在应用关闭时刷新当前账号的数据。"
     },
@@ -6939,6 +7891,10 @@
     {
       "name": "mp_moviepilot_d6f2bdb1",
       "value": "退出后需要重新输入账号密码或凭据登录当前 MoviePilot 服务。"
+    },
+    {
+      "name": "mp_moviepilot_df28cc90",
+      "value": "无法识别该 MoviePilot 链接路径，请检查链接格式。"
     },
     {
       "name": "mp_moviepilot_e7f15286",
@@ -7159,6 +8115,10 @@
     {
       "name": "mp_strm_895f2616",
       "value": "STRM 直链"
+    },
+    {
+      "name": "mp_strm_http_https_8b05db36",
+      "value": "无法解析 STRM 文件中的有效 HTTP/HTTPS 播放直链。"
     },
     {
       "name": "mp_themoviedb_57342832",

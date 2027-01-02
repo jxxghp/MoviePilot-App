@@ -1,3 +1,4 @@
+import MoviePilotCore
 import SwiftUI
 
 /// TV 极简偏好设置页：Liquid Glass 分栏视图，保留「播放偏好」「外观主题」「账号与连接」「关于与缓存」4 组。
@@ -14,6 +15,8 @@ struct TVSettingsView: View {
     case about = "关于与缓存"
 
     var id: String { rawValue }
+    /// 本地化分组标题。
+    var localizedTitle: String { L10n.text(rawValue) }
     var icon: String {
       switch self {
       case .playback: "play.fill"
@@ -37,7 +40,7 @@ struct TVSettingsView: View {
       HStack(alignment: .top, spacing: 56) {
         // 左侧一体化 Liquid Glass 导航面板
         VStack(alignment: .leading, spacing: 12) {
-          Text("偏好设置")
+          Text(L10n.text("偏好设置"))
             .font(.system(size: 36, weight: .bold))
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
@@ -51,7 +54,7 @@ struct TVSettingsView: View {
                 Image(systemName: group.icon)
                   .font(.system(size: 20, weight: .semibold))
                   .frame(width: 28)
-                Text(group.rawValue)
+                Text(group.localizedTitle)
                   .font(.system(size: 22, weight: .semibold))
                 Spacer()
               }
@@ -69,7 +72,7 @@ struct TVSettingsView: View {
 
           Spacer()
 
-          Text("客厅精简模式 · 复杂管理请使用手机端或 Web 端")
+          Text(L10n.text("客厅精简模式 · 复杂管理请使用手机端或 Web 端"))
             .font(.system(size: 16))
             .foregroundStyle(Color.white.opacity(0.68))
             .padding(.horizontal, 12)
@@ -113,57 +116,66 @@ struct TVSettingsView: View {
 
   private var playbackSection: some View {
     Group {
-      Text("播放与路由偏好")
+      Text(L10n.text("播放与路由偏好"))
         .font(.system(size: 26, weight: .bold))
         .foregroundStyle(Color.white.opacity(0.94))
         .padding(.bottom, 6)
 
       settingToggle(
-        title: "媒体服务器直连优先",
-        subtitle: "优先通过局域网或外网直连媒体服务器，不可达自动回退后台中转",
+        title: L10n.text("媒体服务器直连优先"),
+        subtitle: L10n.text("优先通过局域网或外网直连媒体服务器，不可达自动回退后台中转"),
         isOn: $prefs.preferServerDirect
       )
       settingToggle(
-        title: "STRM 直链播放",
-        subtitle: "对无凭据 HTTP(S) STRM 媒体直接发起直链播放",
+        title: L10n.text("STRM 直链播放"),
+        subtitle: L10n.text("对无凭据 HTTP(S) STRM 媒体直接发起直链播放"),
         isOn: $prefs.preferStrmDirect
       )
       settingToggle(
-        title: "自动连播下一集",
-        subtitle: "剧集片尾与多段分卷结束时自动衔接播放",
+        title: L10n.text("自动连播下一集"),
+        subtitle: L10n.text("剧集片尾与多段分卷结束时自动衔接播放"),
         isOn: $prefs.autoPlayNextEpisode
       )
       settingToggle(
-        title: "优先简体中文字幕",
-        subtitle: "起播自动匹配中文内封或外挂字幕",
+        title: L10n.text("优先简体中文字幕"),
+        subtitle: L10n.text("起播自动匹配中文内封或外挂字幕"),
         isOn: $prefs.preferChineseSubtitle
       )
       settingToggle(
-        title: "默认开启弹幕",
-        subtitle: "仅在后端已启用弹幕代理服务时生效",
+        title: L10n.text("默认开启弹幕"),
+        subtitle: L10n.text("仅在后端已启用弹幕代理服务时生效"),
         isOn: $prefs.danmakuEnabled
       )
       settingToggle(
-        title: "高码率大缓冲策略",
-        subtitle: "为 4K 原盘 / REMUX 流提供更长预读窗口",
+        title: L10n.text("高码率大缓冲策略"),
+        subtitle: L10n.text("为 4K 原盘 / REMUX 流提供更长预读窗口"),
         isOn: $prefs.useLargeBuffer
       )
       settingToggle(
-        title: "信任局域网自签名 HTTPS",
-        subtitle: "适用于 NAS 或内网反向代理自签证书环境",
+        title: L10n.text("信任局域网自签名 HTTPS"),
+        subtitle: L10n.text("适用于 NAS 或内网反向代理自签证书环境"),
         isOn: $prefs.allowSelfSignedTLS
       )
       settingToggle(
-        title: "优先兼容版本", subtitle: "有多个版本时优先 1080p 及以下 SDR，手动选版优先", isOn: $preferCompatibleSDR)
+        title: L10n.text("优先兼容版本"),
+        subtitle: L10n.text("有多个版本时优先 1080p 及以下 SDR，手动选版优先"),
+        isOn: $preferCompatibleSDR
+      )
       #if !AETHER_ENGINE_LEGACY
         settingToggle(
-          title: "杜比视界双层合成", subtitle: "尝试增强层重建，解码负载较高，下次播放生效", isOn: $dualLayer)
+          title: L10n.text("杜比视界双层合成"),
+          subtitle: L10n.text("尝试增强层重建，解码负载较高，下次播放生效"),
+          isOn: $dualLayer
+        )
         settingToggle(
-          title: "对象音频渲染", subtitle: "尝试将支持的对象音轨渲染为多声道，实际输出取决于音频设备", isOn: $objectAudio)
+          title: L10n.text("对象音频渲染"),
+          subtitle: L10n.text("尝试将支持的对象音轨渲染为多声道，实际输出取决于音频设备"),
+          isOn: $objectAudio
+        )
       #endif
       settingToggle(
-        title: "强制软件解码",
-        subtitle: "硬解异常（如 10-bit H.264 / VC-1 / 黑屏无画）时强制走软件解码兜底",
+        title: L10n.text("强制软件解码"),
+        subtitle: L10n.text("硬解异常（如 10-bit H.264 / VC-1 / 黑屏无画）时强制走软件解码兜底"),
         isOn: $prefs.forceSoftwareDecoding
       )
     }
@@ -171,7 +183,7 @@ struct TVSettingsView: View {
 
   private var appearanceSection: some View {
     VStack(alignment: .leading, spacing: 26) {
-      Text("影院背景氛围")
+      Text(L10n.text("影院背景氛围"))
         .font(.system(size: 26, weight: .bold))
         .foregroundStyle(Color.white.opacity(0.94))
 
@@ -207,7 +219,7 @@ struct TVSettingsView: View {
         }
       }
 
-      Text("强调色")
+      Text(L10n.text("强调色"))
         .font(.system(size: 26, weight: .bold))
         .foregroundStyle(Color.white.opacity(0.94))
         .padding(.top, 10)
@@ -248,7 +260,7 @@ struct TVSettingsView: View {
     VStack(alignment: .leading, spacing: 18) {
       if let account = session.activeAccount {
         VStack(alignment: .leading, spacing: 12) {
-          Text("当前连接实例")
+          Text(L10n.text("当前连接实例"))
             .font(.system(size: 17, weight: .medium))
             .foregroundStyle(Color.white.opacity(0.68))
           Text(account.serverURL)
@@ -257,10 +269,10 @@ struct TVSettingsView: View {
           HStack(spacing: 14) {
             HStack(spacing: 6) {
               Circle().fill(Color(hex: 0x75E6A3)).frame(width: 8, height: 8)
-              Text("用户：\(account.displayName)")
+              Text("\(L10n.text("用户"))：\(account.displayName)")
             }
             Text("·").foregroundStyle(Color.white.opacity(0.32))
-            Text("Keychain 安全存储")
+            Text(L10n.text("Keychain 安全存储"))
           }
           .font(.system(size: 17, weight: .medium))
           .foregroundStyle(Color.white.opacity(0.72))
@@ -270,11 +282,11 @@ struct TVSettingsView: View {
         .tvLiquidGlass(cornerRadius: 24, tintOpacity: 0.08, rimOpacity: 0.22, shadowOpacity: 0.26)
       }
 
-      actionRow(title: "切换家庭成员", icon: "person.2.fill") {
+      actionRow(title: L10n.text("切换家庭成员"), icon: "person.2.fill") {
         session.openProfileSwitcher()
       }
 
-      actionRow(title: "扫码配对新实例", icon: "qrcode") {
+      actionRow(title: L10n.text("扫码配对新实例"), icon: "qrcode") {
         session.beginAddAccount()
       }
 
@@ -284,7 +296,7 @@ struct TVSettingsView: View {
         HStack(spacing: 14) {
           Image(systemName: "rectangle.portrait.and.arrow.right")
             .font(.system(size: 20, weight: .semibold))
-          Text("退出当前账号")
+          Text(L10n.text("退出当前账号"))
             .font(.system(size: 22, weight: .semibold))
           Spacer()
         }
@@ -300,23 +312,23 @@ struct TVSettingsView: View {
     VStack(alignment: .leading, spacing: 18) {
       let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.1.6"
       VStack(alignment: .leading, spacing: 18) {
-        infoRow("应用名称", "MoviePilot for Apple TV")
+        infoRow(L10n.text("应用名称"), "MoviePilot for Apple TV")
         Divider().overlay(Color.white.opacity(0.08))
-        infoRow("版本号", version)
+        infoRow(L10n.text("版本号"), version)
         Divider().overlay(Color.white.opacity(0.08))
-        infoRow("播放内核", "AetherEngine (tvOS Native)")
+        infoRow(L10n.text("播放内核"), "AetherEngine (tvOS Native)")
         Divider().overlay(Color.white.opacity(0.08))
-        infoRow("共享核心", "MoviePilotCore / API / Session")
+        infoRow(L10n.text("共享核心"), "MoviePilotCore / API / Session")
         Divider().overlay(Color.white.opacity(0.08))
-        infoRow("字幕与弹幕", "ASS / PGS / SRT + 统一轨道防碰撞弹幕")
+        infoRow(L10n.text("字幕与弹幕"), L10n.text("ASS / PGS / SRT + 统一轨道防碰撞弹幕"))
       }
       .padding(30)
       .frame(maxWidth: .infinity, alignment: .leading)
       .tvLiquidGlass(cornerRadius: 24, tintOpacity: 0.07, rimOpacity: 0.20, shadowOpacity: 0.26)
 
-      actionRow(title: "清理本地图片缓存", icon: "trash") {
+      actionRow(title: L10n.text("清理本地图片缓存"), icon: "trash") {
         TVImageCache.shared.removeAll()
-        showToast("已清理本地海报与封面缓存")
+        showToast(L10n.text("已清理本地海报与封面缓存"))
       }
     }
   }
@@ -356,7 +368,7 @@ struct TVSettingsView: View {
         }
         Spacer()
         HStack(spacing: 14) {
-          Text(isOn.wrappedValue ? "已开启" : "已关闭")
+          Text(isOn.wrappedValue ? L10n.text("已开启") : L10n.text("已关闭"))
             .font(.system(size: 17, weight: .semibold))
             .opacity(isOn.wrappedValue ? 0.96 : 0.68)
 

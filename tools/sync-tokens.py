@@ -100,9 +100,93 @@ def generate_swift(palette: dict, surfaces: dict, layout: dict, icons: dict, typ
     lines.append(f"    static let panelCornerRadius: CGFloat = {surfaces['panel']['cornerRadius']}")
     lines.append(f"    static let panelDefaultPadding: CGFloat = {surfaces['panel']['defaultPadding']}")
     lines.append(f"    static let panelBorderWidth: CGFloat = {surfaces['panel']['borderWidth']}")
+    lines.append(f"    static let sheetCornerRadius: CGFloat = {surfaces['sheet']['cornerRadius']}")
+    lines.append(
+        f"    static let floatingBarCornerRadius: CGFloat = {surfaces['navigation']['floatingBarCornerRadius']}"
+    )
+    lines.append(f"    static let floatingBarHeight: CGFloat = {surfaces['navigation']['floatingBarHeight']}")
+    lines.append(f"    static let plusOneButtonSize: CGFloat = {surfaces['navigation']['plusOneButtonSize']}")
+    lines.append(f"    static let posterCornerRadius: CGFloat = {layout['cards']['posterCornerRadius']}")
+    lines.append(f"    static let bannerCornerRadius: CGFloat = {layout['cards']['bannerCornerRadius']}")
     lines.append(f"    static let marginCompact: CGFloat = {layout['margins']['compact']}")
     lines.append(f"    static let marginWide: CGFloat = {layout['margins']['wide']}")
     lines.append(f"    static let marginExpanded: CGFloat = {layout['margins']['expanded']}")
+    lines.append(f"    static let breakpointCompactMax: CGFloat = {layout['breakpoints']['compactMax']}")
+    lines.append(f"    static let breakpointWideCanvas: CGFloat = {layout['breakpoints']['wideCanvas']}")
+    lines.append(f"    static let breakpointCardTwoColumn: CGFloat = {layout['breakpoints']['cardTwoColumn']}")
+    lines.append(f"    static let breakpointTabletSplit: CGFloat = {layout['breakpoints']['tabletSplit']}")
+    lines.append(f"    static let breakpointExpandedCanvas: CGFloat = {layout['breakpoints']['expandedCanvas']}")
+    lines.append(f"    static let posterAspectRatio: CGFloat = {layout['grid']['posterAspectRatio']}")
+    lines.append(f"    static let bannerAspectRatio: CGFloat = {layout['grid']['bannerAspectRatio']}")
+    lines.append(f"    static let squareAspectRatio: CGFloat = {layout['grid']['squareAspectRatio']}")
+    compact_collection = layout["cards"]["compactCollectionWidth"]
+    lines.append(f"    static let compactCollectionWidthCompact: CGFloat = {compact_collection['compact']}")
+    lines.append(f"    static let compactCollectionWidthWide: CGFloat = {compact_collection['wide']}")
+    lines.append(f"    static let compactCollectionWidthExpanded: CGFloat = {compact_collection['expanded']}")
+    discover_poster = layout["cards"]["discoverPosterWidth"]
+    lines.append(f"    static let discoverPosterWidthCompact: CGFloat = {discover_poster['compact']}")
+    lines.append(f"    static let discoverPosterWidthWide: CGFloat = {discover_poster['wide']}")
+    lines.append(f"    static let discoverPosterWidthExpanded: CGFloat = {discover_poster['expanded']}")
+    lines.append(
+        f"    static let discoverPosterWidthAccessibilityCompact: CGFloat = {discover_poster['accessibilityCompact']}"
+    )
+    lines.append(
+        f"    static let discoverPosterWidthAccessibilityWide: CGFloat = {discover_poster['accessibilityWide']}"
+    )
+    discover_card = layout["cards"]["discoverCardWidth"]
+    lines.append(f"    static let discoverCardWidthCompact: CGFloat = {discover_card['compact']}")
+    lines.append(f"    static let discoverCardWidthWide: CGFloat = {discover_card['wide']}")
+    lines.append(f"    static let discoverCardWidthExpanded: CGFloat = {discover_card['expanded']}")
+    lines.append(
+        f"    static let discoverCardWidthAccessibilityCompact: CGFloat = {discover_card['accessibilityCompact']}"
+    )
+    lines.append(
+        f"    static let discoverCardWidthAccessibilityWide: CGFloat = {discover_card['accessibilityWide']}"
+    )
+    hero_discover = layout["hero"]["discover"]
+    lines.append(f"    static let heroDiscoverPhoneRatio: CGFloat = {hero_discover['phoneRatio']}")
+    lines.append(f"    static let heroDiscoverPhoneMin: CGFloat = {hero_discover['phoneMin']}")
+    lines.append(f"    static let heroDiscoverPhoneMax: CGFloat = {hero_discover['phoneMax']}")
+    lines.append(
+        f"    static let heroDiscoverTabletPortraitRatio: CGFloat = {hero_discover['tabletPortraitRatio']}"
+    )
+    lines.append(
+        f"    static let heroDiscoverTabletPortraitMin: CGFloat = {hero_discover['tabletPortraitMin']}"
+    )
+    lines.append(
+        f"    static let heroDiscoverTabletPortraitMax: CGFloat = {hero_discover['tabletPortraitMax']}"
+    )
+    lines.append(
+        f"    static let heroDiscoverTabletLandscapeRatio: CGFloat = {hero_discover['tabletLandscapeRatio']}"
+    )
+    lines.append(
+        f"    static let heroDiscoverTabletLandscapeMin: CGFloat = {hero_discover['tabletLandscapeMin']}"
+    )
+    lines.append(
+        f"    static let heroDiscoverTabletLandscapeMax: CGFloat = {hero_discover['tabletLandscapeMax']}"
+    )
+    hero_detail = layout["hero"]["detail"]
+    lines.append(f"    static let heroDetailPhoneRatio: CGFloat = {hero_detail['phoneRatio']}")
+    lines.append(f"    static let heroDetailPhoneMin: CGFloat = {hero_detail['phoneMin']}")
+    lines.append(f"    static let heroDetailPhoneMax: CGFloat = {hero_detail['phoneMax']}")
+    lines.append(
+        f"    static let heroDetailTabletPortraitRatio: CGFloat = {hero_detail['tabletPortraitRatio']}"
+    )
+    lines.append(
+        f"    static let heroDetailTabletPortraitMin: CGFloat = {hero_detail['tabletPortraitMin']}"
+    )
+    lines.append(
+        f"    static let heroDetailTabletPortraitMax: CGFloat = {hero_detail['tabletPortraitMax']}"
+    )
+    lines.append(
+        f"    static let heroDetailTabletLandscapeRatio: CGFloat = {hero_detail['tabletLandscapeRatio']}"
+    )
+    lines.append(
+        f"    static let heroDetailTabletLandscapeMin: CGFloat = {hero_detail['tabletLandscapeMin']}"
+    )
+    lines.append(
+        f"    static let heroDetailTabletLandscapeMax: CGFloat = {hero_detail['tabletLandscapeMax']}"
+    )
     lines.append(f"    static let ambientFps: Double = {surfaces['ambientGradient']['fps']}")
     lines.append("  }")
     lines.append("")
@@ -176,14 +260,55 @@ def generate_kotlin(palette: dict, surfaces: dict, layout: dict, icons: dict, ty
         f'    const val PANEL_PADDING_DP: Float = {surfaces["panel"]["defaultPadding"]}f',
         f'    const val PANEL_BORDER_WIDTH_DP: Float = {surfaces["panel"]["borderWidth"]}f',
         f'    const val SHEET_CORNER_RADIUS_DP: Float = {surfaces["sheet"]["cornerRadius"]}f',
+        f'    const val FLOATING_BAR_CORNER_RADIUS_DP: Float = {surfaces["navigation"]["floatingBarCornerRadius"]}f',
+        f'    const val FLOATING_BAR_HEIGHT_DP: Float = {surfaces["navigation"]["floatingBarHeight"]}f',
+        f'    const val PLUS_ONE_BUTTON_SIZE_DP: Float = {surfaces["navigation"]["plusOneButtonSize"]}f',
+        f'    const val POSTER_CORNER_RADIUS_DP: Float = {layout["cards"]["posterCornerRadius"]}f',
+        f'    const val BANNER_CORNER_RADIUS_DP: Float = {layout["cards"]["bannerCornerRadius"]}f',
         f'    const val ANDROID_WINDOW_BLUR_PX: Int = {surfaces["sheet"]["androidWindowBlurRadiusPx"]}',
         f'    const val NAV_BAR_BLUR_DP: Float = {surfaces["navigation"]["androidRenderEffectBlurDp"]}f',
         f'    const val MARGIN_COMPACT_DP: Float = {layout["margins"]["compact"]}f',
         f'    const val MARGIN_WIDE_DP: Float = {layout["margins"]["wide"]}f',
         f'    const val MARGIN_EXPANDED_DP: Float = {layout["margins"]["expanded"]}f',
+        f'    const val BREAKPOINT_COMPACT_MAX_DP: Float = {layout["breakpoints"]["compactMax"]}f',
         f'    const val BREAKPOINT_WIDE_DP: Float = {layout["breakpoints"]["wideCanvas"]}f',
+        f'    const val BREAKPOINT_CARD_TWO_COLUMN_DP: Float = {layout["breakpoints"]["cardTwoColumn"]}f',
         f'    const val BREAKPOINT_TABLET_SPLIT_DP: Float = {layout["breakpoints"]["tabletSplit"]}f',
         f'    const val BREAKPOINT_EXPANDED_DP: Float = {layout["breakpoints"]["expandedCanvas"]}f',
+        f'    const val POSTER_ASPECT_RATIO: Float = {layout["grid"]["posterAspectRatio"]}f',
+        f'    const val BANNER_ASPECT_RATIO: Float = {layout["grid"]["bannerAspectRatio"]}f',
+        f'    const val SQUARE_ASPECT_RATIO: Float = {layout["grid"]["squareAspectRatio"]}f',
+        f'    const val COMPACT_COLLECTION_WIDTH_COMPACT_DP: Float = {layout["cards"]["compactCollectionWidth"]["compact"]}f',
+        f'    const val COMPACT_COLLECTION_WIDTH_WIDE_DP: Float = {layout["cards"]["compactCollectionWidth"]["wide"]}f',
+        f'    const val COMPACT_COLLECTION_WIDTH_EXPANDED_DP: Float = {layout["cards"]["compactCollectionWidth"]["expanded"]}f',
+        f'    const val DISCOVER_POSTER_WIDTH_COMPACT_DP: Float = {layout["cards"]["discoverPosterWidth"]["compact"]}f',
+        f'    const val DISCOVER_POSTER_WIDTH_WIDE_DP: Float = {layout["cards"]["discoverPosterWidth"]["wide"]}f',
+        f'    const val DISCOVER_POSTER_WIDTH_EXPANDED_DP: Float = {layout["cards"]["discoverPosterWidth"]["expanded"]}f',
+        f'    const val DISCOVER_POSTER_WIDTH_ACCESSIBILITY_COMPACT_DP: Float = {layout["cards"]["discoverPosterWidth"]["accessibilityCompact"]}f',
+        f'    const val DISCOVER_POSTER_WIDTH_ACCESSIBILITY_WIDE_DP: Float = {layout["cards"]["discoverPosterWidth"]["accessibilityWide"]}f',
+        f'    const val DISCOVER_CARD_WIDTH_COMPACT_DP: Float = {layout["cards"]["discoverCardWidth"]["compact"]}f',
+        f'    const val DISCOVER_CARD_WIDTH_WIDE_DP: Float = {layout["cards"]["discoverCardWidth"]["wide"]}f',
+        f'    const val DISCOVER_CARD_WIDTH_EXPANDED_DP: Float = {layout["cards"]["discoverCardWidth"]["expanded"]}f',
+        f'    const val DISCOVER_CARD_WIDTH_ACCESSIBILITY_COMPACT_DP: Float = {layout["cards"]["discoverCardWidth"]["accessibilityCompact"]}f',
+        f'    const val DISCOVER_CARD_WIDTH_ACCESSIBILITY_WIDE_DP: Float = {layout["cards"]["discoverCardWidth"]["accessibilityWide"]}f',
+        f'    const val HERO_DISCOVER_PHONE_RATIO: Float = {layout["hero"]["discover"]["phoneRatio"]}f',
+        f'    const val HERO_DISCOVER_PHONE_MIN_DP: Float = {layout["hero"]["discover"]["phoneMin"]}f',
+        f'    const val HERO_DISCOVER_PHONE_MAX_DP: Float = {layout["hero"]["discover"]["phoneMax"]}f',
+        f'    const val HERO_DISCOVER_TABLET_PORTRAIT_RATIO: Float = {layout["hero"]["discover"]["tabletPortraitRatio"]}f',
+        f'    const val HERO_DISCOVER_TABLET_PORTRAIT_MIN_DP: Float = {layout["hero"]["discover"]["tabletPortraitMin"]}f',
+        f'    const val HERO_DISCOVER_TABLET_PORTRAIT_MAX_DP: Float = {layout["hero"]["discover"]["tabletPortraitMax"]}f',
+        f'    const val HERO_DISCOVER_TABLET_LANDSCAPE_RATIO: Float = {layout["hero"]["discover"]["tabletLandscapeRatio"]}f',
+        f'    const val HERO_DISCOVER_TABLET_LANDSCAPE_MIN_DP: Float = {layout["hero"]["discover"]["tabletLandscapeMin"]}f',
+        f'    const val HERO_DISCOVER_TABLET_LANDSCAPE_MAX_DP: Float = {layout["hero"]["discover"]["tabletLandscapeMax"]}f',
+        f'    const val HERO_DETAIL_PHONE_RATIO: Float = {layout["hero"]["detail"]["phoneRatio"]}f',
+        f'    const val HERO_DETAIL_PHONE_MIN_DP: Float = {layout["hero"]["detail"]["phoneMin"]}f',
+        f'    const val HERO_DETAIL_PHONE_MAX_DP: Float = {layout["hero"]["detail"]["phoneMax"]}f',
+        f'    const val HERO_DETAIL_TABLET_PORTRAIT_RATIO: Float = {layout["hero"]["detail"]["tabletPortraitRatio"]}f',
+        f'    const val HERO_DETAIL_TABLET_PORTRAIT_MIN_DP: Float = {layout["hero"]["detail"]["tabletPortraitMin"]}f',
+        f'    const val HERO_DETAIL_TABLET_PORTRAIT_MAX_DP: Float = {layout["hero"]["detail"]["tabletPortraitMax"]}f',
+        f'    const val HERO_DETAIL_TABLET_LANDSCAPE_RATIO: Float = {layout["hero"]["detail"]["tabletLandscapeRatio"]}f',
+        f'    const val HERO_DETAIL_TABLET_LANDSCAPE_MIN_DP: Float = {layout["hero"]["detail"]["tabletLandscapeMin"]}f',
+        f'    const val HERO_DETAIL_TABLET_LANDSCAPE_MAX_DP: Float = {layout["hero"]["detail"]["tabletLandscapeMax"]}f',
         f'    const val AMBIENT_FPS: Int = {surfaces["ambientGradient"]["fps"]}',
         "",
         "    val backgroundPresets: List<BackgroundPresetToken> = listOf(",
@@ -307,6 +432,11 @@ def generate_arkts(palette: dict, surfaces: dict, layout: dict, icons: dict, typ
         f'  static readonly PANEL_PADDING_VP: number = {surfaces["panel"]["defaultPadding"]};',
         f'  static readonly PANEL_BORDER_WIDTH_VP: number = {surfaces["panel"]["borderWidth"]};',
         f'  static readonly SHEET_CORNER_RADIUS_VP: number = {surfaces["sheet"]["cornerRadius"]};',
+        f'  static readonly FLOATING_BAR_CORNER_RADIUS_VP: number = {surfaces["navigation"]["floatingBarCornerRadius"]};',
+        f'  static readonly FLOATING_BAR_HEIGHT_VP: number = {surfaces["navigation"]["floatingBarHeight"]};',
+        f'  static readonly PLUS_ONE_BUTTON_SIZE_VP: number = {surfaces["navigation"]["plusOneButtonSize"]};',
+        f'  static readonly POSTER_CORNER_RADIUS_VP: number = {layout["cards"]["posterCornerRadius"]};',
+        f'  static readonly BANNER_CORNER_RADIUS_VP: number = {layout["cards"]["bannerCornerRadius"]};',
         f'  static readonly NAV_BLUR_RADIUS: number = {surfaces["navigation"]["harmonyBackgroundEffectRadius"]};',
         f'  static readonly NAV_BLUR_SATURATION: number = {surfaces["navigation"]["harmonyBackgroundEffectSaturation"]};',
         f'  static readonly NAV_BLUR_BRIGHTNESS: number = {surfaces["navigation"]["harmonyBackgroundEffectBrightness"]};',
@@ -317,9 +447,45 @@ def generate_arkts(palette: dict, surfaces: dict, layout: dict, icons: dict, typ
         f'  static readonly MARGIN_COMPACT_VP: number = {layout["margins"]["compact"]};',
         f'  static readonly MARGIN_WIDE_VP: number = {layout["margins"]["wide"]};',
         f'  static readonly MARGIN_EXPANDED_VP: number = {layout["margins"]["expanded"]};',
+        f'  static readonly BREAKPOINT_COMPACT_MAX_VP: number = {layout["breakpoints"]["compactMax"]};',
         f'  static readonly BREAKPOINT_WIDE_VP: number = {layout["breakpoints"]["wideCanvas"]};',
+        f'  static readonly BREAKPOINT_CARD_TWO_COLUMN_VP: number = {layout["breakpoints"]["cardTwoColumn"]};',
         f'  static readonly BREAKPOINT_TABLET_SPLIT_VP: number = {layout["breakpoints"]["tabletSplit"]};',
         f'  static readonly BREAKPOINT_EXPANDED_VP: number = {layout["breakpoints"]["expandedCanvas"]};',
+        f'  static readonly POSTER_ASPECT_RATIO: number = {layout["grid"]["posterAspectRatio"]};',
+        f'  static readonly BANNER_ASPECT_RATIO: number = {layout["grid"]["bannerAspectRatio"]};',
+        f'  static readonly SQUARE_ASPECT_RATIO: number = {layout["grid"]["squareAspectRatio"]};',
+        f'  static readonly COMPACT_COLLECTION_WIDTH_COMPACT_VP: number = {layout["cards"]["compactCollectionWidth"]["compact"]};',
+        f'  static readonly COMPACT_COLLECTION_WIDTH_WIDE_VP: number = {layout["cards"]["compactCollectionWidth"]["wide"]};',
+        f'  static readonly COMPACT_COLLECTION_WIDTH_EXPANDED_VP: number = {layout["cards"]["compactCollectionWidth"]["expanded"]};',
+        f'  static readonly DISCOVER_POSTER_WIDTH_COMPACT_VP: number = {layout["cards"]["discoverPosterWidth"]["compact"]};',
+        f'  static readonly DISCOVER_POSTER_WIDTH_WIDE_VP: number = {layout["cards"]["discoverPosterWidth"]["wide"]};',
+        f'  static readonly DISCOVER_POSTER_WIDTH_EXPANDED_VP: number = {layout["cards"]["discoverPosterWidth"]["expanded"]};',
+        f'  static readonly DISCOVER_POSTER_WIDTH_ACCESSIBILITY_COMPACT_VP: number = {layout["cards"]["discoverPosterWidth"]["accessibilityCompact"]};',
+        f'  static readonly DISCOVER_POSTER_WIDTH_ACCESSIBILITY_WIDE_VP: number = {layout["cards"]["discoverPosterWidth"]["accessibilityWide"]};',
+        f'  static readonly DISCOVER_CARD_WIDTH_COMPACT_VP: number = {layout["cards"]["discoverCardWidth"]["compact"]};',
+        f'  static readonly DISCOVER_CARD_WIDTH_WIDE_VP: number = {layout["cards"]["discoverCardWidth"]["wide"]};',
+        f'  static readonly DISCOVER_CARD_WIDTH_EXPANDED_VP: number = {layout["cards"]["discoverCardWidth"]["expanded"]};',
+        f'  static readonly DISCOVER_CARD_WIDTH_ACCESSIBILITY_COMPACT_VP: number = {layout["cards"]["discoverCardWidth"]["accessibilityCompact"]};',
+        f'  static readonly DISCOVER_CARD_WIDTH_ACCESSIBILITY_WIDE_VP: number = {layout["cards"]["discoverCardWidth"]["accessibilityWide"]};',
+        f'  static readonly HERO_DISCOVER_PHONE_RATIO: number = {layout["hero"]["discover"]["phoneRatio"]};',
+        f'  static readonly HERO_DISCOVER_PHONE_MIN_VP: number = {layout["hero"]["discover"]["phoneMin"]};',
+        f'  static readonly HERO_DISCOVER_PHONE_MAX_VP: number = {layout["hero"]["discover"]["phoneMax"]};',
+        f'  static readonly HERO_DISCOVER_TABLET_PORTRAIT_RATIO: number = {layout["hero"]["discover"]["tabletPortraitRatio"]};',
+        f'  static readonly HERO_DISCOVER_TABLET_PORTRAIT_MIN_VP: number = {layout["hero"]["discover"]["tabletPortraitMin"]};',
+        f'  static readonly HERO_DISCOVER_TABLET_PORTRAIT_MAX_VP: number = {layout["hero"]["discover"]["tabletPortraitMax"]};',
+        f'  static readonly HERO_DISCOVER_TABLET_LANDSCAPE_RATIO: number = {layout["hero"]["discover"]["tabletLandscapeRatio"]};',
+        f'  static readonly HERO_DISCOVER_TABLET_LANDSCAPE_MIN_VP: number = {layout["hero"]["discover"]["tabletLandscapeMin"]};',
+        f'  static readonly HERO_DISCOVER_TABLET_LANDSCAPE_MAX_VP: number = {layout["hero"]["discover"]["tabletLandscapeMax"]};',
+        f'  static readonly HERO_DETAIL_PHONE_RATIO: number = {layout["hero"]["detail"]["phoneRatio"]};',
+        f'  static readonly HERO_DETAIL_PHONE_MIN_VP: number = {layout["hero"]["detail"]["phoneMin"]};',
+        f'  static readonly HERO_DETAIL_PHONE_MAX_VP: number = {layout["hero"]["detail"]["phoneMax"]};',
+        f'  static readonly HERO_DETAIL_TABLET_PORTRAIT_RATIO: number = {layout["hero"]["detail"]["tabletPortraitRatio"]};',
+        f'  static readonly HERO_DETAIL_TABLET_PORTRAIT_MIN_VP: number = {layout["hero"]["detail"]["tabletPortraitMin"]};',
+        f'  static readonly HERO_DETAIL_TABLET_PORTRAIT_MAX_VP: number = {layout["hero"]["detail"]["tabletPortraitMax"]};',
+        f'  static readonly HERO_DETAIL_TABLET_LANDSCAPE_RATIO: number = {layout["hero"]["detail"]["tabletLandscapeRatio"]};',
+        f'  static readonly HERO_DETAIL_TABLET_LANDSCAPE_MIN_VP: number = {layout["hero"]["detail"]["tabletLandscapeMin"]};',
+        f'  static readonly HERO_DETAIL_TABLET_LANDSCAPE_MAX_VP: number = {layout["hero"]["detail"]["tabletLandscapeMax"]};',
         f'  static readonly AMBIENT_FPS: number = {surfaces["ambientGradient"]["fps"]};',
         "",
         "  /** 跨端统一字号阶梯（fp）。 */",

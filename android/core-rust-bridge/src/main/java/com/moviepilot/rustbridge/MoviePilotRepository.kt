@@ -4887,17 +4887,49 @@ class MoviePilotRepository internal constructor(
                 val tasks = groupedTasks?.mapNotNull { it.asObj() } ?: listOf(job)
                 tasks.map { task ->
                     val file = task["fileitem"].asObj()
+                    val resolvedPath = file?.str("path") ?: task.str("src").orEmpty()
                     TransferQueueItemDto(
                         title = media?.str("title_year") ?: media?.str("title") ?: file?.str("name")
                             ?: task.str("title") ?: file?.str("path") ?: task.str("src").orEmpty(),
-                        src = file?.str("path") ?: task.str("src").orEmpty(),
+                        src = resolvedPath,
                         dest = task.str("target") ?: task.str("dest").orEmpty(),
                         state = task.str("state") ?: "waiting",
                         size = file?.lng("size") ?: 0L,
+                        storage = file?.str("storage").orEmpty(),
+                        type = file?.str("type") ?: "file",
+                        path = resolvedPath,
+                        name = file?.str("name").orEmpty(),
+                        fileItemJson = file?.toString().orEmpty(),
                     )
                 }
             }
         }
+    }
+
+    /**
+     * 从整理队列中移除/取消指定任务（调用 `DELETE /api/v1/transfer/queue`）。
+     * 优先透传服务端下发的完整 `fileitem` JSON，避免缺失存储类型或文件 ID 字段。
+     */
+    suspend fun removeFromTransferQueue(item: TransferQueueItemDto): Pair<Boolean, String> {
+        val path = item.path.ifBlank { item.src }
+        if (path.isBlank()) return false to "文件路径为空，无法取消整理任务"
+        val body = item.fileItemJson.takeIf { it.isNotBlank() } ?: buildJsonObject {
+            put("storage", item.storage.ifBlank { "local" })
+            put("type", item.type.ifBlank { "file" })
+            put("path", path)
+            put("name", item.name.ifBlank { path.substringAfterLast('/') })
+            if (item.size > 0L) put("size", item.size)
+        }.toString()
+        val resp = authedRequest(
+            segments = listOf("transfer", "queue"),
+            method = "DELETE",
+            body = body,
+        ).getOrNull() ?: return false to "请求失败，请检查网络连接"
+        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = obj?.bool("success") ?: (resp.status in 200..299)
+        val msg = obj?.str("message")?.takeIf { it.isNotBlank() }
+            ?: if (ok) "已从整理队列中移除" else "取消失败（HTTP ${resp.status}）"
+        return ok to msg
     }
 
     // ==================== 仪表盘 / 定时服务 / 插件图表 / 系统日志 / 真实诊断 ====================
@@ -5511,13 +5543,18 @@ class MoviePilotRepository internal constructor(
         return ok to msg
     }
 
-    /** 调用服务端真实媒体名称识别接口（`GET /api/v1/media/recognize`）。 */
-    suspend fun recognizeMediaTitle(title: String, subtitle: String = ""): RecognizeResultDto? {
+    /** 调用服务端真实媒体名称识别接口（`GET /api/v1/media/recognize`），支持可选临时自定义识别词。 */
+    suspend fun recognizeMediaTitle(
+        title: String,
+        subtitle: String = "",
+        customWords: String = "",
+    ): RecognizeResultDto? {
         val clean = title.trim()
         if (clean.isEmpty()) return null
         val q = buildList {
             add("title" to clean)
             if (subtitle.isNotBlank()) add("subtitle" to subtitle.trim())
+            if (customWords.isNotBlank()) add("custom_words" to customWords.trim())
         }
         val resp = authedRequest(listOf("media", "recognize"), query = q).getOrNull() ?: return null
         if (resp.status !in 200..299) return null
@@ -5551,6 +5588,53 @@ class MoviePilotRepository internal constructor(
             voteAverage = media?.dbl("vote_average") ?: 0.0,
             posterPath = resolveImageUrl(media?.str("poster_path") ?: media?.str("backdrop_path"), maxWidth = 400),
             overview = media?.str("overview").orEmpty(),
+        )
+    }
+
+    /** 调用服务端过滤规则测试接口（`GET /api/v1/system/ruletest`）。 */
+    suspend fun testFilterRule(
+        title: String,
+        ruleGroupName: String,
+        subtitle: String = "",
+    ): RuleTestResultDto? {
+        val cleanTitle = title.trim()
+        val cleanGroup = ruleGroupName.trim()
+        if (cleanTitle.isEmpty() || cleanGroup.isEmpty()) return null
+        val query = buildList {
+            add("title" to cleanTitle)
+            add("rulegroup_name" to cleanGroup)
+            if (subtitle.isNotBlank()) add("subtitle" to subtitle.trim())
+        }
+        val resp = authedRequest(listOf("system", "ruletest"), query = query).getOrNull() ?: return null
+        if (resp.status !in 200..299) return null
+        val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull() ?: return null
+        val data = root["data"].asObj()
+        val success = root.bool("success") == true
+        val matched = success && (data?.bool("matched") == true)
+        val meta = data?.get("meta_info").asObj()
+        val media = data?.get("media_info").asObj()
+        val ruleGroup = data?.get("rulegroup").asObj()
+        val tags = buildList {
+            data?.str("rulegroup_name")?.takeIf { it.isNotBlank() }?.let { add("规则组：$it") }
+            meta?.str("type")?.takeIf { it.isNotBlank() }?.let { add(it) }
+            meta?.str("season_episode")?.takeIf { it.isNotBlank() }?.let { add(it) }
+            meta?.str("resource_pix")?.takeIf { it.isNotBlank() }?.let { add(it) }
+            meta?.str("edition")?.takeIf { it.isNotBlank() }?.let { add(it) }
+            meta?.str("resource_team")?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }
+        val resolvedTitle = media?.str("title_year")?.takeIf { it.isNotBlank() }
+            ?: media?.str("title")?.takeIf { it.isNotBlank() }
+            ?: meta?.str("name")?.takeIf { it.isNotBlank() }
+            ?: cleanTitle
+        val fallbackMsg = if (matched) resolvedTitle else "当前标题未通过所选优先级规则组"
+        return RuleTestResultDto(
+            matched = matched,
+            priority = data?.int("priority"),
+            ruleGroupName = data?.str("rulegroup_name").orEmpty().ifBlank { cleanGroup },
+            ruleString = ruleGroup?.str("rule_string").orEmpty(),
+            mediaTitle = resolvedTitle,
+            message = root.str("message")?.takeIf { it.isNotBlank() } ?: fallbackMsg,
+            tags = tags,
         )
     }
 
@@ -7831,6 +7915,67 @@ class MoviePilotRepository internal constructor(
     suspend fun fetchCustomWordList(settingKey: String): List<String> {
         val arr = fetchSettingValue(settingKey).asArr() ?: return emptyList()
         return arr.mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } }
+    }
+
+    /**
+     * 读取结构化剧集识别规则表（`EpisodeFormatRuleTable`）。
+     * 完整解析对象数组 `[{name, enabled, order, pattern, min_file_size_mb}]`，并通过 `rawJson` 保留未知扩展键。
+     */
+    suspend fun fetchEpisodeFormatRules(): List<EpisodeFormatRuleDto> {
+        val primary = fetchSettingValue("EpisodeFormatRuleTable")?.asArr()
+        val arr = primary ?: run {
+            val pubResp = authedRequest(listOf("system", "setting", "public", "EpisodeFormatRuleTable")).getOrNull()
+            if (pubResp != null && pubResp.status in 200..299) {
+                extractObject(pubResp.body)?.get("value")?.asArr()
+            } else {
+                null
+            }
+        } ?: return emptyList()
+        return arr.mapIndexedNotNull { idx, elem ->
+            val obj = elem.asObj() ?: return@mapIndexedNotNull null
+            val minSize = obj["min_file_size_mb"]?.asPrim()?.let { prim ->
+                if (prim.content == "null") null else prim.doubleOrNull ?: prim.intOrNull?.toDouble()
+            }
+            EpisodeFormatRuleDto(
+                name = obj.str("name").orEmpty(),
+                enabled = obj.bool("enabled") ?: true,
+                order = obj.int("order") ?: (idx + 1),
+                pattern = obj.str("pattern").orEmpty(),
+                minFileSizeMb = minSize,
+                rawJson = obj.toString(),
+            )
+        }.sortedBy { it.order }
+    }
+
+    /**
+     * 保存结构化剧集识别规则表（`EpisodeFormatRuleTable`）。
+     * 保留每条规则原有的未识别扩展字段，杜绝以扁平字符串数组覆盖破坏后端数据结构。
+     */
+    suspend fun saveEpisodeFormatRules(rules: List<EpisodeFormatRuleDto>): Boolean {
+        val payload = JsonArray(
+            rules.map { rule ->
+                val base = runCatching {
+                    if (rule.rawJson.isNotBlank()) json.parseToJsonElement(rule.rawJson).asObj() else null
+                }.getOrNull()?.toMutableMap() ?: linkedMapOf()
+                base["name"] = JsonPrimitive(rule.name.trim())
+                base["enabled"] = JsonPrimitive(rule.enabled)
+                base["order"] = JsonPrimitive(rule.order)
+                base["pattern"] = JsonPrimitive(rule.pattern.trim())
+                val minSize = rule.minFileSizeMb
+                if (minSize != null) {
+                    val asLong = minSize.toLong()
+                    base["min_file_size_mb"] = if (asLong.toDouble() == minSize) {
+                        JsonPrimitive(asLong)
+                    } else {
+                        JsonPrimitive(minSize)
+                    }
+                } else {
+                    base.remove("min_file_size_mb")
+                }
+                JsonObject(base)
+            },
+        ).toString()
+        return saveSettingValue("EpisodeFormatRuleTable", payload)
     }
 
     // ==================== 工作流 / 插件 / 消息 / Agent ====================

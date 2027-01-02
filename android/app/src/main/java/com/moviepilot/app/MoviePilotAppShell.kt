@@ -105,6 +105,8 @@ import com.moviepilot.designsystem.LocalNativeAppLanguageSelection
 import com.moviepilot.designsystem.LocalSnackbarHostState
 import com.moviepilot.designsystem.NativeLanguagePreferences
 import com.moviepilot.designsystem.nativeSystemLanguage
+import com.moviepilot.designsystem.rememberMoviePilotStrings
+import com.moviepilot.designsystem.rememberReduceMotionEnabled
 import com.moviepilot.designsystem.MainTab
 import com.moviepilot.designsystem.MediaZoomDismissContainer
 import com.moviepilot.designsystem.MediaZoomTransitionController
@@ -366,7 +368,6 @@ internal fun checkRoutePermission(
     if (perms.admin) return null
     return when (route) {
         AppRoute.Users,
-        is AppRoute.MembersAndAuth,
         AppRoute.SystemMonitor,
         AppRoute.SubscribeSearchSettings,
         AppRoute.MediaSourcesSettings,
@@ -500,6 +501,16 @@ fun MoviePilotRootShell(
     }
 
     val isWideCanvas = AdaptiveDeviceLayout.isWideCanvas()
+    val reduceMotion = rememberReduceMotionEnabled()
+    val strings = rememberMoviePilotStrings()
+    val tabScrollToTopNonces = remember {
+        mutableStateMapOf(
+            MainTab.Discover to 0,
+            MainTab.Library to 0,
+            MainTab.Subscribe to 0,
+            MainTab.Dashboard to 0,
+        )
+    }
     val mediaZoomController = remember { MediaZoomTransitionController() }
     var activePlayerRequest by remember { mutableStateOf<MediaPlaybackRequest?>(null) }
     var bgAudioRequest by remember { mutableStateOf<MediaPlaybackRequest?>(null) }
@@ -598,10 +609,25 @@ fun MoviePilotRootShell(
 
     fun onTabBarClick(tab: MainTab) {
         // 始终实时读取 MutableState 中的 selectedTabId，避免 Compose Strong Skipping 记忆化局部函数引用时捕获首帧 Discover 快照。
-        when (resolveMainTabClick(currentTab = currentSelectedTab(), clickedTab = tab, hasSubStack = tabStacks[tab].orEmpty().isNotEmpty())) {
+        val activeTab = currentSelectedTab()
+        val activeList = tabStacks[activeTab].orEmpty()
+        // 当全局搜索位于当前栈顶时，点击任意主 Tab 先弹出全局搜索，再干净落到目标 Tab。
+        if (activeList.lastOrNull()?.route is AppRoute.GlobalSearch) {
+            val popped = activeList.last()
+            popped.searchState?.close()
+            saveableStateHolder.removeState(popped.stateKey)
+            tabStacks[activeTab] = activeList.dropLast(1)
+            if (tab != activeTab) {
+                selectedTabId = tab.id
+            }
+            return
+        }
+        when (resolveMainTabClick(currentTab = activeTab, clickedTab = tab, hasSubStack = tabStacks[tab].orEmpty().isNotEmpty())) {
             MainTabClickAction.SwitchTab -> selectedTabId = tab.id
             MainTabClickAction.ClearActiveStack -> clearTabStack(tab)
-            MainTabClickAction.NoOp -> Unit
+            MainTabClickAction.ScrollToTop -> {
+                tabScrollToTopNonces[tab] = (tabScrollToTopNonces[tab] ?: 0) + 1
+            }
         }
     }
 
@@ -983,7 +1009,7 @@ fun MoviePilotRootShell(
                     return@launch
                 }
             }
-            snackbarHostState.showSnackbar("队列中后续曲目暂未在媒体服务器中找到音频流")
+            snackbarHostState.showSnackbar(strings.text("队列中后续曲目暂未在媒体服务器中找到音频流"))
         }
     }
 
@@ -1059,7 +1085,7 @@ fun MoviePilotRootShell(
             }
             if (req == null) {
                 rawReq.blurayMainPlayback?.close()
-                snackbarHostState.showSnackbar("暂无法解析「${rawReq.title}」的可播放流")
+                snackbarHostState.showSnackbar(strings.text("暂无法解析「${rawReq.title}」的可播放流"))
                 return@launch
             }
             // 异步解析期间可能已登出或切换账号，不得再把旧凭据交给新的外播会话。
@@ -1103,7 +1129,7 @@ fun MoviePilotRootShell(
                             if (bgAudioRequest?.playSessionId == req.playSessionId) {
                                 releaseBackgroundAudio()
                                 if (activePlayerRequest?.isAudio == true) activePlayerRequest = null
-                                scope.launch { snackbarHostState.showSnackbar(reason ?: "播放授权已结束") }
+                                scope.launch { snackbarHostState.showSnackbar(reason ?: strings.text("播放授权已结束")) }
                             }
                         },
                         onStateSnapshot = { _, _, _ -> },
@@ -1118,7 +1144,7 @@ fun MoviePilotRootShell(
                             val next = routes.removeFirstOrNull()
                             if (next == null) {
                                 bgAudioPlaying = false
-                                scope.launch { snackbarHostState.showSnackbar("音频加载失败") }
+                                scope.launch { snackbarHostState.showSnackbar(strings.text("音频加载失败")) }
                             } else bgAudioEngine?.reloadWithRoute(next.url, next.headers)
                         },
                     )
@@ -1203,7 +1229,7 @@ fun MoviePilotRootShell(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                snackbarHostState.showSnackbar("无法启动播放「${req.title}」：${e.message ?: "播放器初始化失败"}")
+                snackbarHostState.showSnackbar(strings.text("无法启动播放「${req.title}」：${e.message ?: strings.text("播放器初始化失败")}"))
             } finally {
                 if (activePlayerRequest?.blurayMainPlayback !== req.blurayMainPlayback) req.blurayMainPlayback?.close()
             }
@@ -1467,7 +1493,7 @@ fun MoviePilotRootShell(
             // 其余业务路由与媒体库/存储深链播放需等待会话进入 Authenticated 后再执行
             val activeSession = session as? SessionState.Authenticated ?: return@LaunchedEffect
             if (!AndroidPushProvider.matchesServerOrigin(incomingDeepLinkOrigin, activeSession.serverUrl)) {
-                snackbarHostState.showSnackbar("这条通知属于其他实例或账号，请切换服务后查看消息中心")
+                snackbarHostState.showSnackbar(strings.text("这条通知属于其他实例或账号，请切换后查看通知中心。"))
                 onConsumeDeepLink()
                 return@LaunchedEffect
             }
@@ -1851,15 +1877,21 @@ fun MoviePilotRootShell(
         Box(modifier = Modifier.fillMaxSize()) {
             Row(modifier = Modifier.fillMaxSize()) {
                 // 1. 宽屏（>= 600dp）常驻左侧 NavigationRail
+                val isSearchTopRoute = currentRoute is AppRoute.GlobalSearch
                 if (showWideRail) {
                     val authed = authSession!!
                     FloatingNavigationRail(
                         selectedTab = selectedTab,
                         navigation = navigation,
                         onTabClick = { onTabBarClick(it) },
-                        onSearchClick = { pushRoute(AppRoute.GlobalSearch()) },
+                        onSearchClick = {
+                            if (currentRoute !is AppRoute.GlobalSearch) {
+                                pushRoute(AppRoute.GlobalSearch())
+                            }
+                        },
                         userAvatarUrl = repository.resolveImageUrl(authed.identity.avatar),
                         userInitial = authed.identity.name.ifBlank { "M" },
+                        searchSelected = isSearchTopRoute,
                     )
                 }
 
@@ -2049,6 +2081,7 @@ fun MoviePilotRootShell(
                                                         when (tab) {
                                                             MainTab.Discover -> DiscoverScreen(
                                                                 repository = repository,
+                                                                scrollToTopNonce = tabScrollToTopNonces[MainTab.Discover] ?: 0,
                                                                 onOpenMedia = ::openMediaSmart,
                                                                 onOpenExplore = { src -> pushRoute(AppRoute.Explore(src)) },
                                                                 onOpenMusicAlbum = { album -> pushRoute(AppRoute.MusicAlbumDetail(album)) },
@@ -2072,6 +2105,7 @@ fun MoviePilotRootShell(
                                                             MainTab.Library -> LibraryHomeScreen(
                                                                 repository = repository,
                                                                 isAdmin = s.permissions.admin,
+                                                                scrollToTopNonce = tabScrollToTopNonces[MainTab.Library] ?: 0,
                                                                 onOpenMedia = ::openMediaSmart,
                                                                 onOpenMediaLibrary = { lib -> pushRoute(AppRoute.MediaServerLibrary(lib)) },
                                                                 onOpenServerDetail = { itemId, server, title, poster ->
@@ -2100,6 +2134,7 @@ fun MoviePilotRootShell(
                                                             MainTab.Subscribe -> SubscriptionsScreen(
                                                                 repository = repository,
                                                                 initialCategory = null,
+                                                                scrollToTopNonce = tabScrollToTopNonces[MainTab.Subscribe] ?: 0,
                                                                 onBack = null,
                                                                 onOpenCalendar = { pushRoute(AppRoute.Calendar) },
                                                                 onOpenCommunity = { pushRoute(AppRoute.SubscribeCommunity) },
@@ -2137,7 +2172,9 @@ fun MoviePilotRootShell(
                                                                 onOpenSites = { pushRoute(AppRoute.Sites) },
                                                                 onOpenPlugins = { pushRoute(AppRoute.Plugins(installedOnly = true)) },
                                                                 onOpenWorkflows = { pushRoute(AppRoute.Workflows) },
-                                                                onOpenMembersAndAuth = { pushRoute(AppRoute.MembersAndAuth(initialTab = 0)) },
+                                                                onOpenMembersAndAuth = {
+                                                                    pushRoute(AppRoute.MembersAndAuth(initialTab = if (s.permissions.admin) 0 else 1))
+                                                                },
                                                                 onOpenSystemMonitor = { pushRoute(AppRoute.SystemMonitor) },
                                                                 onOpenPlaybackSettings = { pushRoute(AppRoute.PlaybackSettings) },
                                                                 onOpenAppearance = { pushRoute(AppRoute.Appearance) },
@@ -2160,7 +2197,7 @@ fun MoviePilotRootShell(
                                                 val enteringSub = targetState.first != AppRoute.TabRoot && initialState.first == AppRoute.TabRoot
                                                 val returningRoot = targetState.first == AppRoute.TabRoot && initialState.first != AppRoute.TabRoot
                                                 when {
-                                                    targetZoomed || initialZoomed -> EnterTransition.None togetherWith ExitTransition.None
+                                                    reduceMotion || targetZoomed || initialZoomed -> EnterTransition.None togetherWith ExitTransition.None
                                                     enteringSub -> (slideInHorizontally(tween(200)) { it / 6 } + fadeIn(tween(180)))
                                                         .togetherWith(fadeOut(tween(120)))
                                                     returningRoot -> fadeIn(tween(140))
@@ -2700,14 +2737,22 @@ fun MoviePilotRootShell(
                     ) {
                         AnimatedVisibility(
                             visible = showMiniMusicBar && bgAudioRequest != null,
-                            enter = fadeIn(tween(180)) + slideInVertically(
-                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
-                                initialOffsetY = { it / 2 },
-                            ),
-                            exit = fadeOut(tween(130)) + slideOutVertically(
-                                animationSpec = tween(150),
-                                targetOffsetY = { it / 2 },
-                            ),
+                            enter = if (reduceMotion) {
+                                EnterTransition.None
+                            } else {
+                                fadeIn(tween(180)) + slideInVertically(
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
+                                    initialOffsetY = { it / 2 },
+                                )
+                            },
+                            exit = if (reduceMotion) {
+                                ExitTransition.None
+                            } else {
+                                fadeOut(tween(130)) + slideOutVertically(
+                                    animationSpec = tween(150),
+                                    targetOffsetY = { it / 2 },
+                                )
+                            },
                         ) {
                             bgAudioRequest?.let { req ->
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -2737,14 +2782,22 @@ fun MoviePilotRootShell(
 
                         AnimatedVisibility(
                             visible = showBottomNav,
-                            enter = fadeIn(tween(200)) + slideInVertically(
-                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
-                                initialOffsetY = { it / 2 },
-                            ),
-                            exit = fadeOut(tween(140)) + slideOutVertically(
-                                animationSpec = tween(160),
-                                targetOffsetY = { it / 2 },
-                            ),
+                            enter = if (reduceMotion) {
+                                EnterTransition.None
+                            } else {
+                                fadeIn(tween(200)) + slideInVertically(
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
+                                    initialOffsetY = { it / 2 },
+                                )
+                            },
+                            exit = if (reduceMotion) {
+                                ExitTransition.None
+                            } else {
+                                fadeOut(tween(140)) + slideOutVertically(
+                                    animationSpec = tween(160),
+                                    targetOffsetY = { it / 2 },
+                                )
+                            },
                         ) {
                             authSession?.let { authed ->
                                 MoviePilotBottomNavigationBar(
@@ -2764,6 +2817,7 @@ fun MoviePilotRootShell(
                                     userAvatarUrl = repository.resolveImageUrl(authed.identity.avatar),
                                     userInitial = authed.identity.name.ifBlank { "M" },
                                     hazeState = navHazeState,
+                                    searchSelected = isSearchTopRoute,
                                 )
                             }
                         }
@@ -2912,7 +2966,7 @@ private fun SaveableStateHolder.PageContent(key: String, content: @Composable ()
 internal enum class MainTabClickAction {
     SwitchTab,
     ClearActiveStack,
-    NoOp,
+    ScrollToTop,
 }
 
 /** 根据当前激活的一级 Tab 与子栈状态判定点击底部/侧栏导航项应执行的动作。 */
@@ -2923,5 +2977,5 @@ internal fun resolveMainTabClick(
 ): MainTabClickAction = when {
     clickedTab != currentTab -> MainTabClickAction.SwitchTab
     hasSubStack -> MainTabClickAction.ClearActiveStack
-    else -> MainTabClickAction.NoOp
+    else -> MainTabClickAction.ScrollToTop
 }

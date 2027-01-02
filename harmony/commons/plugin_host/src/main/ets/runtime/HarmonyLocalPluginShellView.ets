@@ -1,7 +1,7 @@
 import { webview } from '@kit.ArkWeb';
 import { http } from '@kit.NetworkKit';
 import { common } from '@kit.AbilityKit';
-import { RustCoreBridge } from '@moviepilot/core_rust_bridge';
+import { MoviePilotRepository, RustCoreBridge, harmonyPermissionAllows } from '@moviepilot/core_rust_bridge';
 import { HarmonyAppearanceStore, HarmonyThemeColors, mpPrimaryText, mpSecondaryText } from '@moviepilot/design_system';
 import {
   HarmonyPluginBridgeJsProxy,
@@ -44,6 +44,10 @@ export struct HarmonyLocalPluginShellView {
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) @Watch('onVisualChanged') accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_PURE_BLACK) @Watch('onVisualChanged') pureBlack: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) @Watch('onLocaleChanged') locale: string = 'zh-CN';
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_TOP_VP) safeTopVp: number = 0;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_BOTTOM_VP) safeBottomVp: number = 0;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_LEFT_VP) safeLeftVp: number = 0;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_RIGHT_VP) safeRightVp: number = 0;
 
   @Prop pluginId: string = '';
   @Prop pluginName: string = '';
@@ -303,6 +307,11 @@ export struct HarmonyLocalPluginShellView {
       }
       const virtualEntryUrl = `${HarmonyLocalPluginShellView.VIRTUAL_ORIGIN}${plan.virtual_entry_path}`;
       const tokens = buildHarmonyPluginVisualTokens(this.isDark, this.paletteId, this.accentHex, this.pureBlack);
+      const repo = MoviePilotRepository.shared();
+      const permState = repo.currentPermissionState();
+      const isSu = repo.currentIsSuperuser() || this.isSuperuser;
+      const realUserId = repo.currentUserId();
+      const realLevel = repo.currentUserLevel();
       const mountObj: Record<string, Object> = {
         'mountId': `ohos_${Date.now()}`,
         'pluginId': this.pluginId,
@@ -312,19 +321,26 @@ export struct HarmonyLocalPluginShellView {
         'showSwitch': this.pluginHasPage,
         'locale': this.locale || 'zh-CN',
         'visualTokens': tokens,
-        'safeArea': { 'top': 0, 'bottom': 16, 'left': 0, 'right': 0 } as Record<string, Object>,
+        'safeArea': {
+          'top': Math.max(0, Math.round(this.safeTopVp)),
+          'bottom': Math.max(0, Math.round(this.safeBottomVp)),
+          'left': Math.max(0, Math.round(this.safeLeftVp)),
+          'right': Math.max(0, Math.round(this.safeRightVp))
+        } as Record<string, Object>,
         'user': {
-          'id': 1,
-          'superUser': this.isSuperuser,
-          'userName': this.userName,
+          'id': realUserId,
+          'superUser': isSu,
+          'userName': this.userName || repo.currentUserName(),
           'avatar': this.userAvatar,
-          'level': 2,
+          'level': realLevel,
           'permissions': {
-            'discovery': true,
-            'search': true,
-            'subscribe': true,
-            'manage': true,
-            'admin': this.isSuperuser
+            'discovery': isSu || harmonyPermissionAllows(permState, { category: 'discovery' }),
+            'search': isSu || harmonyPermissionAllows(permState, { category: 'search' }),
+            'subscribe': isSu || harmonyPermissionAllows(permState, { category: 'subscribe' }),
+            'manage': isSu || harmonyPermissionAllows(permState, { category: 'manage' }),
+            'library': isSu || harmonyPermissionAllows(permState, { category: 'library' }),
+            'agent': isSu || harmonyPermissionAllows(permState, { category: 'agent' }),
+            'admin': isSu
           } as Record<string, Object>
         } as Record<string, Object>
       };

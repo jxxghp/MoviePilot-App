@@ -346,22 +346,47 @@ private struct NativeDiscoverHeroBackdropStrip: View {
   let zoomNamespace: Namespace.ID?
   let artwork: (String?, NativeDiscoverArtworkRole, Bool) -> AnyView
 
+  @Environment(\.colorScheme) private var colorScheme
+  @ObservedObject private var appearance = NativeAppearanceStore.shared
+
   /// 只渲染当前页及左右相邻页：既保证滑动中两张图无缝衔接，也让下一张背景提前就绪；首尾回弹时背景保持不动。
   var body: some View {
     let upperBound = CGFloat(max(items.count - 1, 0))
     let position = min(max(pager.position ?? CGFloat(fallbackIndex), 0), upperBound)
     let center = Int(position.rounded())
+    let isLight = colorScheme == .light
     ZStack {
       ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
         if abs(index - center) <= 1 {
-          artwork(item.backdropReference, .backdrop, false)
-            .frame(width: width, height: height)
-            .scaleEffect(scale, anchor: UnitPoint(x: 0.5, y: 0.38))
-            .clipped()
-            .nativeMediaZoomSource(
-              id: "discover-hero|\(index)|\(item.id)", in: zoomNamespace, cornerRadius: 0
-            )
-            .offset(x: (CGFloat(index) - position) * width)
+          Group {
+            if let ref = item.backdropReference,
+              !ref.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+              artwork(ref, .backdrop, false)
+            } else {
+              LinearGradient(
+                colors: isLight
+                  ? [
+                    appearance.accentColor.opacity(0.18),
+                    NativeTheme.topVeilColor(for: .light, appearance: appearance).opacity(0.82),
+                    NativeTheme.topVeilColor(for: .light, appearance: appearance),
+                  ]
+                  : [
+                    appearance.accentColor.opacity(0.26),
+                    Color(red: 14 / 255, green: 15 / 255, blue: 24 / 255),
+                  ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+              )
+            }
+          }
+          .frame(width: width, height: height)
+          .scaleEffect(scale, anchor: UnitPoint(x: 0.5, y: 0.38))
+          .clipped()
+          .nativeMediaZoomSource(
+            id: "discover-hero|\(index)|\(item.id)", in: zoomNamespace, cornerRadius: 0
+          )
+          .offset(x: (CGFloat(index) - position) * width)
         }
       }
     }
@@ -427,6 +452,7 @@ struct NativeDiscoverPage: View {
   let loadingRailIDs: Set<String>
   let zoomNamespace: Namespace.ID?
   let onHeroIndexChanged: ((Int) -> Void)?
+  let scrollToTopToken: Int
   let onRefresh: (() async -> Void)?
   let onRetry: () -> Void
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -467,6 +493,7 @@ struct NativeDiscoverPage: View {
     loadingRailIDs: Set<String> = [],
     zoomNamespace: Namespace.ID? = nil,
     onHeroIndexChanged: ((Int) -> Void)? = nil,
+    scrollToTopToken: Int = 0,
     onRefresh: (() async -> Void)? = nil,
     onRetry: @escaping () -> Void = {}
   ) {
@@ -492,6 +519,7 @@ struct NativeDiscoverPage: View {
     self.loadingRailIDs = loadingRailIDs
     self.zoomNamespace = zoomNamespace
     self.onHeroIndexChanged = onHeroIndexChanged
+    self.scrollToTopToken = scrollToTopToken
     self.onRefresh = onRefresh
     self.onRetry = onRetry
   }
@@ -559,76 +587,88 @@ struct NativeDiscoverPage: View {
               .ignoresSafeArea(edges: .top)
           }
         }
-        ScrollView {
-          VStack(spacing: isCompactLandscape ? 16 : 24) {
-            if !hasContent && content.isLoading {
-              NativeDiscoverSkeletonView(
-                heroHeight: heroHeight,
-                posterWidth: NativeDeviceLayout.discoverPosterWidth(
-                  for: viewportWidth, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize),
-                cardWidth: NativeDeviceLayout.discoverCardWidth(
-                  for: viewportWidth, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize),
-                horizontalMargin: NativeDeviceLayout.horizontalMargin(for: viewportWidth),
-                isCompactLandscape: isCompactLandscape,
-                rendersHeroBackdrop: false
-              )
-              .transition(.opacity)
-            } else {
-              if !content.featuredItems.isEmpty {
-                heroCarousel(
-                  height: heroHeight, originX: carouselOriginX,
-                  isCompactLandscape: isCompactLandscape)
-              }
-              // 发现页纵向仅包含有限个模块（横向滚动栏已各自使用 LazyHStack），
-              // 直接使用 VStack 避免 iPad 宽屏下嵌套于 VStack+ScrollView 内的 LazyVStack 触发无限布局循环。
-              VStack(alignment: .leading, spacing: 26) {
-                if isPreview, content.featuredItems.isEmpty {
-                  previewMarker.padding(.horizontal, horizontalMargin)
+        ScrollViewReader { scrollProxy in
+          ScrollView {
+            VStack(spacing: isCompactLandscape ? 16 : 24) {
+              Color.clear.frame(height: 0).id("native-discover-scroll-top")
+              if !hasContent && content.isLoading {
+                NativeDiscoverSkeletonView(
+                  heroHeight: heroHeight,
+                  posterWidth: NativeDeviceLayout.discoverPosterWidth(
+                    for: viewportWidth, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize),
+                  cardWidth: NativeDeviceLayout.discoverCardWidth(
+                    for: viewportWidth, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize),
+                  horizontalMargin: NativeDeviceLayout.horizontalMargin(for: viewportWidth),
+                  isCompactLandscape: isCompactLandscape,
+                  rendersHeroBackdrop: false
+                )
+                .transition(.opacity)
+              } else {
+                if !content.featuredItems.isEmpty {
+                  heroCarousel(
+                    height: heroHeight, originX: carouselOriginX,
+                    isCompactLandscape: isCompactLandscape)
                 }
-                if hasContent {
-                  orderedSections(populatedRails: populatedRails, hasLibrary: hasLibrary)
-                  if let onManageModules {
-                    HStack {
-                      Spacer()
-                      Button(action: onManageModules) {
-                        Label(t("管理发现模块"), systemImage: "slider.horizontal.3")
-                          .font(.footnote.weight(.medium))
-                          .foregroundStyle(.primary.opacity(0.82))
-                          .padding(.horizontal, 16)
-                          .padding(.vertical, 10)
-                          .background {
-                            Capsule()
-                              .fill(.primary.opacity(0.09))
-                              .overlay {
-                                Capsule().strokeBorder(.primary.opacity(0.16), lineWidth: 0.6)
-                              }
-                          }
-                      }
-                      .buttonStyle(.plain)
-                      .accessibilityIdentifier("native-discover-manage-modules")
-                      Spacer()
-                    }
-                    .padding(.top, 4)
+                // 发现页纵向仅包含有限个模块（横向滚动栏已各自使用 LazyHStack），
+                // 直接使用 VStack 避免 iPad 宽屏下嵌套于 VStack+ScrollView 内的 LazyVStack 触发无限布局循环。
+                VStack(alignment: .leading, spacing: 26) {
+                  if isPreview, content.featuredItems.isEmpty {
+                    previewMarker.padding(.horizontal, horizontalMargin)
                   }
-                }
-                if !hasContent || content.loadFailed {
-                  discoveryStatus.padding(.horizontal, horizontalMargin)
+                  if hasContent {
+                    orderedSections(populatedRails: populatedRails, hasLibrary: hasLibrary)
+                    if let onManageModules {
+                      HStack {
+                        Spacer()
+                        Button(action: onManageModules) {
+                          Label(t("管理发现模块"), systemImage: "slider.horizontal.3")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.primary.opacity(0.82))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background {
+                              Capsule()
+                                .fill(.primary.opacity(0.09))
+                                .overlay {
+                                  Capsule().strokeBorder(.primary.opacity(0.16), lineWidth: 0.6)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("native-discover-manage-modules")
+                        Spacer()
+                      }
+                      .padding(.top, 4)
+                    }
+                  }
+                  if !hasContent || content.loadFailed {
+                    discoveryStatus.padding(.horizontal, horizontalMargin)
+                  }
                 }
               }
             }
+            .animation(.easeOut(duration: 0.24), value: hasContent)
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 28)
+            .modifier(NativeDiscoverLegacyScrollProbe())
           }
-          .animation(.easeOut(duration: 0.24), value: hasContent)
-          .frame(maxWidth: .infinity)
-          .padding(.bottom, 28)
-          .modifier(NativeDiscoverLegacyScrollProbe())
+          .coordinateSpace(name: "native-discover-scroll")
+          .scrollIndicators(.hidden)
+          .refreshable { await onRefresh?() }
+          .modifier(NativeDiscoverScrollClipping())
+          .modifier(NativeSoftTopScrollEdge(isActive: eased > 0.01))
+          .ignoresSafeArea(edges: .top)
+          .modifier(NativeDiscoverScrollObservation(offset: $scrollOffset))
+          .onChange(of: scrollToTopToken) { _ in
+            if reduceMotion {
+              scrollProxy.scrollTo("native-discover-scroll-top", anchor: .top)
+            } else {
+              withAnimation(.easeOut(duration: 0.28)) {
+                scrollProxy.scrollTo("native-discover-scroll-top", anchor: .top)
+              }
+            }
+          }
         }
-        .coordinateSpace(name: "native-discover-scroll")
-        .scrollIndicators(.hidden)
-        .refreshable { await onRefresh?() }
-        .modifier(NativeDiscoverScrollClipping())
-        .modifier(NativeSoftTopScrollEdge(isActive: eased > 0.01))
-        .ignoresSafeArea(edges: .top)
-        .modifier(NativeDiscoverScrollObservation(offset: $scrollOffset))
         if #available(iOS 26, *) {
           // iOS 26+ 统一由 NativeSoftTopScrollEdge 提供纯通透系统软边缘模糊，不再叠加静态染色蒙层。
         } else if eased > 0.005, viewport.safeAreaInsets.top > 0 {
@@ -781,9 +821,9 @@ struct NativeDiscoverPage: View {
       LinearGradient(
         stops: isLight
           ? [
-            .init(color: .clear, location: 0.34),
-            .init(color: fadeBase.opacity(0.58), location: 0.60),
-            .init(color: fadeBase.opacity(0.92), location: 0.80),
+            .init(color: .clear, location: 0.30),
+            .init(color: fadeBase.opacity(0.66), location: 0.56),
+            .init(color: fadeBase.opacity(0.95), location: 0.78),
             .init(color: fadeBase, location: 1),
           ]
           : [
@@ -984,13 +1024,15 @@ struct NativeDiscoverPage: View {
       if !item.subtitle.isEmpty {
         Text(item.subtitle)
           .font(isCompactLandscape ? .footnote.weight(.medium) : .subheadline.weight(.medium))
-          .foregroundStyle(isLight ? Color.primary.opacity(0.80) : Color.white.opacity(0.86))
+          .foregroundStyle(isLight ? Color.primary.opacity(0.84) : Color.white.opacity(0.86))
+          .shadow(color: isLight ? .white.opacity(0.76) : .clear, radius: 6, y: 0)
           .lineLimit(1)
       }
       if !item.synopsis.isEmpty {
         Text(item.synopsis)
           .font(.footnote)
-          .foregroundStyle(isLight ? Color.secondary : Color.white.opacity(0.76))
+          .foregroundStyle(isLight ? Color.primary.opacity(0.74) : Color.white.opacity(0.76))
+          .shadow(color: isLight ? .white.opacity(0.72) : .clear, radius: 6, y: 0)
           .lineLimit(isCompactLandscape ? 1 : 2)
       }
       ViewThatFits(in: .horizontal) {
@@ -2132,8 +2174,16 @@ struct NativeHeroPosterTitleView: View {
       .lineSpacing(isCompactLandscape ? 1.5 : 3)
       .lineLimit(isAccessibilitySize ? nil : (isCompactLandscape ? 1 : 2))
       .minimumScaleFactor(isAccessibilitySize ? 1.0 : 0.72)
-      .shadow(color: isLight ? .clear : .black.opacity(0.68), radius: 14, y: 4)
-      .shadow(color: isLight ? .clear : .black.opacity(0.32), radius: 4, y: 1)
+      .shadow(
+        color: isLight ? .white.opacity(0.78) : .black.opacity(0.68),
+        radius: isLight ? 8 : 14,
+        y: isLight ? 0 : 4
+      )
+      .shadow(
+        color: isLight ? .white.opacity(0.45) : .black.opacity(0.32),
+        radius: isLight ? 2 : 4,
+        y: 1
+      )
       .fixedSize(horizontal: false, vertical: true)
   }
 }
@@ -2157,6 +2207,7 @@ struct NativeDiscoverLogoBanner: View {
   var textAlignment: TextAlignment = .center
   var fallbackColor: Color? = nil
   @ObservedObject private var mediaLanguageStore = NativeMediaLanguageStore.shared
+  @Environment(\.colorScheme) private var colorScheme
   @State private var logoImage: NativeImageAsset?
 
   var body: some View {
@@ -2185,7 +2236,12 @@ struct NativeDiscoverLogoBanner: View {
       if let resolved {
         NativeImageView(asset: resolved, contentMode: .fit)
           .frame(maxWidth: maxWidth, maxHeight: maxHeight)
-          .shadow(color: .black.opacity(0.55), radius: 12, y: 4)
+          .shadow(
+            color: colorScheme == .light ? .black.opacity(0.42) : .black.opacity(0.55),
+            radius: colorScheme == .light ? 10 : 12,
+            x: 0,
+            y: colorScheme == .light ? 2 : 4
+          )
           .accessibilityLabel(fallbackTitle)
       } else {
         NativeHeroPosterTitleView(

@@ -1,5 +1,6 @@
 package com.moviepilot.tv
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +26,9 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -34,8 +38,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import android.widget.Toast
+import com.moviepilot.designsystem.moviePilotText
+import com.moviepilot.rustbridge.PopularSubscriptionFilters
+import com.moviepilot.rustbridge.SessionState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,10 +94,17 @@ fun TvSubscribeScreen(
     onBackdropChanged: (String?) -> Unit,
     onDiscover: () -> Unit,
     onSelectSubscription: (SubscribeItemDto) -> Unit,
+    onOpenMedia: ((MediaCardItem) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val gridState = rememberLazyGridState()
     val pageSize = 24
+    var showPopularWall by remember { mutableStateOf(false) }
+    var popularType by remember { mutableStateOf("电视剧") }
+    var popularItems by remember { mutableStateOf<List<MediaCardItem>>(emptyList()) }
+    var popularLoading by remember { mutableStateOf(false) }
+    var pendingPopularCard by remember { mutableStateOf<MediaCardItem?>(null) }
     var filter by remember(cache) { mutableStateOf(cache?.subscribeFilter ?: "全部") }
     var sortMode by remember { mutableStateOf(SubscribeSortMode.DATE_DESC) }
     var searchKeyword by remember { mutableStateOf("") }
@@ -258,6 +276,178 @@ fun TvSubscribeScreen(
 
     val filtered = items
 
+    BackHandler(enabled = showPopularWall && pendingPopularCard == null) {
+        showPopularWall = false
+    }
+
+    LaunchedEffect(showPopularWall, popularType, repository) {
+        if (!showPopularWall) return@LaunchedEffect
+        popularLoading = true
+        val auth = repository.session.value as? SessionState.Authenticated
+        val loaded = if (auth != null) {
+            repository.fetchSubscribePopular(
+                type = popularType,
+                page = 1,
+                filters = PopularSubscriptionFilters(),
+                owner = auth,
+            ).getOrNull()?.items.orEmpty()
+        } else {
+            emptyList()
+        }.ifEmpty {
+            val fallbackType = if (popularType == "电影") "tmdb_movies" else "tmdb_tvs"
+            runCatching { repository.fetchExplore(fallbackType, 1) }.getOrDefault(emptyList())
+        }
+        popularItems = loaded
+        popularLoading = false
+        val first = loaded.firstOrNull()
+        onBackdropChanged(first?.backdropPath?.takeIf { it.isNotBlank() } ?: first?.posterPath)
+    }
+
+    if (showPopularWall) {
+        val popularBackFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { popularBackFocus.requestFocus() }
+        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 48.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    TvGlassPillButton(
+                        text = moviePilotText("返回"),
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        modifier = Modifier.focusRequester(popularBackFocus),
+                        onClick = { showPopularWall = false },
+                    )
+                    Text(moviePilotText("发现订阅"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    TvSegmentedBar(
+                        items = listOf("电视剧", "电影"),
+                        selected = popularType,
+                        labelOf = { it },
+                        onSelect = { popularType = it },
+                    )
+                    Spacer(Modifier.weight(1f))
+                    TvGlassPillButton(
+                        text = moviePilotText("搜索"),
+                        icon = Icons.Rounded.Search,
+                        onClick = onDiscover,
+                    )
+                }
+
+                when {
+                    popularLoading && popularItems.isEmpty() -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = TvPalette.PrimaryFill)
+                        }
+                    }
+                    popularItems.isEmpty() -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                Text("暂无热门订阅推荐，可尝试按片名搜索。", color = TvPalette.TextSecondary, fontSize = 15.sp)
+                                TvGlassPillButton(
+                                    text = "前往搜索",
+                                    icon = Icons.Rounded.Search,
+                                    primary = true,
+                                    onClick = onDiscover,
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(6),
+                            contentPadding = PaddingValues(horizontal = 48.dp, vertical = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(22.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(popularItems, key = { "pop_${it.resolvedId}_${it.title}_${it.year}" }) { card ->
+                                val badgeText = when {
+                                    card.popularityCount > 0 -> "${card.popularityCount} 订阅"
+                                    card.voteAverage > 0.0 -> "★ ${"%.1f".format(card.voteAverage)}"
+                                    else -> ""
+                                }
+                                TvPosterCard(
+                                    title = card.title,
+                                    subtitle = card.year.ifBlank { card.type },
+                                    imageUrl = card.posterPath ?: card.backdropPath,
+                                    badge = badgeText,
+                                    onFocused = { onBackdropChanged(card.backdropPath?.takeIf { it.isNotBlank() } ?: card.posterPath) },
+                                    onClick = { pendingPopularCard = card },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val selectedCard = pendingPopularCard
+            if (selectedCard != null) {
+                val cardSub = listOf(
+                    selectedCard.type,
+                    selectedCard.year,
+                    if (selectedCard.voteAverage > 0.0) "★ ${"%.1f".format(selectedCard.voteAverage)}" else "",
+                ).filter { it.isNotBlank() }.joinToString(" · ")
+                TvActionSheetDialog(
+                    title = selectedCard.title,
+                    subtitle = cardSub,
+                    posterUrl = selectedCard.posterPath ?: selectedCard.backdropPath,
+                    onDismiss = { pendingPopularCard = null },
+                    actions = buildList {
+                        add(
+                            TvSheetAction(
+                                label = moviePilotText("添加订阅"),
+                                icon = Icons.Rounded.BookmarkAdd,
+                                primary = true,
+                                onClick = {
+                                    scope.launch {
+                                        val draft = SubscribeItemDto(
+                                            name = selectedCard.title,
+                                            year = selectedCard.year,
+                                            type = selectedCard.type.ifBlank { popularType },
+                                            season = selectedCard.season,
+                                            poster = selectedCard.posterPath,
+                                            backdrop = selectedCard.backdropPath,
+                                            mediaSource = selectedCard.source,
+                                            mediaId = selectedCard.tmdbId?.toString()
+                                                ?: selectedCard.doubanId
+                                                ?: selectedCard.mediaId.orEmpty(),
+                                        )
+                                        val (ok, msg, _) = repository.createQuickSubscription(draft)
+                                        Toast.makeText(
+                                            context,
+                                            msg.ifBlank { if (ok) "已添加「${selectedCard.title}」订阅" else "添加订阅失败" },
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                        if (ok) loadPage(reset = true)
+                                    }
+                                },
+                            ),
+                        )
+                        if (onOpenMedia != null) {
+                            add(
+                                TvSheetAction(
+                                    label = "查看影片详情",
+                                    icon = Icons.Rounded.Info,
+                                    onClick = { onOpenMedia(selectedCard) },
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+        return
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         // 第一行：分类分段胶囊 + 搜索框 + 计数与刷新（确保 1080p 960dp 宽屏下任何按钮均不溢出裁剪）
         Row(
@@ -372,7 +562,7 @@ fun TvSubscribeScreen(
                 },
             )
 
-            TvGlassPillButton(text = "＋ 发现订阅", onClick = onDiscover)
+            TvGlassPillButton(text = "＋ ${moviePilotText("发现订阅")}", onClick = { showPopularWall = true })
         }
 
         if (isBatchMode) {
@@ -727,34 +917,43 @@ fun TvCalendarScreen(
                 var focused by remember { mutableStateOf(false) }
                 val bg = when {
                     focused -> Color.White
-                    isSelected -> TvPalette.PrimaryFill
+                    isSelected -> TvPalette.Accent.copy(alpha = 0.28f)
                     else -> Color(0x14FFFFFF)
                 }
-                val titleColor = if (focused || isSelected) TvPalette.PrimaryInk else Color.White
-                val subColor = if (focused || isSelected) TvPalette.PrimaryInk.copy(alpha = 0.65f) else TvPalette.TextMuted
+                val borderColor = when {
+                    focused -> Color.White
+                    isSelected -> TvPalette.Accent.copy(alpha = 0.85f)
+                    else -> Color(0x14FFFFFF)
+                }
+                val titleColor = if (focused) TvPalette.PrimaryInk else Color.White
+                val subColor = when {
+                    focused -> TvPalette.PrimaryInk.copy(alpha = 0.72f)
+                    isSelected -> TvPalette.TextPrimary
+                    else -> TvPalette.TextMuted
+                }
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(16.dp))
                         .background(bg)
-                        .border(0.7.dp, if (isSelected || focused) Color.White else Color(0x14FFFFFF), RoundedCornerShape(16.dp))
+                        .border(if (focused || isSelected) 1.4.dp else 0.7.dp, borderColor, RoundedCornerShape(16.dp))
                         .onFocusChanged { focused = it.isFocused }
                         .clickable { selectedDate = day }
                         .padding(vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(chineseWeekday(day.dayOfWeek), color = subColor, fontSize = 11.5.sp)
+                    Text(chineseWeekday(day.dayOfWeek), color = subColor, fontSize = 12.5.sp)
                     Text("${day.dayOfMonth}", color = titleColor, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         if (count > 0) {
-                            Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(TvPalette.Accent))
-                            Text("$count 项", color = subColor, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(if (focused) TvPalette.Accent else Color.White))
+                            Text("$count 项", color = subColor, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                         } else {
-                            Text("—", color = subColor.copy(alpha = 0.5f), fontSize = 11.sp)
+                            Text("—", color = subColor.copy(alpha = 0.55f), fontSize = 12.5.sp)
                         }
                     }
                 }
@@ -884,7 +1083,7 @@ private fun TvCalendarHorizontalCard(
             Text(
                 text = listOf(entry.airDate, entry.type).filter { it.isNotBlank() }.joinToString(" · "),
                 color = TvPalette.TextMuted,
-                fontSize = 11.5.sp,
+                fontSize = 12.5.sp,
             )
             Text(
                 text = entry.title,

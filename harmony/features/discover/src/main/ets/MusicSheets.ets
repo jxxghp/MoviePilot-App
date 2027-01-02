@@ -18,6 +18,7 @@ import {
   NativeAdaptivePill,
   mpPrimaryText,
   mpSecondaryText,
+  mpOnAccentText,
   HarmonyDynamicLight
 } from '@moviepilot/design_system';
 import {
@@ -232,11 +233,60 @@ export struct MusicAlbumArtistSheetHost {
     return queue;
   }
 
-  /** 曲目清单完整且每首均在库中时才允许播放整张专辑。 */
+  /** 点击订阅按钮时，已订阅态先弹出系统确认对话框防止误取消。 */
+  private onSubscribeButtonTap(): void {
+    const detail = this.albumDetail;
+    if (!detail || this.mutatingSubscribe) {
+      return;
+    }
+    if (!this.isSubscribed) {
+      this.handleToggleSubscribe().catch(() => {});
+      return;
+    }
+    try {
+      this.getUIContext().showAlertDialog({
+        title: harmonyText(this.locale, this.getUIContext(), '取消订阅专辑'),
+        message: harmonyText(this.locale, this.getUIContext(), '确定取消订阅「%@」吗？取消后将不再自动追踪该专辑更新。', detail.title),
+        autoCancel: true,
+        primaryButton: {
+          value: harmonyText(this.locale, this.getUIContext(), '保留'),
+          action: () => {}
+        },
+        secondaryButton: {
+          value: harmonyText(this.locale, this.getUIContext(), '取消订阅'),
+          fontColor: '#E84855',
+          action: () => {
+            this.handleToggleSubscribe().catch(() => {});
+          }
+        }
+      });
+    } catch {
+      this.handleToggleSubscribe().catch(() => {});
+    }
+  }
+
+  /** 曲目清单完整且每首均在库中时返回 true（完整专辑匹配契约）。 */
   private canPlayAlbum(): boolean {
     const album = this.albumDetail;
     return album !== null && album.tracks.length > 0 && album.tracks.length >= album.totalTracks &&
       this.libraryTracks.size === album.tracks.length;
+  }
+
+  /** 只要专辑内至少匹配到一首库内曲目即可按序连播全部已匹配曲目。 */
+  private canPlayMatchedTracks(): boolean {
+    return this.albumDetail !== null && this.albumDetail.tracks.length > 0 && this.libraryTracks.size > 0;
+  }
+
+  /** 返回当前专辑中第一首已入库曲目的下标，无匹配返回 -1。 */
+  private firstPlayableTrackIndex(): number {
+    const album = this.albumDetail;
+    if (!album) { return -1; }
+    for (let i = 0; i < album.tracks.length; i++) {
+      if (this.libraryTracks.has(i)) {
+        return i;
+      }
+    }
+    return -1;
   }
 
   /** 只在实际点击时按库内身份申请音频流；切换专辑、账号或关闭详情后丢弃旧回执。 */
@@ -363,32 +413,38 @@ export struct MusicAlbumArtistSheetHost {
         .width('100%')
         .padding({ left: 18, right: 18 })
 
-        // 主操作行：播放全部 + 订阅切换
+        // 主操作行：播放全部（支持部分入库按序连播） + 订阅切换
         Row({ space: 10 }) {
-          if (this.canPlayAlbum()) {
+          if (this.canPlayMatchedTracks()) {
             Row({ space: 6 }) {
-              if (this.resolvingTrackIdx === 0) {
+              if (this.resolvingTrackIdx !== -1 && this.resolvingTrackIdx === this.firstPlayableTrackIndex()) {
                 LoadingProgress()
                   .width(16)
                   .height(16)
-                  .color(Color.White)
+                  .color(mpOnAccentText(this.accentHex))
               } else {
                 SymbolGlyph($r('sys.symbol.play_fill'))
                   .fontSize(16)
-                  .fontColor([Color.White])
+                  .fontColor([mpOnAccentText(this.accentHex)])
               }
-              Text(harmonyText(this.locale, this.getUIContext(), '播放全部'))
+              Text(this.canPlayAlbum()
+                ? harmonyText(this.locale, this.getUIContext(), '播放全部')
+                : harmonyText(this.locale, this.getUIContext(), '播放已入库 (%d)', this.libraryTracks.size))
                 .fontSize(14)
                 .fontWeight(FontWeight.Bold)
-                .fontColor(Color.White)
+                .fontColor(mpOnAccentText(this.accentHex))
             }
             .layoutWeight(1)
             .height(42)
             .justifyContent(FlexAlign.Center)
             .borderRadius(21)
             .backgroundColor(this.accentHex)
+            .accessibilityText(harmonyText(this.locale, this.getUIContext(), '播放全部已匹配曲目'))
             .onClick(() => {
-              this.playAlbumTrackAt(0).catch(() => {});
+              const firstIdx = this.firstPlayableTrackIndex();
+              if (firstIdx >= 0) {
+                this.playAlbumTrackAt(firstIdx).catch(() => {});
+              }
             })
           }
 
@@ -405,8 +461,9 @@ export struct MusicAlbumArtistSheetHost {
           .height(42)
           .borderRadius(21)
           .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+          .accessibilityText(harmonyText(this.locale, this.getUIContext(), this.isSubscribed ? '取消订阅专辑' : '订阅专辑'))
           .onClick(() => {
-            this.handleToggleSubscribe().catch(() => {});
+            this.onSubscribeButtonTap();
           })
         }
         .width('100%')
@@ -481,6 +538,7 @@ export struct MusicAlbumArtistSheetHost {
                 .borderRadius(14)
                 .backgroundColor(HarmonyThemeColors.card(this.isDark))
                 .enabled(this.libraryTracks.has(idx))
+                .accessibilityText(this.libraryTracks.has(idx) ? `播放曲目 ${tr.title}` : `曲目 ${tr.title}（未入库）`)
                 .onClick(() => {
                   this.playAlbumTrackAt(idx).catch(() => {});
                 })
@@ -673,8 +731,10 @@ export struct MusicAlbumArtistSheetHost {
         }
         .width(30)
         .height(30)
+        .responseRegion({ x: -9, y: -9, width: 48, height: 48 })
         .borderRadius(15)
         .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+        .accessibilityText('关闭')
         .onClick(() => {
           this.visible = false;
         })
@@ -901,8 +961,10 @@ export struct LibrarySeriesEpisodeSheetHost {
         }
         .width(30)
         .height(30)
+        .responseRegion({ x: -9, y: -9, width: 48, height: 48 })
         .borderRadius(15)
         .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+        .accessibilityText('关闭')
         .onClick(() => {
           this.visible = false;
         })
@@ -1004,6 +1066,7 @@ export struct LibrarySeriesEpisodeSheetHost {
               .padding({ left: 14, right: 14, top: 11, bottom: 11 })
               .borderRadius(14)
               .backgroundColor(HarmonyThemeColors.card(this.isDark))
+              .accessibilityText(`播放第 ${ep.episodeNumber > 0 ? ep.episodeNumber : (idx + 1)} 集 ${ep.title}`)
               .onClick(() => {
                 this.playEpisodeAt(idx).catch(() => {});
               })

@@ -47,6 +47,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -93,12 +95,14 @@ import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -135,8 +139,10 @@ import com.moviepilot.designsystem.NativeAdaptiveBadge
 import com.moviepilot.designsystem.NativeFormDivider
 import com.moviepilot.designsystem.NativeFormInputRow
 import com.moviepilot.designsystem.NativeFormMultilineRow
+import com.moviepilot.designsystem.NativeFormSearchBar
 import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeCardListSkeleton
+import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.designsystem.SkeletonCardStyle
 import com.moviepilot.pluginhost.runtime.AndroidPluginWebViewPool
 import com.moviepilot.pluginhost.runtime.LocalPluginShellWebView
@@ -746,11 +752,14 @@ data class VuePluginSessionPayload(
     val isSuperuser: Boolean = true,
     val originCookies: List<String> = emptyList(),
     val cloudflareAccessToken: String? = null,
+    val userLevel: Int? = null,
+    val permissions: Map<String, Boolean>? = null,
+    val locale: String? = null,
 ) {
     /** 原生同源请求统一携带业务与网关凭据；OAuth 令牌独立于服务端 Cookie。 */
     fun nativeAuthHeaders(): Map<String, String> = buildMap {
         put("Authorization", "Bearer $authToken")
-        put("X-MoviePilot-Locale", "zh-CN")
+        put("X-MoviePilot-Locale", locale?.takeIf(String::isNotBlank) ?: "zh-CN")
         val cookie = originCookies.mapNotNull {
             it.substringBefore(';').trim().takeIf(String::isNotEmpty)
         }.joinToString("; ")
@@ -766,7 +775,7 @@ data class VuePluginSessionPayload(
  * - 成功保存先发布 saving/dirty 再通知 `onSaved`；`documentVersion` 使相同 JSON 的权威重取也重置草稿。
  * - 若插件声明 `render_mode == "vue"` 或存在自定义不支持组件，支持无缝切换至免登隔离 Vue 模块联邦 WebView。
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun NativePluginFormRenderer(
     pluginId: String,
@@ -1003,58 +1012,250 @@ fun NativePluginFormRenderer(
                     val items = field["items"].safeArr() ?: JsonArray(emptyList())
                     val isMultiple = field["multiple"].safePrim()?.booleanOrNull == true ||
                         initialModel[key] is JsonArray
+                    val returnObject = rawProps?.get("return-object").safePrim()?.booleanOrNull == true
                     val current = draftValues[key].orEmpty()
                     val selectedValue = if (key != null && typedEdits.containsKey(key)) typedEdits[key] else {
                         if (isMultiple) runCatching { json.parseToJsonElement(current).safeArr() }.getOrNull()
                         else initialModel[key]?.takeIf { nativePluginDraftText(it) == current } ?: JsonPrimitive(current)
                     }
                     val selectedValues = (selectedValue as? JsonArray) ?: JsonArray(emptyList())
-                    CinematicPanel(padding = 14.dp, showsShadow = false) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(label.ifBlank { key ?: "选择器" }, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items.forEach { itEl ->
-                                    val obj = itEl.safeObj()
-                                    val value = if (rawProps?.get("return-object").safePrim()?.booleanOrNull == true) {
-                                        obj?.get("rawItem") ?: itEl
-                                    } else obj?.get("value") ?: itEl
-                                    val t = obj?.safeStr("title") ?: nativePluginDraftText(itEl)
-                                    val isSel = if (isMultiple) value in selectedValues else value == selectedValue
-                                    NativeAdaptivePill(
-                                        title = t,
-                                        selected = isSel,
-                                        onClick = {
-                                            if (isMultiple) {
-                                                updateTypedField(key, toggleNativePluginChoice(selectedValues, value))
-                                            } else {
-                                                updateTypedField(key, value)
-                                            }
-                                        },
+                    val resolvedOptions = remember(items, returnObject) {
+                        items.map { itEl ->
+                            val obj = itEl.safeObj()
+                            val value = if (returnObject) {
+                                obj?.get("rawItem") ?: itEl
+                            } else {
+                                obj?.get("value") ?: itEl
+                            }
+                            val title = obj?.safeStr("title") ?: nativePluginDraftText(itEl)
+                            title to value
+                        }
+                    }
+                    val useSearchablePicker = (component == "VSelect" || component == "VAutocomplete") && resolvedOptions.size > 12
+                    if (useSearchablePicker) {
+                        var showPickerSheet by remember(key) { mutableStateOf(false) }
+                        var pickerQuery by remember(key) { mutableStateOf("") }
+                        val selectedTitles = resolvedOptions.filter { (_, value) ->
+                            if (isMultiple) value in selectedValues else value == selectedValue
+                        }.map { it.first }
+                        val summaryText = when {
+                            selectedTitles.isEmpty() -> "点击选择（共 ${resolvedOptions.size} 项）"
+                            selectedTitles.size <= 2 -> selectedTitles.joinToString("、")
+                            else -> "${selectedTitles.take(2).joinToString("、")} 等 ${selectedTitles.size} 项"
+                        }
+                        CinematicPanel(
+                            padding = 14.dp,
+                            showsShadow = false,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable {
+                                    pickerQuery = ""
+                                    showPickerSheet = true
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(label.ifBlank { key ?: "选择器" }, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = summaryText,
+                                        color = if (selectedTitles.isEmpty()) colors.textMuted else colors.accent,
+                                        fontSize = 12.5.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                            }
-                            if (component == "VCombobox") {
-                                NativeFormDivider(startIndent = 0.dp, endIndent = 0.dp)
-                                NativeFormInputRow(
-                                    label = "自定义值",
-                                    value = current,
-                                    onValueChange = { updateField(key, it) },
-                                    placeholder = "可直接输入自定义值",
+                                NativeAdaptiveBadge(
+                                    text = if (isMultiple) "已选 ${selectedTitles.size}" else "${resolvedOptions.size} 项",
+                                    tint = colors.info,
                                 )
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = "展开选项列表",
+                                    tint = colors.textMuted,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        if (showPickerSheet) {
+                            val filteredOptions = remember(resolvedOptions, pickerQuery) {
+                                val q = pickerQuery.trim()
+                                if (q.isEmpty()) resolvedOptions else resolvedOptions.filter { (title, _) ->
+                                    title.contains(q, ignoreCase = true)
+                                }
+                            }
+                            NativeGlassSheet(onDismissRequest = { showPickerSheet = false }) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = label.ifBlank { key ?: "请选择" },
+                                            color = colors.textPrimary,
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TextButton(onClick = { showPickerSheet = false }) {
+                                            Text("完成", color = colors.accent, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                    NativeFormSearchBar(
+                                        value = pickerQuery,
+                                        onValueChange = { pickerQuery = it },
+                                        placeholder = "搜索 ${resolvedOptions.size} 个可选项…",
+                                    )
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                                        contentPadding = PaddingValues(bottom = 24.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (filteredOptions.isEmpty()) {
+                                            item {
+                                                Text(
+                                                    "无匹配选项",
+                                                    color = colors.textMuted,
+                                                    fontSize = 13.sp,
+                                                    modifier = Modifier.padding(vertical = 16.dp),
+                                                )
+                                            }
+                                        } else {
+                                            items(filteredOptions) { (optTitle, optValue) ->
+                                                val isSel = if (isMultiple) optValue in selectedValues else optValue == selectedValue
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(if (isSel) colors.accent.copy(alpha = 0.14f) else colors.chipFill)
+                                                        .clickable {
+                                                            if (isMultiple) {
+                                                                updateTypedField(key, toggleNativePluginChoice(selectedValues, optValue))
+                                                            } else {
+                                                                updateTypedField(key, optValue)
+                                                                showPickerSheet = false
+                                                            }
+                                                        }
+                                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                ) {
+                                                    Text(
+                                                        text = optTitle,
+                                                        color = if (isSel) colors.accent else colors.textPrimary,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    if (isSel) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.CheckCircle,
+                                                            contentDescription = "已选中",
+                                                            tint = colors.accent,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        CinematicPanel(padding = 14.dp, showsShadow = false) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(label.ifBlank { key ?: "选择器" }, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    resolvedOptions.forEach { (t, value) ->
+                                        val isSel = if (isMultiple) value in selectedValues else value == selectedValue
+                                        NativeAdaptivePill(
+                                            title = t,
+                                            selected = isSel,
+                                            onClick = {
+                                                if (isMultiple) {
+                                                    updateTypedField(key, toggleNativePluginChoice(selectedValues, value))
+                                                } else {
+                                                    updateTypedField(key, value)
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                                if (component == "VCombobox") {
+                                    NativeFormDivider(startIndent = 0.dp, endIndent = 0.dp)
+                                    NativeFormInputRow(
+                                        label = "自定义值",
+                                        value = current,
+                                        onValueChange = { updateField(key, it) },
+                                        placeholder = "可直接输入自定义值",
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
                 "VSlider", "VRangeSlider" -> {
-                    val v = draftValues[key]?.toFloatOrNull() ?: 50f
+                    val minVal = field.numberValue("min") ?: rawProps?.numberValue("min") ?: 0.0
+                    val maxVal = (field.numberValue("max") ?: rawProps?.numberValue("max") ?: 100.0).let {
+                        if (it > minVal) it else minVal + 100.0
+                    }
+                    val stepVal = (field.numberValue("step") ?: rawProps?.numberValue("step"))?.takeIf { it > 0.0 }
+                    val minF = minVal.toFloat()
+                    val maxF = maxVal.toFloat()
+                    val stepsCount = if (stepVal != null) {
+                        val intervals = kotlin.math.round((maxVal - minVal) / stepVal).toInt()
+                        (intervals - 1).coerceIn(0, 200)
+                    } else {
+                        0
+                    }
+                    val v = (draftValues[key]?.toFloatOrNull() ?: minF).coerceIn(minF, maxF)
+                    val isFractionalStep = stepVal != null && stepVal % 1.0 != 0.0
+                    val displayValue = if (isFractionalStep) {
+                        String.format("%.2f", v).trimEnd('0').trimEnd('.')
+                    } else {
+                        kotlin.math.round(v).toInt().toString()
+                    }
                     CinematicPanel(padding = 14.dp, showsShadow = false) {
-                        Column {
-                            Text("${label.ifBlank { key ?: "数值" }}：${v.toInt()}", color = colors.textPrimary, fontSize = 14.sp)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("${label.ifBlank { key ?: "数值" }}：$displayValue", color = colors.textPrimary, fontSize = 14.sp)
+                                val minLabel = if (minVal % 1.0 == 0.0) minVal.toInt().toString() else minVal.toString()
+                                val maxLabel = if (maxVal % 1.0 == 0.0) maxVal.toInt().toString() else maxVal.toString()
+                                Text("$minLabel ~ $maxLabel", color = colors.textMuted, fontSize = 11.sp)
+                            }
                             Slider(
-                                value = v.coerceIn(0f, 100f),
-                                valueRange = 0f..100f,
-                                onValueChange = { updateField(key, it.toInt().toString()) },
+                                value = v,
+                                valueRange = minF..maxF,
+                                steps = stepsCount,
+                                onValueChange = { rawNext ->
+                                    val snapped = if (stepVal != null) {
+                                        val idx = kotlin.math.round((rawNext - minVal) / stepVal)
+                                        (minVal + idx * stepVal).coerceIn(minVal, maxVal)
+                                    } else {
+                                        rawNext.toDouble().coerceIn(minVal, maxVal)
+                                    }
+                                    val formatted = if (isFractionalStep) {
+                                        String.format("%.4f", snapped).trimEnd('0').trimEnd('.')
+                                    } else {
+                                        kotlin.math.round(snapped).toInt().toString()
+                                    }
+                                    updateField(key, formatted)
+                                },
                             )
                         }
                     }

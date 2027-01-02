@@ -59,6 +59,11 @@ import {
   MpMediaSearchSource,
   MpPluginMarketPage,
   MpPluginItem,
+  MpPluginVersionHistoryItem,
+  MpPluginCapabilityEntry,
+  MpPluginDataSummary,
+  MpPluginDataKeySummary,
+  MpImageLoader,
   MpCommunityState,
   MpCommunityMedal,
   MpSimpleSettingItem,
@@ -135,6 +140,7 @@ import {
   mpPrimaryText,
   mpSecondaryText,
   mpMutedText,
+  mpOnAccentText,
   HarmonyBottomNavScrollBridge
 } from '@moviepilot/design_system';
 import {
@@ -861,6 +867,8 @@ export struct HarmonyPluginsPage {
   @Prop isSuperuser: boolean = true;
   @State private activeTabIdx: number = 0; // 0: 已安装, 1: 插件市场
   @State private searchQuery: string = '';
+  @State private installedStatusFilter: string = 'all'; // 'all' | 'running' | 'stopped' | 'updatable'
+  @State private installedSortMode: string = 'default'; // 'default' | 'name' | 'state'
   @State private marketSortMode: string = 'default';
   @State private selectedMarketAuthors: string[] = [];
   @State private selectedMarketLabels: string[] = [];
@@ -898,6 +906,7 @@ export struct HarmonyPluginsPage {
   @State private chromeTitle: string = '';
   @State private chromeActions: VueChromeAction[] = [];
   @State private saveNotice: string = '';
+  @State private pluginFormDirty: boolean = false;
   @State private showPluginActionSheet: boolean = false;
   @State private actionTargetPlugin: MpPluginItem | null = null;
   @State private showPluginAboutSheet: boolean = false;
@@ -907,6 +916,24 @@ export struct HarmonyPluginsPage {
   @State private logTargetPlugin: MpPluginItem | null = null;
   @State private pluginLogLines: string[] = [];
   @State private loadingPluginLogs: boolean = false;
+  @State private showPluginCloneSheet: boolean = false;
+  @State private cloneTargetPlugin: MpPluginItem | null = null;
+  @State private cloneDraftSuffix: string = '';
+  @State private cloneDraftName: string = '';
+  @State private cloneDraftDesc: string = '';
+  @State private cloningPlugin: boolean = false;
+  @State private showPluginHistorySheet: boolean = false;
+  @State private historyTargetPlugin: MpPluginItem | null = null;
+  @State private pluginHistoryItems: MpPluginVersionHistoryItem[] = [];
+  @State private loadingPluginHistory: boolean = false;
+  @State private showPluginCapsSheet: boolean = false;
+  @State private capsTargetPlugin: MpPluginItem | null = null;
+  @State private pluginCapsItems: MpPluginCapabilityEntry[] = [];
+  @State private loadingPluginCaps: boolean = false;
+  @State private showPluginDataSummarySheet: boolean = false;
+  @State private dataSummaryTargetPlugin: MpPluginItem | null = null;
+  @State private pluginDataSummary: MpPluginDataSummary | null = null;
+  @State private loadingPluginDataSummary: boolean = false;
   @State private showMarketDetailSheet: boolean = false;
   @State private marketDetailTarget: MpPluginItem | null = null;
   @State private marketTotal: number = 0;
@@ -1506,17 +1533,29 @@ export struct HarmonyPluginsPage {
       : src.filter((p: MpPluginItem) =>
         `${p.pluginName} ${p.pluginDesc} ${p.pluginAuthor} ${p.pluginLabel ?? ''} ${p.id}`.toLowerCase().includes(q)
       );
+    const statusFiltered: MpPluginItem[] = searched.filter((p: MpPluginItem) => {
+      if (this.installedStatusFilter === 'running') { return p.state === true; }
+      if (this.installedStatusFilter === 'stopped') { return p.state !== true; }
+      if (this.installedStatusFilter === 'updatable') { return p.hasUpdate === true; }
+      return true;
+    });
     if (this.activeTabIdx === 0) {
+      if (this.installedSortMode === 'name') {
+        return statusFiltered.slice().sort((a: MpPluginItem, b: MpPluginItem) => a.pluginName.localeCompare(b.pluginName));
+      }
+      if (this.installedSortMode === 'state') {
+        return statusFiltered.slice().sort((a: MpPluginItem, b: MpPluginItem) => Number(b.state) - Number(a.state));
+      }
       const matching = new Map<string, MpPluginItem>();
-      searched.forEach((item: MpPluginItem) => {
+      statusFiltered.forEach((item: MpPluginItem) => {
         if (!matching.has(item.id)) { matching.set(item.id, item); }
       });
       const ordered: MpPluginItem[] = [];
-      mergeInstalledPluginOrder(this.installedOrder, searched.map((item: MpPluginItem) => item.id))
+      mergeInstalledPluginOrder(this.installedOrder, statusFiltered.map((item: MpPluginItem) => item.id))
         .forEach((id: string) => { const item = matching.get(id); if (item) { ordered.push(item); } });
       return ordered;
     }
-    return searched;
+    return statusFiltered;
   }
 
   /** 冻结搜索可见项和认证代次，其他插件的槽位不会进入拖动列表。 */
@@ -1608,6 +1647,22 @@ export struct HarmonyPluginsPage {
       this.marketDetailTarget = null;
       await this.reloadAfterPluginMutation(pl.id, pl.sourcePluginId);
     }
+  }
+
+  private confirmResetActivePlugin(): void {
+    const pl = this.activePlugin;
+    if (!pl || this.actionBusy) { return; }
+    this.getUIContext().showAlertDialog({
+      title: '重置插件',
+      message: `确定要重置插件「${pl.pluginName}」的全部配置与缓存数据吗？此操作不可撤销。`,
+      autoCancel: true,
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: {
+        value: '确认重置',
+        fontColor: '#F29B38',
+        action: () => { this.handleResetActivePlugin(); }
+      }
+    });
   }
 
   private async handleResetActivePlugin(): Promise<void> {
@@ -1750,12 +1805,86 @@ export struct HarmonyPluginsPage {
     if (this.isActivePluginVue() && this.vueChromeController.requestClose()) {
       return;
     }
+    if (this.pluginFormDirty) {
+      this.getUIContext().showAlertDialog({
+        title: '放弃未保存的修改？',
+        message: '插件配置存在尚未保存的更改，返回后将丢失本次编辑。',
+        autoCancel: true,
+        primaryButton: { value: '继续编辑', action: () => {} },
+        secondaryButton: {
+          value: '放弃并返回',
+          fontColor: '#E84855',
+          action: () => { this.forceClosePluginDetail(); }
+        }
+      });
+      return;
+    }
+    this.forceClosePluginDetail();
+  }
+
+  private forceClosePluginDetail(): void {
+    this.pluginFormDirty = false;
     this.activePlugin = null;
     this.syncDetailBackFlag(false);
     this.chromeTitle = '';
     this.chromeActions = [];
     this.forceWebView = false;
     this.usingLegacyFallback = false;
+  }
+
+  private openPluginCloneSheet(pl: MpPluginItem): void {
+    this.cloneTargetPlugin = pl;
+    this.cloneDraftSuffix = '';
+    this.cloneDraftName = `${pl.pluginName} 分身`;
+    this.cloneDraftDesc = pl.pluginDesc;
+    this.cloningPlugin = false;
+    this.showPluginCloneSheet = true;
+  }
+
+  private async submitPluginClone(): Promise<void> {
+    const target = this.cloneTargetPlugin;
+    if (!target || this.cloningPlugin) { return; }
+    this.cloningPlugin = true;
+    const outcome = await MoviePilotRepository.shared().clonePlugin(
+      target.id,
+      this.cloneDraftSuffix,
+      this.cloneDraftName,
+      this.cloneDraftDesc
+    );
+    this.cloningPlugin = false;
+    this.listNoticeIsError = !outcome.ok;
+    this.listNotice = outcome.message;
+    if (outcome.ok) {
+      this.showPluginCloneSheet = false;
+      await this.loadInstalled();
+    }
+  }
+
+  private async openPluginHistorySheet(pl: MpPluginItem): Promise<void> {
+    this.historyTargetPlugin = pl;
+    this.pluginHistoryItems = [];
+    this.loadingPluginHistory = true;
+    this.showPluginHistorySheet = true;
+    this.pluginHistoryItems = await MoviePilotRepository.shared().fetchPluginVersionHistory(pl.id, pl.repoUrl ?? '');
+    this.loadingPluginHistory = false;
+  }
+
+  private async openPluginCapsSheet(pl: MpPluginItem): Promise<void> {
+    this.capsTargetPlugin = pl;
+    this.pluginCapsItems = [];
+    this.loadingPluginCaps = true;
+    this.showPluginCapsSheet = true;
+    this.pluginCapsItems = await MoviePilotRepository.shared().fetchPluginCapabilities(pl.id);
+    this.loadingPluginCaps = false;
+  }
+
+  private async openPluginDataSummarySheet(pl: MpPluginItem): Promise<void> {
+    this.dataSummaryTargetPlugin = pl;
+    this.pluginDataSummary = null;
+    this.loadingPluginDataSummary = true;
+    this.showPluginDataSummarySheet = true;
+    this.pluginDataSummary = await MoviePilotRepository.shared().fetchPluginDataSummary(pl.id);
+    this.loadingPluginDataSummary = false;
   }
 
   private openActionSheetForPlugin(pl: MpPluginItem): void {
@@ -1921,6 +2050,58 @@ export struct HarmonyPluginsPage {
             Divider().color(HarmonyThemeColors.divider(this.isDark))
 
             Row({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.plus_square')).fontSize(17).fontColor([mpPrimaryText(this.isDark)])
+              Text('创建分身').fontSize(15).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 13, bottom: 13 })
+            .onClick(() => {
+              const target = this.actionTargetPlugin;
+              this.showPluginActionSheet = false;
+              if (target) { setTimeout(() => { this.openPluginCloneSheet(target); }, 140); }
+            })
+            Divider().color(HarmonyThemeColors.divider(this.isDark))
+
+            Row({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.clock')).fontSize(17).fontColor([mpPrimaryText(this.isDark)])
+              Text('版本历史').fontSize(15).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 13, bottom: 13 })
+            .onClick(() => {
+              const target = this.actionTargetPlugin;
+              this.showPluginActionSheet = false;
+              if (target) { setTimeout(() => { this.openPluginHistorySheet(target); }, 140); }
+            })
+            Divider().color(HarmonyThemeColors.divider(this.isDark))
+
+            Row({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.bolt')).fontSize(17).fontColor([mpPrimaryText(this.isDark)])
+              Text('运行能力').fontSize(15).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 13, bottom: 13 })
+            .onClick(() => {
+              const target = this.actionTargetPlugin;
+              this.showPluginActionSheet = false;
+              if (target) { setTimeout(() => { this.openPluginCapsSheet(target); }, 140); }
+            })
+            Divider().color(HarmonyThemeColors.divider(this.isDark))
+
+            Row({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.doc_plaintext')).fontSize(17).fontColor([mpPrimaryText(this.isDark)])
+              Text('数据摘要').fontSize(15).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 13, bottom: 13 })
+            .onClick(() => {
+              const target = this.actionTargetPlugin;
+              this.showPluginActionSheet = false;
+              if (target) { setTimeout(() => { this.openPluginDataSummarySheet(target); }, 140); }
+            })
+            Divider().color(HarmonyThemeColors.divider(this.isDark))
+
+            Row({ space: 10 }) {
               SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(17).fontColor([mpPrimaryText(this.isDark)])
               Text('重新加载插件').fontSize(15).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
             }
@@ -1982,6 +2163,177 @@ export struct HarmonyPluginsPage {
         onChanged: () => { this.loadInstalled(); }
       })
     }
+  }
+
+  @Builder
+  private pluginCloneSheetBuilder() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({
+        title: `创建分身 · ${this.cloneTargetPlugin?.pluginName ?? ''}`,
+        cancelText: '取消',
+        actionText: this.cloningPlugin ? '创建中…' : '创建',
+        actionEnabled: !this.cloningPlugin,
+        onCancel: () => { this.showPluginCloneSheet = false; },
+        onAction: () => { this.submitPluginClone(); }
+      })
+      Scroll() {
+        Column({ space: 12 }) {
+          CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+            Column() {
+              HarmonyFormInputRow({
+                label: '实例后缀',
+                value: this.cloneDraftSuffix,
+                placeholder: '留空自动分配序号',
+                onChange: (v: string) => { this.cloneDraftSuffix = v; }
+              })
+              HarmonyFormDivider()
+              HarmonyFormInputRow({
+                label: '显示名称',
+                value: this.cloneDraftName,
+                placeholder: '分身插件显示名称',
+                onChange: (v: string) => { this.cloneDraftName = v; }
+              })
+              HarmonyFormDivider()
+              HarmonyFormMultilineRow({
+                label: '简介说明',
+                value: this.cloneDraftDesc,
+                placeholder: '可选描述',
+                minAreaHeight: 72,
+                onChange: (v: string) => { this.cloneDraftDesc = v; }
+              })
+            }.width('100%')
+          }
+        }.padding({ bottom: 20 })
+      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
+    }.padding(20).width('100%').height('100%')
+  }
+
+  @Builder
+  private pluginHistorySheetBuilder() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({
+        title: `版本历史 · ${this.historyTargetPlugin?.pluginName ?? ''}`,
+        cancelText: '关闭',
+        onCancel: () => { this.showPluginHistorySheet = false; }
+      })
+      if (this.loadingPluginHistory) {
+        Column() { LoadingProgress().width(28).height(28).color(this.accentHex) }
+          .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+      } else if (this.pluginHistoryItems.length === 0) {
+        Column() { Text('暂无版本更新记录').fontSize(14).fontColor(mpSecondaryText(this.isDark)) }
+          .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+      } else {
+        Scroll() {
+          Column({ space: 10 }) {
+            ForEach(this.pluginHistoryItems, (item: MpPluginVersionHistoryItem) => {
+              CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+                Column({ space: 6 }) {
+                  Row({ space: 8 }) {
+                    NativeAdaptiveBadge({ text: item.version, tintHex: this.accentHex })
+                    if (item.prerelease) {
+                      NativeAdaptiveBadge({ text: '预发布', tintHex: '#F29B38' })
+                    }
+                    Blank()
+                    if (item.date.length > 0) {
+                      Text(item.date.slice(0, 10)).fontSize(11).fontColor(mpSecondaryText(this.isDark))
+                    }
+                  }.width('100%')
+                  Text(item.description || '无详细变更说明')
+                    .fontSize(13).fontColor(mpPrimaryText(this.isDark)).lineHeight(19).width('100%')
+                }.alignItems(HorizontalAlign.Start).width('100%')
+              }
+            }, (item: MpPluginVersionHistoryItem) => `ph_${item.version}`)
+          }.padding({ bottom: 24 })
+        }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
+      }
+    }.padding(20).width('100%').height('100%')
+  }
+
+  @Builder
+  private pluginCapsSheetBuilder() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({
+        title: `运行能力 · ${this.capsTargetPlugin?.pluginName ?? ''}`,
+        cancelText: '关闭',
+        onCancel: () => { this.showPluginCapsSheet = false; }
+      })
+      if (this.loadingPluginCaps) {
+        Column() { LoadingProgress().width(28).height(28).color(this.accentHex) }
+          .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+      } else if (this.pluginCapsItems.length === 0) {
+        Column() { Text('该插件当前未注册命令、动作或定时服务').fontSize(14).fontColor(mpSecondaryText(this.isDark)) }
+          .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+      } else {
+        Scroll() {
+          Column({ space: 8 }) {
+            ForEach(this.pluginCapsItems, (cap: MpPluginCapabilityEntry, idx: number) => {
+              CinematicPanel({ panelPadding: 13, cornerRadius: 16 }) {
+                Row({ space: 10 }) {
+                  NativeAdaptiveBadge({
+                    text: cap.kind === 'command' ? '命令' : (cap.kind === 'service' ? '定时' : '动作'),
+                    tintHex: cap.kind === 'command' ? '#32ADE6' : (cap.kind === 'service' ? '#34C759' : this.accentHex)
+                  })
+                  Column({ space: 3 }) {
+                    Text(cap.name).fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+                    if (cap.detail.length > 0) {
+                      Text(cap.detail).fontSize(12).fontColor(mpSecondaryText(this.isDark))
+                    }
+                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                }.width('100%')
+              }
+            }, (cap: MpPluginCapabilityEntry, idx: number) => `pcap_${idx}_${cap.kind}_${cap.id}`)
+          }.padding({ bottom: 24 })
+        }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
+      }
+    }.padding(20).width('100%').height('100%')
+  }
+
+  @Builder
+  private pluginDataSummarySheetBuilder() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({
+        title: `数据摘要 · ${this.dataSummaryTargetPlugin?.pluginName ?? ''}`,
+        cancelText: '关闭',
+        onCancel: () => { this.showPluginDataSummarySheet = false; }
+      })
+      if (this.loadingPluginDataSummary) {
+        Column() { LoadingProgress().width(28).height(28).color(this.accentHex) }
+          .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+      } else if (!this.pluginDataSummary) {
+        Column() { Text('暂无持久化数据摘要').fontSize(14).fontColor(mpSecondaryText(this.isDark)) }
+          .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+      } else {
+        Scroll() {
+          Column({ space: 10 }) {
+            CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+              Row({ space: 12 }) {
+                Column({ space: 2 }) {
+                  Text(`${this.pluginDataSummary.count}`).fontSize(20).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+                  Text('数据键数').fontSize(12).fontColor(mpSecondaryText(this.isDark))
+                }.layoutWeight(1)
+                Column({ space: 2 }) {
+                  Text(formatByteSize(this.pluginDataSummary.totalChars)).fontSize(20).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+                  Text('估算占用').fontSize(12).fontColor(mpSecondaryText(this.isDark))
+                }.layoutWeight(1)
+              }.width('100%')
+            }
+            ForEach(this.pluginDataSummary.keys, (k: MpPluginDataKeySummary) => {
+              CinematicPanel({ panelPadding: 12, cornerRadius: 14 }) {
+                Row({ space: 8 }) {
+                  Column({ space: 2 }) {
+                    Text(k.key).fontSize(13).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+                    Text(`类型：${k.valueType} · ${k.serializedChars} 字符`).fontSize(11).fontColor(mpSecondaryText(this.isDark))
+                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                  if (k.sensitive) {
+                    NativeAdaptiveBadge({ text: '敏感', tintHex: '#F29B38' })
+                  }
+                }.width('100%')
+              }
+            }, (k: MpPluginDataKeySummary) => `pdk_${k.key}`)
+          }.padding({ bottom: 24 })
+        }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
+      }
+    }.padding(20).width('100%').height('100%')
   }
 
   @Builder
@@ -2110,7 +2462,7 @@ export struct HarmonyPluginsPage {
             .borderRadius(23)
             .fontSize(15)
             .fontWeight(FontWeight.Bold)
-            .fontColor(Color.White)
+            .fontColor(this.marketDetailTarget.hasUpdate ? Color.White : mpOnAccentText(this.accentHex))
             .backgroundColor(this.marketDetailTarget.hasUpdate ? '#F29B38' : this.accentHex)
             .enabled(this.installingId.length === 0)
             .onClick(() => {
@@ -2426,7 +2778,7 @@ export struct HarmonyPluginsPage {
             NativeAdaptivePill({
               title: '重置插件',
               selected: false,
-              onTap: () => { this.handleResetActivePlugin(); }
+              onTap: () => { this.confirmResetActivePlugin(); }
             })
             Row({ space: 4 }) {
               SymbolGlyph($r('sys.symbol.trash')).fontSize(13).fontColor(['#E84855'])
@@ -2513,6 +2865,9 @@ export struct HarmonyPluginsPage {
                 const ok = await MoviePilotRepository.shared().savePluginFormModel(this.activePlugin.id, fullJson);
                 this.saveNotice = ok ? '插件配置已保存至 MoviePilot' : '保存失败，请检查服务端状态';
               }
+            },
+            onDirtyChange: (dirty: boolean) => {
+              this.pluginFormDirty = dirty;
             }
           }).layoutWeight(1)
         }
@@ -2553,6 +2908,30 @@ export struct HarmonyPluginsPage {
             NativeAdaptivePill({ title: '排序', onTap: () => this.openInstalledOrder() })
           }
         }.padding({ left: 16, right: 16 })
+
+        if (this.activeTabIdx === 0) {
+          Scroll() {
+            Row({ space: 8 }) {
+              NativeAdaptivePill({ title: '全部', selected: this.installedStatusFilter === 'all', onTap: () => { this.installedStatusFilter = 'all'; } })
+              NativeAdaptivePill({ title: '运行中', selected: this.installedStatusFilter === 'running', onTap: () => { this.installedStatusFilter = 'running'; } })
+              NativeAdaptivePill({ title: '已停用', selected: this.installedStatusFilter === 'stopped', onTap: () => { this.installedStatusFilter = 'stopped'; } })
+              NativeAdaptivePill({ title: '可更新', selected: this.installedStatusFilter === 'updatable', onTap: () => { this.installedStatusFilter = 'updatable'; } })
+              NativeAdaptivePill({
+                title: this.installedSortMode === 'default' ? '排序：默认' : (this.installedSortMode === 'name' ? '排序：名称' : '排序：状态'),
+                selected: this.installedSortMode !== 'default',
+                onTap: () => {
+                  this.installedSortMode = this.installedSortMode === 'default'
+                    ? 'name'
+                    : (this.installedSortMode === 'name' ? 'state' : 'default');
+                }
+              })
+            }
+            .padding({ left: 16, right: 16 })
+          }
+          .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
+          .scrollBar(BarState.Off)
+          .width('100%')
+        }
 
         if (this.activeTabIdx === 1) {
           this.marketFacetPillsBuilder()
@@ -2638,6 +3017,42 @@ export struct HarmonyPluginsPage {
 
         Blank().width(0).height(0).bindSheet($$this.showMarketDetailSheet, this.marketDetailSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
           detents: [SheetSize.LARGE],
+          preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+          blurStyle: BlurStyle.COMPONENT_THIN,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+        }))
+
+        Blank().width(0).height(0).bindSheet($$this.showPluginCloneSheet, this.pluginCloneSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
+          detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+          preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+          blurStyle: BlurStyle.COMPONENT_THIN,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+        }))
+
+        Blank().width(0).height(0).bindSheet($$this.showPluginHistorySheet, this.pluginHistorySheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
+          detents: [SheetSize.LARGE],
+          preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+          blurStyle: BlurStyle.COMPONENT_THIN,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+        }))
+
+        Blank().width(0).height(0).bindSheet($$this.showPluginCapsSheet, this.pluginCapsSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
+          detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+          preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+          blurStyle: BlurStyle.COMPONENT_THIN,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+        }))
+
+        Blank().width(0).height(0).bindSheet($$this.showPluginDataSummarySheet, this.pluginDataSummarySheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
+          detents: [SheetSize.MEDIUM, SheetSize.LARGE],
           preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
           blurStyle: BlurStyle.COMPONENT_THIN,
           dragBar: true,
@@ -4952,15 +5367,19 @@ export struct HarmonySettingsHubPage {
               Row() {
                 Column({ space: 2 }) {
                   Text('AMOLED 纯黑模式').fontSize(15).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-                  Text('深色画布切换纯黑 #000000，极致对比与省电').fontSize(12).fontColor(mpSecondaryText(this.isDark))
+                  Text(this.isDark ? '深色画布切换纯黑 #000000，极致对比与省电' : '仅在深色模式下生效').fontSize(12).fontColor(mpSecondaryText(this.isDark))
                 }.alignItems(HorizontalAlign.Start).layoutWeight(1)
                 Toggle({ type: ToggleType.Switch, isOn: this.pureBlack })
                   .selectedColor(this.accentHex)
+                  .enabled(this.isDark)
                   .onChange((v: boolean) => {
+                    if (!this.isDark) { return; }
                     this.pureBlack = v;
                     this.persistAppearanceToDisk();
                   })
-              }.width('100%')
+              }
+              .width('100%')
+              .opacity(this.isDark ? 1.0 : 0.45)
 
               Divider().color(HarmonyThemeColors.divider(this.isDark))
 
@@ -5001,7 +5420,9 @@ export struct HarmonySettingsHubPage {
                 Row({ space: 10 }) {
                   Stack() {
                     if (this.paletteId === p.id) {
-                      SymbolGlyph($r('sys.symbol.checkmark')).fontSize(15).fontColor([Color.White])
+                      SymbolGlyph($r('sys.symbol.checkmark'))
+                        .fontSize(15)
+                        .fontColor([mpOnAccentText(this.isDark ? p.accentDark : p.accentLight)])
                     }
                   }
                   .width(32).height(32).borderRadius(16)
@@ -5022,11 +5443,12 @@ export struct HarmonySettingsHubPage {
                   }.alignItems(HorizontalAlign.Start).layoutWeight(1)
                 }
                 .width('100%')
-                .padding(12)
+                .height(64)
+                .padding({ left: 12, right: 12 })
                 .borderRadius(16)
                 .backgroundColor(this.paletteId === p.id
                   ? HarmonyAppearanceStore.withAlpha(this.isDark ? p.accentDark : p.accentLight, this.isDark ? '2B' : '1A')
-                  : HarmonyThemeColors.card(this.isDark, this.paletteId))
+                  : HarmonyThemeColors.card(this.isDark, this.paletteId, this.pureBlack))
                 .border({
                   width: this.paletteId === p.id ? 1.5 : 0.6,
                   color: this.paletteId === p.id ? (this.isDark ? p.accentDark : p.accentLight) : HarmonyThemeColors.borderSubtle(this.isDark),
@@ -5039,7 +5461,7 @@ export struct HarmonySettingsHubPage {
               }
             }, (p: HarmonyPalettePreset) => p.id)
           }
-          .columnsTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp) >= 680 ? '1fr 1fr 1fr' : '1fr 1fr')
+          .columnsTemplate('1fr 1fr')
           .columnsGap(10)
           .rowsGap(10)
           .width('100%')
@@ -5764,7 +6186,7 @@ export struct HarmonySettingsHubPage {
             Button('+ 新增存储')
               .height(30).padding({ left: 12, right: 12 }).borderRadius(15)
               .fontSize(12).fontWeight(FontWeight.Medium)
-              .backgroundColor(this.accentHex).fontColor(Color.White)
+              .backgroundColor(this.accentHex).fontColor(mpOnAccentText(this.accentHex))
               .onClick(() => { this.openStorageEditor('add', null); })
           }.width('100%').margin({ top: 4 })
 
@@ -7503,7 +7925,7 @@ export struct HarmonySettingsHubPage {
               Button(this.serverUpdateUnifiedDownloadLabel(this.serverUpdateStatus))
                 .width('100%')
                 .backgroundColor(this.accentHex)
-                .fontColor('#FFFFFF')
+                .fontColor(mpOnAccentText(this.accentHex))
                 .enabled(this.serverUpdateBusy.length === 0)
                 .onClick(() => {
                   if (this.serverUpdateStatus !== null) {
@@ -7520,7 +7942,7 @@ export struct HarmonySettingsHubPage {
               Button('立即重启安装')
                 .width('100%')
                 .backgroundColor(this.accentHex)
-                .fontColor('#FFFFFF')
+                .fontColor(mpOnAccentText(this.accentHex))
                 .enabled(this.serverUpdateBusy.length === 0)
                 .onClick(() => {
                   if (this.serverUpdateStatus !== null) {
@@ -7541,7 +7963,7 @@ export struct HarmonySettingsHubPage {
               Button('重试下载')
                 .width('100%')
                 .backgroundColor(this.accentHex)
-                .fontColor('#FFFFFF')
+                .fontColor(mpOnAccentText(this.accentHex))
                 .enabled(this.serverUpdateBusy.length === 0)
                 .onClick(() => {
                   if (this.serverUpdateStatus !== null) {
@@ -8316,7 +8738,7 @@ export struct HarmonySettingsHubPage {
               Button(this.dmBusy ? '处理中…' : '保存配置')
                 .layoutWeight(1)
                 .backgroundColor(this.accentHex)
-                .fontColor(Color.White)
+                .fontColor(mpOnAccentText(this.accentHex))
                 .enabled(!this.dmBusy && this.dmLoaded)
                 .onClick(() => {
                   if (this.dmBusy || !this.dmLoaded) { return; }
@@ -9124,6 +9546,17 @@ export struct HarmonySettingsHubPage {
                     this.checkClientUpdate();
                   }
                 })
+                Divider().color(HarmonyThemeColors.divider(this.isDark))
+                HarmonySettingsRow({
+                  title: this.settingsText('清理图片缓存'),
+                  sub: this.settingsText('释放本地海报与封面磁盘缓存'),
+                  symbolName: 'sys.symbol.trash',
+                  symbolTint: this.accentHex,
+                  onTap: () => {
+                    MpImageLoader.clearCache();
+                    this.notice = this.settingsText('已清理本地图片缓存');
+                  }
+                })
               }
             }
 
@@ -9201,6 +9634,19 @@ export struct HarmonySettingsHubPage {
                 })
               }
             }
+
+            Column({ space: 4 }) {
+              Text(
+                harmonyClientInstallation().version.length > 0
+                  ? `MoviePilot HarmonyOS v${harmonyClientInstallation().version}`
+                  : 'MoviePilot HarmonyOS'
+              )
+                .fontSize(12)
+                .fontColor(mpMutedText(this.isDark))
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Center)
+            .padding({ top: 8, bottom: 4 })
           }
           .width('100%')
           .constraintSize({ maxWidth: 820 })

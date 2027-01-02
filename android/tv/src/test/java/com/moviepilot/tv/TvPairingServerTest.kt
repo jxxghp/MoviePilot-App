@@ -95,4 +95,51 @@ class TvPairingServerTest {
             server.close()
         }
     }
+
+    /** 手机系统相机打开的网页兜底页支持使用服务地址 + 用户名 + 密码完成配对登录，并暴露 300 秒有效期。 */
+    @Test
+    fun pairingServerSupportsPasswordLoginFallback() {
+        var receivedServer = ""
+        var receivedUser = ""
+        var receivedPass = ""
+        val server = TvPairingServer(
+            onAuthorized = { _, _ -> Result.failure(IllegalStateException("不应走令牌分支")) },
+            onPasswordLogin = { srv, user, pass ->
+                receivedServer = srv
+                receivedUser = user
+                receivedPass = pass
+                Result.success(Unit)
+            },
+        )
+        val info = server.start()
+        try {
+            assertEquals(300, info.expiresInSeconds)
+            val uri = URI(info.pairingUrl)
+            val token = uri.rawQuery.substringAfter("t=").substringBefore('&')
+            val base = "http://127.0.0.1:${uri.port}"
+            val http = OkHttpClient()
+
+            http.newCall(Request.Builder().url("$base/pair?t=$token").get().build()).execute().use { resp ->
+                val html = resp.body?.string().orEmpty()
+                assertEquals(200, resp.code)
+                assertTrue(html.contains("id=\"user\""))
+                assertTrue(html.contains("id=\"pass\""))
+            }
+
+            val body = """{"token":"$token","server":"http://192.168.1.9:3000","username":"alice","password":"secret"}"""
+            val req = Request.Builder()
+                .url("$base/pair/submit")
+                .post(body.toRequestBody("application/json".toMediaType()))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                assertEquals(200, resp.code)
+                assertTrue(resp.body?.string().orEmpty().contains("\"ok\":true"))
+            }
+            assertEquals("http://192.168.1.9:3000", receivedServer)
+            assertEquals("alice", receivedUser)
+            assertEquals("secret", receivedPass)
+        } finally {
+            server.close()
+        }
+    }
 }

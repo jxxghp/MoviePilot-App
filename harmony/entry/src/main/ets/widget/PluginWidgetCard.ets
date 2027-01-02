@@ -39,6 +39,10 @@ interface PluginCardCustomNode {
   actionId: string;
   actionSurface: string;
   actionRoute: string;
+  imageUrl: string;
+  imageWidth: number;
+  imageHeight: number;
+  imageRadius: number;
   children: PluginCardCustomNode[];
 }
 
@@ -165,6 +169,24 @@ function parseCustomNodeBounded(
     actionId: actRec && actRec['actionId'] !== undefined ? String(actRec['actionId']) : '',
     actionSurface: actRec && actRec['surface'] !== undefined ? String(actRec['surface']) : 'data',
     actionRoute: actRec && actRec['route'] !== undefined ? String(actRec['route']) : '',
+    imageUrl: rawObj['url'] !== undefined
+      ? String(rawObj['url'])
+      : (rawObj['src'] !== undefined
+        ? String(rawObj['src'])
+        : (rawObj['imageUrl'] !== undefined
+          ? String(rawObj['imageUrl'])
+          : (rawObj['image_url'] !== undefined
+            ? String(rawObj['image_url'])
+            : (rawObj['posterUrl'] !== undefined ? String(rawObj['posterUrl']) : '')))),
+    imageWidth: rawObj['width'] !== undefined && Number.isFinite(Number(rawObj['width']))
+      ? Math.max(24, Math.min(260, Math.round(Number(rawObj['width']))))
+      : 54,
+    imageHeight: rawObj['height'] !== undefined && Number.isFinite(Number(rawObj['height']))
+      ? Math.max(24, Math.min(260, Math.round(Number(rawObj['height']))))
+      : 76,
+    imageRadius: rawObj['radius'] !== undefined && Number.isFinite(Number(rawObj['radius']))
+      ? Math.max(4, Math.min(24, Math.round(Number(rawObj['radius']))))
+      : 10,
     children: children
   };
 }
@@ -204,6 +226,7 @@ struct PluginWidgetCard {
   @LocalStorageProp('metricsJson') metricsJson: string = '[]';
   @LocalStorageProp('itemsJson') itemsJson: string = '[]';
   @LocalStorageProp('layoutJson') layoutJson: string = '';
+  @LocalStorageProp('posterUrl') posterUrl: string = '';
   @LocalStorageProp('statusText') statusText: string = '';
 
   /** 只接受完整十六进制强调色，否则使用品牌默认色。 */
@@ -272,11 +295,29 @@ struct PluginWidgetCard {
   private renderLeafNode(node: PluginCardCustomNode) {
     if (node.type === 'text') {
       Text(node.text.length > 0 ? node.text : (node.label.length > 0 ? node.label : node.valueText))
-        .fontSize(node.size === 'xs' ? 10 : (node.size === 'sm' ? 11 : (node.size === 'lg' ? 15 : (node.size === 'xl' ? 17 : 12.5))))
+        .fontSize(node.size === 'xs' ? 10 : (node.size === 'sm' ? 11 : (node.size === 'lg' ? 15 : (node.size === 'xl' ? 18 : 13))))
         .fontWeight(node.weight === 'bold' || node.weight === 'semibold' ? FontWeight.Bold : (node.weight === 'medium' ? FontWeight.Medium : FontWeight.Normal))
         .fontColor(this.resolveTone(node.tone))
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
+    } else if (node.type === 'image' || node.type === 'poster') {
+      if (node.imageUrl.trim().length > 0) {
+        Image(node.imageUrl)
+          .width(node.imageWidth)
+          .height(node.imageHeight)
+          .objectFit(ImageFit.Cover)
+          .borderRadius(node.imageRadius)
+      } else {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.picture'))
+            .fontSize(18)
+            .fontColor([$r('sys.color.font_secondary')])
+        }
+        .width(node.imageWidth)
+        .height(node.imageHeight)
+        .borderRadius(node.imageRadius)
+        .backgroundColor($r('sys.color.comp_background_tertiary'))
+      }
     } else if (node.type === 'metric') {
       Column({ space: 2 }) {
         if (node.label.length > 0) {
@@ -483,20 +524,40 @@ struct PluginWidgetCard {
         .layoutWeight(1)
 
         if (this.totalWidgets > 1) {
-          Text('切换 ⇄')
-            .fontSize(10)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.resolveAccent())
-            .padding({ left: 7, right: 7, top: 3, bottom: 3 })
-            .borderRadius(9)
-            .backgroundColor($r('sys.color.comp_background_tertiary'))
-            .onClick(() => {
-              postCardAction(this, {
-                action: 'message',
-                params: { action: 'cyclePlugin' }
-              });
-            })
+          Row({ space: 4 }) {
+            Text('切换')
+              .fontSize(10)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.resolveAccent())
+            SymbolGlyph($r('sys.symbol.arrow_2_circlepath'))
+              .fontSize(12)
+              .fontColor([this.resolveAccent()])
+          }
+          .padding({ left: 7, right: 6, top: 3, bottom: 3 })
+          .borderRadius(9)
+          .backgroundColor($r('sys.color.comp_background_tertiary'))
+          .onClick(() => {
+            postCardAction(this, {
+              action: 'message',
+              params: { action: 'cyclePlugin' }
+            });
+          })
         }
+
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+            .fontSize(12)
+            .fontColor([$r('sys.color.font_secondary')])
+        }
+        .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+        .borderRadius(9)
+        .backgroundColor($r('sys.color.comp_background_tertiary'))
+        .onClick(() => {
+          postCardAction(this, {
+            action: 'message',
+            params: { action: 'refresh' }
+          });
+        })
       }
       .width('100%')
 
@@ -524,6 +585,63 @@ struct PluginWidgetCard {
         Blank()
       } else if (this.kind === 'custom' && parseRootCustomNode(this.layoutJson) !== null) {
         this.renderCustomTree(parseRootCustomNode(this.layoutJson)!);
+        Blank()
+      } else if (this.kind === 'poster') {
+        Row({ space: 10 }) {
+          if (this.posterUrl.trim().length > 0) {
+            Image(this.posterUrl)
+              .width(this.dimension === '2*2' ? 46 : (this.dimension === '4*4' ? 88 : 60))
+              .height(this.dimension === '2*2' ? 68 : (this.dimension === '4*4' ? 128 : 88))
+              .objectFit(ImageFit.Cover)
+              .borderRadius(10)
+          } else {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.picture'))
+                .fontSize(20)
+                .fontColor([this.resolveAccent()])
+            }
+            .width(this.dimension === '2*2' ? 46 : (this.dimension === '4*4' ? 88 : 60))
+            .height(this.dimension === '2*2' ? 68 : (this.dimension === '4*4' ? 128 : 88))
+            .borderRadius(10)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+          }
+
+          Column({ space: 4 }) {
+            if (this.subtitle.length > 0) {
+              Text(this.subtitle)
+                .fontSize(11)
+                .fontColor($r('sys.color.font_secondary'))
+                .maxLines(this.dimension === '4*4' ? 4 : 2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+            }
+            if (parsePluginMetrics(this.metricsJson).length > 0) {
+              ForEach(
+                parsePluginMetrics(this.metricsJson).slice(0, this.dimension === '4*4' ? 3 : 2),
+                (m: PluginCardMetric) => {
+                  Row({ space: 6 }) {
+                    Text(m.label)
+                      .fontSize(10)
+                      .fontColor($r('sys.color.font_secondary'))
+                      .maxLines(1)
+                    Text(m.value)
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(this.resolveTone(m.tone))
+                      .fontFeature('"tnum" 1')
+                      .maxLines(1)
+                  }
+                  .width('100%')
+                },
+                (m: PluginCardMetric) => m.id
+              )
+            }
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
         Blank()
       } else if (this.kind === 'list' && parsePluginItems(this.itemsJson).length > 0) {
         Column({ space: 5 }) {

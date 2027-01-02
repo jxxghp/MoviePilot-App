@@ -1,6 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { MpMediaServerLibrary, MpRemoteImage } from '@moviepilot/core_rust_bridge';
-import { HarmonySurfaceModifier } from '@moviepilot/design_system';
+import { HarmonyAppearanceStore, HarmonySurfaceModifier, harmonyText } from '@moviepilot/design_system';
 
 /** 对标 Apple TV Liquid Glass 的鸿蒙智慧屏客厅暗夜光学玻璃色板与无边框焦点组件体系。 */
 export class TvColors {
@@ -177,6 +177,8 @@ export struct TvCinematicBackdrop {
 @Component
 export struct TvPillButton {
   @Prop label: string = '';
+  @Prop leadingSymbol: Resource | null = null;
+  @Prop accessibilityLabel: string = '';
   @Prop primary: boolean = false;
   @Prop destructive: boolean = false;
   @Prop selected: boolean = false;
@@ -206,17 +208,30 @@ export struct TvPillButton {
   }
 
   build() {
-    Row() {
-      Text(this.label)
-        .fontSize(13.5)
-        .fontWeight(this.primary || this.focused || this.selected ? FontWeight.Medium : FontWeight.Normal)
-        .fontColor(this.fgColor())
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    Row({ space: 6 }) {
+      if (this.leadingSymbol) {
+        SymbolGlyph(this.leadingSymbol)
+          .fontSize(15)
+          .fontColor([this.fgColor()])
+      }
+      if (this.label.length > 0) {
+        Text(this.label)
+          .fontSize(14)
+          .fontWeight(this.primary || this.focused || this.selected ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(this.fgColor())
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
     }
     .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
     .width(this.fullWidth ? '100%' : undefined)
-    .padding({ left: this.ghost ? 15 : 18, right: this.ghost ? 15 : 18, top: this.ghost ? 7 : 9, bottom: this.ghost ? 7 : 9 })
+    .padding({
+      left: this.label.length === 0 ? 11 : (this.ghost ? 15 : 18),
+      right: this.label.length === 0 ? 11 : (this.ghost ? 15 : 18),
+      top: this.ghost ? 7 : 9,
+      bottom: this.ghost ? 7 : 9
+    })
     .borderRadius(999)
     .backgroundColor(this.bgColor())
     .border({
@@ -225,6 +240,127 @@ export struct TvPillButton {
     })
     .scale({ x: this.focused ? 1.05 : 1.0, y: this.focused ? 1.05 : 1.0 })
     .animation({ duration: 180, curve: Curve.EaseOut })
+    .accessibilityText(this.accessibilityLabel || this.label)
+    .focusable(true)
+    .onFocus(() => { this.focused = true; })
+    .onBlur(() => { this.focused = false; })
+    .onClick(() => { this.onTap(); })
+    .onKeyEvent((e: KeyEvent) => {
+      if (isRemoteConfirmKey(e)) { e.stopPropagation(); this.onTap(); }
+    })
+  }
+}
+
+/**
+ * 智慧屏主播放胶囊：
+ * - 洁白影院胶囊底座 + 左向右内嵌半透明进度填充 + 深炭黑图标/标题/HH:MM:SS 时间码；
+ * - 遥控器获焦时平滑放大并浮现高光描边与投影。
+ */
+@Component
+export struct TvPlayPillButton {
+  @Prop label: string = '播放';
+  @Prop timecode: string = '';
+  @Prop progressPercent: number = 0;
+  @Prop accessibilityLabel: string = '';
+  onTap: () => void = () => {};
+  @State private focused: boolean = false;
+
+  build() {
+    Stack({ alignContent: Alignment.Start }) {
+      if (this.progressPercent > 0) {
+        Row()
+          .width(`${Math.min(95, Math.max(8, Math.round(this.progressPercent)))}%`)
+          .height('100%')
+          .backgroundColor(this.focused ? '#22000000' : '#18000000')
+      }
+
+      Row({ space: 7 }) {
+        SymbolGlyph($r('sys.symbol.play_fill'))
+          .fontSize(16)
+          .fontColor([TvColors.PRIMARY_INK])
+        Text(this.label)
+          .fontSize(15)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(TvColors.PRIMARY_INK)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.timecode.length > 0) {
+          Text(this.timecode)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#C20A0C12')
+            .maxLines(1)
+        }
+      }
+      .height(46)
+      .padding({ left: 22, right: 22 })
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+    }
+    .height(46)
+    .borderRadius(23)
+    .clip(true)
+    .backgroundColor(this.focused ? '#FFFFFFFF' : '#EEFFFFFF')
+    .border({
+      width: this.focused ? 1.8 : 0.6,
+      color: this.focused ? '#FFFFFF' : '#2EFFFFFF',
+      radius: 23
+    })
+    .shadow(this.focused
+      ? { radius: 22, color: '#99000000', offsetY: 8 }
+      : { radius: 10, color: '#55000000', offsetY: 4 })
+    .scale({ x: this.focused ? 1.06 : 1.0, y: this.focused ? 1.06 : 1.0 })
+    .animation({ duration: 180, curve: Curve.EaseOut })
+    .accessibilityText(this.accessibilityLabel || (this.timecode.length > 0 ? `${this.label} ${this.timecode}` : this.label))
+    .focusable(true)
+    .onFocus(() => { this.focused = true; })
+    .onBlur(() => { this.focused = false; })
+    .onClick(() => { this.onTap(); })
+    .onKeyEvent((e: KeyEvent) => {
+      if (isRemoteConfirmKey(e)) { e.stopPropagation(); this.onTap(); }
+    })
+  }
+}
+
+/**
+ * 智慧屏极简圆形图标按钮（用于从头播放 / 已观看 / 收藏）：
+ * - 静息态轻透烟熏圆钮，遥控器获焦切换为实体纯白圆钮并放大，清晰呈现语义激活色。
+ */
+@Component
+export struct TvCircleIconButton {
+  @Prop symbol: Resource = $r('sys.symbol.heart');
+  @Prop active: boolean = false;
+  @Prop activeTint: string = '#FFFFFF';
+  @Prop accessibilityLabel: string = '';
+  onTap: () => void = () => {};
+  @State private focused: boolean = false;
+
+  private iconColor(): string {
+    if (this.active) { return this.activeTint; }
+    return this.focused ? TvColors.PRIMARY_INK : TvColors.TEXT_PRIMARY;
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Center }) {
+      SymbolGlyph(this.symbol)
+        .fontSize(20)
+        .fontColor([this.iconColor()])
+    }
+    .width(46)
+    .height(46)
+    .borderRadius(23)
+    .backgroundColor(this.focused ? '#FFFFFFFF' : TvColors.GLASS_FILL)
+    .border({
+      width: this.focused ? 1.8 : 0.8,
+      color: this.focused ? '#FFFFFF' : TvColors.HAIRLINE,
+      radius: 23
+    })
+    .shadow(this.focused
+      ? { radius: 18, color: '#88000000', offsetY: 6 }
+      : { radius: 6, color: '#33000000', offsetY: 2 })
+    .scale({ x: this.focused ? 1.08 : 1.0, y: this.focused ? 1.08 : 1.0 })
+    .animation({ duration: 180, curve: Curve.EaseOut })
+    .accessibilityText(this.accessibilityLabel)
     .focusable(true)
     .onFocus(() => { this.focused = true; })
     .onBlur(() => { this.focused = false; })
@@ -290,20 +426,20 @@ export struct TvPosterCard {
           Row() {
             if (this.topStartBadge.length > 0) {
               Text(this.topStartBadge)
-                .fontSize(9.5)
+                .fontSize(12.5)
                 .fontWeight(FontWeight.Medium)
                 .fontColor('#EBFFFFFF')
-                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .padding({ left: 7, right: 7, top: 2, bottom: 2 })
                 .borderRadius(6)
                 .backgroundColor('#B8080A10')
             }
             Blank()
             if (this.badge.length > 0) {
               Text(this.badge)
-                .fontSize(9.5)
+                .fontSize(12.5)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.badge.startsWith('★') ? TvColors.GOLD : '#F0FFFFFF')
-                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .padding({ left: 7, right: 7, top: 2, bottom: 2 })
                 .borderRadius(6)
                 .backgroundColor('#B8080A10')
             }
@@ -338,14 +474,14 @@ export struct TvPosterCard {
 
       Column({ space: 2 }) {
         Text(this.title)
-          .fontSize(12.5)
+          .fontSize(13.5)
           .fontWeight(this.focused ? FontWeight.Bold : FontWeight.Medium)
           .fontColor(this.focused ? '#FFFFFF' : TvColors.TEXT_PRIMARY)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.subtitle.length > 0) {
           Text(this.subtitle)
-            .fontSize(10.5)
+            .fontSize(12.5)
             .fontColor(TvColors.TEXT_MUTED)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -355,6 +491,7 @@ export struct TvPosterCard {
       .alignItems(HorizontalAlign.Start)
     }
     .width(this.cardWidth > 0 ? this.cardWidth : '100%')
+    .accessibilityText(this.subtitle.length > 0 ? `${this.title}，${this.subtitle}` : this.title)
     .focusable(true)
     .onFocus(() => {
       this.focused = true;
@@ -413,7 +550,7 @@ export struct TvLandscapeCard {
           Row() {
             Blank()
             Text(this.badge)
-              .fontSize(10)
+              .fontSize(12.5)
               .fontWeight(FontWeight.Medium)
               .fontColor('#F0FFFFFF')
               .padding({ left: 8, right: 8, top: 3, bottom: 3 })
@@ -450,14 +587,14 @@ export struct TvLandscapeCard {
 
       Column({ space: 2 }) {
         Text(this.title)
-          .fontSize(13)
+          .fontSize(14)
           .fontWeight(this.focused ? FontWeight.Bold : FontWeight.Medium)
           .fontColor(this.focused ? '#FFFFFF' : TvColors.TEXT_PRIMARY)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.subtitle.length > 0) {
           Text(this.subtitle)
-            .fontSize(11)
+            .fontSize(12.5)
             .fontColor(TvColors.TEXT_MUTED)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -467,6 +604,7 @@ export struct TvLandscapeCard {
       .alignItems(HorizontalAlign.Start)
     }
     .width(this.cardWidth > 0 ? this.cardWidth : '100%')
+    .accessibilityText(this.subtitle.length > 0 ? `${this.title}，${this.subtitle}` : this.title)
     .focusable(true)
     .onFocus(() => {
       this.focused = true;
@@ -537,7 +675,7 @@ export struct TvLibraryTileCard {
         Row() {
           Blank()
           Text(`${this.library.itemCount}`)
-            .fontSize(10.5)
+            .fontSize(12.5)
             .fontWeight(FontWeight.Medium)
             .fontColor('#FFFFFF')
             .padding({ left: 8, right: 8, top: 3, bottom: 3 })
@@ -558,7 +696,7 @@ export struct TvLibraryTileCard {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.serverDisplayLabel().length > 0) {
           Text(this.serverDisplayLabel())
-            .fontSize(10.5)
+            .fontSize(12.5)
             .fontColor('#B8FFFFFF')
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -582,6 +720,7 @@ export struct TvLibraryTileCard {
       : { radius: 10, color: '#80000000', offsetY: 5 })
     .scale({ x: this.focused ? 1.06 : 1.0, y: this.focused ? 1.06 : 1.0 })
     .animation({ duration: 200, curve: Curve.EaseOut })
+    .accessibilityText(this.serverDisplayLabel().length > 0 ? `${this.library.name || '媒体库'}，${this.serverDisplayLabel()}` : (this.library.name || '媒体库'))
     .focusable(true)
     .onFocus(() => {
       this.focused = true;
@@ -619,7 +758,7 @@ export struct TvMoreActionCard {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.subtitle.length > 0) {
         Text(this.subtitle)
-          .fontSize(10.5)
+          .fontSize(12.5)
           .fontColor(this.focused ? '#B80A0C12' : TvColors.TEXT_MUTED)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -638,6 +777,7 @@ export struct TvMoreActionCard {
     })
     .scale({ x: this.focused ? 1.05 : 1.0, y: this.focused ? 1.05 : 1.0 })
     .animation({ duration: 180, curve: Curve.EaseOut })
+    .accessibilityText(this.subtitle.length > 0 ? `${this.title}，${this.subtitle}` : this.title)
     .focusable(true)
     .onFocus(() => { this.focused = true; })
     .onBlur(() => { this.focused = false; })
@@ -656,7 +796,7 @@ export struct TvMetaChip {
 
   build() {
     Text(this.text)
-      .fontSize(11.5)
+      .fontSize(12.5)
       .fontWeight(FontWeight.Medium)
       .fontColor(this.highlight ? TvColors.GOLD : TvColors.TEXT_PRIMARY)
       .padding({ left: 10, right: 10, top: 4, bottom: 4 })
@@ -743,7 +883,7 @@ export struct TvActionSheetOverlay {
           }, (act: TvSheetActionItem, idx: number) => `${idx}_${act.label}`)
 
           Row() {
-            Text('关闭')
+            Text(harmonyText(AppStorage.get<string>(HarmonyAppearanceStore.KEY_LOCALE) ?? 'zh-CN', this.getUIContext(), '关闭'))
               .fontSize(13.5)
               .fontWeight(FontWeight.Medium)
               .fontColor(TvColors.TEXT_PRIMARY)

@@ -275,11 +275,12 @@ class PlaybackParityTest {
                 ?: com.moviepilot.designsystem.MainTab.Discover
 
         // 模拟记忆化后的稳定回调：即使不重新创建闭包，点击任意 Tab 也必须读取实时 selectedTabId
+        var scrollToTopCount = 0
         val memoizedOnTabClick: (com.moviepilot.designsystem.MainTab) -> Unit = { tab ->
             when (resolveMainTabClick(currentTab(), tab, subStacks[tab].orEmpty().isNotEmpty())) {
                 MainTabClickAction.SwitchTab -> selectedTabId = tab.id
                 MainTabClickAction.ClearActiveStack -> subStacks[tab]?.clear()
-                MainTabClickAction.NoOp -> Unit
+                MainTabClickAction.ScrollToTop -> scrollToTopCount++
             }
         }
 
@@ -302,6 +303,10 @@ class PlaybackParityTest {
         memoizedOnTabClick(com.moviepilot.designsystem.MainTab.Discover)
         assertTrue(subStacks[com.moviepilot.designsystem.MainTab.Discover].orEmpty().isEmpty())
         assertEquals(com.moviepilot.designsystem.MainTab.Discover, currentTab())
+
+        // 停留在当前 Tab 根页面时，再次点击触发回顶
+        memoizedOnTabClick(com.moviepilot.designsystem.MainTab.Discover)
+        assertEquals(1, scrollToTopCount)
     }
 
     /** 核对直连探测的优先级和回退顺序。 */

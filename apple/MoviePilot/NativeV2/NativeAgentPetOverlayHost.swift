@@ -615,6 +615,7 @@ struct NativeAgentPetPresentationState: Equatable {
   var isVisible = false
   var panelOpen = false
   var dockVisible = true
+  var miniMusicVisible = false
   var thinking = false
   var verticalBarEdge: NativeDeviceLayout.VerticalBarEdge = .none
 }
@@ -954,6 +955,7 @@ struct NativeAgentPetOverlayHost: View {
   let isVisible: Bool
   let panelOpen: Bool
   let dockVisible: Bool
+  var miniMusicVisible: Bool = false
   let thinking: Bool
   let onOpenAgent: (_ draft: String?) -> Void
   let onCloseAgent: () -> Void
@@ -966,7 +968,7 @@ struct NativeAgentPetOverlayHost: View {
     NativeAgentPetWindowAnchor(
       presentation: NativeAgentPetPresentationState(
         isVisible: isVisible, panelOpen: panelOpen, dockVisible: dockVisible,
-        thinking: thinking, verticalBarEdge: verticalBarEdge)
+        miniMusicVisible: miniMusicVisible, thinking: thinking, verticalBarEdge: verticalBarEdge)
     ) {
       NativeAgentPetWindowRootView(
         session: session,
@@ -1003,6 +1005,7 @@ private struct NativeAgentPetWindowRootView: View {
   private var isVisible: Bool { windowState.presentation.isVisible }
   private var panelOpen: Bool { windowState.presentation.panelOpen }
   private var dockVisible: Bool { windowState.presentation.dockVisible }
+  private var miniMusicVisible: Bool { windowState.presentation.miniMusicVisible }
   private var thinking: Bool { windowState.presentation.thinking }
   private var verticalBarEdge: NativeDeviceLayout.VerticalBarEdge {
     windowState.presentation.verticalBarEdge
@@ -1026,6 +1029,7 @@ private struct NativeAgentPetWindowRootView: View {
           isVisible: effectiveVisible,
           panelOpen: panelOpen || isOccluded,
           dockVisible: dockVisible,
+          miniMusicVisible: miniMusicVisible,
           thinking: thinking,
           motionActive: effectiveVisible && windowState.isSceneActive && !reduceMotion,
           reducedMotion: reduceMotion,
@@ -1047,6 +1051,7 @@ private struct NativeAgentPetWindowRootView: View {
           thinking: thinking,
           motionActive: effectiveVisible && windowState.isSceneActive,
           dockVisible: dockVisible,
+          miniMusicVisible: miniMusicVisible,
           onInteractiveFrameChange: { rect, dragging in
             NativeAgentPetWindowCoordinator.shared.updateHitRegion(
               isCaptureEnabled: effectiveVisible,
@@ -1081,6 +1086,7 @@ private struct NativePluginAgentPetRuntimeOverlay: View {
   let isVisible: Bool
   let panelOpen: Bool
   let dockVisible: Bool
+  let miniMusicVisible: Bool
   let thinking: Bool
   let motionActive: Bool
   let reducedMotion: Bool
@@ -1114,12 +1120,13 @@ private struct NativePluginAgentPetRuntimeOverlay: View {
     }
   }
 
-  /// 构造提供给插件舞台的贴边与安全区布局数据。
+  /// 构造提供给插件舞台的贴边与安全区布局数据（叠加迷你音乐条避让高度）。
   private func buildDockPayload(size: CGSize, safeArea: EdgeInsets) -> Any {
-    guard dockVisible, !NativeDeviceLayout.isIPad, !verticalBarEdge.isActive else {
+    let hasTabDock = dockVisible && !NativeDeviceLayout.isIPad && !verticalBarEdge.isActive
+    guard hasTabDock || miniMusicVisible else {
       return NSNull()
     }
-    let dockHeight: CGFloat = 58
+    let dockHeight: CGFloat = (hasTabDock ? 58 : 0) + (miniMusicVisible ? 68 : 0)
     let bottomPad = max(safeArea.bottom, 12)
     let dockY = max(0, size.height - bottomPad - dockHeight)
     let dockWidth = min(max(size.width - 32, 220), 420)
@@ -1174,7 +1181,8 @@ private struct NativePluginAgentPetRuntimeOverlay: View {
     let trailingClearance: CGFloat = verticalBarEdge == .trailing ? 76 : 6
     let topClearance: CGFloat = max(safeArea.top + 10, 52)
     let bottomClearance: CGFloat =
-      dockVisible ? max(safeArea.bottom + 72, 96) : max(safeArea.bottom + 18, 28)
+      (dockVisible ? max(safeArea.bottom + 72, 96) : max(safeArea.bottom + 18, 28))
+      + (miniMusicVisible ? 68 : 0)
     let safeLeft = leadingClearance + boxW / 2
     let safeRight = max(size.width - trailingClearance - boxW / 2, safeLeft + 1)
     let safeTop = topClearance + boxH / 2
@@ -1236,6 +1244,7 @@ private struct NativePluginAgentPetRuntimeOverlay: View {
             thinking: thinking,
             motionActive: motionActive,
             dockVisible: dockVisible,
+            miniMusicVisible: miniMusicVisible,
             onInteractiveFrameChange: { rect, dragging in
               let activeNow = isVisible && !panelOpen
               if !controller.isMounted {
@@ -1399,7 +1408,8 @@ private struct NativePluginAgentPetRuntimeOverlay: View {
     let trailingClearance: CGFloat = verticalBarEdge == .trailing ? 76 : 6
     let topClearance: CGFloat = max(safeArea.top + 10, 52)
     let bottomClearance: CGFloat =
-      dockVisible ? max(safeArea.bottom + 72, 96) : max(safeArea.bottom + 18, 28)
+      (dockVisible ? max(safeArea.bottom + 72, 96) : max(safeArea.bottom + 18, 28))
+      + (miniMusicVisible ? 68 : 0)
     let safeLeft = leadingClearance + boxW / 2
     let safeRight = max(size.width - trailingClearance - boxW / 2, safeLeft + 1)
     let safeTop = topClearance + boxH / 2

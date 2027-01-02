@@ -1208,6 +1208,7 @@ data class TransferQueueItemDto(
     val type: String = "dir",
     val path: String = "",
     val name: String = "",
+    val fileItemJson: String = "",
 )
 
 /** 媒体服务器客户端摘要（对应 `GET /api/v1/mediaserver/clients`）。 */
@@ -1679,6 +1680,32 @@ data class RecognizeResultDto(
         tmdbId = tmdbId,
     )
 }
+
+/**
+ * 剧集格式识别规则条目（对应系统设置 `EpisodeFormatRuleTable`）。
+ * 通过 [rawJson] 保留服务端可能存在的未识别扩展键，保存时原样合并回写。
+ */
+@Serializable
+data class EpisodeFormatRuleDto(
+    val name: String = "",
+    val enabled: Boolean = true,
+    val order: Int = 1,
+    val pattern: String = "",
+    val minFileSizeMb: Double? = null,
+    val rawJson: String = "",
+)
+
+/** 过滤规则测试结果（对应 `GET /api/v1/system/ruletest`）。 */
+@Serializable
+data class RuleTestResultDto(
+    val matched: Boolean = false,
+    val priority: Int? = null,
+    val ruleGroupName: String = "",
+    val ruleString: String = "",
+    val mediaTitle: String = "",
+    val message: String = "",
+    val tags: List<String> = emptyList(),
+)
 
 /** 网络测试目标节点定义（对应 `GET /api/v1/system/nettest/targets`）。 */
 @Serializable

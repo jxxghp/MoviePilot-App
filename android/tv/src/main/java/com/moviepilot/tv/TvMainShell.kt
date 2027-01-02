@@ -30,8 +30,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.media3.common.Player
+import com.moviepilot.designsystem.moviePilotText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -224,12 +228,18 @@ private fun TvMainShell(
     }
     val backdropState = remember { TvBackdropState() }
     var activePlayerRequest by remember { mutableStateOf<MediaPlaybackRequest?>(null) }
+    var audioPlayerMinimized by remember { mutableStateOf(false) }
+    var audioShuffleEnabled by remember { mutableStateOf(false) }
+    var audioRepeatMode by remember { mutableIntStateOf(Player.REPEAT_MODE_OFF) }
     var openingPlayback by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    var searchPrefillQuery by remember { mutableStateOf(initialSearchQuery.orEmpty()) }
     var initialSearchDomain by remember { mutableStateOf("媒体库") }
     var pendingSubSheet by remember { mutableStateOf<SubscribeItemDto?>(null) }
+    var confirmUnsubscribeTarget by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var showConnectModal by remember { mutableStateOf(forceConnectOverlay) }
     var subscribeRefreshNonce by remember { mutableIntStateOf(0) }
     var playbackRefreshNonce by remember { mutableIntStateOf(0) }
+    var libraryRestoreFocusNonce by remember { mutableIntStateOf(0) }
 
     // 支持本地调试/模拟器直连启动参数（绝不写入源码硬编码凭据）
     LaunchedEffect(autoServer, autoUser, autoPass) {
@@ -250,24 +260,30 @@ private fun TvMainShell(
     var pendingPlayback by remember { mutableStateOf<Job?>(null) }
     var versionDialog by remember(session) { mutableStateOf<Pair<MediaPlaybackRequest, List<PlaybackVariant>>?>(null) }
 
-    BackHandler(enabled = activePlayerRequest != null || openingPlayback != null || backStack.isNotEmpty() || showConnectModal) {
+    val isPlayerFullscreen = activePlayerRequest != null && !audioPlayerMinimized
+    BackHandler(enabled = isPlayerFullscreen || openingPlayback != null || confirmUnsubscribeTarget != null || backStack.isNotEmpty() || showConnectModal) {
         when {
-            activePlayerRequest != null -> {
-                pendingPlayback?.cancel()
-                openingPlayback = null
-                activePlayerRequest = null
+            isPlayerFullscreen -> {
+                if (activePlayerRequest?.isAudio == true) {
+                    audioPlayerMinimized = true
+                } else {
+                    pendingPlayback?.cancel()
+                    openingPlayback = null
+                    activePlayerRequest = null
+                }
             }
             openingPlayback != null -> {
                 pendingPlayback?.cancel()
                 openingPlayback = null
             }
+            confirmUnsubscribeTarget != null -> confirmUnsubscribeTarget = null
             showConnectModal && session is SessionState.Authenticated -> showConnectModal = false
             backStack.isNotEmpty() -> backStack.removeAt(backStack.lastIndex)
         }
     }
 
     /** 首播与切换都必须先解析地址，点击后立即切入全屏播放缓冲页，忽略退出、换账号和连续点选前的旧请求。 */
-    fun playTarget(target: MediaPlaybackRequest) {
+    fun playTarget(target: MediaPlaybackRequest, preserveMinimized: Boolean = false) {
         val auth = session as? SessionState.Authenticated ?: return
         val previous = activePlayerRequest
         pendingPlayback?.cancel()
@@ -320,21 +336,64 @@ private fun TvMainShell(
                 }
             }
             openingPlayback = null
+            if (!preserveMinimized || !resolved.isAudio) {
+                audioPlayerMinimized = false
+            }
             activePlayerRequest = resolved
         }
     }
 
-    /** 从详情页传入整季及选中序号，点击即刻进入播放缓冲页；仅存在真正多版本时弹出版本选择框。 */
+    /** 从详情页传入整季/专辑及选中序号：音频直接拉起全屏 LRC 音频舞台，视频仅在多版本时弹出版本选择框。 */
     fun launchServerPlayback(
-        itemId: String, server: String, title: String, poster: String?,
-        episodeQueue: List<MediaServerBrowseItemDto> = emptyList(), queueIndex: Int = 0,
+        itemId: String,
+        server: String,
+        title: String,
+        poster: String?,
+        episodeQueue: List<MediaServerBrowseItemDto> = emptyList(),
+        queueIndex: Int = 0,
+        isAudio: Boolean = false,
+        subtitle: String = "",
+        albumTitle: String = "",
+        initialPositionMsOverride: Long? = null,
     ) {
-        val queue = episodeQueue.map { it.tvQueueItem(server) }
+        val resolvedAudio = isAudio || episodeQueue.getOrNull(queueIndex)?.isAudioTrack == true
+        val queue = episodeQueue.mapIndexed { idx, item ->
+            item.tvQueueItem(server, audio = resolvedAudio).let { req ->
+                val withMeta = if (resolvedAudio && albumTitle.isNotBlank() && req.albumTitle.isBlank()) {
+                    req.copy(albumTitle = albumTitle, artworkUrl = req.artworkUrl ?: poster)
+                } else {
+                    req
+                }
+                if (initialPositionMsOverride != null && idx == queueIndex) {
+                    withMeta.copy(
+                        resumePositionMs = initialPositionMsOverride,
+                        initialPositionMsOverride = initialPositionMsOverride,
+                    )
+                } else {
+                    withMeta
+                }
+            }
+        }
         val auth = session as? SessionState.Authenticated ?: return
         val target = MediaPlaybackRequest(
-            url = "", title = title, artworkUrl = poster, itemId = itemId, server = server,
-            lazySpec = QueueTrackSpec.MediaServerItem(itemId, server), queue = queue, queueIndex = queueIndex,
+            url = "",
+            title = title,
+            subtitle = subtitle,
+            albumTitle = albumTitle,
+            isAudio = resolvedAudio,
+            artworkUrl = poster,
+            itemId = itemId,
+            server = server,
+            resumePositionMs = initialPositionMsOverride ?: 0L,
+            initialPositionMsOverride = initialPositionMsOverride,
+            lazySpec = QueueTrackSpec.MediaServerItem(itemId, server),
+            queue = queue,
+            queueIndex = queueIndex,
         )
+        if (resolvedAudio) {
+            playTarget(target)
+            return
+        }
         pendingPlayback?.cancel()
         openingPlayback = title to poster
         pendingPlayback = scope.launch {
@@ -402,22 +461,37 @@ private fun TvMainShell(
     val focusManager = LocalFocusManager.current
     val navSelectedFocus = remember { FocusRequester() }
     val searchInputFocus = remember { FocusRequester() }
-    val hasModalOverlay = activePlayerRequest != null || openingPlayback != null || pendingSubSheet != null || versionDialog != null
+    val minimizedAudioRequest = activePlayerRequest?.takeIf { it.isAudio && audioPlayerMinimized }
+    val hasModalOverlay = isPlayerFullscreen || openingPlayback != null || pendingSubSheet != null || confirmUnsubscribeTarget != null || versionDialog != null
     val hasOverlay = currentOverlay != null
     val mainShellFocusable = !hasOverlay && !hasModalOverlay
     val detailOverlayFocusable = hasOverlay && !hasModalOverlay
+    var initialShellFocusDone by remember { mutableStateOf(false) }
 
-    // 浮层或播放器切换时清空底层焦点，防止看不见的背景页拦截遥控器方向与确认键；回到主界面时恢复当前页签或搜索框焦点。
+    // 仅在被浮层/播放器遮盖时清空底层焦点；返回主界面时优先恢复内容区（尤其是隐藏顶栏的片库二级页），不再粗暴拉回顶栏。
     LaunchedEffect(mainShellFocusable, detailOverlayFocusable, currentOverlay) {
-        focusManager.clearFocus(force = true)
-        if (mainShellFocusable) {
-            androidx.compose.runtime.withFrameNanos { }
-            if (selectedTab == TvNavTab.Search) {
+        if (!mainShellFocusable) {
+            focusManager.clearFocus(force = true)
+            return@LaunchedEffect
+        }
+        androidx.compose.runtime.withFrameNanos { }
+        when {
+            hidesTopBar -> {
+                // 片库二级页（分库浏览/合集/收藏）隐藏了顶栏，必须把焦点交还给当前二级子视图锚点。
+                libraryRestoreFocusNonce++
+            }
+            selectedTab == TvNavTab.Search -> {
                 androidx.compose.runtime.withFrameNanos { }
                 if (runCatching { searchInputFocus.requestFocus() }.isFailure) {
                     runCatching { navSelectedFocus.requestFocus() }
                 }
-            } else {
+            }
+            selectedTab == TvNavTab.Library && initialShellFocusDone -> {
+                // 从详情/播放器返回片库一级中枢时恢复上次聚焦卡片，避免强制回到顶栏重按十余次方向键。
+                libraryRestoreFocusNonce++
+            }
+            !initialShellFocusDone -> {
+                initialShellFocusDone = true
                 runCatching { navSelectedFocus.requestFocus() }
             }
         }
@@ -450,6 +524,13 @@ private fun TvMainShell(
                     },
                     onOpenProfile = { backStack.add(TvRoute.ProfileSettings) },
                     selectedTabFocusRequester = navSelectedFocus,
+                    minimizedAudio = minimizedAudioRequest,
+                    onResumeMinimizedAudio = { audioPlayerMinimized = false },
+                    onStopMinimizedAudio = {
+                        pendingPlayback?.cancel()
+                        audioPlayerMinimized = false
+                        activePlayerRequest = null
+                    },
                 )
             }
 
@@ -481,7 +562,8 @@ private fun TvMainShell(
                                 ),
                             )
                         },
-                        onQuickPlayServerItem = ::launchServerPlayback,
+                        onQuickPlayServerItem = { id, srv, title, poster -> launchServerPlayback(id, srv, title, poster) },
+                        restoreFocusNonce = libraryRestoreFocusNonce,
                     )
                     TvNavTab.Discover -> TvHomeScreen(
                         repository = repository,
@@ -505,6 +587,9 @@ private fun TvMainShell(
                         onDiscover = { initialSearchDomain = "影视"; selectedTab = TvNavTab.Search },
                         onBackdropChanged = { if (!hasOverlay) backdropState.url = it },
                         onSelectSubscription = { sub -> pendingSubSheet = sub },
+                        onOpenMedia = { card ->
+                            backStack.add(TvRoute.MediaDetail(fallbackMedia = card))
+                        },
                     )
                     TvNavTab.Calendar -> TvCalendarScreen(
                         repository = repository,
@@ -518,11 +603,18 @@ private fun TvMainShell(
                         repository = repository,
                         cache = tabCache,
                         onBackdropChanged = { if (!hasOverlay) backdropState.url = it },
-                        onPlayAudioTrack = ::playTarget,
+                        onPlayAudioTrack = { playTarget(it) },
+                        minimizedAudio = minimizedAudioRequest,
+                        onResumeMinimizedAudio = { audioPlayerMinimized = false },
+                        onStopMinimizedAudio = {
+                            pendingPlayback?.cancel()
+                            audioPlayerMinimized = false
+                            activePlayerRequest = null
+                        },
                     )
                     TvNavTab.Search -> TvSearchScreen(
                         repository = repository,
-                        initialQuery = initialSearchQuery.orEmpty(),
+                        initialQuery = searchPrefillQuery,
                         initialDomain = initialSearchDomain,
                         searchBoxFocusRequester = searchInputFocus,
                         libraryPinyinIndex = tabCache.libraryPinyinIndex,
@@ -591,12 +683,50 @@ private fun TvMainShell(
                                     ),
                                 )
                             },
-                            onPlayServerItem = { id, srv, title, poster, queue, queueIndex -> launchServerPlayback(id, srv, title, poster, queue, queueIndex) },
+                            onPlayServerItem = { id, srv, title, poster, queue, queueIndex ->
+                                launchServerPlayback(id, srv, title, poster, queue, queueIndex)
+                            },
+                            onRestartServerItem = { id, srv, title, poster, queue, queueIndex ->
+                                launchServerPlayback(
+                                    itemId = id,
+                                    server = srv,
+                                    title = title,
+                                    poster = poster,
+                                    episodeQueue = queue,
+                                    queueIndex = queueIndex,
+                                    initialPositionMsOverride = 0L,
+                                )
+                            },
+                            onPlayAudioItem = { id, srv, title, subtitle, albumTitle, poster, queue, queueIndex ->
+                                launchServerPlayback(
+                                    itemId = id,
+                                    server = srv,
+                                    title = title,
+                                    poster = poster,
+                                    episodeQueue = queue,
+                                    queueIndex = queueIndex,
+                                    isAudio = true,
+                                    subtitle = subtitle,
+                                    albumTitle = albumTitle,
+                                )
+                            },
+                            onSearchCast = { actorName ->
+                                backStack.clear()
+                                librarySubViewActive = false
+                                searchPrefillQuery = actorName
+                                initialSearchDomain = "影视"
+                                selectedTab = TvNavTab.Search
+                            },
                         )
                         TvRoute.ProfileSettings -> TvProfileSettingsScreen(
                             auth = auth,
+                            repository = repository,
                             onBack = { if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) },
                             onSwitchAccount = { showConnectModal = true },
+                            onServerSwitched = {
+                                backStack.clear()
+                                scope.launch { repository.hydrateAuthenticatedSession(skipFreshProfile = true) }
+                            },
                             onSignOut = {
                                 backStack.clear()
                                 repository.logout()
@@ -607,13 +737,15 @@ private fun TvMainShell(
             }
         }
 
-        // 遥控器订阅操作弹窗（查看详情 / 取消订阅）
+        // 遥控器订阅操作弹窗（查看详情 / 暂停或恢复订阅 / 取消订阅二次确认）
         val subModal = pendingSubSheet
         if (subModal != null) {
+            val isPaused = subModal.state.equals("S", ignoreCase = true)
             val detailSubtitle = listOfNotNull(
                 subModal.type.takeIf { it.isNotBlank() },
                 subModal.season?.let { "第 $it 季" },
                 subModal.year.takeIf { it.isNotBlank() },
+                if (isPaused) "已暂停" else "追更中",
             ).joinToString(" · ")
             TvActionSheetDialog(
                 title = subModal.name,
@@ -645,22 +777,66 @@ private fun TvMainShell(
                         },
                     ),
                     TvSheetAction(
-                        label = "取消订阅",
+                        label = if (isPaused) "恢复订阅" else "暂停订阅",
+                        icon = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                        onClick = {
+                            val targetState = if (isPaused) "R" else "S"
+                            scope.launch {
+                                val ok = runCatching { repository.toggleSubscriptionState(subModal.id, targetState) }.getOrDefault(false)
+                                Toast.makeText(
+                                    context,
+                                    if (ok) {
+                                        if (isPaused) "已恢复「${subModal.name}」订阅" else "已暂停「${subModal.name}」订阅"
+                                    } else {
+                                        "更新订阅状态失败"
+                                    },
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                if (ok) subscribeRefreshNonce++
+                            }
+                        },
+                    ),
+                    TvSheetAction(
+                        label = moviePilotText("取消订阅"),
+                        icon = Icons.Rounded.DeleteOutline,
+                        destructive = true,
+                        onClick = { confirmUnsubscribeTarget = subModal },
+                    ),
+                ),
+            )
+        }
+
+        // 取消订阅前的防误触二次确认浮层（同窗口焦点隔离，防止遥控器连按误删订阅）
+        val confirmSub = confirmUnsubscribeTarget
+        if (confirmSub != null) {
+            TvActionSheetDialog(
+                title = "确认取消订阅？",
+                subtitle = "将取消「${confirmSub.name}」的追更订阅，已入库影片不会被删除。",
+                posterUrl = confirmSub.poster ?: confirmSub.backdrop,
+                onDismiss = { confirmUnsubscribeTarget = null },
+                actions = listOf(
+                    TvSheetAction(
+                        label = "确认取消订阅",
                         icon = Icons.Rounded.DeleteOutline,
                         destructive = true,
                         onClick = {
                             scope.launch {
                                 val card = MediaCardItem(
-                                    title = subModal.name,
-                                    year = subModal.year,
-                                    type = subModal.type,
-                                    source = subModal.mediaSource,
-                                    tmdbId = subModal.mediaId.toIntOrNull().takeIf { subModal.mediaSource == "themoviedb" },
-                                    doubanId = subModal.mediaId.takeIf { subModal.mediaSource == "douban" },
-                                    mediaId = subModal.mediaId,
-                                    season = subModal.season,
+                                    title = confirmSub.name,
+                                    year = confirmSub.year,
+                                    type = confirmSub.type,
+                                    source = confirmSub.mediaSource,
+                                    tmdbId = confirmSub.mediaId.toIntOrNull().takeIf { confirmSub.mediaSource == "themoviedb" },
+                                    doubanId = confirmSub.mediaId.takeIf { confirmSub.mediaSource == "douban" },
+                                    mediaId = confirmSub.mediaId,
+                                    season = confirmSub.season,
                                 )
-                                repository.unsubscribeMediaWithMessage(card, subModal.season)
+                                val (ok, msg) = repository.unsubscribeMediaWithMessage(card, confirmSub.season)
+                                Toast.makeText(
+                                    context,
+                                    msg.ifBlank { if (ok) "已取消订阅" else "取消订阅失败" },
+                                    Toast.LENGTH_SHORT,
+                                ).show()
                                 subscribeRefreshNonce++
                             }
                         },
@@ -724,18 +900,73 @@ private fun TvMainShell(
                 }
             }
         }
-        if (playerReq != null) {
-            val audio = if (playerReq.isAudio) rememberTvAudioPlayer(playerReq, repository, onStopped = { activePlayerRequest = null }) {
-                val index = playerReq.queueIndex + 1
-                playerReq.queue.getOrNull(index)?.let { playTarget(it.copy(queue = playerReq.queue, queueIndex = index)) }
-            } else null
+        // 音频播放器实例独立于全屏显隐生命周期：按返回收起至迷你胶囊时继续在客厅后台播放。
+        val activeAudioPlayer = if (playerReq != null && playerReq.isAudio) {
+            rememberTvAudioPlayer(
+                request = playerReq,
+                repository = repository,
+                onStopped = {
+                    audioPlayerMinimized = false
+                    activePlayerRequest = null
+                },
+                onEnded = {
+                    val nextIdx = nextTvAudioTrackIndex(
+                        queueSize = playerReq.queue.size,
+                        currentIndex = playerReq.queueIndex,
+                        repeatMode = audioRepeatMode,
+                        shuffleEnabled = audioShuffleEnabled,
+                    )
+                    if (nextIdx != null) {
+                        val nextItem = playerReq.queue.getOrNull(nextIdx)
+                        if (nextItem != null) {
+                            playTarget(
+                                nextItem.copy(queue = playerReq.queue, queueIndex = nextIdx),
+                                preserveMinimized = true,
+                            )
+                        }
+                    }
+                },
+            )
+        } else {
+            null
+        }
+        if (playerReq != null && !audioPlayerMinimized) {
             NativeMediaPlayerOverlay(
-                sharedPlayer = audio,
+                sharedPlayer = activeAudioPlayer,
                 request = playerReq,
                 instanceUrl = auth.serverUrl,
                 repository = repository,
+                audioShuffleEnabled = audioShuffleEnabled,
+                audioRepeatMode = audioRepeatMode,
+                onUpdateAudioShuffle = { audioShuffleEnabled = it },
+                onUpdateAudioRepeatMode = { audioRepeatMode = it },
+                onAudioSkipPrevious = if (playerReq.isAudio && playerReq.queue.size > 1) {
+                    {
+                        val prevIdx = (playerReq.queueIndex - 1 + playerReq.queue.size) % playerReq.queue.size
+                        playerReq.queue.getOrNull(prevIdx)?.let {
+                            playTarget(it.copy(queue = playerReq.queue, queueIndex = prevIdx))
+                        }
+                    }
+                } else null,
+                onAudioSkipNext = if (playerReq.isAudio && playerReq.queue.size > 1) {
+                    {
+                        val nextIdx = nextTvAudioTrackIndex(
+                            queueSize = playerReq.queue.size,
+                            currentIndex = playerReq.queueIndex,
+                            repeatMode = Player.REPEAT_MODE_ALL,
+                            shuffleEnabled = audioShuffleEnabled,
+                        ) ?: ((playerReq.queueIndex + 1) % playerReq.queue.size)
+                        playerReq.queue.getOrNull(nextIdx)?.let {
+                            playTarget(it.copy(queue = playerReq.queue, queueIndex = nextIdx))
+                        }
+                    }
+                } else null,
+                onMinimizeToMiniBar = if (playerReq.isAudio) {
+                    { audioPlayerMinimized = true }
+                } else null,
                 onClose = {
                     pendingPlayback?.cancel()
+                    audioPlayerMinimized = false
                     activePlayerRequest = null
                     playbackRefreshNonce++
                 },

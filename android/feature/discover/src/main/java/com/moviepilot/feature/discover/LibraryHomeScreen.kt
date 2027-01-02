@@ -102,6 +102,7 @@ import com.moviepilot.designsystem.petCardEdge
 import com.moviepilot.designsystem.rememberForegroundRevision
 import com.moviepilot.designsystem.rememberIsResumed
 import com.moviepilot.designsystem.rememberMoviePilotStrings
+import com.moviepilot.designsystem.rememberReduceMotionEnabled
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
@@ -225,6 +226,7 @@ fun LibraryHomeScreen(
         embyPlaySessionId: String?,
         embyMediaSourceId: String?,
     ) -> Boolean = { _, _, _, _, _, _, _, _, _ -> false },
+    scrollToTopNonce: Int = 0,
 ) {
     val colors = LocalMoviePilotColors.current
     val strings = rememberMoviePilotStrings()
@@ -242,6 +244,13 @@ fun LibraryHomeScreen(
     val session by repository.session.collectAsState()
     val foregroundRevision = rememberForegroundRevision()
     val isResumed = rememberIsResumed()
+    val reduceMotion = rememberReduceMotionEnabled()
+
+    LaunchedEffect(scrollToTopNonce) {
+        if (scrollToTopNonce > 0) {
+            if (reduceMotion) listState.scrollToItem(0) else listState.animateScrollToItem(0)
+        }
+    }
 
     val cached = remember { repository.cachedDiscover }
     var continueItems by remember {
@@ -708,7 +717,7 @@ fun LibraryHomeScreen(
     ExpressiveTintedScaffold(
         title = strings.text("片库"),
         actions = {
-            if (orderedServerClients.isNotEmpty()) {
+            if (orderedServerClients.size > 1) {
                 val activeType = resolveClientType(activeServerClient)
                 Box {
                     IconButton(
@@ -1123,6 +1132,31 @@ fun LibraryHomeScreen(
                                                             tint = colors.textMuted,
                                                             modifier = Modifier.size(24.dp),
                                                         )
+                                                    }
+                                                    val unplayedFav = item.unplayedEpisodeCount
+                                                    if (unplayedFav != null && unplayedFav > 0) {
+                                                        NativeUnplayedCountBadge(
+                                                            unplayedCount = unplayedFav,
+                                                            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
+                                                        )
+                                                    } else if (item.showsWatchedBadge) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopEnd)
+                                                                .padding(6.dp)
+                                                                .size(21.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color(0xFF2CC856))
+                                                                .border(1.4.dp, Color.White.copy(alpha = 0.92f), CircleShape),
+                                                            contentAlignment = Alignment.Center,
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Check,
+                                                                contentDescription = strings.text("已看完"),
+                                                                tint = Color.White,
+                                                                modifier = Modifier.size(13.dp),
+                                                            )
+                                                        }
                                                     }
                                                 }
                                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -1462,8 +1463,8 @@ fun PluginFloatingCapsuleOverlay(
             } else {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(1.dp),
-                    modifier = Modifier.padding(start = 6.dp, end = 4.dp, top = 4.5.dp, bottom = 4.5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1516,18 +1517,20 @@ fun PluginFloatingCapsuleOverlay(
                         )
                     }
 
+                    Spacer(Modifier.width(8.dp))
+
                     IconButton(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             onCloseCapsule()
                         },
-                        modifier = Modifier.size(23.dp),
+                        modifier = Modifier.size(40.dp),
                     ) {
                         Icon(
                             Icons.Rounded.Close,
                             contentDescription = "关闭最小化插件",
                             tint = colors.textMuted,
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -1554,7 +1557,7 @@ private fun CapsuleInlineActionButton(
 
     IconButton(
         onClick = onClick,
-        modifier = Modifier.size(25.dp),
+        modifier = Modifier.size(40.dp),
     ) {
         val vectorIcon: ImageVector? = when (kind) {
             CapsuleInlineActionKind.PREVIOUS -> Icons.Rounded.SkipPrevious

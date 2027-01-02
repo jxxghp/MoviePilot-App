@@ -23,18 +23,21 @@ struct NativeSubscriptionsPage: View {
     case all = "全部状态"
     case running = "仅启用"
     case paused = "仅暂停"
+    case washing = "仅洗版"
     var id: String { rawValue }
   }
 
   let session: NativeSession
   let isRootTab: Bool
   @Binding private var requestedFilter: Filter?
+  let scrollToTopToken: Int
   let onOpenGlobalSearch: (() -> Void)?
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   @State private var containerWidth: CGFloat = 0
@@ -72,6 +75,8 @@ struct NativeSubscriptionsPage: View {
   @State private var viewingFilesItem: NativeSubscribeItem?
   /// 文件详情弹窗内点击摘要卡后待跳转的订阅，等弹窗收起后再推入影片详情页。
   @State private var pendingFilesDetailItem: NativeSubscribeItem?
+  /// 文件详情弹窗内请求编辑规则的订阅，等弹窗收起后再弹出规则编辑器。
+  @State private var pendingFilesEditItem: NativeSubscribeItem?
   @State private var detailDestination: NativeMediaIdentity?
   @State private var detailZoomSourceID: String?
   @State private var editingItem: NativeSubscribeItem?
@@ -85,17 +90,19 @@ struct NativeSubscriptionsPage: View {
   private let pageSize = 20
   private static let scrollCoordinateSpace = "native-subscriptions-scroll-space"
 
-  /// 初始化订阅主页面，支持作为主标签挂载或按指定初始分类推入，并响应外部深链切换请求。
+  /// 初始化订阅主页面，支持作为主标签挂载或按指定初始分类推入，并响应外部深链切换与重复点击标签回顶请求。
   init(
     session: NativeSession,
     initialFilter: Filter = .all,
     isRootTab: Bool = true,
     requestedFilter: Binding<Filter?> = .constant(nil),
+    scrollToTopToken: Int = 0,
     onOpenGlobalSearch: (() -> Void)? = nil
   ) {
     self.session = session
     self.isRootTab = isRootTab
     _requestedFilter = requestedFilter
+    self.scrollToTopToken = scrollToTopToken
     self.onOpenGlobalSearch = onOpenGlobalSearch
     _filter = State(initialValue: initialFilter)
     if let cached: [NativeSubscribeItem] = NativePageDataCache.shared.get(
@@ -115,9 +122,133 @@ struct NativeSubscriptionsPage: View {
 
   /// 主体使用连续渐变底色，直接呈现我的订阅全景列表，左上角通过图标进入追剧日历与订阅广场，右上角进入订阅历史。
   var body: some View {
+    subscriptionsTrackedContent
+      .navigationDestination(
+        isPresented: Binding(
+          get: { detailDestination != nil },
+          set: {
+            if !$0 {
+              detailDestination = nil
+              detailZoomSourceID = nil
+            }
+          }
+        )
+      ) {
+        if let identity = detailDestination {
+          NativeMediaDetailPage(session: session, identity: identity)
+            .nativeMediaZoomDestination(sourceID: detailZoomSourceID, in: detailZoomNamespace)
+        }
+      }
+      .sheet(item: $viewingFilesItem, onDismiss: openPendingFilesActions) { item in
+        NativeSubscribeFilesSheet(
+          session: session,
+          subscribeID: item.id,
+          fallbackTitle: item.displayTitle,
+          seedPoster: item.poster,
+          seedBackdrop: item.backdrop,
+          seedMediaSource: item.mediaSource,
+          onOpenMediaDetail: item.detailIdentity == nil
+            ? nil
+            : {
+              pendingFilesDetailItem = item
+              viewingFilesItem = nil
+            },
+          onEditRule: {
+            pendingFilesEditItem = item
+            viewingFilesItem = nil
+          },
+          onSearchNow: policyStore.isResourceSearchEnabled
+            ? { () -> Void in
+              _ = Task {
+                await searchSubscribe(item)
+              }
+            } : nil
+        )
+        .nativeAdaptiveSheetSizing()
+      }
+      .sheet(item: $editingItem) { item in
+        NativeSubscribeEditorSheet(session: session, subscribeID: item.id, title: item.displayTitle)
+        {
+          feedback = NativeSubscribeFeedback(isError: false, message: "订阅规则已更新。")
+          NativePageDataCache.shared.remove("subscriptions|list", session: session)
+          attempt += 1
+        }
+        .nativeAdaptiveSheetSizing()
+      }
+      .alert(
+        "取消订阅",
+        isPresented: Binding(
+          get: { pendingDelete != nil },
+          set: { if !$0 { pendingDelete = nil } }
+        ),
+        presenting: pendingDelete
+      ) { item in
+        Button("取消订阅", role: .destructive) {
+          Task { await deleteSubscribe(item) }
+        }
+        Button("保留", role: .cancel) {}
+      } message: { item in
+        Text("确认删除「\(item.displayTitle)」订阅吗？")
+      }
+      .alert("批量取消订阅", isPresented: $confirmBatchDelete) {
+        Button("删除所选（\(selectedIDs.count)）", role: .destructive) {
+          Task { await performBatchDelete() }
+        }
+        Button("取消", role: .cancel) {}
+      } message: {
+        Text("确认取消选中的 \(selectedIDs.count) 项订阅吗？")
+      }
+  }
+
+  /// 主画布、导航工具栏与筛选状态监听组合（拆分修饰链以加速 SwiftUI 类型检查）。
+  private var subscriptionsTrackedContent: some View {
+    subscriptionsBaseSurface
+      .onAppear {
+        consumeExternalRequestsIfNeeded()
+      }
+      .onChange(of: policyStore.isMusicEnabled) { enabled in
+        if !enabled {
+          if filter == .music { filter = .all }
+          if editingItem?.type == "音乐" { editingItem = nil }
+        }
+      }
+      .onChange(of: requestedFilter) { _ in
+        consumeExternalRequestsIfNeeded()
+      }
+      .onChange(of: items.isEmpty) { _ in
+        syncPullSearchAvailability()
+      }
+      .onChange(of: isSearchFocused) { _ in
+        syncPullSearchAvailability()
+      }
+      .onChange(of: searchText) { newValue in
+        handleSearchTextChange(newValue)
+      }
+      .onChange(of: filter) { _ in
+        if !canEnterSortMode { isSortMode = false }
+        selectedIDs.removeAll()
+      }
+      .onChange(of: stateFilter) { _ in
+        if !canEnterSortMode { isSortMode = false }
+        selectedIDs.removeAll()
+      }
+      .onChange(of: committedSearch) { _ in
+        if !canEnterSortMode { isSortMode = false }
+        selectedIDs.removeAll()
+      }
+      .onChange(of: sortMode) { _ in
+        if effectiveSortMode != .custom { isSortMode = false }
+      }
+      .task(id: serverQueryKey) {
+        await load(forceRefresh: true)
+      }
+  }
+
+  /// 订阅页基础画布、导航栏按钮与多选底栏。
+  private var subscriptionsBaseSurface: some View {
     let resolvedWidth = NativeDeviceLayout.resolvedContainerWidth(containerWidth)
     let margin = NativeDeviceLayout.horizontalMargin(for: resolvedWidth)
-    ZStack {
+    return ZStack {
       CinematicBackground()
       mineSubscriptionsScroll(resolvedWidth: resolvedWidth, margin: margin)
     }
@@ -127,71 +258,10 @@ struct NativeSubscriptionsPage: View {
     .nativeTopNavigationBar()
     .toolbar {
       ToolbarItemGroup(placement: .topBarLeading) {
-        if canCalendar {
-          NavigationLink {
-            NativeCalendarPage(session: session)
-          } label: {
-            Image(systemName: "calendar")
-          }
-          .tint(.primary)
-          .accessibilityLabel(L10n.text("追剧日历"))
-          .accessibilityIdentifier("native-subscriptions-calendar")
-        }
-
-        if canShare {
-          NavigationLink {
-            NativeSubscribeCommunityPage(
-              session: session,
-              onSubscribed: {
-                NativePageDataCache.shared.remove("subscriptions|list", session: session)
-                attempt += 1
-              }
-            )
-          } label: {
-            Image(systemName: "flame.fill")
-          }
-          .tint(.primary)
-          .accessibilityLabel(L10n.text("订阅广场"))
-          .accessibilityIdentifier("native-subscriptions-community")
-        }
+        leadingToolbarItems
       }
-
       ToolbarItemGroup(placement: .topBarTrailing) {
-        if canEnterSortMode || isSortMode {
-          Button {
-            toggleSortMode()
-          } label: {
-            Image(systemName: isSortMode ? "checkmark.circle.fill" : "arrow.up.arrow.down")
-          }
-          .tint(isSortMode ? appearance.accentColor : .primary)
-          .accessibilityLabel(isSortMode ? "退出排序模式" : "排序模式")
-          .accessibilityIdentifier("native-subscriptions-sort-mode")
-        }
-
-        Button {
-          toggleBatchMode()
-        } label: {
-          Image(systemName: isBatchMode ? "checklist.checked" : "checklist")
-        }
-        .tint(isBatchMode ? appearance.accentColor : .primary)
-        .accessibilityLabel(isBatchMode ? "退出多选模式" : "多选模式")
-        .accessibilityIdentifier("native-subscriptions-batch-mode")
-
-        NavigationLink {
-          NativeSubscribeHistoryPage(
-            session: session,
-            initialType: historyInitialType,
-            onReSubscribed: {
-              NativePageDataCache.shared.remove("subscriptions|list", session: session)
-              attempt += 1
-            }
-          )
-        } label: {
-          Image(systemName: "clock.arrow.circlepath")
-        }
-        .tint(.primary)
-        .accessibilityLabel(L10n.text("订阅历史"))
-        .accessibilityIdentifier("native-subscriptions-history")
+        trailingToolbarItems
       }
     }
     .safeAreaInset(edge: .bottom) {
@@ -199,130 +269,142 @@ struct NativeSubscriptionsPage: View {
         batchActionBar
       }
     }
-    .onAppear {
-      consumeExternalRequestsIfNeeded()
-    }
-    .onChange(of: policyStore.isMusicEnabled) { enabled in
-      if !enabled {
-        if filter == .music { filter = .all }
-        if editingItem?.type == "音乐" { editingItem = nil }
+  }
+
+  /// 顶栏左侧入口：追剧日历与订阅广场。
+  @ViewBuilder
+  private var leadingToolbarItems: some View {
+    if canCalendar {
+      NavigationLink {
+        NativeCalendarPage(session: session)
+      } label: {
+        Image(systemName: "calendar")
       }
+      .tint(.primary)
+      .accessibilityLabel(L10n.text("追剧日历"))
+      .accessibilityIdentifier("native-subscriptions-calendar")
     }
-    .onChange(of: requestedFilter) { _ in
-      consumeExternalRequestsIfNeeded()
-    }
-    .onChange(of: items.isEmpty) { _ in
-      syncPullSearchAvailability()
-    }
-    .onChange(of: isSearchFocused) { _ in
-      syncPullSearchAvailability()
-    }
-    .onChange(of: searchText) { newValue in
-      syncPullSearchAvailability()
-      searchDebounceTask?.cancel()
-      let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-      if trimmed == committedSearch { return }
-      if trimmed.isEmpty {
-        committedSearch = ""
-        return
-      }
-      searchDebounceTask = Task {
-        try? await Task.sleep(for: .milliseconds(250))
-        guard !Task.isCancelled else { return }
-        committedSearch = trimmed
-      }
-    }
-    .onChange(of: filter) { _ in
-      if !canEnterSortMode { isSortMode = false }
-      selectedIDs.removeAll()
-    }
-    .onChange(of: stateFilter) { _ in
-      if !canEnterSortMode { isSortMode = false }
-      selectedIDs.removeAll()
-    }
-    .onChange(of: committedSearch) { _ in
-      if !canEnterSortMode { isSortMode = false }
-      selectedIDs.removeAll()
-    }
-    .onChange(of: sortMode) { _ in
-      if effectiveSortMode != .custom { isSortMode = false }
-    }
-    .task(id: serverQueryKey) {
-      await load(forceRefresh: true)
-    }
-    .navigationDestination(
-      isPresented: Binding(
-        get: { detailDestination != nil },
-        set: {
-          if !$0 {
-            detailDestination = nil
-            detailZoomSourceID = nil
+
+    if canShare {
+      NavigationLink {
+        NativeSubscribeCommunityPage(
+          session: session,
+          onSubscribed: {
+            NativePageDataCache.shared.remove("subscriptions|list", session: session)
+            attempt += 1
           }
-        }
-      )
-    ) {
-      if let identity = detailDestination {
-        NativeMediaDetailPage(session: session, identity: identity)
-          .nativeMediaZoomDestination(sourceID: detailZoomSourceID, in: detailZoomNamespace)
+        )
+      } label: {
+        Image(systemName: "flame.fill")
       }
-    }
-    .sheet(item: $viewingFilesItem, onDismiss: openPendingFilesDetail) { item in
-      NativeSubscribeFilesSheet(
-        session: session,
-        subscribeID: item.id,
-        fallbackTitle: item.displayTitle,
-        seedPoster: item.poster,
-        seedBackdrop: item.backdrop,
-        seedMediaSource: item.mediaSource,
-        onOpenMediaDetail: item.detailIdentity == nil
-          ? nil
-          : {
-            pendingFilesDetailItem = item
-            viewingFilesItem = nil
-          }
-      )
-      .nativeAdaptiveSheetSizing()
-    }
-    .sheet(item: $editingItem) { item in
-      NativeSubscribeEditorSheet(session: session, subscribeID: item.id, title: item.displayTitle) {
-        feedback = NativeSubscribeFeedback(isError: false, message: "订阅规则已更新。")
-        NativePageDataCache.shared.remove("subscriptions|list", session: session)
-        attempt += 1
-      }
-      .nativeAdaptiveSheetSizing()
-    }
-    .alert(
-      "取消订阅",
-      isPresented: Binding(
-        get: { pendingDelete != nil },
-        set: { if !$0 { pendingDelete = nil } }
-      ),
-      presenting: pendingDelete
-    ) { item in
-      Button("取消订阅", role: .destructive) {
-        Task { await deleteSubscribe(item) }
-      }
-      Button("保留", role: .cancel) {}
-    } message: { item in
-      Text("确认删除「\(item.displayTitle)」订阅吗？")
-    }
-    .alert("批量取消订阅", isPresented: $confirmBatchDelete) {
-      Button("删除所选（\(selectedIDs.count)）", role: .destructive) {
-        Task { await performBatchDelete() }
-      }
-      Button("取消", role: .cancel) {}
-    } message: {
-      Text("确认取消选中的 \(selectedIDs.count) 项订阅吗？")
+      .tint(.primary)
+      .accessibilityLabel(L10n.text("订阅广场"))
+      .accessibilityIdentifier("native-subscriptions-community")
     }
   }
 
-  /// 文件详情弹窗收起后，推入其摘要卡请求的影片详情页（与卡片菜单「媒体详情」同一路径）。
-  private func openPendingFilesDetail() {
+  /// 顶栏右侧入口：搜索与筛选切换、自定义排序、多选管理与订阅历史。
+  @ViewBuilder
+  private var trailingToolbarItems: some View {
+    if canRevealPullSearch {
+      let hasFilterActive =
+        showsPullSearchBar || stateFilter != .all || effectiveSortMode != .dateDesc
+        || !committedSearch.isEmpty
+      Button {
+        toggleSearchAndFilterBar()
+      } label: {
+        Image(
+          systemName: stateFilter != .all || effectiveSortMode != .dateDesc
+            ? "line.3.horizontal.decrease.circle.fill"
+            : "magnifyingglass"
+        )
+      }
+      .tint(hasFilterActive ? appearance.accentColor : .primary)
+      .accessibilityLabel(L10n.text("搜索与筛选"))
+      .accessibilityIdentifier("native-subscriptions-search-toggle")
+    }
+
+    if canEnterSortMode || isSortMode {
+      Button {
+        toggleSortMode()
+      } label: {
+        Image(systemName: isSortMode ? "checkmark.circle.fill" : "arrow.up.arrow.down")
+      }
+      .tint(isSortMode ? appearance.accentColor : .primary)
+      .accessibilityLabel(isSortMode ? L10n.text("退出排序模式") : L10n.text("排序模式"))
+      .accessibilityIdentifier("native-subscriptions-sort-mode")
+    }
+
+    Button {
+      toggleBatchMode()
+    } label: {
+      Image(systemName: isBatchMode ? "checklist.checked" : "checklist")
+    }
+    .tint(isBatchMode ? appearance.accentColor : .primary)
+    .accessibilityLabel(isBatchMode ? L10n.text("退出多选模式") : L10n.text("多选模式"))
+    .accessibilityIdentifier("native-subscriptions-batch-mode")
+
+    NavigationLink {
+      NativeSubscribeHistoryPage(
+        session: session,
+        initialType: historyInitialType,
+        onReSubscribed: {
+          NativePageDataCache.shared.remove("subscriptions|list", session: session)
+          attempt += 1
+        }
+      )
+    } label: {
+      Image(systemName: "clock.arrow.circlepath")
+    }
+    .tint(.primary)
+    .accessibilityLabel(L10n.text("订阅历史"))
+    .accessibilityIdentifier("native-subscriptions-history")
+  }
+
+  /// 对订阅搜索输入执行防抖提交，避免每次键入立即触发分页查询。
+  private func handleSearchTextChange(_ newValue: String) {
+    syncPullSearchAvailability()
+    searchDebounceTask?.cancel()
+    let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed == committedSearch { return }
+    if trimmed.isEmpty {
+      committedSearch = ""
+      return
+    }
+    searchDebounceTask = Task {
+      try? await Task.sleep(for: .milliseconds(250))
+      guard !Task.isCancelled else { return }
+      committedSearch = trimmed
+    }
+  }
+
+  /// 文件详情弹窗收起后，承接摘要区请求的影片详情跳转或订阅规则编辑。
+  private func openPendingFilesActions() {
+    if let editTarget = pendingFilesEditItem {
+      pendingFilesEditItem = nil
+      editingItem = editTarget
+      return
+    }
     guard let item = pendingFilesDetailItem else { return }
     pendingFilesDetailItem = nil
     guard let identity = item.detailIdentity else { return }
     detailZoomSourceID = "sub-card|\(item.id)"
     detailDestination = identity
+  }
+
+  /// 顶栏显式切换顶部搜索与筛选栏的展开状态，避免必须下拉才能发现筛选入口。
+  private func toggleSearchAndFilterBar() {
+    if showsPullSearchBar && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      isSearchFocused = false
+      withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+        pullSearchState = SubscribePullSearchState()
+      }
+    } else {
+      withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+        pullSearchState = SubscribePullSearchState(isRevealed: true, awaitingRevealSettle: false)
+      }
+      isSearchFocused = true
+    }
   }
 
   /// 消费来自深链或小组件的分类筛选请求。
@@ -374,93 +456,105 @@ struct NativeSubscriptionsPage: View {
     let columnCount = NativeDeviceLayout.cardGridCount(
       for: resolvedWidth, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
     let contentMaxWidth: CGFloat = resolvedWidth >= 740 ? 1180 : 860
-    return ScrollView {
-      VStack(alignment: .leading, spacing: 15) {
-        if showsPullSearchBar {
-          searchAndSortRow
-            .transition(.move(edge: .top).combined(with: .opacity))
-        }
-        if isSortMode {
-          sortModeBanner
-        }
-        if let feedback {
-          feedbackBanner(feedback)
-        }
-        if isLoading && items.isEmpty {
-          NativeSubscriptionsHubSkeletonView(columns: columnCount)
-            .transition(.opacity)
-        } else if loadFailed && items.isEmpty {
-          failureCard
-        } else if items.isEmpty && typeCounts.all == 0 && committedSearch.isEmpty
-          && stateFilter == .all
-        {
-          welcomingEmptyCard
-        } else {
-          subscriptionHeroCard
-          filterBar
-          if filteredItems.isEmpty {
-            filteredEmptyCard
+    return ScrollViewReader { scrollProxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 15) {
+          Color.clear.frame(height: 0).id("native-subscriptions-scroll-top")
+          if showsPullSearchBar {
+            searchAndSortRow
+              .transition(.move(edge: .top).combined(with: .opacity))
+          }
+          if isSortMode {
+            sortModeBanner
+          }
+          if let feedback {
+            feedbackBanner(feedback)
+          }
+          if isLoading && items.isEmpty {
+            NativeSubscriptionsHubSkeletonView(columns: columnCount)
+              .transition(.opacity)
+          } else if loadFailed && items.isEmpty {
+            failureCard
+          } else if items.isEmpty && typeCounts.all == 0 && committedSearch.isEmpty
+            && stateFilter == .all
+          {
+            welcomingEmptyCard
           } else {
-            let gridColumns = Array(
-              repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: columnCount)
-            LazyVGrid(columns: gridColumns, spacing: 12) {
-              ForEach(Array(filteredItems.enumerated()), id: \.element.id) { index, item in
-                subscribeCard(item, index: index, totalVisible: filteredItems.count)
-                  .onAppear {
-                    if hasMore, !isLoading, !isLoadingMore, !loadMoreFailed,
-                      index >= max(filteredItems.count - 4, 0)
-                    {
-                      Task { await loadNextPage() }
+            subscriptionHeroCard
+            filterBar
+            if filteredItems.isEmpty {
+              filteredEmptyCard
+            } else {
+              let gridColumns = Array(
+                repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: columnCount)
+              LazyVGrid(columns: gridColumns, spacing: 12) {
+                ForEach(Array(filteredItems.enumerated()), id: \.element.id) { index, item in
+                  subscribeCard(item, index: index, totalVisible: filteredItems.count)
+                    .onAppear {
+                      if hasMore, !isLoading, !isLoadingMore, !loadMoreFailed,
+                        index >= max(filteredItems.count - 4, 0)
+                      {
+                        Task { await loadNextPage() }
+                      }
                     }
-                  }
+                }
               }
-            }
-            if isLoadingMore {
-              ProgressView()
-                .tint(.primary)
+              if isLoadingMore {
+                ProgressView()
+                  .tint(.primary)
+                  .frame(maxWidth: .infinity)
+                  .padding(.vertical, 14)
+              } else if loadMoreFailed && hasMore {
+                Button("加载下一页失败，点击重试") {
+                  Task { await loadNextPage() }
+                }
+                .buttonStyle(.bordered)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-            } else if loadMoreFailed && hasMore {
-              Button("加载下一页失败，点击重试") {
-                Task { await loadNextPage() }
+                .padding(.vertical, 8)
               }
-              .buttonStyle(.bordered)
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 8)
             }
           }
         }
+        .frame(maxWidth: contentMaxWidth, alignment: .leading)
+        .padding(.horizontal, margin)
+        .padding(.top, 8)
+        .padding(.bottom, isBatchMode ? 92 : 34)
+        .frame(maxWidth: .infinity)
+        .background(alignment: .bottom) { subscriptionsPaginationTrigger }
+        .modifier(NativeSubscriptionsLegacyScrollProbe())
       }
-      .frame(maxWidth: contentMaxWidth, alignment: .leading)
-      .padding(.horizontal, margin)
-      .padding(.top, 8)
-      .padding(.bottom, isBatchMode ? 92 : 34)
-      .frame(maxWidth: .infinity)
-      .background(alignment: .bottom) { subscriptionsPaginationTrigger }
-      .modifier(NativeSubscriptionsLegacyScrollProbe())
-    }
-    .coordinateSpace(name: Self.scrollCoordinateSpace)
-    .onGeometryChange(for: CGFloat.self) { geometry in
-      geometry.size.height
-    } action: { height in
-      viewportHeight = height
-    }
-    .scrollIndicators(.hidden)
-    .scrollDismissesKeyboard(.interactively)
-    .modifier(NativeSubscriptionsVerticalBounce())
-    .refreshable {
-      NativeSubscribeAirScheduleLoader.shared.invalidateAll()
-      airRefreshToken += 1
-      await load(forceRefresh: true)
-    }
-    .modifier(
-      NativeSubscriptionsScrollObservation(
-        onPullOffsetChanged: handlePullOffsetChanged,
-        onScrollPhaseIdleChanged: handleScrollPhaseIdleChanged
+      .coordinateSpace(name: Self.scrollCoordinateSpace)
+      .onGeometryChange(for: CGFloat.self) { geometry in
+        geometry.size.height
+      } action: { height in
+        viewportHeight = height
+      }
+      .scrollIndicators(.hidden)
+      .scrollDismissesKeyboard(.interactively)
+      .modifier(NativeSubscriptionsVerticalBounce())
+      .refreshable {
+        NativeSubscribeAirScheduleLoader.shared.invalidateAll()
+        airRefreshToken += 1
+        await load(forceRefresh: true)
+      }
+      .modifier(
+        NativeSubscriptionsScrollObservation(
+          onPullOffsetChanged: handlePullOffsetChanged,
+          onScrollPhaseIdleChanged: handleScrollPhaseIdleChanged
+        )
       )
-    )
-    .modifier(NativeSoftTopScrollEdge())
-    .accessibilityIdentifier("native-subscriptions-scroll")
+      .modifier(NativeSoftTopScrollEdge())
+      .onChange(of: scrollToTopToken) { _ in
+        if reduceMotion {
+          scrollProxy.scrollTo("native-subscriptions-scroll-top", anchor: .top)
+        } else {
+          withAnimation(.easeOut(duration: 0.28)) {
+            scrollProxy.scrollTo("native-subscriptions-scroll-top", anchor: .top)
+          }
+        }
+      }
+      .accessibilityIdentifier("native-subscriptions-scroll")
+    }
   }
 
   /// 响应主列表滚动偏移，在顶部向下拉时展开搜索框与筛选按钮，浏览上滑时顺滑收起。
@@ -513,17 +607,50 @@ struct NativeSubscriptionsPage: View {
     }
   }
 
-  /// 真实订阅统计指标汇总。
+  /// 真实订阅统计指标汇总：优先结合服务端分页 `total` / `typeCounts` 计算总在追数，避免仅统计首屏已加载的 20 条。
   private var overviewStats:
     (
       activeCount: Int, pausedCount: Int, washingCount: Int,
       totalEpisodes: Int, completedEpisodes: Int, lackEpisodes: Int
     )
   {
-    let activeCount = items.filter { !$0.isPaused }.count
-    let pausedCount = items.filter(\.isPaused).count
-    let washingCount = items.filter { !$0.isPaused && $0.bestVersion == 1 }.count
-    let episodeProjections = items.compactMap(\.progressProjection).filter { $0.unit == .episode }
+    let visible = filteredItems
+    let loadedActive = visible.filter { !$0.isPaused }.count
+    let loadedPaused = visible.filter(\.isPaused).count
+    let loadedWashing = visible.filter { !$0.isPaused && $0.bestVersion == 1 }.count
+    let serverTotal: Int = {
+      if filter == .all && stateFilter == .all && committedSearch.isEmpty {
+        return max(totalMatchedCount, countFor(.all), visible.count)
+      }
+      if stateFilter == .all && committedSearch.isEmpty {
+        return max(totalMatchedCount, countFor(filter), visible.count)
+      }
+      return max(totalMatchedCount, visible.count)
+    }()
+
+    let activeCount: Int
+    let pausedCount: Int
+    let washingCount: Int
+    switch stateFilter {
+    case .all:
+      pausedCount = loadedPaused
+      activeCount = hasMore ? max(serverTotal - loadedPaused, loadedActive) : loadedActive
+      washingCount = loadedWashing
+    case .running:
+      activeCount = max(serverTotal, loadedActive)
+      pausedCount = 0
+      washingCount = loadedWashing
+    case .paused:
+      activeCount = 0
+      pausedCount = max(serverTotal, loadedPaused)
+      washingCount = 0
+    case .washing:
+      activeCount = loadedActive
+      pausedCount = loadedPaused
+      washingCount = visible.count
+    }
+
+    let episodeProjections = visible.compactMap(\.progressProjection).filter { $0.unit == .episode }
     let totalEpisodes = episodeProjections.reduce(0) { $0 + $1.total }
     let completedEpisodes = episodeProjections.reduce(0) { $0 + $1.completed }
     let lackEpisodes = max(totalEpisodes - completedEpisodes, 0)
@@ -780,9 +907,15 @@ struct NativeSubscriptionsPage: View {
     SubscribeSortModel.normalizeOption(sortMode, allowsLackEpisode: allowsLackEpisodeSort)
   }
 
-  /// 服务端已完成筛选与排序，此处仅按当前账号音乐开关兜底。
+  /// 服务端已完成基础筛选与排序，此处补充音乐策略开关与「仅洗版」筛选。
   private var filteredItems: [NativeSubscribeItem] {
-    items.filter { policyStore.isMusicEnabled || $0.type != "音乐" }
+    items.filter { item in
+      guard policyStore.isMusicEnabled || item.type != "音乐" else { return false }
+      if stateFilter == .washing {
+        return item.bestVersion == 1
+      }
+      return true
+    }
   }
 
   /// 顶部分类胶囊筛选栏，同时展示各分类真实条数。
@@ -1011,7 +1144,31 @@ struct NativeSubscriptionsPage: View {
                 .disabled(index + 1 >= totalVisible || isSavingOrder)
               }
             } else {
-              stateBadge(item)
+              HStack(spacing: 2) {
+                stateBadge(item)
+                Menu {
+                  cardMenuActions(for: item)
+                } label: {
+                  Image(systemName: "ellipsis")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Color.white.opacity(0.92))
+                    .frame(width: 28, height: 28)
+                    .background {
+                      Circle()
+                        .fill(Color.black.opacity(0.32))
+                        .overlay {
+                          Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5)
+                        }
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, -10)
+                .padding(.trailing, -8)
+                .accessibilityLabel(L10n.text("更多操作"))
+                .accessibilityIdentifier("native-subscribe-card-menu-\(item.id)")
+              }
             }
           }
 
@@ -1478,7 +1635,7 @@ struct NativeSubscriptionsPage: View {
   /// 当前状态过滤对应的服务端 `status` 参数。
   private var serverStatusParam: String? {
     switch stateFilter {
-    case .all: nil
+    case .all, .washing: nil
     case .running: "active"
     case .paused: "paused"
     }
@@ -1613,6 +1770,7 @@ struct NativeSubscriptionsPage: View {
       case .all: break
       case .running: if item.isPaused { return false }
       case .paused: if !item.isPaused { return false }
+      case .washing: if item.bestVersion != 1 { return false }
       }
       if !lowered.isEmpty && !item.displayTitle.lowercased().contains(lowered) { return false }
       return true

@@ -53,17 +53,35 @@ struct NowPlayingWidgetCard {
   @LocalStorageProp('durationMs') durationMs: number = 0;
   @LocalStorageProp('positionMs') positionMs: number = 0;
   @LocalStorageProp('statusText') statusText: string = '';
+  @LocalStorageProp('accentHex') accentHex: string = '#317AF7';
 
-  /** 同时发送卡片乐观动作和主应用播控入口。 */
+  /** 解析卡片主题强调色，无效格式回退至鸿蒙智蓝。 */
+  private resolveAccent(): string {
+    if (this.accentHex.startsWith('#') && this.accentHex.length === 7) {
+      return this.accentHex;
+    }
+    return '#317AF7';
+  }
+
+  /** 计算 0~100 的播放进度百分比。 */
+  private progressPercent(): number {
+    if (this.durationMs <= 0) {
+      return 0;
+    }
+    return Math.max(0, Math.min(100, Math.round((this.positionMs / this.durationMs) * 100)));
+  }
+
+  /** 通过 FormKit 后台 `call` 通道静默派发播控指令并同步触发卡片乐观刷新，不强制拉起主应用前台窗口。 */
   private triggerAudioCmd(cmd: string): void {
     postCardAction(this, {
       action: 'message',
       params: { action: cmd }
     });
     postCardAction(this, {
-      action: 'router',
+      action: 'call',
       abilityName: 'EntryAbility',
       params: {
+        method: 'audioCmd',
         audioCmd: cmd,
         pluginId: this.pluginId
       }
@@ -99,10 +117,9 @@ struct NowPlayingWidgetCard {
         .borderRadius(radiusVp)
     } else {
       Stack({ alignContent: Alignment.Center }) {
-        Text('♪')
-          .fontSize(Math.round(sizeVp * 0.42))
-          .fontWeight(FontWeight.Bold)
-          .fontColor('#3B82F6')
+        SymbolGlyph($r('sys.symbol.music'))
+          .fontSize(Math.max(18, Math.round(sizeVp * 0.42)))
+          .fontColor([this.resolveAccent()])
       }
       .width(sizeVp)
       .height(sizeVp)
@@ -111,56 +128,62 @@ struct NowPlayingWidgetCard {
     }
   }
 
-  /** 按实际可用动作绘制紧凑或完整播控栏。 */
+  /** 按实际可用动作绘制紧凑或完整播控栏（全部采用系统 SymbolGlyph 图标）。 */
   @Builder
   private controlBar(compact: boolean) {
     Row({ space: compact ? 8 : 14 }) {
       if (this.hasLike) {
-        Text(this.liked ? '♥' : '♡')
-          .fontSize(compact ? 13 : 15)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.liked ? '#EF4444' : $r('sys.color.font_secondary'))
-          .padding({ left: 9, right: 9, top: 4, bottom: 4 })
-          .borderRadius(10)
-          .backgroundColor($r('sys.color.comp_background_tertiary'))
-          .onClick(() => {
-            this.triggerAudioCmd('toggleLike');
-          })
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph(this.liked ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
+            .fontSize(compact ? 14 : 16)
+            .fontColor([this.liked ? '#EF4444' : $r('sys.color.font_secondary')])
+        }
+        .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+        .borderRadius(10)
+        .backgroundColor($r('sys.color.comp_background_tertiary'))
+        .onClick(() => {
+          this.triggerAudioCmd('toggleLike');
+        })
       }
 
       if (this.canPrevious) {
-        Text('⏮')
-          .fontSize(compact ? 12 : 14)
-          .fontColor($r('sys.color.font_primary'))
-          .padding({ left: 9, right: 9, top: 4, bottom: 4 })
-          .borderRadius(10)
-          .backgroundColor($r('sys.color.comp_background_tertiary'))
-          .onClick(() => {
-            this.triggerAudioCmd('previous');
-          })
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.backward_end_fill'))
+            .fontSize(compact ? 14 : 16)
+            .fontColor([$r('sys.color.font_primary')])
+        }
+        .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+        .borderRadius(10)
+        .backgroundColor($r('sys.color.comp_background_tertiary'))
+        .onClick(() => {
+          this.triggerAudioCmd('previous');
+        })
       }
 
-      Text(this.isPlaying ? '⏸' : '▶')
-        .fontSize(compact ? 13 : 15)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(Color.White)
-        .padding({ left: 14, right: 14, top: 4, bottom: 4 })
-        .borderRadius(11)
-        .backgroundColor('#3B82F6')
-        .onClick(() => {
-          this.triggerAudioCmd('togglePlayPause');
-        })
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph(this.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+          .fontSize(compact ? 14 : 16)
+          .fontColor([Color.White])
+      }
+      .padding({ left: 14, right: 14, top: 5, bottom: 5 })
+      .borderRadius(11)
+      .backgroundColor(this.resolveAccent())
+      .onClick(() => {
+        this.triggerAudioCmd('togglePlayPause');
+      })
 
       if (this.canNext) {
-        Text('⏭')
-          .fontSize(compact ? 12 : 14)
-          .fontColor($r('sys.color.font_primary'))
-          .padding({ left: 9, right: 9, top: 4, bottom: 4 })
-          .borderRadius(10)
-          .backgroundColor($r('sys.color.comp_background_tertiary'))
-          .onClick(() => {
-            this.triggerAudioCmd('next');
-          })
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.forward_end_fill'))
+            .fontSize(compact ? 14 : 16)
+            .fontColor([$r('sys.color.font_primary')])
+        }
+        .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+        .borderRadius(10)
+        .backgroundColor($r('sys.color.comp_background_tertiary'))
+        .onClick(() => {
+          this.triggerAudioCmd('next');
+        })
       }
     }
   }
@@ -172,7 +195,7 @@ struct NowPlayingWidgetCard {
         Text('MoviePilot 正在播放')
           .fontSize(12)
           .fontWeight(FontWeight.Bold)
-          .fontColor('#3B82F6')
+          .fontColor(this.resolveAccent())
           .maxLines(1)
           .width('100%')
         Blank()
@@ -206,16 +229,17 @@ struct NowPlayingWidgetCard {
         Row() {
           this.albumCoverBox(42, 11);
           Blank()
-          Text(this.isPlaying ? '⏸' : '▶')
-            .fontSize(13)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(Color.White)
-            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-            .borderRadius(11)
-            .backgroundColor('#3B82F6')
-            .onClick(() => {
-              this.triggerAudioCmd('togglePlayPause');
-            })
+          Stack({ alignContent: Alignment.Center }) {
+            SymbolGlyph(this.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+              .fontSize(14)
+              .fontColor([Color.White])
+          }
+          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+          .borderRadius(11)
+          .backgroundColor(this.resolveAccent())
+          .onClick(() => {
+            this.triggerAudioCmd('togglePlayPause');
+          })
         }
         .width('100%')
 
@@ -234,6 +258,12 @@ struct NowPlayingWidgetCard {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
+        if (this.durationMs > 0) {
+          Progress({ value: this.progressPercent(), total: 100, type: ProgressType.Linear })
+            .color(this.resolveAccent())
+            .width('100%')
+            .height(3)
+        }
         if (this.statusText.length > 0) {
           Text(this.statusText)
             .fontSize(10)
@@ -263,7 +293,7 @@ struct NowPlayingWidgetCard {
               Text(this.pluginName)
                 .fontSize(10)
                 .fontWeight(FontWeight.Medium)
-                .fontColor('#3B82F6')
+                .fontColor(this.resolveAccent())
                 .maxLines(1)
             }
             Text(this.title)
@@ -292,11 +322,11 @@ struct NowPlayingWidgetCard {
         if (this.durationMs > 0) {
           Column({ space: 3 }) {
             Progress({
-              value: Math.min(100, Math.round((this.positionMs / this.durationMs) * 100)),
+              value: this.progressPercent(),
               total: 100,
               type: ProgressType.Linear
             })
-              .color('#3B82F6')
+              .color(this.resolveAccent())
               .width('100%')
               .height(4)
             Row() {
@@ -392,10 +422,16 @@ struct NowPlayingWidgetCard {
             Text(extractCleanLyrics(this.lyrics)[0])
               .fontSize(11)
               .fontWeight(FontWeight.Medium)
-              .fontColor('#3B82F6')
+              .fontColor(this.resolveAccent())
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
+          }
+          if (this.durationMs > 0) {
+            Progress({ value: this.progressPercent(), total: 100, type: ProgressType.Linear })
+              .color(this.resolveAccent())
+              .width('100%')
+              .height(3)
           }
           Blank()
           this.controlBar(true);

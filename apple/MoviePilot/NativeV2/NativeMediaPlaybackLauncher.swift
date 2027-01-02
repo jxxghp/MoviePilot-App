@@ -130,6 +130,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     queueIndex: Int = 0,
     trackSelection: MediaPlaybackTrackSelection? = nil,
     resumeAutomatically: Bool = false,
+    startFromBeginning: Bool = false,
     partItemID: String? = nil
   ) async -> String? {
     guard session.user.allows(.init(category: .library)) else { return "当前账号无媒体库权限" }
@@ -189,7 +190,8 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
         itemID: playID, title: title.isEmpty ? manifest.title : title, artworkURL: artworkURL,
         queue: resolvedQueue, queueIndex: resolvedQueueIndex,
         initialTrackSelection: selection,
-        resumeAutomatically: resumeAutomatically)
+        resumeAutomatically: resumeAutomatically,
+        startFromBeginning: startFromBeginning)
     } catch MediaPlaybackError.unauthorized {
       session.handleExternalUnauthorized()
       return "登录已过期，请重新登录。"
@@ -733,6 +735,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     queueIndex: Int,
     initialTrackSelection: MediaPlaybackTrackSelection? = nil,
     resumeAutomatically: Bool = false,
+    startFromBeginning: Bool = false,
     deleteContentFileOnClose: Bool = false,
     securityScopeLease: SecurityScopedResourceLease? = nil,
     subtitleLeases: [SecurityScopedResourceLease] = [],
@@ -754,6 +757,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
       queueIndex: queueIndex,
       initialTrackSelection: initialTrackSelection,
       resumeAutomatically: resumeAutomatically,
+      startFromBeginning: startFromBeginning,
       deleteContentFileOnClose: deleteContentFileOnClose,
       securityScopeLease: securityScopeLease,
       subtitleLeases: subtitleLeases,

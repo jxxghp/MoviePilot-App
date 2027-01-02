@@ -190,9 +190,11 @@ struct NativeDashboardPage: View {
   let onOpenSettings: (() -> Void)?
   let onOpenLibraryTab: (() -> Void)?
   let onNavigate: ((NativeWorkspaceDestination) -> Void)?
+  let scrollToTopToken: Int
 
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @ObservedObject private var policyStore: NativeGlobalUserPolicyStore
   @AppStorage("nativeV2.dashboardWidgets.v2") private var storedWidgetsJSON = ""
@@ -234,7 +236,8 @@ struct NativeDashboardPage: View {
     onOpenMessages: (() -> Void)? = nil,
     onOpenSettings: (() -> Void)? = nil,
     onOpenLibraryTab: (() -> Void)? = nil,
-    onNavigate: ((NativeWorkspaceDestination) -> Void)? = nil
+    onNavigate: ((NativeWorkspaceDestination) -> Void)? = nil,
+    scrollToTopToken: Int = 0
   ) {
     self.session = session
     self.snapshot = snapshot
@@ -245,6 +248,7 @@ struct NativeDashboardPage: View {
     self.onOpenSettings = onOpenSettings
     self.onOpenLibraryTab = onOpenLibraryTab
     self.onNavigate = onNavigate
+    self.scrollToTopToken = scrollToTopToken
     _policyStore = ObservedObject(wrappedValue: NativeGlobalUserPolicyStore.shared(for: session))
     let realtimeModel = NativeDashboardRealtimeModel()
     if let cached: NativeDashboardCacheSnapshot = NativePageDataCache.shared.get(
@@ -366,7 +370,8 @@ struct NativeDashboardPage: View {
     if canManageDownloads {
       let statusText: String = {
         guard let storage else { return t("浏览存储") }
-        return formatted("剩 %@", Self.storageSize(max(0, storage.totalStorage - storage.usedStorage)))
+        return formatted(
+          "剩 %@", Self.storageSize(max(0, storage.totalStorage - storage.usedStorage)))
       }()
       let dotColor: Color = {
         guard let storage else { return neutralDot }
@@ -472,6 +477,16 @@ struct NativeDashboardPage: View {
           accentSubtitle: pendingAuthCount > 0
         ) { onNavigate?(.membersAndAuth(.members)) }
       )
+    } else {
+      list.append(
+        HubRowItem(
+          id: "native-workspace-channel-auth",
+          title: t("渠道授权"),
+          subtitle: t("个人渠道绑定码"),
+          symbol: "person.badge.key",
+          accentSubtitle: false
+        ) { onNavigate?(.membersAndAuth(.channelAuth)) }
+      )
     }
     return list
   }
@@ -537,35 +552,47 @@ struct NativeDashboardPage: View {
     let useTwoColumns = resolvedWidth >= 820 && !dynamicTypeSize.isAccessibilitySize
     ZStack {
       CinematicBackground()
-      ScrollView {
-        VStack(alignment: .leading, spacing: 20) {
-          if presentation == .mineHub {
-            mineHubContent(resolvedWidth: resolvedWidth, useTwoColumns: useTwoColumns)
+      ScrollViewReader { scrollProxy in
+        ScrollView {
+          VStack(alignment: .leading, spacing: 20) {
+            Color.clear.frame(height: 0).id("native-dashboard-scroll-top")
+            if presentation == .mineHub {
+              mineHubContent(resolvedWidth: resolvedWidth, useTwoColumns: useTwoColumns)
+            } else {
+              systemMonitorContent(
+                resolvedWidth: resolvedWidth, margin: margin, useTwoColumns: useTwoColumns)
+            }
+          }
+          .frame(
+            maxWidth: presentation == .mineHub
+              ? (useTwoColumns ? 960 : 760)
+              : (useTwoColumns ? 1160 : 820),
+            alignment: .leading
+          )
+          .padding(.horizontal, margin)
+          .padding(.top, 10)
+          .padding(.bottom, 40)
+          .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.hidden)
+        .modifier(NativeSoftTopScrollEdge())
+        .refreshable {
+          _ = await policyStore.fetchLatestPolicy()
+          await load(forceRefresh: true)
+        }
+        .onChange(of: scrollToTopToken) { _ in
+          if reduceMotion {
+            scrollProxy.scrollTo("native-dashboard-scroll-top", anchor: .top)
           } else {
-            systemMonitorContent(
-              resolvedWidth: resolvedWidth, margin: margin, useTwoColumns: useTwoColumns)
+            withAnimation(.easeOut(duration: 0.28)) {
+              scrollProxy.scrollTo("native-dashboard-scroll-top", anchor: .top)
+            }
           }
         }
-        .frame(
-          maxWidth: presentation == .mineHub
-            ? (useTwoColumns ? 960 : 760)
-            : (useTwoColumns ? 1160 : 820),
-          alignment: .leading
+        .accessibilityIdentifier(
+          presentation == .mineHub ? "native-dashboard-scroll" : "native-system-monitor-scroll"
         )
-        .padding(.horizontal, margin)
-        .padding(.top, 10)
-        .padding(.bottom, 40)
-        .frame(maxWidth: .infinity)
       }
-      .scrollIndicators(.hidden)
-      .modifier(NativeSoftTopScrollEdge())
-      .refreshable {
-        _ = await policyStore.fetchLatestPolicy()
-        await load(forceRefresh: true)
-      }
-      .accessibilityIdentifier(
-        presentation == .mineHub ? "native-dashboard-scroll" : "native-system-monitor-scroll"
-      )
     }
     .nativeTrackContainerWidth($containerWidth)
     .navigationTitle(
@@ -919,6 +946,7 @@ struct NativeDashboardPage: View {
     }
     .buttonStyle(.plain)
     .accessibilityElement(children: .combine)
+    .accessibilityLabel("\(card.title)，\(card.statusText)")
     .accessibilityIdentifier(card.id)
   }
 
@@ -966,6 +994,7 @@ struct NativeDashboardPage: View {
     }
     .buttonStyle(.plain)
     .accessibilityElement(children: .combine)
+    .accessibilityLabel("\(card.title)，\(card.statusText)")
     .accessibilityIdentifier(card.id)
   }
 
@@ -2261,7 +2290,8 @@ struct NativeDashboardPage: View {
     }
     let existing: NativeDashboardCacheSnapshot? = NativePageDataCache.shared.get(
       cacheKey, session: session)
-    let savedPluginWidgets = pluginWidgetsLoaded ? pluginWidgets : (existing?.pluginWidgets ?? pluginWidgets)
+    let savedPluginWidgets =
+      pluginWidgetsLoaded ? pluginWidgets : (existing?.pluginWidgets ?? pluginWidgets)
     let savedPluginLoaded = pluginWidgetsLoaded || (existing?.pluginWidgetsLoaded ?? false)
     NativePageDataCache.shared.set(
       NativeDashboardCacheSnapshot(

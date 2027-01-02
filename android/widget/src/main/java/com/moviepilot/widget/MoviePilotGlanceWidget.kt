@@ -51,8 +51,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.Image as GlanceImage
+import androidx.glance.ImageProvider
 import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
@@ -79,6 +82,7 @@ import androidx.glance.layout.fillMaxSize as glanceFillMaxSize
 import androidx.glance.layout.fillMaxWidth as glanceFillMaxWidth
 import androidx.glance.layout.height as glanceHeight
 import androidx.glance.layout.padding as glancePadding
+import androidx.glance.layout.size as glanceSize
 import androidx.glance.layout.width as glanceWidth
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text as GlanceText
@@ -86,6 +90,7 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.moviepilot.designsystem.CinematicAmbientGradient
 import com.moviepilot.designsystem.CinematicPanel
+import com.moviepilot.designsystem.ExpressivePalettes
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.MoviePilotTheme
 import com.moviepilot.designsystem.NativeAppearanceStore
@@ -152,7 +157,9 @@ internal data class GlanceSemanticPalette(
         fun resolve(context: Context, customAccentHex: String? = null): GlanceSemanticPalette {
             val nightMode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
             val isDark = nightMode == Configuration.UI_MODE_NIGHT_YES
-            val accent = parseHexColor(customAccentHex) ?: DefaultAccent
+            val accent = parseHexColor(customAccentHex)
+                ?: resolveSavedThemeAccent(context, isDark)
+                ?: DefaultAccent
             return if (isDark) {
                 GlanceSemanticPalette(
                     isDark = true,
@@ -175,6 +182,19 @@ internal data class GlanceSemanticPalette(
                 )
             }
         }
+
+        /** 读取应用持久化主题色板或自定义 `accent_hex` 偏好，替代硬编码强调色。 */
+        private fun resolveSavedThemeAccent(context: Context, isDark: Boolean): Color? = runCatching {
+            val prefs = context.applicationContext.getSharedPreferences("mp_appearance_v2", Context.MODE_PRIVATE)
+            val savedHex = prefs.getString("accent_hex", null) ?: prefs.getString("accentHex", null)
+            parseHexColor(savedHex)?.let { return@runCatching it }
+            val paletteId = prefs.getString("palette_id", null)
+            if (!paletteId.isNullOrBlank()) {
+                val preset = ExpressivePalettes.byId(paletteId)
+                return@runCatching if (isDark) preset.dark.primary else preset.light.primary
+            }
+            null
+        }.getOrNull()
 
         fun parseHexColor(raw: String?): Color? {
             val clean = raw?.trim() ?: return null
@@ -532,14 +552,8 @@ private fun MoviePilotMainWidgetCard(
             }
 
             if (!isSmall && appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                GlanceText(
-                    text = section.title,
-                    maxLines = 1,
-                    style = TextStyle(
-                        color = ColorProvider(palette.accent),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
+                GlanceRow(
+                    verticalAlignment = Alignment.Vertical.CenterVertically,
                     modifier = GlanceModifier
                         .cornerRadius(10.dp)
                         .background(ColorProvider(palette.badgeBackground("accent")))
@@ -549,21 +563,40 @@ private fun MoviePilotMainWidgetCard(
                             ),
                         )
                         .glancePadding(horizontal = 8.dp, vertical = 3.dp),
-                )
+                ) {
+                    GlanceImage(
+                        provider = ImageProvider(R.drawable.ic_widget_swap),
+                        contentDescription = "切换内容",
+                        colorFilter = ColorFilter.tint(ColorProvider(palette.accent)),
+                        modifier = GlanceModifier.glanceSize(12.dp),
+                    )
+                    GlanceSpacer(GlanceModifier.glanceWidth(4.dp))
+                    GlanceText(
+                        text = section.title,
+                        maxLines = 1,
+                        style = TextStyle(
+                            color = ColorProvider(palette.accent),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    )
+                }
                 GlanceSpacer(GlanceModifier.glanceWidth(6.dp))
-                GlanceText(
-                    text = "↻",
-                    style = TextStyle(
-                        color = ColorProvider(palette.textSecondary),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
+                GlanceBox(
+                    contentAlignment = Alignment.Center,
                     modifier = GlanceModifier
                         .cornerRadius(10.dp)
                         .background(ColorProvider(palette.surfaceSecondary))
                         .clickable(actionRunCallback<RefreshAppWidgetAction>())
-                        .glancePadding(horizontal = 7.dp, vertical = 3.dp),
-                )
+                        .glancePadding(horizontal = 6.dp, vertical = 4.dp),
+                ) {
+                    GlanceImage(
+                        provider = ImageProvider(R.drawable.ic_widget_refresh),
+                        contentDescription = "刷新",
+                        colorFilter = ColorFilter.tint(ColorProvider(palette.textSecondary)),
+                        modifier = GlanceModifier.glanceSize(14.dp),
+                    )
+                }
             }
         }
 

@@ -7,6 +7,7 @@ import {
   EnvironmentCallback,
   common
 } from '@kit.AbilityKit';
+import type { rpc } from '@kit.IPCKit';
 import { display, window, KeyboardAvoidMode } from '@kit.ArkUI';
 import { pushService } from '@kit.PushKit';
 import {
@@ -22,6 +23,17 @@ import {
   PasskeyAuthManager
 } from '@moviepilot/core_rust_bridge';
 import { HarmonyWidgetSyncService } from '../widget/HarmonyWidgetSyncService';
+
+/** FormKit 后台 call 回调空返回值占位（无需引入运行时 IPCKit 模块）。 */
+class WidgetCalleeEmptyResult implements rpc.Parcelable {
+  marshalling(_dataOut: rpc.MessageSequence): boolean {
+    return true;
+  }
+
+  unmarshalling(_dataIn: rpc.MessageSequence): boolean {
+    return true;
+  }
+}
 
 /**
  * MoviePilot HarmonyOS NEXT / HarmonyOS 7 主 EntryAbility：
@@ -171,6 +183,9 @@ export default class EntryAbility extends UIAbility {
     this.syncSystemColorMode(this.context.config.colorMode);
     this.registerEnvironmentColorModeListener();
     this.listenForPushToken();
+    if (typeof this.registerWidgetCallee === 'function') {
+      this.registerWidgetCallee();
+    }
 
     EntryAbility.storeInitPromise = Promise.all([
       NativeHuksStore.shared().init(this.context).then(async () => {
@@ -194,6 +209,9 @@ export default class EntryAbility extends UIAbility {
     this.agentForeground = false;
     this.agentWindowStageAvailable = false;
     this.syncAgentPresentation();
+    if (typeof this.unregisterWidgetCallee === 'function') {
+      this.unregisterWidgetCallee();
+    }
     if (this.pushRefresh) {
       try { pushService.off('tokenUpdate', this.pushRefresh); } catch {}
       this.pushRefresh = null;
@@ -672,6 +690,61 @@ export default class EntryAbility extends UIAbility {
     EntryAbility.lastAppliedColorMode = null;
   }
 
+  /** 注册 FormKit 后台 `call` 通道，响应正在播放卡片的静音/切歌指令而不强制拉起前台界面。 */
+  private registerWidgetCallee(): void {
+    try {
+      if (!this.callee || typeof this.callee.on !== 'function') {
+        return;
+      }
+      this.callee.on('audioCmd', (data: rpc.MessageSequence): rpc.Parcelable => {
+        try {
+          const raw = data.readString();
+          if (raw && raw.length > 0) {
+            const parsed = JSON.parse(raw) as Record<string, Object>;
+            const audioCmd = parsed['audioCmd'] !== undefined ? String(parsed['audioCmd']).trim() : '';
+            const pluginId = parsed['pluginId'] !== undefined ? String(parsed['pluginId']).trim() : '';
+            if (audioCmd.length > 0) {
+              this.dispatchWidgetAudioEvent(audioCmd, '', pluginId, '');
+            }
+          }
+        } catch {
+          // ignore malformed callee payload
+        }
+        return new WidgetCalleeEmptyResult();
+      });
+    } catch {
+      // ignore callee registration failure on unsupported runtimes
+    }
+  }
+
+  /** 注销 FormKit 后台 `call` 通道监听。 */
+  private unregisterWidgetCallee(): void {
+    try {
+      if (this.callee && typeof this.callee.off === 'function') {
+        this.callee.off('audioCmd');
+      }
+    } catch {
+      // ignore callee unregister failure
+    }
+  }
+
+  /** 统一派发桌面卡片音频播控或插件动作事件，并同步刷新卡片乐观状态。 */
+  private dispatchWidgetAudioEvent(audioCmd: string, widgetAction: string, pluginId: string, widgetKey: string): void {
+    const eventPayload: Record<string, Object> = {
+      'kind': audioCmd.length > 0 ? 'audio' : 'widget',
+      'type': audioCmd.length > 0 ? 'nowPlaying' : 'pluginAction',
+      'command': audioCmd.length > 0 ? audioCmd : widgetAction,
+      'actionId': widgetAction.length > 0 ? widgetAction : audioCmd,
+      'pluginId': pluginId,
+      'widgetKey': widgetKey,
+      'timestamp': Date.now()
+    };
+    AppStorage.setOrCreate('mp_pending_widget_plugin_event', JSON.stringify(eventPayload));
+    if (audioCmd.length > 0) {
+      HarmonyWidgetSyncService.shared().applyNowPlayingCommand(this.context, audioCmd, pluginId).catch(() => {});
+    }
+  }
+
   /** 解析系统入口参数，将卡片播控、插件动作与媒体路由交给主页面消费。 */
   private handleIncomingWant(want: Want): void {
     const notification = HarmonyBusinessNotifications.intentFromWant(want);
@@ -686,19 +759,7 @@ export default class EntryAbility extends UIAbility {
       const pluginId = params['pluginId'] !== undefined ? String(params['pluginId']).trim() : '';
       const widgetKey = params['widgetKey'] !== undefined ? String(params['widgetKey']).trim() : '';
       if (audioCmd.length > 0 || widgetAction.length > 0) {
-        const eventPayload: Record<string, Object> = {
-          'kind': audioCmd.length > 0 ? 'audio' : 'widget',
-          'type': audioCmd.length > 0 ? 'nowPlaying' : 'pluginAction',
-          'command': audioCmd.length > 0 ? audioCmd : widgetAction,
-          'actionId': widgetAction.length > 0 ? widgetAction : audioCmd,
-          'pluginId': pluginId,
-          'widgetKey': widgetKey,
-          'timestamp': Date.now()
-        };
-        AppStorage.setOrCreate('mp_pending_widget_plugin_event', JSON.stringify(eventPayload));
-        if (audioCmd.length > 0) {
-          HarmonyWidgetSyncService.shared().applyNowPlayingCommand(this.context, audioCmd, pluginId).catch(() => {});
-        }
+        this.dispatchWidgetAudioEvent(audioCmd, widgetAction, pluginId, widgetKey);
       }
     }
 

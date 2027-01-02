@@ -1,3 +1,4 @@
+import MoviePilotCore
 import SwiftUI
 
 /// TV 订阅日历页：动态氛围背景 + 一体化 Liquid Glass 7 日周历条 + 无边框磨砂排期卡片。
@@ -71,11 +72,11 @@ struct TVCalendarView: View {
               Button {
                 shiftWeek(by: -7)
               } label: {
-                Label("上一周", systemImage: "chevron.left")
+                Label(L10n.text("上一周"), systemImage: "chevron.left")
               }
               .buttonStyle(TVTabItemButtonStyle(isSelected: false, horizontalPadding: 20, verticalPadding: 9))
 
-              Button("回到今天") {
+              Button(L10n.text("回到今天")) {
                 jumpToToday()
               }
               .buttonStyle(
@@ -90,7 +91,7 @@ struct TVCalendarView: View {
                 shiftWeek(by: 7)
               } label: {
                 HStack(spacing: 6) {
-                  Text("下一周")
+                  Text(L10n.text("下一周"))
                   Image(systemName: "chevron.right")
                 }
               }
@@ -128,7 +129,7 @@ struct TVCalendarView: View {
                       Circle()
                         .fill(Color(hex: 0xFFD98A))
                         .frame(width: 7, height: 7)
-                      Text("今天")
+                      Text(L10n.text("今天"))
                         .font(.system(size: 16, weight: .semibold))
                         .opacity(0.90)
                     } else {
@@ -160,7 +161,7 @@ struct TVCalendarView: View {
             if isLoading && entries.isEmpty {
               HStack(spacing: 14) {
                 ProgressView().tint(.white)
-                Text("正在加载本周排期…")
+                Text(L10n.text("正在加载本周排期…"))
                   .font(.system(size: 22))
                   .foregroundStyle(Color.white.opacity(0.68))
               }
@@ -168,9 +169,9 @@ struct TVCalendarView: View {
             } else if let errorMessage, entries.isEmpty {
               TVEmptyStateView(
                 icon: "calendar.badge.exclamationmark",
-                title: "日历加载失败",
+                title: L10n.text("日历加载失败"),
                 message: errorMessage,
-                actionTitle: "重试"
+                actionTitle: L10n.text("重试")
               ) {
                 Task { await loadWeek() }
               }
@@ -179,7 +180,7 @@ struct TVCalendarView: View {
                 Image(systemName: "calendar")
                   .font(.system(size: 28, weight: .light))
                   .foregroundStyle(Color.white.opacity(0.68))
-                Text("当天暂无订阅剧集更新，可在下方浏览本周全部播出排期。")
+                Text(L10n.text("当天暂无订阅剧集更新，可在下方浏览本周全部播出排期。"))
                   .font(.system(size: 20))
                   .foregroundStyle(Color.white.opacity(0.74))
               }
@@ -204,7 +205,7 @@ struct TVCalendarView: View {
           // 本周排期总览
           if !entries.isEmpty {
             VStack(alignment: .leading, spacing: 20) {
-              Text("本周排期总览")
+              Text(L10n.text("本周排期总览"))
                 .font(.system(size: 26, weight: .bold))
                 .foregroundStyle(Color.white.opacity(0.94))
               LazyVGrid(
@@ -390,6 +391,7 @@ private struct TVCalendarDayButtonStyle: ButtonStyle {
     let isSelected: Bool
     let accentColor: Color
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
       let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -437,9 +439,16 @@ private struct TVCalendarDayButtonStyle: ButtonStyle {
             }
           }
         }
-        .scaleEffect(configuration.isPressed ? 0.97 : (isFocused ? 1.05 : 1.0))
-        .animation(.spring(response: 0.22, dampingFraction: 0.82), value: isFocused)
-        .animation(.easeInOut(duration: 0.18), value: isSelected)
+        .scaleEffect(
+          configuration.isPressed
+            ? (reduceMotion ? 1.0 : 0.97)
+            : (isFocused && !reduceMotion ? 1.05 : 1.0)
+        )
+        .animation(
+          reduceMotion ? .easeInOut(duration: 0.10) : .spring(response: 0.22, dampingFraction: 0.82),
+          value: isFocused
+        )
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isSelected)
     }
   }
 }

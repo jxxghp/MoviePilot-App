@@ -220,6 +220,8 @@ export struct CommunityMedal3DComponent {
   private lastInteractMs: number = 0;
   private idleTickTimer: number = -1;
   private idlePhase: number = 0;
+  private disposed: boolean = false;
+  private static readonly IDLE_SLEEP_AFTER_MS: number = 4000;
   private rimCanvasReady: boolean = false;
   private backCanvasReady: boolean = false;
   private specCanvasReady: boolean = false;
@@ -229,21 +231,21 @@ export struct CommunityMedal3DComponent {
   private specCanvasCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.canvasSettings);
 
   aboutToAppear(): void {
+    this.disposed = false;
     this.loadOutlineSpecs();
     this.playEntranceAnimation();
     this.startIdleSwayLoop();
   }
 
   aboutToDisappear(): void {
-    if (this.idleTickTimer >= 0) {
-      clearInterval(this.idleTickTimer);
-      this.idleTickTimer = -1;
-    }
+    this.disposed = true;
+    this.stopIdleSwayLoop();
   }
 
   onMedalPropsChanged(): void {
     this.loadOutlineSpecs();
     this.targetFaceAngle = 0;
+    this.wakeInteraction();
     this.playEntranceAnimation();
     this.redrawAllCanvases();
   }
@@ -260,13 +262,44 @@ export struct CommunityMedal3DComponent {
     });
   }
 
-  private startIdleSwayLoop(): void {
+  /** 停止微摆定时器，避免静止状态持续重绘 Canvas 与空耗 CPU/GPU。 */
+  private stopIdleSwayLoop(): void {
     if (this.idleTickTimer >= 0) {
       clearInterval(this.idleTickTimer);
+      this.idleTickTimer = -1;
     }
+  }
+
+  /** 用户触控或翻面时立即唤醒 3D 交互与微摆循环。 */
+  private wakeInteraction(): void {
+    this.lastInteractMs = Date.now();
+    if (!this.disposed && this.idleTickTimer < 0) {
+      this.startIdleSwayLoop();
+    }
+  }
+
+  private startIdleSwayLoop(): void {
+    this.stopIdleSwayLoop();
+    if (this.disposed) { return; }
     this.idleTickTimer = setInterval(() => {
+      if (this.disposed) {
+        this.stopIdleSwayLoop();
+        return;
+      }
       if (this.isDragging) { return; }
-      if (Date.now() - this.lastInteractMs < 2400) { return; }
+      const elapsed = Date.now() - this.lastInteractMs;
+      if (elapsed >= CommunityMedal3DComponent.IDLE_SLEEP_AFTER_MS) {
+        // 无交互满 4 秒后归位并休眠定时器，待下次触控再唤醒。
+        this.stopIdleSwayLoop();
+        if (Math.abs(this.rotY - this.targetFaceAngle) > 0.2 || Math.abs(this.rotX) > 0.2) {
+          this.getUIContext().animateTo({ duration: 240, curve: Curve.EaseOut }, () => {
+            this.rotY = this.targetFaceAngle;
+            this.rotX = 0;
+          });
+        }
+        return;
+      }
+      if (elapsed < 1800) { return; }
       this.idlePhase += 0.14;
       const swayY = Math.sin(this.idlePhase * 0.48) * 6.5;
       const swayX = Math.sin(this.idlePhase * 0.32) * 2.4;
@@ -596,7 +629,7 @@ export struct CommunityMedal3DComponent {
   }
 
   private flipSmoothly(): void {
-    this.lastInteractMs = Date.now();
+    this.wakeInteraction();
     this.targetFaceAngle = this.targetFaceAngle + 180;
     this.getUIContext().animateTo({ curve: curves.springMotion(0.46, 0.80) }, () => {
       this.rotY = this.targetFaceAngle;
@@ -702,10 +735,10 @@ export struct CommunityMedal3DComponent {
             PanGesture({ distance: 4 })
               .onActionStart(() => {
                 this.isDragging = true;
-                this.lastInteractMs = Date.now();
+                this.wakeInteraction();
               })
               .onActionUpdate((ev: GestureEvent) => {
-                this.lastInteractMs = Date.now();
+                this.wakeInteraction();
                 const rawYaw = ev.offsetX * 0.55;
                 const yawLimit = 52;
                 const clampedYaw = Math.abs(rawYaw) > 95
@@ -718,7 +751,7 @@ export struct CommunityMedal3DComponent {
               })
               .onActionEnd((ev: GestureEvent) => {
                 this.isDragging = false;
-                this.lastInteractMs = Date.now();
+                this.wakeInteraction();
                 // 滑动幅度较大时顺势翻面，否则阻尼回稳至当前面
                 if (ev.offsetX > 110) {
                   this.targetFaceAngle += 180;

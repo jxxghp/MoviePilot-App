@@ -73,11 +73,13 @@ struct NativeLibraryHomePage: View {
   let onLoadMoreRail: (String) -> Void
   let loadingRailIDs: Set<String>
   let zoomNamespace: Namespace.ID?
+  var scrollToTopToken: Int = 0
   let onRefresh: () async -> Void
   let onRetry: () -> Void
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var containerWidth: CGFloat = 0
 
@@ -239,47 +241,59 @@ struct NativeLibraryHomePage: View {
   var body: some View {
     ZStack {
       CinematicBackground()
-      ScrollView {
-        VStack(alignment: .leading, spacing: 26) {
-          if !hasAnyVisibleContent && content.isLoading {
-            librarySkeletonView
-              .transition(.opacity)
-          } else if !hasAnyVisibleContent {
-            emptyStateCard
-              .padding(.horizontal, horizontalMargin)
-              .padding(.top, 20)
-          } else {
-            if !filteredContinueWatching.isEmpty {
-              continueWatchingSection
-            }
-            if let favorites = filteredFavorites {
-              compactFavoritesRail(favorites) {
-                onOpenRail(favorites)
+      ScrollViewReader { scrollProxy in
+        ScrollView {
+          VStack(alignment: .leading, spacing: 26) {
+            Color.clear.frame(height: 0).id("native-library-scroll-top")
+            if !hasAnyVisibleContent && content.isLoading {
+              librarySkeletonView
+                .transition(.opacity)
+            } else if !hasAnyVisibleContent {
+              emptyStateCard
+                .padding(.horizontal, horizontalMargin)
+                .padding(.top, 20)
+            } else {
+              if !filteredContinueWatching.isEmpty {
+                continueWatchingSection
               }
-            }
-            if !filteredProviders.isEmpty {
-              myLibrariesSection
-            }
-            if !filteredLatestShelves.isEmpty {
-              ForEach(filteredLatestShelves) { shelf in
-                latestLibraryRail(shelf)
+              if let favorites = filteredFavorites {
+                compactFavoritesRail(favorites) {
+                  onOpenRail(favorites)
+                }
               }
-            } else if let fallback = filteredFallbackLatest {
-              posterRail(fallback, titleOverride: t("最新入库")) {
-                onOpenRail(fallback)
+              if !filteredProviders.isEmpty {
+                myLibrariesSection
+              }
+              if !filteredLatestShelves.isEmpty {
+                ForEach(filteredLatestShelves) { shelf in
+                  latestLibraryRail(shelf)
+                }
+              } else if let fallback = filteredFallbackLatest {
+                posterRail(fallback, titleOverride: t("最新入库")) {
+                  onOpenRail(fallback)
+                }
               }
             }
           }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.top, 10)
+          .padding(.bottom, 36)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 10)
-        .padding(.bottom, 36)
+        .nativeTrackContainerWidth($containerWidth)
+        .scrollIndicators(.hidden)
+        .refreshable { await onRefresh() }
+        .modifier(NativeSoftTopScrollEdge())
+        .onChange(of: scrollToTopToken) { _ in
+          if reduceMotion {
+            scrollProxy.scrollTo("native-library-scroll-top", anchor: .top)
+          } else {
+            withAnimation(.easeOut(duration: 0.28)) {
+              scrollProxy.scrollTo("native-library-scroll-top", anchor: .top)
+            }
+          }
+        }
+        .accessibilityIdentifier("native-library-home-page")
       }
-      .nativeTrackContainerWidth($containerWidth)
-      .scrollIndicators(.hidden)
-      .refreshable { await onRefresh() }
-      .modifier(NativeSoftTopScrollEdge())
-      .accessibilityIdentifier("native-library-home-page")
     }
     .navigationTitle(t("片库"))
     .navigationBarTitleDisplayMode(.inline)
@@ -578,7 +592,8 @@ struct NativeLibraryHomePage: View {
               HStack(spacing: 4) {
                 NativeBrandIcon(
                   kind: .mediaServer,
-                  type: isLocal ? "local" : (provider.serverType ?? provider.server ?? "mediaserver"),
+                  type: isLocal
+                    ? "local" : (provider.serverType ?? provider.server ?? "mediaserver"),
                   size: 14,
                   cornerRadius: 4
                 )
@@ -814,7 +829,8 @@ struct NativeLibraryHomePage: View {
     {
       return "film"
     }
-    if ["tv", "tvshows", "series", "show", "shows", "episode", "anime", "animation"].contains(rawType)
+    if ["tv", "tvshows", "series", "show", "shows", "episode", "anime", "animation"].contains(
+      rawType)
       || combined.contains("tvshow") || combined.contains("series")
       || combined.contains("电视剧") || combined.contains("剧集")
       || combined.contains("动漫") || combined.contains("动画")
@@ -845,7 +861,9 @@ struct NativeLibraryHomePage: View {
     let kind = MediaServerItemKind(rawItemType: item.mediaServerItemType)
     if kind.isMusic { return kind.artworkFallbackSymbol }
     if forceMusic || isMusicMedia(item) { return "opticaldisc" }
-    if let raw = item.mediaServerItemType, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+    if let raw = item.mediaServerItemType,
+      !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    {
       return kind.artworkFallbackSymbol
     }
     return nil
@@ -937,7 +955,8 @@ struct NativeLibraryHomePage: View {
             HStack(spacing: 11) {
               ForEach(0..<4, id: \.self) { _ in
                 VStack(spacing: 6) {
-                  NativeSkeletonBlock(width: posterWidth, height: posterWidth * 1.5, cornerRadius: 13)
+                  NativeSkeletonBlock(
+                    width: posterWidth, height: posterWidth * 1.5, cornerRadius: 13)
                   NativeSkeletonBlock(width: posterWidth * 0.72, height: 12, cornerRadius: 5)
                 }
               }
@@ -966,9 +985,9 @@ struct NativeLibraryHomePage: View {
               : (serverOptions.isEmpty ? "尚未连接媒体服务器" : "暂无可用媒体库")
           )
         )
-          .font(.headline)
-          .foregroundStyle(.primary)
-          .multilineTextAlignment(.center)
+        .font(.headline)
+        .foregroundStyle(.primary)
+        .multilineTextAlignment(.center)
 
         Text(t("请确认已连接媒体服务器并完成片库同步，或下拉重试。"))
           .font(.subheadline)

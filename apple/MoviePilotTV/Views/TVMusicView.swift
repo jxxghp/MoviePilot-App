@@ -286,6 +286,9 @@ final class TVMusicPlayerController: ObservableObject {
       if let cookie = TVSessionManager.shared.currentResourceCookieHeader(for: url), !cookie.isEmpty {
         headers["Cookie"] = cookie
       }
+      if let cfToken = TVSessionManager.shared.activeCloudflareAccessToken(for: url) {
+        headers["cf-access-token"] = cfToken
+      }
     }
     loopbackProxy?.close()
     loopbackProxy = nil
@@ -373,6 +376,7 @@ private struct TVMusicAlbumTileView: View {
   let onFocusChanged: (Bool) -> Void
   let action: () -> Void
 
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @EnvironmentObject private var session: TVSessionManager
   @FocusState private var isFocused: Bool
 
@@ -404,8 +408,10 @@ private struct TVMusicAlbumTileView: View {
           .lineLimit(1)
       }
       .padding(.horizontal, 4)
-      .offset(y: isFocused ? 8 : 0)
-      .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isFocused)
+      .offset(y: (isFocused && !reduceMotion) ? 8 : 0)
+      .animation(
+        reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: isFocused
+      )
     }
     .frame(width: 316, alignment: .leading)
   }
@@ -445,7 +451,7 @@ struct TVMusicView: View {
           HStack(spacing: 18) {
             HStack(spacing: 4) {
               ForEach(feeds, id: \.id) { f in
-                Button(f.label) {
+                Button(L10n.text(f.label)) {
                   selectedFeed = f.id
                   Task { await loadAlbums() }
                 }
@@ -467,7 +473,7 @@ struct TVMusicView: View {
               Button {
                 musicPlayer.isPresented = true
               } label: {
-                Label("正在播放", systemImage: "waveform")
+                Label(L10n.text("正在播放"), systemImage: "waveform")
               }
               .buttonStyle(TVPillButtonStyle(variant: .primary, horizontalPadding: 24, verticalPadding: 11))
             }
@@ -476,7 +482,7 @@ struct TVMusicView: View {
           if isLoading && albums.isEmpty {
             HStack(spacing: 14) {
               ProgressView().tint(.white)
-              Text("正在加载音乐专辑…")
+              Text(L10n.text("正在加载音乐专辑…"))
                 .font(.system(size: 22))
                 .foregroundStyle(Color.white.opacity(0.68))
             }
@@ -484,17 +490,17 @@ struct TVMusicView: View {
           } else if let errorMessage, albums.isEmpty {
             TVEmptyStateView(
               icon: "music.note.list",
-              title: "音乐榜单加载失败",
+              title: L10n.text("音乐榜单加载失败"),
               message: errorMessage,
-              actionTitle: "重试"
+              actionTitle: L10n.text("重试")
             ) {
               Task { await loadAlbums() }
             }
           } else if albums.isEmpty {
             TVEmptyStateView(
               icon: "music.quarternote.3",
-              title: "暂无专辑",
-              message: "切换其他榜单或连接 Navidrome / Emby 音乐库后即可浏览。"
+              title: L10n.text("暂无专辑"),
+              message: L10n.text("切换其他榜单或连接 Navidrome / Emby 音乐库后即可浏览。")
             )
           } else {
             LazyVGrid(columns: columns, spacing: 38) {
@@ -518,10 +524,10 @@ struct TVMusicView: View {
       }
       .ignoresSafeArea(edges: .top)
     }
-    .alert("无法播放", isPresented: Binding(
+    .alert(L10n.text("无法播放"), isPresented: Binding(
       get: { playbackError != nil }, set: { if !$0 { playbackError = nil } }
     )) {
-      Button("好", role: .cancel) { playbackError = nil }
+      Button(L10n.text("好"), role: .cancel) { playbackError = nil }
     } message: {
       Text(playbackError ?? "")
     }
@@ -586,6 +592,7 @@ struct TVMusicView: View {
 struct TVFullScreenMusicPlayerView: View {
   @ObservedObject private var controller = TVMusicPlayerController.shared
   @FocusState private var playPauseFocused: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @EnvironmentObject private var session: TVSessionManager
   @EnvironmentObject private var prefs: TVPreferencesStore
 
@@ -623,7 +630,7 @@ struct TVFullScreenMusicPlayerView: View {
           Button {
             controller.dismissPlayer()
           } label: {
-            Label("收起", systemImage: "chevron.down")
+            Label(L10n.text("收起"), systemImage: "chevron.down")
           }
           .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 22, verticalPadding: 11))
 
@@ -665,11 +672,14 @@ struct TVFullScreenMusicPlayerView: View {
                 )
             }
             .shadow(color: .black.opacity(0.58), radius: 46, y: 24)
-            .scaleEffect(controller.isPlaying ? 1.0 : 0.94)
-            .animation(.spring(response: 0.45, dampingFraction: 0.78), value: controller.isPlaying)
+            .scaleEffect(reduceMotion ? 1.0 : (controller.isPlaying ? 1.0 : 0.94))
+            .animation(
+              reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.78),
+              value: controller.isPlaying
+            )
 
             VStack(spacing: 6) {
-              Text(track?.title ?? "未在播放")
+              Text(track?.title ?? L10n.text("未在播放"))
                 .font(.system(size: 36, weight: .bold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
@@ -711,6 +721,7 @@ struct TVFullScreenMusicPlayerView: View {
                   .font(.system(size: 20, weight: .semibold))
               }
               .buttonStyle(TVTabItemButtonStyle(isSelected: false, horizontalPadding: 20, verticalPadding: 14))
+              .accessibilityLabel(L10n.text("上一首"))
 
               Button {
                 controller.togglePlayPause()
@@ -720,6 +731,7 @@ struct TVFullScreenMusicPlayerView: View {
               }
               .buttonStyle(TVPillButtonStyle(variant: .primary, horizontalPadding: 34, verticalPadding: 16))
               .focused($playPauseFocused)
+              .accessibilityLabel(controller.isPlaying ? L10n.text("暂停") : L10n.text("播放"))
 
               Button {
                 controller.nextTrack()
@@ -728,6 +740,7 @@ struct TVFullScreenMusicPlayerView: View {
                   .font(.system(size: 20, weight: .semibold))
               }
               .buttonStyle(TVTabItemButtonStyle(isSelected: false, horizontalPadding: 20, verticalPadding: 14))
+              .accessibilityLabel(L10n.text("下一首"))
 
               Button {
                 controller.repeatEnabled.toggle()
@@ -741,6 +754,9 @@ struct TVFullScreenMusicPlayerView: View {
                   horizontalPadding: 18,
                   verticalPadding: 14
                 )
+              )
+              .accessibilityLabel(
+                controller.repeatEnabled ? L10n.text("关闭单曲循环") : L10n.text("单曲循环")
               )
             }
             .padding(8)
@@ -760,10 +776,10 @@ struct TVFullScreenMusicPlayerView: View {
             }
             if controller.lyrics.isEmpty {
               VStack(alignment: .leading, spacing: 12) {
-                Text("暂无同步歌词")
+                Text(L10n.text("暂无同步歌词"))
                   .font(.system(size: 38, weight: .bold))
                   .foregroundStyle(Color.white.opacity(0.76))
-                Text("正在享受纯净无损音频体验")
+                Text(L10n.text("正在享受纯净无损音频体验"))
                   .font(.system(size: 22))
                   .foregroundStyle(Color.white.opacity(0.45))
               }
@@ -811,6 +827,9 @@ struct TVFullScreenMusicPlayerView: View {
       }
       .padding(.horizontal, 92)
       .padding(.vertical, 54)
+    }
+    .onPlayPauseCommand {
+      controller.togglePlayPause()
     }
     .onExitCommand {
       controller.dismissPlayer()

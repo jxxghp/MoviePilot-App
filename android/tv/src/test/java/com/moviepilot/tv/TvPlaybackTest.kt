@@ -97,4 +97,23 @@ class TvPlaybackTest {
         assertEquals(s0, preferredTvSeason(listOf(s0)))
         assertNull(preferredTvSeason(emptyList()))
     }
+
+    /** 音乐单曲即便未显式传 audio=true，加入队列后也必须自动识别为音频并避免误拉起视频黑屏播放器。 */
+    @Test fun audioTrackAutoMarksQueueItemAsAudio() {
+        val track = MediaServerBrowseItemDto(itemId = "t1", type = "Audio", title = "夜曲")
+        val video = MediaServerBrowseItemDto(itemId = "v1", type = "Episode", title = "第 1 集")
+        assertTrue(track.tvQueueItem("Emby").isAudio)
+        assertFalse(video.tvQueueItem("Emby").isAudio)
+    }
+
+    /** 电视端后台音乐队列按顺序、列表循环、单曲循环与随机规则正确推进。 */
+    @Test fun nextAudioTrackHonorsRepeatAndShuffle() {
+        assertEquals(1, nextTvAudioTrackIndex(3, 0, androidx.media3.common.Player.REPEAT_MODE_OFF, false))
+        assertNull(nextTvAudioTrackIndex(3, 2, androidx.media3.common.Player.REPEAT_MODE_OFF, false))
+        assertEquals(0, nextTvAudioTrackIndex(3, 2, androidx.media3.common.Player.REPEAT_MODE_ALL, false))
+        assertEquals(2, nextTvAudioTrackIndex(3, 2, androidx.media3.common.Player.REPEAT_MODE_ONE, false))
+        val shuffled = nextTvAudioTrackIndex(3, 1, androidx.media3.common.Player.REPEAT_MODE_OFF, true, kotlin.random.Random(42))
+        assertNotNull(shuffled)
+        assertNotEquals(1, shuffled)
+    }
 }

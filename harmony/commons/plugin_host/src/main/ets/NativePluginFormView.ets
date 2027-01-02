@@ -3,7 +3,7 @@ import { common } from '@kit.AbilityKit';
 import { HarmonyPluginNativeCapabilities } from './runtime/HarmonyPluginNativeCapabilities';
 import { HarmonyLocalPluginShellView } from './runtime/HarmonyLocalPluginShellView';
 import { HarmonyPluginHeaderAction } from './runtime/HarmonyPluginHostBridgeV2';
-import { RustCoreBridge, MpRemoteImage } from '@moviepilot/core_rust_bridge';
+import { MoviePilotRepository, RustCoreBridge, MpRemoteImage, harmonyPermissionAllows } from '@moviepilot/core_rust_bridge';
 import { PluginDataImage, collectPluginDataImages, hasPluginDataImages, pluginDataChildren, pluginDataComponent, pluginDataCentersContent,
   resolvePluginDataImageSource } from './PluginDataImages';
 import {
@@ -16,13 +16,18 @@ import {
   CinematicPanel,
   NativeAdaptiveBadge,
   NativeAdaptivePill,
+  HarmonyAdaptiveLayout,
   HarmonyAppearanceStore,
+  HarmonyDynamicLight,
   harmonyText,
+  HarmonySheetHeader,
   HarmonyThemeColors,
   HarmonyPluginSheetSkeleton,
   HarmonyFormDivider,
   HarmonyFormInputRow,
   HarmonyFormMultilineRow,
+  HarmonyFormSearchBar,
+  mpOnAccentText,
   mpPrimaryText,
   mpSecondaryText
 } from '@moviepilot/design_system';
@@ -44,6 +49,10 @@ export interface PluginFieldPlan {
   text: string;
   multiple?: boolean;
   items?: PluginSelectOption[];
+  min?: number;
+  max?: number;
+  step?: number;
+  actionName?: string;
 }
 
 /** 遗留 Vue 插件向原生标题栏公开的动作。 */
@@ -412,7 +421,7 @@ function collectModelVisibilityExprs(nodes: Object[], inheritedExpr: string, out
 function extractFallbackFormFields(nodes: Object[], out: PluginFieldPlan[], inheritedExpr: string = ''): void {
   const fieldKinds: string[] = [
     'VSwitch', 'VCheckbox', 'VCronField', 'VSelect', 'VAutocomplete',
-    'VCombobox', 'VTextField', 'VTextarea', 'VAceEditor', 'VAlert'
+    'VCombobox', 'VSlider', 'VBtn', 'VTextField', 'VTextarea', 'VAceEditor', 'VAlert'
   ];
   for (let i = 0; i < nodes.length; i++) {
     const node = asObj(nodes[i]);
@@ -424,9 +433,15 @@ function extractFallbackFormFields(nodes: Object[], out: PluginFieldPlan[], inhe
     const text = typeof node['text'] === 'string' ? (node['text'] as string) : '';
     if (comp.length > 0 && fieldKinds.includes(comp)) {
       const modelKey = readStr(props, 'model') || readStr(props, 'v-model');
-      const label = readStr(props, 'label') || readStr(props, 'title') || readStr(props, 'placeholder') || modelKey;
+      const label = readStr(props, 'label') || readStr(props, 'title') || readStr(props, 'placeholder') || text || modelKey;
       const hint = readStr(props, 'hint');
       const items = parseSelectItems(props ? props['items'] : undefined);
+      const rawMin = props && props['min'] !== undefined ? Number(props['min']) : NaN;
+      const rawMax = props && props['max'] !== undefined ? Number(props['max']) : NaN;
+      const rawStep = props && props['step'] !== undefined ? Number(props['step']) : NaN;
+      const eventsObj = asObj(node['events']);
+      const clickEv = asObj(eventsObj ? eventsObj['click'] : undefined);
+      const actionName = readStr(clickEv, 'api') || readStr(props, 'href') || readStr(props, 'action');
       out.push({
         component: comp,
         modelKey: modelKey.length > 0 ? modelKey : undefined,
@@ -436,7 +451,11 @@ function extractFallbackFormFields(nodes: Object[], out: PluginFieldPlan[], inhe
         visibleExpr: mergedExpr.length > 0 ? mergedExpr : undefined,
         text: text || readStr(props, 'text'),
         multiple: readBool(props, 'multiple', false) || readBool(props, 'chips', false),
-        items: items
+        items: items,
+        min: Number.isFinite(rawMin) ? rawMin : undefined,
+        max: Number.isFinite(rawMax) ? rawMax : undefined,
+        step: Number.isFinite(rawStep) && rawStep > 0 ? rawStep : undefined,
+        actionName: actionName.length > 0 ? actionName : undefined
       });
     }
     const content = asList(node['content']);
@@ -1309,6 +1328,7 @@ export struct NativePluginDataBlocksView {
 export struct IsolatedVuePluginWebView {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) @Watch('onHostWindowResize') windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) @Watch('onHostWindowResize') windowHeightVp: number = 892;
   @Prop pluginId: string = '';
@@ -1408,8 +1428,30 @@ export struct IsolatedVuePluginWebView {
 
   private buildDocumentStartScript(): string {
     const themeName = this.isDark ? 'dark' : 'light';
+    const repo = MoviePilotRepository.shared();
+    const permState = repo.currentPermissionState();
+    const isSu = repo.currentIsSuperuser() || this.isSuperuser;
+    const realUserId = repo.currentUserId();
+    const realLevel = repo.currentUserLevel();
+    const realLocale = this.locale || 'zh-CN';
+    const permsPayload: Record<string, Object> = {};
+    permsPayload['discovery'] = isSu || harmonyPermissionAllows(permState, { category: 'discovery' });
+    permsPayload['search'] = isSu || harmonyPermissionAllows(permState, { category: 'search' });
+    permsPayload['subscribe'] = isSu || harmonyPermissionAllows(permState, { category: 'subscribe' });
+    permsPayload['manage'] = isSu || harmonyPermissionAllows(permState, { category: 'manage' });
+    permsPayload['library'] = isSu || harmonyPermissionAllows(permState, { category: 'library' });
+    permsPayload['agent'] = isSu || harmonyPermissionAllows(permState, { category: 'agent' });
+    permsPayload['admin'] = isSu;
+    permsPayload['features'] = {} as Record<string, Object>;
+    const userPayload: Record<string, Object> = {};
+    userPayload['superUser'] = isSu;
+    userPayload['userID'] = realUserId;
+    userPayload['userName'] = this.userName || repo.currentUserName();
+    userPayload['avatar'] = this.userAvatar;
+    userPayload['level'] = realLevel;
+    userPayload['permissions'] = permsPayload;
     const authJson = `{"token":"${jsEscape(this.authToken)}","remember":true,"originalPath":null}`;
-    const userJson = `{"superUser":${this.isSuperuser},"userID":1,"userName":"${jsEscape(this.userName)}","avatar":"${jsEscape(this.userAvatar)}","level":2,"permissions":{"discovery":true,"search":true,"subscribe":true,"manage":true,"admin":${this.isSuperuser},"features":{}}}`;
+    const userJson = JSON.stringify(userPayload);
     const customizerJson = `{"theme":"${themeName}","primaryColor":"${jsEscape(this.accentHex)}"}`;
     return `(function(){
 if(window.top!==window)return;
@@ -1417,7 +1459,7 @@ try{
   var needsReload=!window.localStorage.getItem('auth');
   window.localStorage.setItem('auth','${jsEscape(authJson)}');
   window.localStorage.setItem('user','${jsEscape(userJson)}');
-  window.localStorage.setItem('MP_LOCALE','zh-CN');
+  window.localStorage.setItem('MP_LOCALE','${jsEscape(realLocale)}');
   window.localStorage.setItem('theme','${themeName}');
   window.localStorage.setItem('materio-initial-resolved-theme','${themeName}');
   window.localStorage.setItem('materio-initial-loader-color','${jsEscape(this.accentHex)}');
@@ -1923,6 +1965,7 @@ if(!window.MoviePilotNative&&window.__mpHarmonyChromeHost){
 export struct NativePluginHostView {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @Prop pluginName: string = '';
   @Prop documentJson: string = '{}';
   @Prop serverUrl: string = '';
@@ -1936,13 +1979,20 @@ export struct NativePluginHostView {
   onChromeActionsChange: (actions: VueChromeAction[]) => void = () => {};
   onRequestDismiss: () => void = () => {};
   onLegacyFallbackChange: (legacy: boolean) => void = () => {};
-  onSaveFullModel: (fullJson: string) => void = () => {};
+  onSaveFullModel: (fullJson: string) => void | Promise<void> = () => {};
+  onDirtyChange: (dirty: boolean) => void = () => {};
 
   @State private renderMode: string = 'vuetify';
   @State private fields: PluginFieldPlan[] = [];
   @State private draftModel: Record<string, Object> = {};
   @State private draftVersion: number = 0;
   @State private saving: boolean = false;
+  @State private isDirty: boolean = false;
+  @State private actionStatusMsg: string = '';
+  @State private comboboxInputMap: Record<string, string> = {};
+  @State private showOptionPickerSheet: boolean = false;
+  @State private pickerField: PluginFieldPlan | null = null;
+  @State private pickerSearchQuery: string = '';
   private originalModelJson: string = '{}';
   private unwrappedTemplate: Record<string, Object> | null = null;
 
@@ -1969,6 +2019,9 @@ export struct NativePluginHostView {
         if (!f) { continue; }
         const mk = readStr(f, 'modelKey');
         const expr = readStr(f, 'visibleExpr') || readStr(f, 'vIf') || (mk.length > 0 ? (exprMap.get(mk) ?? '') : '');
+        const rawMin = f['min'] !== undefined ? Number(f['min']) : NaN;
+        const rawMax = f['max'] !== undefined ? Number(f['max']) : NaN;
+        const rawStep = f['step'] !== undefined ? Number(f['step']) : NaN;
         mapped.push({
           component: readStr(f, 'component'),
           modelKey: mk.length > 0 ? mk : undefined,
@@ -1978,7 +2031,11 @@ export struct NativePluginHostView {
           visibleExpr: expr.length > 0 ? expr : undefined,
           text: readStr(f, 'text'),
           multiple: readBool(f, 'multiple', false),
-          items: parseSelectItems(f['items'])
+          items: parseSelectItems(f['items']),
+          min: Number.isFinite(rawMin) ? rawMin : undefined,
+          max: Number.isFinite(rawMax) ? rawMax : undefined,
+          step: Number.isFinite(rawStep) && rawStep > 0 ? rawStep : undefined,
+          actionName: readStr(f, 'actionName') || readStr(f, 'action') || undefined
         });
       }
       const rustModel = planned ? asObj(planned['model']) : null;
@@ -2051,7 +2108,11 @@ export struct NativePluginHostView {
         visibleExpr: f.visibleExpr,
         text: f.text,
         multiple: f.multiple,
-        items: f.items
+        items: f.items,
+        min: f.min,
+        max: f.max,
+        step: f.step,
+        actionName: f.actionName
       });
     }
     return updated;
@@ -2064,6 +2125,153 @@ export struct NativePluginHostView {
     this.draftModel = nextModel;
     this.fields = this.recomputeFieldVisibility(this.fields, nextModel);
     this.draftVersion += 1;
+    const dirtyNow = JSON.stringify(nextModel) !== this.originalModelJson;
+    if (dirtyNow !== this.isDirty) {
+      this.isDirty = dirtyNow;
+      this.onDirtyChange(dirtyNow);
+    }
+  }
+
+  private addCustomComboboxValue(field: PluginFieldPlan): void {
+    const key = field.modelKey ?? '';
+    const custom = (this.comboboxInputMap[key] ?? '').trim();
+    if (!key || custom.length === 0) { return; }
+    if (field.multiple) {
+      if (!this.isOptionSelected(key, custom, true)) {
+        this.toggleOption(key, custom, true);
+      }
+    } else {
+      this.setDraftValue(key, custom);
+    }
+    const nextMap: Record<string, string> = {};
+    const ks = Object.keys(this.comboboxInputMap);
+    for (let i = 0; i < ks.length; i++) { nextMap[ks[i]] = this.comboboxInputMap[ks[i]]; }
+    nextMap[key] = '';
+    this.comboboxInputMap = nextMap;
+  }
+
+  private selectedSummaryLabel(field: PluginFieldPlan): string {
+    const key = field.modelKey ?? '';
+    if (!key) { return '请选择'; }
+    const cur = this.draftModel[key];
+    const items = field.items ?? [];
+    if (field.multiple && Array.isArray(cur)) {
+      const arr = cur as Object[];
+      if (arr.length === 0) { return '未选择'; }
+      const names: string[] = [];
+      for (let i = 0; i < Math.min(3, arr.length); i++) {
+        const val = String(arr[i]);
+        const found = items.find((o: PluginSelectOption) => o.value === val);
+        names.push(found ? found.title : val);
+      }
+      return arr.length > 3 ? `${names.join('、')} 等 ${arr.length} 项` : names.join('、');
+    }
+    const s = String(cur ?? '');
+    if (s.length === 0) { return '未选择'; }
+    const found = items.find((o: PluginSelectOption) => o.value === s);
+    return found ? found.title : s;
+  }
+
+  private filteredPickerOptions(): PluginSelectOption[] {
+    const items = this.pickerField?.items ?? [];
+    const q = this.pickerSearchQuery.trim().toLowerCase();
+    if (!q) { return items; }
+    return items.filter((o: PluginSelectOption) =>
+      o.title.toLowerCase().includes(q) || o.value.toLowerCase().includes(q)
+    );
+  }
+
+  private numericSliderValue(field: PluginFieldPlan): number {
+    const minVal = field.min ?? 0;
+    const maxVal = field.max ?? 100;
+    const raw = field.modelKey ? Number(this.draftModel[field.modelKey]) : NaN;
+    if (!Number.isFinite(raw)) { return minVal; }
+    return Math.max(minVal, Math.min(maxVal, raw));
+  }
+
+  private async triggerPluginButtonField(field: PluginFieldPlan): Promise<void> {
+    const label = field.text || field.label || '操作';
+    if (field.modelKey) {
+      const cur = Boolean(this.draftModel[field.modelKey]);
+      this.setDraftValue(field.modelKey, !cur);
+      this.actionStatusMsg = `已触发「${label}」`;
+      return;
+    }
+    const api = (field.actionName ?? '').trim();
+    if (api.length > 0 && api.startsWith('plugin/')) {
+      const segs = api.split('/').filter((s: string) => s.length > 0);
+      try {
+        const resp = await MoviePilotRepository.shared().get(segs);
+        this.actionStatusMsg = resp.status >= 200 && resp.status < 300
+          ? `已执行「${label}」`
+          : `执行「${label}」失败（HTTP ${resp.status}）`;
+      } catch {
+        this.actionStatusMsg = `执行「${label}」失败`;
+      }
+      return;
+    }
+    this.actionStatusMsg = `已触发「${label}」`;
+  }
+
+  @Builder
+  private optionPickerSheetBuilder() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({
+        title: this.pickerField?.label || this.pickerField?.modelKey || '选择选项',
+        cancelText: '完成',
+        onCancel: () => { this.showOptionPickerSheet = false; }
+      })
+      HarmonyFormSearchBar({
+        value: this.pickerSearchQuery,
+        placeholder: '搜索选项名称或值…',
+        onChange: (v: string) => { this.pickerSearchQuery = v; }
+      })
+      Scroll() {
+        Column({ space: 6 }) {
+          ForEach(this.filteredPickerOptions(), (opt: PluginSelectOption) => {
+            Row({ space: 10 }) {
+              SymbolGlyph($r(
+                this.draftVersion >= 0 && this.isOptionSelected(this.pickerField?.modelKey, opt.value, Boolean(this.pickerField?.multiple))
+                  ? 'sys.symbol.checkmark_circle_fill'
+                  : 'sys.symbol.circle'
+              ))
+                .fontSize(20)
+                .fontColor([
+                  this.draftVersion >= 0 && this.isOptionSelected(this.pickerField?.modelKey, opt.value, Boolean(this.pickerField?.multiple))
+                    ? this.accentHex
+                    : mpSecondaryText(this.isDark)
+                ])
+              Text(opt.title)
+                .fontSize(14)
+                .fontColor(mpPrimaryText(this.isDark))
+                .layoutWeight(1)
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 11, bottom: 11 })
+            .borderRadius(12)
+            .backgroundColor(
+              this.draftVersion >= 0 && this.isOptionSelected(this.pickerField?.modelKey, opt.value, Boolean(this.pickerField?.multiple))
+                ? HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '28' : '16')
+                : HarmonyThemeColors.chipFill(this.isDark)
+            )
+            .onClick(() => {
+              if (!this.pickerField) { return; }
+              this.toggleOption(this.pickerField.modelKey, opt.value, Boolean(this.pickerField.multiple));
+              if (!this.pickerField.multiple) {
+                this.showOptionPickerSheet = false;
+              }
+            })
+          }, (opt: PluginSelectOption) => `pk_${opt.value}_${this.draftVersion}`)
+        }
+        .padding({ bottom: 24 })
+      }
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
+      .layoutWeight(1)
+    }
+    .padding(20)
+    .width('100%')
+    .height('100%')
   }
 
   private isOptionSelected(key: string | undefined, value: string, multiple: boolean): boolean {
@@ -2185,6 +2393,53 @@ export struct NativePluginHostView {
                   .padding({ left: 16, right: 16, top: 10, bottom: 12 })
                 }.width('100%')
               }
+            } else if (field.component === 'VBtn') {
+              CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+                Column({ space: 8 }) {
+                  Button(field.text || field.label || '执行动作')
+                    .width('100%')
+                    .height(42)
+                    .borderRadius(21)
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(mpOnAccentText(this.accentHex))
+                    .backgroundColor(this.accentHex)
+                    .onClick(() => { this.triggerPluginButtonField(field); })
+                  if (field.hint.length > 0) {
+                    Text(field.hint).fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                  }
+                }.width('100%')
+              }
+            } else if (field.component === 'VSlider') {
+              CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+                Column({ space: 8 }) {
+                  Row() {
+                    Text(field.label || field.modelKey || '滑块')
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(mpPrimaryText(this.isDark))
+                      .layoutWeight(1)
+                    Text(`${this.numericSliderValue(field)}`)
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(this.accentHex)
+                  }.width('100%')
+                  Slider({
+                    value: this.numericSliderValue(field),
+                    min: field.min ?? 0,
+                    max: field.max ?? 100,
+                    step: field.step ?? 1
+                  })
+                    .selectedColor(this.accentHex)
+                    .width('100%')
+                    .onChange((val: number) => {
+                      this.setDraftValue(field.modelKey, val);
+                    })
+                  if (field.hint.length > 0) {
+                    Text(field.hint).fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                  }
+                }.width('100%')
+              }
             } else if ((field.component === 'VSelect' || field.component === 'VAutocomplete' || field.component === 'VCombobox')
               && field.items && field.items.length > 0) {
               CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
@@ -2197,14 +2452,66 @@ export struct NativePluginHostView {
                   if (field.hint.length > 0) {
                     Text(field.hint).fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
                   }
-                  Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
-                    ForEach(field.items, (opt: PluginSelectOption) => {
-                      NativeAdaptivePill({
-                        title: opt.title,
-                        selected: this.draftVersion >= 0 && this.isOptionSelected(field.modelKey, opt.value, Boolean(field.multiple)),
-                        onTap: () => this.toggleOption(field.modelKey, opt.value, Boolean(field.multiple))
+                  if ((field.component === 'VSelect' || field.component === 'VAutocomplete') && field.items.length > 12) {
+                    Row({ space: 8 }) {
+                      Text(this.draftVersion >= 0 ? this.selectedSummaryLabel(field) : '')
+                        .fontSize(14)
+                        .fontColor(mpPrimaryText(this.isDark))
+                        .maxLines(2)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+                      NativeAdaptiveBadge({ text: `共 ${field.items.length} 项`, tintHex: this.accentHex })
+                      SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([mpSecondaryText(this.isDark)])
+                    }
+                    .width('100%')
+                    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+                    .borderRadius(12)
+                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                    .onClick(() => {
+                      this.pickerField = field;
+                      this.pickerSearchQuery = '';
+                      this.showOptionPickerSheet = true;
+                    })
+                  } else {
+                    Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
+                      ForEach(field.items, (opt: PluginSelectOption) => {
+                        NativeAdaptivePill({
+                          title: opt.title,
+                          selected: this.draftVersion >= 0 && this.isOptionSelected(field.modelKey, opt.value, Boolean(field.multiple)),
+                          onTap: () => this.toggleOption(field.modelKey, opt.value, Boolean(field.multiple))
+                        })
+                      }, (opt: PluginSelectOption) => `${field.modelKey ?? idx}_opt_${opt.value}_${this.draftVersion}`)
+                    }
+                  }
+                  if (field.component === 'VCombobox') {
+                    Row({ space: 8 }) {
+                      TextInput({
+                        text: this.comboboxInputMap[field.modelKey ?? ''] ?? '',
+                        placeholder: '输入自定义值后添加'
                       })
-                    }, (opt: PluginSelectOption) => `${field.modelKey ?? idx}_opt_${opt.value}_${this.draftVersion}`)
+                        .layoutWeight(1)
+                        .height(38)
+                        .fontSize(13)
+                        .fontColor(mpPrimaryText(this.isDark))
+                        .placeholderColor(mpSecondaryText(this.isDark))
+                        .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                        .borderRadius(10)
+                        .onChange((val: string) => {
+                          const key = field.modelKey ?? '';
+                          const nextMap: Record<string, string> = {};
+                          const ks = Object.keys(this.comboboxInputMap);
+                          for (let i = 0; i < ks.length; i++) { nextMap[ks[i]] = this.comboboxInputMap[ks[i]]; }
+                          nextMap[key] = val;
+                          this.comboboxInputMap = nextMap;
+                        })
+                      Button('添加')
+                        .height(38)
+                        .borderRadius(10)
+                        .fontSize(13)
+                        .fontColor(mpOnAccentText(this.accentHex))
+                        .backgroundColor(this.accentHex)
+                        .onClick(() => { this.addCustomComboboxValue(field); })
+                    }.width('100%')
                   }
                 }.width('100%').alignItems(HorizontalAlign.Start)
               }
@@ -2248,18 +2555,33 @@ export struct NativePluginHostView {
             }
           }, (field: PluginFieldPlan, idx: number) => `${field.component}_${field.modelKey ?? idx}`)
 
+          if (this.actionStatusMsg.length > 0) {
+            Text(this.actionStatusMsg)
+              .fontSize(12)
+              .fontColor(this.accentHex)
+              .width('100%')
+          }
+
           Button(this.saving ? '正在保存…' : '保存插件配置')
             .width('100%')
             .height(48)
             .borderRadius(24)
             .backgroundColor(this.accentHex)
-            .fontColor(Color.White)
+            .fontColor(mpOnAccentText(this.accentHex))
             .fontWeight(FontWeight.Medium)
-            .onClick(() => {
+            .enabled(!this.saving)
+            .onClick(async () => {
+              if (this.saving) { return; }
               this.saving = true;
-              const merged = RustCoreBridge.applyPluginFormPatch(this.originalModelJson, JSON.stringify(this.draftModel));
-              this.onSaveFullModel(merged);
-              this.saving = false;
+              try {
+                const merged = RustCoreBridge.applyPluginFormPatch(this.originalModelJson, JSON.stringify(this.draftModel));
+                await Promise.resolve(this.onSaveFullModel(merged));
+                this.originalModelJson = JSON.stringify(this.draftModel);
+                this.isDirty = false;
+                this.onDirtyChange(false);
+              } finally {
+                this.saving = false;
+              }
             })
           }
           .width('100%')
@@ -2273,6 +2595,14 @@ export struct NativePluginHostView {
       .scrollBar(BarState.Off)
       .width('100%')
       .height('100%')
+      .bindSheet($$this.showOptionPickerSheet, this.optionPickerSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
+        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      }))
     }
   }
 }

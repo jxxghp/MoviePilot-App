@@ -292,7 +292,7 @@ export class HarmonyAdaptiveLayout {
 
   /** 判断当前窗口是否适合双列音乐舞台（封面左 + 实时歌词右）。 */
   static isWideMusicStage(widthVp: number, heightVp: number): boolean {
-    return widthVp >= 680 && widthVp > heightVp && heightVp >= 460;
+    return widthVp >= GeneratedDesignTokens.BREAKPOINT_WIDE_VP && widthVp > heightVp && heightVp >= 460;
   }
 
   static isFoldUnfolded(): boolean {
@@ -315,16 +315,20 @@ export class HarmonyAdaptiveLayout {
     return GeneratedDesignTokens.MARGIN_COMPACT_VP;
   }
 
-  static posterGridColumns(widthVp: number): number {
-    if (widthVp >= 1040) { return 6; }
-    if (widthVp >= 780) { return 5; }
-    if (widthVp >= 540) { return 4; }
-    return 3;
+  static posterGridColumns(widthVp: number, fontScale: number = 1.0): number {
+    let cols = 3;
+    if (widthVp >= 1040) { cols = 6; }
+    else if (widthVp >= 780) { cols = 5; }
+    else if (widthVp >= 540) { cols = 4; }
+    if (fontScale >= 1.35) {
+      cols = Math.max(2, cols - 1);
+    }
+    return cols;
   }
 
-  /** 2:3 影视海报网格列模板字符串（响应式 3~6 列，确保骨架与真实网格 1:1 对齐）。 */
-  static posterGridTemplate(widthVp: number): string {
-    const cols = HarmonyAdaptiveLayout.posterGridColumns(widthVp);
+  /** 2:3 影视海报网格列模板字符串（响应式 2~6 列，支持大字体缩放降列，确保骨架与真实网格 1:1 对齐）。 */
+  static posterGridTemplate(widthVp: number, fontScale: number = 1.0): string {
+    const cols = HarmonyAdaptiveLayout.posterGridColumns(widthVp, fontScale);
     const parts: string[] = [];
     for (let i = 0; i < cols; i++) {
       parts.push('1fr');
@@ -348,13 +352,13 @@ export class HarmonyAdaptiveLayout {
 
   /** 发现页横向 16:9 封面卡统一宽度（继续观看、本周趋势、我的媒体库及骨架共用，随窗口宽度自适应）。 */
   static discoverLandscapeCardWidthVp(widthVp: number): number {
-    if (widthVp >= 960) {
-      return 316;
+    if (widthVp >= GeneratedDesignTokens.BREAKPOINT_EXPANDED_VP) {
+      return GeneratedDesignTokens.DISCOVER_CARD_WIDTH_EXPANDED_VP;
     }
-    if (widthVp >= 680) {
-      return 288;
+    if (widthVp >= GeneratedDesignTokens.BREAKPOINT_WIDE_VP) {
+      return GeneratedDesignTokens.DISCOVER_CARD_WIDTH_WIDE_VP;
     }
-    return 238;
+    return GeneratedDesignTokens.DISCOVER_CARD_WIDTH_COMPACT_VP;
   }
 
   /** 发现页横向 16:9 封面卡统一高度（按统一宽度严格推导 16:9 比例）。 */
@@ -364,13 +368,13 @@ export class HarmonyAdaptiveLayout {
 
   /** 片库「我的收藏」紧凑型 16:9 横向卡片宽度（较继续观看更轻巧，手机端一屏可露出两张余）。 */
   static discoverCompactLandscapeCardWidthVp(widthVp: number): number {
-    if (widthVp >= 960) {
-      return 220;
+    if (widthVp >= GeneratedDesignTokens.BREAKPOINT_EXPANDED_VP) {
+      return GeneratedDesignTokens.COMPACT_COLLECTION_WIDTH_EXPANDED_VP;
     }
-    if (widthVp >= 680) {
-      return 200;
+    if (widthVp >= GeneratedDesignTokens.BREAKPOINT_WIDE_VP) {
+      return GeneratedDesignTokens.COMPACT_COLLECTION_WIDTH_WIDE_VP;
     }
-    return 164;
+    return GeneratedDesignTokens.COMPACT_COLLECTION_WIDTH_COMPACT_VP;
   }
 
   /** 片库「我的收藏」紧凑型 16:9 横向卡片高度。 */
@@ -380,13 +384,13 @@ export class HarmonyAdaptiveLayout {
 
   /** 发现与片库 2:3 竖版海报横滑卡片宽度（与 iOS 112/136/148pt 同步）。 */
   static discoverPosterWidthVp(widthVp: number): number {
-    if (widthVp >= 960) {
-      return 148;
+    if (widthVp >= GeneratedDesignTokens.BREAKPOINT_EXPANDED_VP) {
+      return GeneratedDesignTokens.DISCOVER_POSTER_WIDTH_EXPANDED_VP;
     }
-    if (widthVp >= 680) {
-      return 136;
+    if (widthVp >= GeneratedDesignTokens.BREAKPOINT_WIDE_VP) {
+      return GeneratedDesignTokens.DISCOVER_POSTER_WIDTH_WIDE_VP;
     }
-    return 112;
+    return GeneratedDesignTokens.DISCOVER_POSTER_WIDTH_COMPACT_VP;
   }
 
   /** 发现页顶部沉浸 Hero 响应式高度（兼容外屏方屏、手机竖屏/矮横屏、折叠内屏与平板大屏）。 */
@@ -403,7 +407,7 @@ export class HarmonyAdaptiveLayout {
     if (widthVp >= 1080 && heightVp >= 640) {
       return Math.max(400, Math.min(472, Math.round(heightVp * 0.52)));
     }
-    if (widthVp >= 840 && heightVp >= 480) {
+    if (widthVp >= GeneratedDesignTokens.BREAKPOINT_TABLET_SPLIT_VP && heightVp >= 480) {
       return Math.max(360, Math.min(420, Math.round(heightVp * 0.54)));
     }
     return Math.max(468, Math.min(580, Math.round(heightVp * 0.63)));
@@ -418,26 +422,31 @@ export class HarmonyAdaptiveLayout {
       return Math.max(188, Math.round(heightVp * 0.50));
     }
     if (HarmonyAdaptiveLayout.isFoldInnerSquare(widthVp, heightVp)) {
-      return Math.max(320, Math.min(372, Math.round(heightVp * 0.44)));
+      return Math.max(380, Math.min(440, Math.round(heightVp * 0.50)));
     }
     if (widthVp >= 1080 && heightVp >= 640) {
-      return Math.max(360, Math.min(430, Math.round(heightVp * 0.48)));
+      return Math.max(420, Math.min(430, Math.round(heightVp * 0.48)));
     }
-    if (widthVp >= 840 && heightVp >= 480) {
-      return 340;
+    if (widthVp >= GeneratedDesignTokens.BREAKPOINT_TABLET_SPLIT_VP && heightVp >= 480) {
+      return Math.max(420, Math.min(460, Math.round(heightVp * 0.52)));
     }
-    return 380;
+    return Math.max(420, Math.min(480, Math.round(heightVp * 0.52)));
   }
 
-  /** 1:1 音乐方形专辑网格列模板（`>=1040` 6 列、`>=780` 5 列、`>=540` 4 列、其余 2 列）。 */
-  static albumGridColumns(widthVp: number): string {
+  /** 1:1 音乐方形专辑网格列模板（`>=1040` 6 列、`>=780` 5 列、`>=660` 4 列、`>=480` 3 列、其余 2 列，支持大字体降列）。 */
+  static albumGridColumns(widthVp: number, fontScale: number = 1.0): string {
     let cols = 2;
     if (widthVp >= 1040) {
       cols = 6;
     } else if (widthVp >= 780) {
       cols = 5;
-    } else if (widthVp >= 540) {
+    } else if (widthVp >= 660) {
       cols = 4;
+    } else if (widthVp >= 480) {
+      cols = 3;
+    }
+    if (fontScale >= 1.35) {
+      cols = Math.max(2, cols - 1);
     }
     const parts: string[] = [];
     for (let i = 0; i < cols; i++) {
@@ -446,14 +455,17 @@ export class HarmonyAdaptiveLayout {
     return parts.join(' ');
   }
 
-  /** 卡片网格列数（基于扣除侧栏后的真实内容宽度：>= 600vp 展开双列以适配大折叠展开态与平板，其余单列）。 */
-  static cardGridColumns(widthVp: number): number {
-    return widthVp >= 600 ? 2 : 1;
+  /** 卡片网格列数（基于扣除侧栏后的真实内容宽度：>= 600vp 且非超大字体时展开双列，其余单列）。 */
+  static cardGridColumns(widthVp: number, fontScale: number = 1.0): number {
+    if (fontScale >= 1.35) {
+      return 1;
+    }
+    return widthVp >= GeneratedDesignTokens.BREAKPOINT_COMPACT_MAX_VP ? 2 : 1;
   }
 
-  /** 卡片网格列模板字符串（宽屏 2 列，窄屏 1 列）。 */
-  static cardGridTemplate(widthVp: number): string {
-    return HarmonyAdaptiveLayout.cardGridColumns(widthVp) >= 2 ? '1fr 1fr' : '1fr';
+  /** 卡片网格列模板字符串（宽屏 2 列，窄屏或大字体 1 列）。 */
+  static cardGridTemplate(widthVp: number, fontScale: number = 1.0): string {
+    return HarmonyAdaptiveLayout.cardGridColumns(widthVp, fontScale) >= 2 ? '1fr 1fr' : '1fr';
   }
 
   /**

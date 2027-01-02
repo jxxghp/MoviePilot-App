@@ -101,7 +101,7 @@ class MediaServerDetailScreenTest {
                 }
                 assertTrue("等待首个条目的补全请求", api.metadataStarted.await(10, TimeUnit.SECONDS))
                 compose.waitUntil(5_000) { compose.onNodeWithText("媒体库电影").isDisplayed() }
-                compose.onNodeWithText("立即播放").assertIsDisplayed().assertIsEnabled()
+                compose.onNodeWithText("播放").assertIsDisplayed().assertIsEnabled()
                 assertTrue("补全阻塞期间已请求媒体库海报", api.posterRequested.await(5, TimeUnit.SECONDS))
                 assertEquals("补全返回前还未请求片名 Logo", 1L, api.logoRequested.count)
                 if (switchItem) {
@@ -121,7 +121,7 @@ class MediaServerDetailScreenTest {
                     compose.onNodeWithText("媒体库电影").assertIsDisplayed()
                     assertEquals(1L, api.logoRequested.count)
                 }
-                compose.onNodeWithText("立即播放").assertIsDisplayed().assertIsEnabled()
+                compose.onNodeWithText("播放").assertIsDisplayed().assertIsEnabled()
                 assertEquals(1, api.detailRequests.get())
                 assertEquals("跳过补全时不能读取旧条目的入库状态", if (switchItem) "另一部电影" else "媒体库电影", api.checkedTitle)
             } finally {

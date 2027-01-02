@@ -25,6 +25,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -83,6 +88,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -115,6 +121,7 @@ import com.moviepilot.designsystem.SkeletonSurfaceRole
 import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.rustbridge.DirectoryConfigDto
 import com.moviepilot.rustbridge.DownloadTaskDto
+import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.ResourceFilterResultDto
 import com.moviepilot.rustbridge.ResourceGroupDto
@@ -880,10 +887,12 @@ fun ResourceSearchScreen(
             if (error != null && displayedGroups.isNotEmpty()) {
                 Text(error, color = colors.warning, modifier = Modifier.padding(horizontal = margin))
             }
+            val isTabletResources = LocalConfiguration.current.screenWidthDp >= 600
             if (isLoading && rawItems.isEmpty()) {
                 NativeCardListSkeleton(
                     style = SkeletonCardStyle.ResourceCard,
                     count = 5,
+                    columns = if (isTabletResources) 2 else 1,
                     contentPadding = PaddingValues(start = margin, end = margin, bottom = 56.dp + bottomOverlayInset),
                     modifier = Modifier.weight(1f),
                 )
@@ -910,13 +919,16 @@ fun ResourceSearchScreen(
                     }
                 }
             } else {
-                LazyColumn(
-                    state = listState,
+                val resourceGridState = rememberLazyGridState()
+                LazyVerticalGrid(
+                    state = resourceGridState,
+                    columns = GridCells.Fixed(if (isTabletResources) 2 else 1),
                     contentPadding = PaddingValues(start = margin, end = margin, bottom = 56.dp + bottomOverlayInset),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    items(displayedGroups, key = { it.key + it.primary.id }) { group ->
+                    gridItems(displayedGroups, key = { it.key + it.primary.id }) { group ->
                         val item = group.primary
                         CinematicPanel(
                             padding = 15.dp,
@@ -933,7 +945,7 @@ fun ResourceSearchScreen(
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.weight(1f)) {
                                             Icon(
                                                 if (item.mediaType == "电视剧") Icons.Rounded.Tv else Icons.Rounded.Movie,
-                                                contentDescription = null,
+                                                contentDescription = item.mediaType.ifBlank { "影视资源" },
                                                 tint = colors.accent,
                                                 modifier = Modifier.size(16.dp),
                                             )
@@ -1620,6 +1632,7 @@ fun ResourceSearchScreen(
 fun DownloadsScreen(
     repository: MoviePilotRepository,
     onBack: () -> Unit,
+    onOpenMedia: ((MediaCardItem) -> Unit)? = null,
 ) {
     val colors = LocalMoviePilotColors.current
     val context = LocalContext.current
@@ -1629,15 +1642,34 @@ fun DownloadsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val margin = AdaptiveDeviceLayout.horizontalMargin()
-    val listState = rememberLazyListState()
+    val isTabletDownloads = LocalConfiguration.current.screenWidthDp >= 600
+    val downloadGridState = rememberLazyGridState()
 
     var tasks by remember { mutableStateOf<List<DownloadTaskDto>>(emptyList()) }
     var downloaders by remember { mutableStateOf<List<ServiceConfigDto>>(emptyList()) }
     var selectedDownloaderFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var statusFilter by rememberSaveable { mutableStateOf("全部") }
+    var sortMode by rememberSaveable { mutableStateOf("默认") }
+    var showSortMenu by remember { mutableStateOf(false) }
     var showFilterSheet by remember { mutableStateOf(false) }
     var confirmDeleteTask by remember { mutableStateOf<DownloadTaskDto?>(null) }
     var actionSheetTask by remember { mutableStateOf<DownloadTaskDto?>(null) }
     var settingsTask by remember { mutableStateOf<DownloadTaskDto?>(null) }
+    var isResolvingMedia by remember { mutableStateOf(false) }
+
+    val displayedTasks = remember(tasks, statusFilter, sortMode) {
+        val filtered = when (statusFilter) {
+            "下载中" -> tasks.filter { it.state.equals("downloading", ignoreCase = true) }
+            "已暂停" -> tasks.filter { !it.state.equals("downloading", ignoreCase = true) }
+            else -> tasks
+        }
+        when (sortMode) {
+            "进度优先" -> filtered.sortedByDescending { it.progress }
+            "速度优先" -> filtered.sortedByDescending { parseDownloadSpeedBytesPerSec(it.dlspeed) }
+            "大小优先" -> filtered.sortedByDescending { it.size }
+            else -> filtered
+        }
+    }
     // 同一下载器的 hash 才构成任务身份；忙碌状态同步写入，防止下一次重组前重复点按。
     val pendingTaskActions = remember { mutableStateMapOf<Pair<String, String>, String>() }
     /** 轮询更新不会改变同一实例中的任务身份。 */
@@ -1749,24 +1781,91 @@ fun DownloadsScreen(
                     }
                 }
             } else {
-                LazyColumn(
-                    state = listState,
+                val downloadingCount = tasks.count { it.state.equals("downloading", ignoreCase = true) }
+                val pausedCount = tasks.size - downloadingCount
+                LazyVerticalGrid(
+                    state = downloadGridState,
+                    columns = GridCells.Fixed(if (isTabletDownloads) 2 else 1),
                     contentPadding = PaddingValues(start = margin, end = margin, top = 14.dp, bottom = 84.dp + bottomOverlayInset),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(tasks, key = { "${it.downloader}-${it.hash}-${it.title}" }) { task ->
-                        val pending = pendingTaskActions[taskKey(task)]
-                        DownloadTaskCard(
-                            task = task,
-                            onToggle = { toggleTask(task) },
-                            onSettings = { if (pending == null) settingsTask = task },
-                            onDelete = { if (pending == null) confirmDeleteTask = task },
-                            actionPending = pending != null,
-                            togglePending = pending == "toggle",
-                            deletePending = pending == "delete",
-                            modifier = Modifier.clickable { actionSheetTask = task },
-                        )
+                    item(key = "downloads_filter_sort_bar", span = { GridItemSpan(maxLineSpan) }) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            LazyRow(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                val statusItems = listOf(
+                                    "全部" to tasks.size,
+                                    "下载中" to downloadingCount,
+                                    "已暂停" to pausedCount,
+                                )
+                                items(statusItems) { (label, count) ->
+                                    NativeAdaptivePill(
+                                        title = "${moviePilotText(label)} ($count)",
+                                        selected = statusFilter == label,
+                                        onClick = { statusFilter = label },
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Box {
+                                NativeAdaptivePill(
+                                    title = sortMode,
+                                    selected = sortMode != "默认",
+                                    icon = Icons.Rounded.SwapVert,
+                                    onClick = { showSortMenu = true },
+                                )
+                                DropdownMenu(
+                                    expanded = showSortMenu,
+                                    onDismissRequest = { showSortMenu = false },
+                                ) {
+                                    listOf("默认", "进度优先", "速度优先", "大小优先").forEach { mode ->
+                                        DropdownMenuItem(
+                                            text = { Text(mode) },
+                                            trailingIcon = if (sortMode == mode) {
+                                                { Icon(Icons.Rounded.Check, contentDescription = null) }
+                                            } else null,
+                                            onClick = {
+                                                sortMode = mode
+                                                showSortMenu = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (displayedTasks.isEmpty()) {
+                        item(key = "downloads_filtered_empty", span = { GridItemSpan(maxLineSpan) }) {
+                            CinematicPanel(padding = 20.dp, showsShadow = false) {
+                                Text(
+                                    moviePilotText("当前状态筛选下暂无下载任务"),
+                                    color = colors.textSecondary,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                        }
+                    } else {
+                        gridItems(displayedTasks, key = { "${it.downloader}-${it.hash}-${it.title}" }) { task ->
+                            val pending = pendingTaskActions[taskKey(task)]
+                            DownloadTaskCard(
+                                task = task,
+                                onToggle = { toggleTask(task) },
+                                onSettings = { if (pending == null) settingsTask = task },
+                                onDelete = { if (pending == null) confirmDeleteTask = task },
+                                actionPending = pending != null,
+                                togglePending = pending == "toggle",
+                                deletePending = pending == "delete",
+                                modifier = Modifier.clickable { actionSheetTask = task },
+                            )
+                        }
                     }
                 }
             }
@@ -1838,6 +1937,57 @@ fun DownloadsScreen(
                 Spacer(Modifier.height(4.dp))
                 CinematicPanel(padding = 4.dp, showsShadow = false) {
                     Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !isResolvingMedia) {
+                                    val queryTitle = target.media?.title?.takeIf { it.isNotBlank() } ?: displayTitle
+                                    scope.launch {
+                                        isResolvingMedia = true
+                                        val recognized = runCatching { repository.recognizeMediaTitle(queryTitle) }.getOrNull()
+                                        isResolvingMedia = false
+                                        actionSheetTask = null
+                                        if (recognized != null && onOpenMedia != null) {
+                                            onOpenMedia(recognized.toMediaCardItem())
+                                        } else if (recognized != null) {
+                                            val info = listOfNotNull(
+                                                recognized.recognizedTitle.ifBlank { recognized.cnName.ifBlank { queryTitle } },
+                                                recognized.year.takeIf { it.isNotBlank() },
+                                                recognized.tmdbId?.let { "TMDB #$it" },
+                                            ).joinToString(" · ")
+                                            snackbar?.showSnackbar("识别结果：$info")
+                                        } else if (onOpenMedia != null && !target.media?.title.isNullOrBlank()) {
+                                            onOpenMedia(
+                                                MediaCardItem(
+                                                    title = target.media!!.title,
+                                                    year = target.year,
+                                                    type = target.media!!.type.ifBlank { "电影" },
+                                                    posterPath = target.media!!.poster ?: target.poster,
+                                                ),
+                                            )
+                                        } else {
+                                            snackbar?.showSnackbar("未能识别该任务的影视详情")
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                if (target.media?.type == "电视剧") Icons.Rounded.Tv else Icons.Rounded.Movie,
+                                contentDescription = moviePilotText("查看影视详情"),
+                                tint = colors.accent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                if (isResolvingMedia) moviePilotText("正在识别影视信息…") else moviePilotText("查看影视详情"),
+                                color = colors.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        HorizontalDivider(color = colors.divider)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1952,4 +2102,20 @@ fun formatBytes(bytes: Double): String {
         idx++
     }
     return String.format("%.2f %s", v, units[idx])
+}
+
+/** 将下载速率字符串（如 `12.5 MB/s` / `820 KB/s`）解析为字节每秒用于排序。 */
+private fun parseDownloadSpeedBytesPerSec(raw: String): Double {
+    val clean = raw.trim().uppercase()
+    if (clean.isEmpty()) return 0.0
+    val match = Regex("""(\d+(?:\.\d+)?)\s*(T|G|M|K)?I?B?""").find(clean) ?: return 0.0
+    val value = match.groupValues[1].toDoubleOrNull() ?: return 0.0
+    val multiplier = when (match.groupValues[2]) {
+        "T" -> 1024.0 * 1024.0 * 1024.0 * 1024.0
+        "G" -> 1024.0 * 1024.0 * 1024.0
+        "M" -> 1024.0 * 1024.0
+        "K" -> 1024.0
+        else -> 1.0
+    }
+    return value * multiplier
 }

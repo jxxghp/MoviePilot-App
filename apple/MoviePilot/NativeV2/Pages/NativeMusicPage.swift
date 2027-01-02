@@ -63,6 +63,9 @@ struct NativeMusicExploreSection: View {
   @State private var selectedFeed: NativeMusicPage.Feed = .douban
   @State private var items: [NativeMusicCardItem] = []
   @State private var isLoading = true
+  @State private var isLoadingMore = false
+  @State private var currentPage = 1
+  @State private var hasMore = true
   @State private var loadFailed = false
   @State private var localReloadToken = 0
   @State private var containerWidth: CGFloat = 0
@@ -89,7 +92,7 @@ struct NativeMusicExploreSection: View {
         emptyCard
       } else {
         LazyVGrid(columns: columns, spacing: 14) {
-          ForEach(filteredItems) { item in
+          ForEach(Array(filteredItems.enumerated()), id: \.element.id) { index, item in
             NavigationLink {
               NativeMusicAlbumDetailPage(session: session, seed: item)
             } label: {
@@ -97,7 +100,21 @@ struct NativeMusicExploreSection: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("native-music-card-\(item.id)")
+            .onAppear {
+              if hasMore, !isLoading, !isLoadingMore,
+                searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                index >= max(filteredItems.count - 4, 0)
+              {
+                Task { await loadNextPage() }
+              }
+            }
           }
+        }
+        if isLoadingMore {
+          ProgressView()
+            .tint(.primary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
         }
       }
     }
@@ -167,7 +184,7 @@ struct NativeMusicExploreSection: View {
             if let rating = item.ratingText {
               Text(rating)
                 .font(.caption2.weight(.bold).monospacedDigit())
-                .foregroundStyle(.primary)
+                .foregroundStyle(.white)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2.5)
                 .background { Capsule().fill(.black.opacity(0.64)) }
@@ -223,15 +240,53 @@ struct NativeMusicExploreSection: View {
     }
   }
 
-  /// 拉取当前所选音乐榜单；命中页面缓存时静默复用，下拉刷新强制重拉。
+  /// 构造指定音乐分区与页码的服务端端点。
+  private func endpoint(for feed: NativeMusicPage.Feed, page: Int) throws -> APIEndpoint {
+    let safePage = String(max(1, page))
+    switch feed {
+    case .douban:
+      return try APIEndpoint(
+        path: ["recommend", "music_douban"], query: [URLQueryItem(name: "page", value: safePage)])
+    case .weekly:
+      return try APIEndpoint(
+        path: ["recommend", "music_weekly"], query: [URLQueryItem(name: "page", value: safePage)])
+    case .chartAlbums:
+      return try APIEndpoint(
+        path: ["music", "explore"],
+        query: [
+          URLQueryItem(name: "mode", value: "chart"),
+          URLQueryItem(name: "entity", value: "album"),
+          URLQueryItem(name: "range_name", value: "this_month"),
+          URLQueryItem(name: "media_source", value: "musicbrainz"),
+          URLQueryItem(name: "count", value: "30"),
+          URLQueryItem(name: "page", value: safePage),
+        ])
+    case .freshReleases:
+      return try APIEndpoint(
+        path: ["music", "explore"],
+        query: [
+          URLQueryItem(name: "mode", value: "fresh"),
+          URLQueryItem(name: "days", value: "30"),
+          URLQueryItem(name: "media_source", value: "musicbrainz"),
+          URLQueryItem(name: "count", value: "30"),
+          URLQueryItem(name: "page", value: safePage),
+        ])
+    }
+  }
+
+  /// 拉取当前所选音乐榜单首页；命中页面缓存时静默复用，下拉刷新强制重拉。
   private func load(forceRefresh: Bool = false) async {
     await policyStore.ensureLoaded()
     guard policyStore.isMusicEnabled else { return }
-    let cacheKey = "music|\(selectedFeed.rawValue)"
+    let feed = selectedFeed
+    let cacheKey = "music|\(feed.rawValue)"
+    currentPage = 1
+    isLoadingMore = false
     if !forceRefresh,
       let cached: [NativeMusicCardItem] = NativePageDataCache.shared.get(cacheKey, session: session)
     {
       items = cached
+      hasMore = !cached.isEmpty
       isLoading = false
       loadFailed = false
       return
@@ -240,48 +295,54 @@ struct NativeMusicExploreSection: View {
     loadFailed = false
     defer { isLoading = false }
     do {
-      let endpoint: APIEndpoint
-      switch selectedFeed {
-      case .douban:
-        endpoint = try APIEndpoint(
-          path: ["recommend", "music_douban"], query: [URLQueryItem(name: "page", value: "1")])
-      case .weekly:
-        endpoint = try APIEndpoint(
-          path: ["recommend", "music_weekly"], query: [URLQueryItem(name: "page", value: "1")])
-      case .chartAlbums:
-        endpoint = try APIEndpoint(
-          path: ["music", "explore"],
-          query: [
-            URLQueryItem(name: "mode", value: "chart"),
-            URLQueryItem(name: "entity", value: "album"),
-            URLQueryItem(name: "range_name", value: "this_month"),
-            URLQueryItem(name: "media_source", value: "musicbrainz"),
-            URLQueryItem(name: "count", value: "30"),
-            URLQueryItem(name: "page", value: "1"),
-          ])
-      case .freshReleases:
-        endpoint = try APIEndpoint(
-          path: ["music", "explore"],
-          query: [
-            URLQueryItem(name: "mode", value: "fresh"),
-            URLQueryItem(name: "days", value: "30"),
-            URLQueryItem(name: "media_source", value: "musicbrainz"),
-            URLQueryItem(name: "count", value: "30"),
-            URLQueryItem(name: "page", value: "1"),
-          ])
-      }
       let rows = try await session.request(
-        endpoint, as: [NativeMusicInfoRaw].self, requiring: .init(category: .discovery)
+        try endpoint(for: feed, page: 1),
+        as: [NativeMusicInfoRaw].self,
+        requiring: .init(category: .discovery)
       ).value
       try Task.checkCancellation()
+      guard selectedFeed == feed else { return }
       var seen: Set<String> = []
       let projected = rows.compactMap { $0.toCardItem() }.filter { seen.insert($0.id).inserted }
       items = projected
+      currentPage = 1
+      hasMore = !projected.isEmpty
       NativePageDataCache.shared.set(projected, for: cacheKey, session: session)
     } catch is CancellationError {
       return
     } catch {
       if items.isEmpty { loadFailed = true }
+    }
+  }
+
+  /// 滚动至底部时自动翻页续载下一页音乐专辑并去重追加。
+  private func loadNextPage() async {
+    guard !isLoading, !isLoadingMore, hasMore else { return }
+    let feed = selectedFeed
+    let nextPage = currentPage + 1
+    isLoadingMore = true
+    defer { isLoadingMore = false }
+    do {
+      let rows = try await session.request(
+        try endpoint(for: feed, page: nextPage),
+        as: [NativeMusicInfoRaw].self,
+        requiring: .init(category: .discovery)
+      ).value
+      try Task.checkCancellation()
+      guard selectedFeed == feed else { return }
+      var seen = Set(items.map(\.id))
+      let additions = rows.compactMap { $0.toCardItem() }.filter { seen.insert($0.id).inserted }
+      if additions.isEmpty {
+        hasMore = false
+      } else {
+        items.append(contentsOf: additions)
+        currentPage = nextPage
+        hasMore = true
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      return
     }
   }
 }
@@ -464,112 +525,205 @@ struct NativeMusicAlbumDetailPage: View {
     .frame(maxWidth: .infinity)
   }
 
-  /// 订阅操作条（与影视详情页主按钮风格对齐，按底色亮度自动派生高对比前景）。
-  @ViewBuilder
-  private var actionBar: some View {
-    if canSubscribe && !seed.mediaID.isEmpty {
-      let buttonBackground = isSubscribed ? NativeTheme.success : appearance.accentColor
-      let buttonForeground = NativeTheme.onAccentForeground(
-        for: buttonBackground, colorScheme: colorScheme)
-      HStack(spacing: 12) {
-        Button {
-          if isSubscribed {
-            showsCancelConfirm = true
-          } else {
-            Task { await subscribeAlbum() }
-          }
-        } label: {
-          HStack(spacing: 8) {
-            if isMutatingSubscribe {
-              ProgressView().controlSize(.small).tint(buttonForeground)
-            } else {
-              Image(systemName: isSubscribed ? "checkmark.circle.fill" : "plus.circle.fill")
-            }
-            Text(isSubscribed ? "已订阅专辑" : "订阅专辑").font(.headline)
-          }
-          .foregroundStyle(buttonForeground)
-          .frame(maxWidth: .infinity, minHeight: 48)
-          .background {
-            Capsule()
-              .fill(buttonBackground)
-              .overlay { Capsule().strokeBorder(buttonForeground.opacity(0.20), lineWidth: 0.7) }
-          }
-        }
-        .buttonStyle(.plain)
-        .disabled(isMutatingSubscribe)
-        .accessibilityIdentifier("native-music-album-subscribe")
-      }
-    }
-  }
-
-  /// 专辑曲目清单卡片。
-  private func tracksSection(_ tracks: [NativeMusicInfoRaw]) -> some View {
+  /// 专辑播放队列投影（供「播放全部」与单曲点击共用）。
+  private func buildMusicQueue(from tracks: [NativeMusicInfoRaw]) -> (
+    artworkProxy: URL?, queue: [MediaPlaybackQueueItem]
+  ) {
     let artworkProxy = NativeMediaPlaybackLauncher.proxiedArtworkURL(
       session: session, raw: resolvedCover)
-    let musicQueue: [MediaPlaybackQueueItem] = tracks.map { item in
+    let queue: [MediaPlaybackQueueItem] = tracks.map { item in
       MediaPlaybackQueueItem(
         itemId: "",
-        title: item.title ?? "未命名曲目",
+        title: item.title ?? L10n.text("未命名曲目"),
         server: nil,
         artworkURL: artworkProxy?.absoluteString,
         artist: item.artist ?? resolvedArtist,
         album: resolvedTitle
       )
     }
-    return VStack(alignment: .leading, spacing: 10) {
-      Text("曲目列表").font(.headline).accessibilityAddTraits(.isHeader)
-      CinematicPanel(padding: 0) {
-        VStack(spacing: 0) {
-          ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
-            Button {
-              Task {
-                let err = await NativeMediaPlaybackLauncher.shared.playMusicTrack(
-                  session: session,
-                  title: track.title ?? "未命名曲目",
-                  artist: track.artist ?? resolvedArtist,
-                  album: resolvedTitle,
-                  artworkURL: artworkProxy,
-                  queue: musicQueue,
-                  queueIndex: index)
-                if let err {
-                  feedback = NativeMusicFeedback(isError: true, message: err)
-                }
-              }
-            } label: {
-              HStack(spacing: 12) {
-                Text("\(track.trackNumber ?? (index + 1))")
-                  .font(.caption.monospacedDigit().weight(.semibold))
-                  .foregroundStyle(.primary.opacity(0.48))
-                  .frame(width: 24, alignment: .trailing)
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(track.title ?? "未命名曲目")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                  if let artist = track.artist, !artist.isEmpty, artist != resolvedArtist {
-                    Text(artist)
-                      .font(.caption)
-                      .foregroundStyle(.primary.opacity(0.58))
-                      .lineLimit(1)
-                  }
-                }
-                Spacer(minLength: 8)
-                if let duration = track.duration, duration > 0 {
-                  Text(formatDuration(duration))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.primary.opacity(0.56))
-                }
-                Image(systemName: "play.circle")
-                  .font(.subheadline)
-                  .foregroundStyle(appearance.accentColor)
-              }
-              .padding(.horizontal, 14)
-              .padding(.vertical, 11)
-              .contentShape(Rectangle())
+    return (artworkProxy, queue)
+  }
+
+  /// 从指定下标启动专辑曲目播放并在失败时反馈原因。
+  private func playAlbumTracks(_ tracks: [NativeMusicInfoRaw], startingAt index: Int) {
+    guard tracks.indices.contains(index) else { return }
+    let track = tracks[index]
+    let (artworkProxy, queue) = buildMusicQueue(from: tracks)
+    Task {
+      let err = await NativeMediaPlaybackLauncher.shared.playMusicTrack(
+        session: session,
+        title: track.title ?? L10n.text("未命名曲目"),
+        artist: track.artist ?? resolvedArtist,
+        album: resolvedTitle,
+        artworkURL: artworkProxy,
+        queue: queue,
+        queueIndex: index)
+      if let err {
+        feedback = NativeMusicFeedback(isError: true, message: err)
+      }
+    }
+  }
+
+  /// 播放全部与订阅操作条（与影视详情页主按钮风格对齐，按底色亮度自动派生高对比前景）。
+  @ViewBuilder
+  private var actionBar: some View {
+    let playableTracks = detail?.tracks ?? []
+    let hasPlayableTracks = !playableTracks.isEmpty
+    let showsSubscribe = canSubscribe && !seed.mediaID.isEmpty
+    if hasPlayableTracks || showsSubscribe {
+      let playForeground = NativeTheme.onAccentForeground(
+        for: appearance.accentColor, colorScheme: colorScheme)
+      let subscribeBackground =
+        isSubscribed
+        ? NativeTheme.success
+        : (hasPlayableTracks ? NativeTheme.chipFill : appearance.accentColor)
+      let subscribeForeground =
+        (hasPlayableTracks && !isSubscribed)
+        ? Color.primary
+        : NativeTheme.onAccentForeground(for: subscribeBackground, colorScheme: colorScheme)
+      HStack(spacing: 12) {
+        if hasPlayableTracks {
+          Button {
+            playAlbumTracks(playableTracks, startingAt: 0)
+          } label: {
+            HStack(spacing: 8) {
+              Image(systemName: "play.fill")
+              Text(L10n.text("播放全部")).font(.headline)
             }
-            .buttonStyle(.plain)
-            if index < tracks.count - 1 {
-              Divider().overlay(.primary.opacity(0.08)).padding(.leading, 48)
+            .foregroundStyle(playForeground)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background {
+              Capsule()
+                .fill(appearance.accentColor)
+                .overlay { Capsule().strokeBorder(playForeground.opacity(0.20), lineWidth: 0.7) }
+            }
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("native-music-album-play-all")
+        }
+
+        if showsSubscribe {
+          Button {
+            if isSubscribed {
+              showsCancelConfirm = true
+            } else {
+              Task { await subscribeAlbum() }
+            }
+          } label: {
+            HStack(spacing: 8) {
+              if isMutatingSubscribe {
+                ProgressView().controlSize(.small).tint(subscribeForeground)
+              } else {
+                Image(systemName: isSubscribed ? "checkmark.circle.fill" : "plus.circle.fill")
+              }
+              Text(isSubscribed ? L10n.text("已订阅专辑") : L10n.text("订阅专辑")).font(.headline)
+            }
+            .foregroundStyle(subscribeForeground)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background {
+              Capsule()
+                .fill(subscribeBackground)
+                .overlay {
+                  Capsule().strokeBorder(
+                    hasPlayableTracks && !isSubscribed
+                      ? NativeTheme.chipBorder : subscribeForeground.opacity(0.20),
+                    lineWidth: 0.7
+                  )
+                }
+            }
+          }
+          .buttonStyle(.plain)
+          .disabled(isMutatingSubscribe)
+          .accessibilityIdentifier("native-music-album-subscribe")
+        }
+      }
+    }
+  }
+
+  /// 按碟号对曲目分组；仅存在多张碟片时渲染 `Disc N` 分组头。
+  private func groupedTrackDiscs(_ tracks: [NativeMusicInfoRaw]) -> [(
+    discNumber: Int?, entries: [(globalIndex: Int, track: NativeMusicInfoRaw)]
+  )] {
+    let enumerated = Array(tracks.enumerated()).map { (globalIndex: $0.offset, track: $0.element) }
+    let distinctDiscs = Set(tracks.compactMap(\.discNumber).filter { $0 > 0 })
+    guard distinctDiscs.count > 1 else {
+      return [(discNumber: nil, entries: enumerated)]
+    }
+    var groups: [(discNumber: Int, entries: [(globalIndex: Int, track: NativeMusicInfoRaw)])] = []
+    for entry in enumerated {
+      let disc = max(entry.track.discNumber ?? 1, 1)
+      if let lastIndex = groups.indices.last, groups[lastIndex].discNumber == disc {
+        groups[lastIndex].entries.append(entry)
+      } else {
+        groups.append((discNumber: disc, entries: [entry]))
+      }
+    }
+    return groups.map { (discNumber: $0.discNumber, entries: $0.entries) }
+  }
+
+  /// 专辑曲目清单卡片（多碟专辑自动按 `Disc N` 分组展示）。
+  private func tracksSection(_ tracks: [NativeMusicInfoRaw]) -> some View {
+    let discGroups = groupedTrackDiscs(tracks)
+    return VStack(alignment: .leading, spacing: 12) {
+      Text(L10n.text("曲目列表")).font(.headline).accessibilityAddTraits(.isHeader)
+      ForEach(Array(discGroups.enumerated()), id: \.offset) { _, group in
+        VStack(alignment: .leading, spacing: 8) {
+          if let discNumber = group.discNumber {
+            HStack(spacing: 6) {
+              Image(systemName: "opticaldisc")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(appearance.accentColor)
+              Text("Disc \(discNumber)")
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 4)
+            .accessibilityAddTraits(.isHeader)
+          }
+          CinematicPanel(padding: 0) {
+            VStack(spacing: 0) {
+              ForEach(Array(group.entries.enumerated()), id: \.element.globalIndex) {
+                localIdx, entry in
+                let track = entry.track
+                Button {
+                  playAlbumTracks(tracks, startingAt: entry.globalIndex)
+                } label: {
+                  HStack(spacing: 12) {
+                    Text("\(track.trackNumber ?? (localIdx + 1))")
+                      .font(.caption.monospacedDigit().weight(.semibold))
+                      .foregroundStyle(.primary.opacity(0.48))
+                      .frame(width: 24, alignment: .trailing)
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text(track.title ?? L10n.text("未命名曲目"))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                      if let artist = track.artist, !artist.isEmpty, artist != resolvedArtist {
+                        Text(artist)
+                          .font(.caption)
+                          .foregroundStyle(.primary.opacity(0.58))
+                          .lineLimit(1)
+                      }
+                    }
+                    Spacer(minLength: 8)
+                    if let duration = track.duration, duration > 0 {
+                      Text(formatDuration(duration))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.primary.opacity(0.56))
+                    }
+                    Image(systemName: "play.circle")
+                      .font(.subheadline)
+                      .foregroundStyle(appearance.accentColor)
+                  }
+                  .padding(.horizontal, 14)
+                  .padding(.vertical, 11)
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if localIdx < group.entries.count - 1 {
+                  Divider().overlay(.primary.opacity(0.08)).padding(.leading, 48)
+                }
+              }
             }
           }
         }
@@ -956,6 +1110,7 @@ private struct NativeMusicInfoRaw: Decodable, Sendable {
   let posterPath: String?
   let rating: Double?
   let voteAverage: Double?
+  let discNumber: Int?
   let trackNumber: Int?
   let duration: Int?
 
@@ -993,6 +1148,7 @@ private struct NativeMusicInfoRaw: Decodable, Sendable {
     case coverURL = "cover_url"
     case posterPath = "poster_path"
     case voteAverage = "vote_average"
+    case discNumber = "disc_number"
     case trackNumber = "track_number"
   }
 }

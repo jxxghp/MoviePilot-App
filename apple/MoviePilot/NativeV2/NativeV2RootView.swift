@@ -20,6 +20,8 @@ struct NativeV2RootView: View {
   @State private var showsAPIKey = false
   @State private var showsPassword = false
   @State private var hasCompletedInitialBoot = false
+  @State private var showsSelfSignedCertHint = false
+  @State private var certProbeTask: Task<Void, Never>?
   @FocusState private var focused: Field?
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.colorScheme) private var colorScheme
@@ -81,7 +83,7 @@ struct NativeV2RootView: View {
                     CinematicFormRow {
                       HStack(spacing: 12) {
                         ProgressView()
-                        Text("正在准备 MoviePilot…")
+                        Text(L10n.text("正在准备 MoviePilot…"))
                       }
                       .accessibilityElement(children: .combine)
                     }
@@ -195,8 +197,27 @@ struct NativeV2RootView: View {
         }
       }
     }
-    .onChange(of: model.selected?.id) { _ in concealSecrets() }
+    .onChange(of: model.selected?.id) { _ in
+      concealSecrets()
+      showsSelfSignedCertHint = false
+      certProbeTask?.cancel()
+    }
     .onChange(of: model.form) { _ in concealSecrets() }
+    .onChange(of: model.address) { _ in
+      showsSelfSignedCertHint = false
+      certProbeTask?.cancel()
+    }
+    .onChange(of: model.busy) { busy in
+      if busy {
+        showsSelfSignedCertHint = false
+        certProbeTask?.cancel()
+      } else {
+        evaluateSelfSignedCertificateFailureIfNeeded()
+      }
+    }
+    .onChange(of: manager.state) { _ in
+      evaluateSelfSignedCertificateFailureIfNeeded()
+    }
     .onChange(of: scenePhase) { phase in
       if phase == .active {
         model.resumeSystemIntegrations()
@@ -614,6 +635,9 @@ struct NativeV2RootView: View {
     .listRowBackground(Color.clear)
     .listRowSeparator(.hidden)
     .listRowInsets(EdgeInsets(top: 5, leading: 20, bottom: 5, trailing: 20))
+    .accessibilityLabel(
+      isSelected ? "\(host)，\(L10n.text("当前服务"))" : "\(L10n.text("连接服务")) \(host)"
+    )
     .accessibilityIdentifier("native-v2-saved-\(instance.address.url.absoluteString)")
     .swipeActions(allowsFullSwipe: false) {
       Button(L10n.text("删除"), role: .destructive) { pendingForget = instance }
@@ -849,6 +873,41 @@ struct NativeV2RootView: View {
                 .strokeBorder(NativeTheme.chipBorder, lineWidth: 0.7)
             }
         }
+      }
+
+      if showsSelfSignedCertHint {
+        HStack(alignment: .top, spacing: 10) {
+          Image(systemName: "lock.trianglebadge.exclamationmark.fill")
+            .font(.subheadline)
+            .foregroundStyle(NativeTheme.warning)
+            .padding(.top, 1)
+            .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 4) {
+            Text(L10n.text("HTTPS 证书不受系统信任"))
+              .font(.footnote.weight(.semibold))
+              .foregroundStyle(.primary)
+            Text(
+              L10n.text(
+                "若使用 NAS 自签名证书，请先在 iOS「设置 → 通用 → VPN 与设备管理」安装描述文件并在「关于本机 → 证书信任设置」中启用完全信任；或改用受信任的反向代理 HTTPS 证书。"
+              )
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+          }
+          Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background {
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(NativeTheme.warning.opacity(colorScheme == .light ? 0.10 : 0.14))
+            .overlay {
+              RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(NativeTheme.warning.opacity(0.30), lineWidth: 0.7)
+            }
+        }
+        .accessibilityIdentifier("native-v2-self-signed-cert-hint")
       }
 
       if model.busy {
@@ -1469,7 +1528,7 @@ struct NativeV2RootView: View {
             .font(.footnote.weight(.semibold))
             .foregroundStyle(isDisabled ? Color.primary.opacity(0.42) : tint)
         }
-        Text("通行密钥")
+        Text(L10n.text("通行密钥"))
           .font(.footnote.weight(.semibold))
           .lineLimit(1)
           .foregroundStyle(isDisabled ? Color.primary.opacity(0.45) : Color.primary.opacity(0.94))
@@ -1707,6 +1766,7 @@ struct NativeV2RootView: View {
             .frame(width: 34, height: 34)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(state.isPlaying ? L10n.text("暂停播放") : L10n.text("继续播放"))
 
         Button {
           playbackLauncher.stopMinimizedAudio()
@@ -1717,6 +1777,7 @@ struct NativeV2RootView: View {
             .frame(width: 30, height: 30)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(L10n.text("关闭音乐播放"))
       }
       .padding(.horizontal, 12)
       .padding(.vertical, 8)
@@ -1747,6 +1808,58 @@ struct NativeV2RootView: View {
         } else {
           Text(language.title)
         }
+      }
+    }
+  }
+
+  /// 当 HTTPS 连接以不可用失败时，通过默认系统证书校验区分自签名/不受信任证书错误（`-1202` 等）并给出本地引导提示。
+  private func evaluateSelfSignedCertificateFailureIfNeeded() {
+    certProbeTask?.cancel()
+    guard !model.busy else { return }
+    let targetURL: URL? = {
+      if case .failed(let instance, .api(.unavailable)) = manager.state,
+        instance.address.url.scheme?.lowercased() == "https"
+      {
+        return instance.address.url
+      }
+      if model.messageKey == "无法连接服务，请重试或更改地址。",
+        let raw = URL(string: model.address.trimmingCharacters(in: .whitespacesAndNewlines)),
+        raw.scheme?.lowercased() == "https"
+      {
+        return raw
+      }
+      return nil
+    }()
+    guard let targetURL else {
+      showsSelfSignedCertHint = false
+      return
+    }
+    certProbeTask = Task { @MainActor in
+      var request = URLRequest(url: targetURL)
+      request.httpMethod = "HEAD"
+      request.timeoutInterval = 5
+      do {
+        _ = try await URLSession.shared.data(for: request)
+        guard !Task.isCancelled else { return }
+        showsSelfSignedCertHint = false
+      } catch let urlError as URLError {
+        guard !Task.isCancelled else { return }
+        let certErrorCodes: Set<URLError.Code> = [
+          .serverCertificateUntrusted,
+          .serverCertificateHasUnknownRoot,
+          .serverCertificateHasBadDate,
+          .serverCertificateNotYetValid,
+          .secureConnectionFailed,
+        ]
+        showsSelfSignedCertHint =
+          certErrorCodes.contains(urlError.code)
+          || urlError.errorCode == NSURLErrorServerCertificateUntrusted
+      } catch {
+        guard !Task.isCancelled else { return }
+        let nsError = error as NSError
+        showsSelfSignedCertHint =
+          nsError.domain == NSURLErrorDomain
+          && nsError.code == NSURLErrorServerCertificateUntrusted
       }
     }
   }

@@ -11,6 +11,8 @@ struct TVSubscribeView: View {
     case discover = "发现订阅"
 
     var id: String { rawValue }
+    /// 本地化展示文案。
+    var localizedTitle: String { L10n.text(rawValue) }
   }
 
   /// 弹窗操作目标：已订阅项或发现页待订阅卡片。
@@ -171,7 +173,7 @@ struct TVSubscribeView: View {
                       Image(systemName: "plus")
                         .font(.system(size: 16, weight: .bold))
                     }
-                    Text(tab.rawValue)
+                    Text(tab.localizedTitle)
                   }
                 }
                 .buttonStyle(
@@ -194,7 +196,7 @@ struct TVSubscribeView: View {
                   Image(systemName: "magnifyingglass")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.65))
-                  TextField("搜索订阅…", text: $searchText)
+                  TextField(L10n.text("搜索订阅…"), text: $searchText)
                     .font(.system(size: 18))
                     .frame(width: 220)
                 }
@@ -209,7 +211,7 @@ struct TVSubscribeView: View {
                   if sortOption != .custom { isSortMode = false }
                   Task { await loadSubscriptions(reset: true) }
                 } label: {
-                  Text("排序 · \(effectiveSortOption.rawValue)")
+                  Text("\(L10n.text("排序")) · \(L10n.text(effectiveSortOption.rawValue))")
                 }
                 .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 16, verticalPadding: 10))
 
@@ -217,7 +219,7 @@ struct TVSubscribeView: View {
                   Button {
                     toggleSortMode()
                   } label: {
-                    Text(isSortMode ? "完成排序" : "排序模式")
+                    Text(isSortMode ? L10n.text("完成排序") : L10n.text("排序模式"))
                   }
                   .buttonStyle(
                     TVTabItemButtonStyle(isSelected: isSortMode, horizontalPadding: 16, verticalPadding: 9))
@@ -226,7 +228,7 @@ struct TVSubscribeView: View {
                 Button {
                   toggleBatchMode()
                 } label: {
-                  Text(isBatchMode ? "退出多选" : "多选")
+                  Text(isBatchMode ? L10n.text("退出多选") : L10n.text("多选"))
                 }
                 .buttonStyle(
                   TVTabItemButtonStyle(isSelected: isBatchMode, horizontalPadding: 16, verticalPadding: 9))
@@ -237,7 +239,7 @@ struct TVSubscribeView: View {
                   .font(.system(size: 22, weight: .bold))
                   .foregroundStyle(.white)
                   .monospacedDigit()
-                Text("项订阅")
+                Text(L10n.text("项订阅"))
                   .font(.system(size: 17, weight: .medium))
                   .foregroundStyle(Color.white.opacity(0.54))
               }
@@ -255,6 +257,7 @@ struct TVSubscribeView: View {
                   .font(.system(size: 18, weight: .semibold))
               }
               .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 16, verticalPadding: 10))
+              .accessibilityLabel(L10n.text("刷新"))
             }
           }
 
@@ -312,26 +315,26 @@ struct TVSubscribeView: View {
       }
     }
     .alert(
-      "取消订阅确认",
+      L10n.text("取消订阅确认"),
       isPresented: Binding(
         get: { pendingCancel != nil },
         set: { if !$0 { pendingCancel = nil } }
       )
     ) {
-      Button("确认取消订阅", role: .destructive) {
+      Button(L10n.text("确认取消订阅"), role: .destructive) {
         if let target = pendingCancel {
           Task { await cancelSubscription(target) }
         }
       }
-      Button("保留", role: .cancel) { pendingCancel = nil }
+      Button(L10n.text("保留"), role: .cancel) { pendingCancel = nil }
     } message: {
       Text("确定要取消订阅《\(pendingCancel?.name ?? "")》吗？已入库的本地影片不会被删除。")
     }
-    .alert("批量取消订阅确认", isPresented: $confirmBatchDelete) {
-      Button("确认删除（\(selectedIDs.count)）", role: .destructive) {
+    .alert(L10n.text("批量取消订阅确认"), isPresented: $confirmBatchDelete) {
+      Button("\(L10n.text("确认删除"))（\(selectedIDs.count)）", role: .destructive) {
         Task { await performBatchDelete() }
       }
-      Button("取消", role: .cancel) {}
+      Button(L10n.text("取消"), role: .cancel) {}
     } message: {
       Text("确定要取消选中的 \(selectedIDs.count) 项订阅吗？已入库的本地影片不会被删除。")
     }
@@ -496,7 +499,7 @@ struct TVSubscribeView: View {
         .font(.system(size: 18, weight: .semibold))
         .foregroundStyle(.white)
       Spacer()
-      Button(allSelected ? "取消全选" : "全选当前") {
+      Button(allSelected ? L10n.text("取消全选") : L10n.text("全选当前")) {
         if allSelected {
           selectedIDs.subtract(loadedIDs)
         } else {
@@ -506,19 +509,19 @@ struct TVSubscribeView: View {
       .disabled(filteredSubscriptions.isEmpty || isBatchMutating)
       .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 18, verticalPadding: 8))
 
-      Button("批量启用") {
+      Button(L10n.text("批量启用")) {
         Task { await performBatchStatus(state: "R") }
       }
       .disabled(selectedIDs.isEmpty || isBatchMutating)
       .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 18, verticalPadding: 8))
 
-      Button("批量暂停") {
+      Button(L10n.text("批量暂停")) {
         Task { await performBatchStatus(state: "S") }
       }
       .disabled(selectedIDs.isEmpty || isBatchMutating)
       .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 18, verticalPadding: 8))
 
-      Button("批量取消订阅") {
+      Button(L10n.text("批量取消订阅")) {
         confirmBatchDelete = true
       }
       .disabled(selectedIDs.isEmpty || isBatchMutating)
@@ -680,37 +683,60 @@ struct TVSubscribeView: View {
           VStack(spacing: 12) {
             switch target {
             case .subscribed(let item):
+              let isItemBusy = busyID == "sub:\(item.id)" || busyID == "sub-status:\(item.id)"
               if let card = item.targetMediaCard {
-                sheetActionRow(title: "查看影片详情", icon: "info.circle.fill") {
+                sheetActionRow(title: L10n.text("查看影片详情"), icon: "info.circle.fill") {
                   activeActionTarget = nil
                   onOpenDetail(card)
                 }
                 .focused($sheetFocus, equals: .firstAction)
               }
+
               sheetActionRow(
-                title: busyID == "sub:\(item.id)" ? "正在取消…" : "取消订阅",
+                title: busyID == "sub-status:\(item.id)"
+                  ? L10n.text("处理中…")
+                  : (item.isPaused ? L10n.text("恢复订阅") : L10n.text("暂停订阅")),
+                icon: item.isPaused ? "play.circle.fill" : "pause.circle.fill"
+              ) {
+                Task { await toggleSubscriptionStatus(item) }
+              }
+              .focused(
+                $sheetFocus, equals: item.targetMediaCard == nil ? .firstAction : .secondaryAction
+              )
+              .disabled(isItemBusy)
+
+              sheetActionRow(
+                title: busyID == "sub:\(item.id)" ? L10n.text("正在取消…") : L10n.text("取消订阅"),
                 icon: "bookmark.slash.fill",
                 isDestructive: true
               ) {
                 activeActionTarget = nil
                 pendingCancel = item
               }
-              .focused($sheetFocus, equals: item.targetMediaCard == nil ? .firstAction : .secondaryAction)
-              .disabled(busyID == "sub:\(item.id)")
+              .disabled(isItemBusy)
 
-              sheetActionRow(title: "关闭", icon: "xmark") {
+              sheetActionRow(title: L10n.text("关闭"), icon: "xmark") {
                 activeActionTarget = nil
               }
 
             case .discover(let card, let existing):
               if let existing {
-                sheetActionRow(title: "查看影片详情", icon: "info.circle.fill") {
+                sheetActionRow(title: L10n.text("查看影片详情"), icon: "info.circle.fill") {
                   activeActionTarget = nil
                   onOpenDetail(card)
                 }
                 .focused($sheetFocus, equals: .firstAction)
+
                 sheetActionRow(
-                  title: "取消订阅",
+                  title: existing.isPaused ? L10n.text("恢复订阅") : L10n.text("暂停订阅"),
+                  icon: existing.isPaused ? "play.circle.fill" : "pause.circle.fill"
+                ) {
+                  Task { await toggleSubscriptionStatus(existing) }
+                }
+                .disabled(busyID == "sub-status:\(existing.id)")
+
+                sheetActionRow(
+                  title: L10n.text("取消订阅"),
                   icon: "bookmark.slash.fill",
                   isDestructive: true
                 ) {
@@ -719,7 +745,7 @@ struct TVSubscribeView: View {
                 }
               } else {
                 sheetActionRow(
-                  title: busyID == card.id ? "正在添加订阅…" : "一键添加订阅",
+                  title: busyID == card.id ? L10n.text("正在添加订阅…") : L10n.text("一键添加订阅"),
                   icon: "plus.circle.fill",
                   isProminent: true
                 ) {
@@ -731,13 +757,13 @@ struct TVSubscribeView: View {
                 .focused($sheetFocus, equals: .firstAction)
                 .disabled(busyID == card.id)
 
-                sheetActionRow(title: "查看影片详情", icon: "info.circle.fill") {
+                sheetActionRow(title: L10n.text("查看影片详情"), icon: "info.circle.fill") {
                   activeActionTarget = nil
                   onOpenDetail(card)
                 }
               }
 
-              sheetActionRow(title: "关闭", icon: "xmark") {
+              sheetActionRow(title: L10n.text("关闭"), icon: "xmark") {
                 activeActionTarget = nil
               }
             }
@@ -1077,6 +1103,25 @@ struct TVSubscribeView: View {
       await loadSubscriptions()
     } catch {
       showToast("添加订阅失败：\(error.localizedDescription)", isError: true)
+    }
+  }
+
+  /// 切换单条订阅的暂停/运行状态并刷新列表。
+  private func toggleSubscriptionStatus(_ item: TVSubscribeItem) async {
+    guard let api = TVMediaAPI.current() else { return }
+    let nextState = item.isPaused ? "R" : "S"
+    busyID = "sub-status:\(item.id)"
+    defer { busyID = nil }
+    do {
+      try await api.updateSubscriptionStatus(id: item.id, state: nextState)
+      activeActionTarget = nil
+      showToast(item.isPaused ? "已恢复订阅《\(item.name)》" : "已暂停订阅《\(item.name)》")
+      await loadSubscriptions(reset: true)
+    } catch {
+      showToast(
+        "\(item.isPaused ? "恢复" : "暂停")订阅失败：\(error.localizedDescription)",
+        isError: true
+      )
     }
   }
 

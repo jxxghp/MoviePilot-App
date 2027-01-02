@@ -8,6 +8,7 @@ import MoviePilotCore
 import MoviePilotSession
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import os
 
 /// 当前播放版本的章节起点，时间单位为毫秒。
@@ -449,7 +450,8 @@ struct MediaPlaybackQueueItem: Decodable, Sendable {
     MediaServerMultipart.playableParts(detail.parts).enumerated().map { offset, part in
       Self(
         itemId: part.itemId, title: title, server: detail.server, artworkURL: artworkURL,
-        subtitle: "第 \(offset + 1) 段 · \(part.name ?? title)", mediaSourceId: part.mediaSourceId,
+        subtitle: L10n.format("第 %d 段 · %@", offset + 1, part.name ?? title),
+        mediaSourceId: part.mediaSourceId,
         partGroupID: detail.id, durationMs: part.durationMs)
     }
   }
@@ -1459,7 +1461,9 @@ private final class MediaPlaybackAudioSessions: @unchecked Sendable {
 
 /// 以原生 UIKit 控件呈现视频与音乐，管理片源、播放队列和系统播控。
 @MainActor
-final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDelegate {
+final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDelegate,
+  UIDocumentPickerDelegate
+{
   /// 非实例绑定播放（本地音视频文件与外部直链流）的固定本地进度命名空间。
   static let externalPlaybackNamespace = UUID(
     uuidString: "A7B56C10-5E6F-4C8B-9F72-3F2189D7C001")!
@@ -1633,6 +1637,83 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   // Music utility bar buttons
   private let lyricsToggleButton = UIButton(type: .system)
   private let musicQueueButton = UIButton(type: .system)
+  private let shuffleButton = UIButton(type: .system)
+  private let repeatModeButton = UIButton(type: .system)
+
+  /// 音乐全屏播放器的循环模式。
+  private enum AudioRepeatMode: Int {
+    case off = 0
+    case all = 1
+    case one = 2
+
+    /// 依次在顺序播放、列表循环与单曲循环之间切换。
+    var next: AudioRepeatMode {
+      switch self {
+      case .off: .all
+      case .all: .one
+      case .one: .off
+      }
+    }
+
+    /// 对应系统图标名称。
+    var symbolName: String {
+      switch self {
+      case .off, .all: "repeat"
+      case .one: "repeat.1"
+      }
+    }
+
+    /// 本地化模式名称。
+    var localizedTitle: String {
+      switch self {
+      case .off: L10n.text("顺序播放")
+      case .all: L10n.text("列表循环")
+      case .one: L10n.text("单曲循环")
+      }
+    }
+  }
+
+  /// 视频全屏滑动手势的方向锁定模式。
+  private enum VideoPanGestureMode {
+    case none
+    case seek
+    case brightness
+    case volume
+  }
+
+  private var audioRepeatMode: AudioRepeatMode =
+    AudioRepeatMode(rawValue: UserDefaults.standard.integer(forKey: "nativeV2.audio.repeatMode"))
+    ?? .off
+  private var isAudioShuffleEnabled: Bool = UserDefaults.standard.bool(
+    forKey: "nativeV2.audio.shuffle")
+  private var audioShuffleHistory: [Int] = []
+
+  // Video pan gesture & system volume/brightness control
+  private var videoPanGesture: UIPanGestureRecognizer?
+  private var videoPanMode: VideoPanGestureMode = .none
+  private var videoPanStartLocation: CGPoint = .zero
+  private var videoPanStartPositionMs = 0
+  private var videoPanPreviewTargetMs: Int?
+  private var videoPanStartBrightness: CGFloat = 0.5
+  private var videoPanStartVolume: Float = 0.5
+  private lazy var hiddenVolumeView: MPVolumeView = {
+    let volumeView = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 1, height: 1))
+    volumeView.alpha = 0.01
+    volumeView.isUserInteractionEnabled = false
+    return volumeView
+  }()
+
+  // Non-blocking resume capsule banner
+  private let resumeBannerView = UIVisualEffectView(
+    effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+  private let resumeBannerLabel = UILabel()
+  private let resumeBannerRestartButton = UIButton(type: .system)
+  private var resumeBannerTask: Task<Void, Never>?
+
+  // Dynamic subtitle scale & locally imported subtitles
+  private var currentSubtitleScale: Double = max(
+    0.75, min(1.5, PlaybackEnginePreferences.subtitleScale))
+  private var importedLocalSubtitles: [MediaPlaybackSubtitle] = []
 
   private let positionSlider = ChapterPositionSlider()
 
@@ -1712,6 +1793,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private var savedProgress: Int?
   /// 从继续观看入口进入时直接恢复有效续播点。
   private let resumeAutomatically: Bool
+  /// 从「从头播放」入口进入时强制以 `00:00:00` 起播，不恢复断点也不弹出续播提示条。
+  private let startFromBeginning: Bool
   /// 当前条目首次加载及起播失败换路由时共同使用的断点。
   private var initialPlaybackPositionMs = 0
   private var resumeDecisionPending = false
@@ -1774,6 +1857,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     queueIndex: Int = 0,
     initialTrackSelection: MediaPlaybackTrackSelection? = nil,
     resumeAutomatically: Bool = false,
+    startFromBeginning: Bool = false,
     deleteContentFileOnClose: Bool = false,
     securityScopeLease: SecurityScopedResourceLease? = nil,
     subtitleLeases: [SecurityScopedResourceLease] = [],
@@ -1800,6 +1884,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     self.pendingTrackSelection = initialTrackSelection
     self.edition = initialTrackSelection?.edition
     self.resumeAutomatically = resumeAutomatically
+    self.startFromBeginning = startFromBeginning
     self.onMinimize = onMinimize
     self.onExpand = onExpand
     self.onClosePlayback = onClosePlayback
@@ -2108,6 +2193,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     } else {
       configureVideoGesturesAndHud()
     }
+    configureResumeBanner()
   }
 
   /// 视频渲染层及上下边缘柔和渐暗遮罩（保障亮画面下的控制可读性）。
@@ -2422,6 +2508,75 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     longPress.minimumPressDuration = 0.45
     longPress.delegate = self
     view.addGestureRecognizer(longPress)
+
+    let pan = UIPanGestureRecognizer(target: self, action: #selector(handleVideoPan(_:)))
+    pan.maximumNumberOfTouches = 1
+    pan.delegate = self
+    view.addGestureRecognizer(pan)
+    videoPanGesture = pan
+
+    if hiddenVolumeView.superview == nil {
+      view.addSubview(hiddenVolumeView)
+    }
+  }
+
+  /// 配置顶部非阻塞续播提示胶囊（6 秒自动淡出，提供 >=44pt 触控热区的「从头开始」按钮）。
+  private func configureResumeBanner() {
+    resumeBannerView.translatesAutoresizingMaskIntoConstraints = false
+    resumeBannerView.layer.cornerRadius = 22
+    resumeBannerView.layer.cornerCurve = .continuous
+    resumeBannerView.clipsToBounds = true
+    resumeBannerView.layer.borderWidth = 0.7
+    resumeBannerView.layer.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
+    resumeBannerView.alpha = 0
+    resumeBannerView.isHidden = true
+    resumeBannerView.accessibilityIdentifier = "playback-resume-banner"
+
+    resumeBannerLabel.font = .systemFont(ofSize: 13.5, weight: .semibold)
+    resumeBannerLabel.textColor = .white
+    resumeBannerLabel.numberOfLines = 1
+    resumeBannerLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+
+    var restartConfig = UIButton.Configuration.filled()
+    restartConfig.cornerStyle = .capsule
+    restartConfig.baseBackgroundColor = UIColor.white.withAlphaComponent(0.18)
+    restartConfig.baseForegroundColor = .white
+    restartConfig.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12)
+    var titleAttrs = AttributeContainer()
+    titleAttrs.font = .systemFont(ofSize: 13, weight: .semibold)
+    restartConfig.attributedTitle = AttributedString(L10n.text("从头开始"), attributes: titleAttrs)
+    resumeBannerRestartButton.configuration = restartConfig
+    resumeBannerRestartButton.accessibilityLabel = L10n.text("从头开始")
+    resumeBannerRestartButton.accessibilityIdentifier = "playback-resume-restart"
+    resumeBannerRestartButton.translatesAutoresizingMaskIntoConstraints = false
+    resumeBannerRestartButton.addAction(
+      UIAction { [weak self] _ in self?.restartFromBeginningFromBanner() },
+      for: .touchUpInside)
+
+    let row = UIStackView(arrangedSubviews: [resumeBannerLabel, resumeBannerRestartButton])
+    row.axis = .horizontal
+    row.alignment = .center
+    row.spacing = 10
+    row.translatesAutoresizingMaskIntoConstraints = false
+    resumeBannerView.contentView.addSubview(row)
+    view.addSubview(resumeBannerView)
+
+    NSLayoutConstraint.activate([
+      resumeBannerView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+      resumeBannerView.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 12),
+      resumeBannerView.leadingAnchor.constraint(
+        greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+      resumeBannerView.trailingAnchor.constraint(
+        lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+      resumeBannerView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+      row.leadingAnchor.constraint(
+        equalTo: resumeBannerView.contentView.leadingAnchor, constant: 14),
+      row.trailingAnchor.constraint(
+        equalTo: resumeBannerView.contentView.trailingAnchor, constant: -6),
+      row.topAnchor.constraint(equalTo: resumeBannerView.contentView.topAnchor, constant: 0),
+      row.bottomAnchor.constraint(equalTo: resumeBannerView.contentView.bottomAnchor, constant: 0),
+      resumeBannerRestartButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+    ])
   }
 
   /// 底部选集按钮的原生 iOS 实时弹出菜单。
@@ -2451,26 +2606,33 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       title: L10n.text(multipartQueueIndices.isEmpty ? "选集" : "选段"), children: [dynamicElement])
   }
 
-  /// 底部字幕按钮的原生 iOS 实时弹出菜单（内嵌与外挂轨道实时同步选中态与加载状态）。
+  /// 底部字幕按钮的原生 iOS 实时弹出菜单（内嵌、外挂、本地导入与字号实时缩放）。
   private func makeVideoSubtitleMenu() -> UIMenu {
     let dynamicElement = UIDeferredMenuElement.uncached { [weak self] completion in
       guard let self else {
         completion([])
         return
       }
-      let textTracks = self.engine?.subtitleTracks ?? []
-      if self.manifest.subtitles.isEmpty && textTracks.isEmpty {
-        completion([
-          UIAction(
-            title: L10n.text("无可用字幕"),
-            attributes: .disabled
-          ) { _ in }
-        ])
-        return
-      }
+      completion(self.buildSubtitleMenuElements())
+    }
+    return UIMenu(title: L10n.text("字幕"), children: [dynamicElement])
+  }
+
+  /// 构建字幕轨道列表、实时字号缩放（A- / 100% / A+）与本地字幕导入菜单项。
+  private func buildSubtitleMenuElements() -> [UIMenuElement] {
+    let textTracks = engine?.subtitleTracks ?? []
+    var items: [UIMenuElement] = []
+
+    if manifest.subtitles.isEmpty && textTracks.isEmpty && importedLocalSubtitles.isEmpty {
+      items.append(
+        UIAction(
+          title: L10n.text("无可用字幕"),
+          attributes: .disabled
+        ) { _ in })
+    } else {
       let anySelected =
-        textTracks.contains(where: \.isSelected) || self.activeExternalSubtitleID != nil
-      var items: [UIMenuElement] = [
+        textTracks.contains(where: \.isSelected) || activeExternalSubtitleID != nil
+      items.append(
         UIAction(
           title: L10n.text("关闭字幕"),
           state: anySelected ? .off : .on
@@ -2486,13 +2648,13 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           #endif
           self.engine?.deselectAllSubtitles()
           self.videoMoreButton.menu = self.makePlaybackMenu()
+          self.subtitleTrackButton.menu = self.makeVideoSubtitleMenu()
           self.reportPlaybackEvent(.trackChange)
           self.showControls()
-        }
-      ]
+        })
       for track in textTracks {
         let name = track.label.isEmpty ? L10n.text("字幕") : track.label
-        let selected = track.isSelected && self.activeExternalSubtitleID == nil
+        let selected = track.isSelected && activeExternalSubtitleID == nil
         items.append(
           UIAction(
             title: L10n.format("内嵌 · %@", name),
@@ -2509,14 +2671,15 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
             #endif
             self.engine?.selectSubtitleTrack(id: track.id)
             self.videoMoreButton.menu = self.makePlaybackMenu()
+            self.subtitleTrackButton.menu = self.makeVideoSubtitleMenu()
             self.reportPlaybackEvent(.trackChange)
             self.showControls()
           })
       }
-      for subtitle in self.manifest.subtitles {
-        let selected = self.activeExternalSubtitleID == subtitle.subtitleId
-        let isLoading = self.loadingExternalSubtitleID == subtitle.subtitleId
-        let isFailed = !isLoading && self.failedExternalSubtitleIDs.contains(subtitle.subtitleId)
+      for subtitle in manifest.subtitles {
+        let selected = activeExternalSubtitleID == subtitle.subtitleId
+        let isLoading = loadingExternalSubtitleID == subtitle.subtitleId
+        let isFailed = !isLoading && failedExternalSubtitleIDs.contains(subtitle.subtitleId)
         let statusHint: String? =
           isLoading
           ? L10n.text("正在加载外挂字幕…")
@@ -2530,9 +2693,129 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
             self?.loadSubtitle(subtitle, isAutoSelection: false)
           })
       }
-      completion(items)
+      for localSub in importedLocalSubtitles {
+        let selected = activeExternalSubtitleID == localSub.subtitleId
+        items.append(
+          UIAction(
+            title: L10n.format("本地 · %@", localSub.title),
+            state: selected ? .on : .off
+          ) { [weak self] _ in
+            self?.attachDownloadedSubtitleFile(localSub.url, for: localSub)
+          })
+      }
     }
-    return UIMenu(title: L10n.text("字幕"), children: [dynamicElement])
+
+    let scalePercent = Int((currentSubtitleScale * 100).rounded())
+    let decreaseAction = UIAction(
+      title: "A-",
+      attributes: currentSubtitleScale <= 0.76 ? .disabled : []
+    ) { [weak self] _ in
+      guard let self else { return }
+      self.adjustSubtitleScale(to: self.currentSubtitleScale - 0.1)
+    }
+    let resetAction = UIAction(
+      title: "\(scalePercent)%",
+      state: abs(currentSubtitleScale - 1.0) < 0.01 ? .on : .off
+    ) { [weak self] _ in
+      self?.adjustSubtitleScale(to: 1.0)
+    }
+    let increaseAction = UIAction(
+      title: "A+",
+      attributes: currentSubtitleScale >= 1.49 ? .disabled : []
+    ) { [weak self] _ in
+      guard let self else { return }
+      self.adjustSubtitleScale(to: self.currentSubtitleScale + 0.1)
+    }
+    let scaleMenu: UIMenu
+    if #available(iOS 16.0, *) {
+      scaleMenu = UIMenu(
+        title: L10n.format("字幕字号（%d%%）", scalePercent),
+        options: .displayInline,
+        preferredElementSize: .small,
+        children: [decreaseAction, resetAction, increaseAction])
+    } else {
+      scaleMenu = UIMenu(
+        title: L10n.format("字幕字号（%d%%）", scalePercent),
+        options: .displayInline,
+        children: [decreaseAction, resetAction, increaseAction])
+    }
+    items.append(scaleMenu)
+
+    let importAction = UIAction(
+      title: L10n.text("+ 导入本地字幕"),
+      image: UIImage(systemName: "doc.badge.plus")
+    ) { [weak self] _ in
+      self?.presentLocalSubtitlePicker()
+    }
+    items.append(UIMenu(title: "", options: .displayInline, children: [importAction]))
+    return items
+  }
+
+  /// 实时调整字幕字号倍率并持久化到本地偏好。
+  private func adjustSubtitleScale(to rawScale: Double) {
+    let clamped = max(0.75, min(1.5, rawScale))
+    let rounded = (clamped * 20).rounded() / 20
+    currentSubtitleScale = rounded
+    UserDefaults.standard.set(rounded, forKey: "nativeV2.playback.subtitleScale")
+    engine?.setSubtitleScale(rounded)
+    subtitleTrackButton.menu = makeVideoSubtitleMenu()
+    videoMoreButton.menu = makePlaybackMenu()
+    let percent = Int((rounded * 100).rounded())
+    presentSeekHud(L10n.format("字幕字号 %d%%", percent), holdMilliseconds: 1_100)
+    showControls()
+  }
+
+  /// 弹出系统文件选择器导入本地字幕（支持 .srt/.ass/.ssa/.vtt/.sup）。
+  private func presentLocalSubtitlePicker() {
+    let extensions = ["srt", "ass", "ssa", "vtt", "sup"]
+    var contentTypes = extensions.compactMap { UTType(filenameExtension: $0) }
+    if !contentTypes.contains(.plainText) { contentTypes.append(.plainText) }
+    if !contentTypes.contains(.data) { contentTypes.append(.data) }
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: true)
+    picker.delegate = self
+    picker.allowsMultipleSelection = false
+    present(picker, animated: true)
+  }
+
+  /// 接收用户选择的本地字幕文件并立即挂载至当前播放会话。
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    guard let pickedURL = urls.first else { return }
+    let ext = pickedURL.pathExtension.lowercased()
+    let supported: Set<String> = ["srt", "ass", "ssa", "vtt", "sup"]
+    guard supported.contains(ext) else {
+      presentSeekHud(L10n.text("仅支持 .srt / .ass / .ssa / .vtt / .sup 字幕"), holdMilliseconds: 2_000)
+      return
+    }
+    let fileName = pickedURL.lastPathComponent
+    let destURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("moviepilot-local-sub-\(UUID().uuidString).\(ext)")
+    do {
+      if FileManager.default.fileExists(atPath: destURL.path) {
+        try FileManager.default.removeItem(at: destURL)
+      }
+      try FileManager.default.copyItem(at: pickedURL, to: destURL)
+      subtitleFiles.append(destURL)
+      let localId = "local-\(UUID().uuidString)"
+      let localSub = MediaPlaybackSubtitle(
+        subtitleId: localId,
+        title: fileName,
+        language: L10n.text("本地"),
+        url: destURL
+      )
+      importedLocalSubtitles.append(localSub)
+      appliedSubtitleSelection = true
+      pickedSubtitle = true
+      cancelPendingExternalSubtitleLoad()
+      attachDownloadedSubtitleFile(destURL, for: localSub)
+      subtitleTrackButton.menu = makeVideoSubtitleMenu()
+    } catch {
+      presentSeekHud(L10n.text("导入本地字幕失败，请重试"), holdMilliseconds: 2_000)
+    }
+  }
+
+  /// 取消本地字幕选择后恢复控制栏显示。
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    if !isAudioPlayback && !isLocked { showControls() }
   }
 
   /// 底部音轨按钮的原生 iOS 实时弹出菜单。
@@ -2585,6 +2868,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     else { return }
     reportPlaybackEvent(manifest.server == LocalPlaybackOutbox.server ? .pause : .stop)
     discSelection = selection
+    dismissResumeBanner()
     cancelUpNextCountdown(markDismissed: false)
     previewTask?.cancel()
     previewImage.isHidden = true
@@ -2623,81 +2907,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     let textTracks = engine?.subtitleTracks ?? []
     let audioTracks = engine?.audioTracks ?? []
 
-    let subtitleElement: UIMenuElement
-    if manifest.subtitles.isEmpty && textTracks.isEmpty {
-      subtitleElement = UIAction(
-        title: L10n.text("字幕"),
-        subtitle: L10n.text("无可用字幕"),
-        image: UIImage(systemName: "captions.bubble"),
-        attributes: .disabled
-      ) { _ in }
-    } else {
-      let anySelected = textTracks.contains(where: \.isSelected) || activeExternalSubtitleID != nil
-      var subtitleItems: [UIMenuElement] = [
-        UIAction(
-          title: L10n.text("关闭字幕"),
-          state: anySelected ? .off : .on
-        ) { [weak self] _ in
-          guard let self else { return }
-          self.cancelPendingExternalSubtitleLoad()
-          self.activeExternalSubtitleID = nil
-          self.pickedSubtitle = true
-          self.appliedSubtitleSelection = true
-          self.trackMemory?.remember(nil, audio: false)
-          #if !AETHER_ENGINE_LEGACY
-            self.engine?.selectSecondary(nil)
-          #endif
-          self.engine?.deselectAllSubtitles()
-          self.videoMoreButton.menu = self.makePlaybackMenu()
-          self.reportPlaybackEvent(.trackChange)
-          self.showControls()
-        }
-      ]
-      for track in textTracks {
-        let name = track.label.isEmpty ? L10n.text("字幕") : track.label
-        let selected = track.isSelected && activeExternalSubtitleID == nil
-        subtitleItems.append(
-          UIAction(
-            title: L10n.format("内嵌 · %@", name),
-            state: selected ? .on : .off
-          ) { [weak self] _ in
-            guard let self else { return }
-            self.cancelPendingExternalSubtitleLoad()
-            self.activeExternalSubtitleID = nil
-            self.appliedSubtitleSelection = true
-            self.pickedSubtitle = true
-            self.trackMemory?.remember(track.semantic, audio: false)
-            #if !AETHER_ENGINE_LEGACY
-              if self.engine?.secondarySubtitleID == track.id { self.engine?.selectSecondary(nil) }
-            #endif
-            self.engine?.selectSubtitleTrack(id: track.id)
-            self.videoMoreButton.menu = self.makePlaybackMenu()
-            self.reportPlaybackEvent(.trackChange)
-            self.showControls()
-          })
-      }
-      for subtitle in manifest.subtitles {
-        let selected = activeExternalSubtitleID == subtitle.subtitleId
-        let isLoading = loadingExternalSubtitleID == subtitle.subtitleId
-        let isFailed = !isLoading && failedExternalSubtitleIDs.contains(subtitle.subtitleId)
-        let statusHint: String? =
-          isLoading
-          ? L10n.text("正在加载外挂字幕…")
-          : (isFailed ? L10n.text("加载失败，点击重试") : nil)
-        subtitleItems.append(
-          UIAction(
-            title: "\(subtitle.language ?? L10n.text("外挂")) · \(subtitle.title)",
-            subtitle: statusHint,
-            state: selected ? .on : .off
-          ) { [weak self] _ in
-            self?.loadSubtitle(subtitle, isAutoSelection: false)
-          })
-      }
-      subtitleElement = UIMenu(
-        title: L10n.text("字幕"),
-        image: UIImage(systemName: "captions.bubble"),
-        children: subtitleItems)
-    }
+    let subtitleElement: UIMenuElement = UIMenu(
+      title: L10n.text("字幕"),
+      image: UIImage(systemName: "captions.bubble"),
+      children: buildSubtitleMenuElements())
 
     let audioElement: UIMenuElement
     if audioTracks.count <= 1 {
@@ -2773,7 +2986,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       elements.append(makeSyncMenu(audio: true))
       if let engine, !engine.subtitleTracks.isEmpty {
         var second: [UIMenuElement] = [
-          UIAction(title: "关闭", state: engine.secondarySubtitleID == nil ? .on : .off) {
+          UIAction(
+            title: L10n.text("关闭"), state: engine.secondarySubtitleID == nil ? .on : .off
+          ) {
             [weak engine] _ in
             engine?.selectSecondary(nil)
           }
@@ -2788,7 +3003,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         if second.count > 1 {
           elements.append(
             UIMenu(
-              title: "第二字幕",
+              title: L10n.text("第二字幕"),
               image: UIImage(systemName: "captions.bubble.fill"),
               children: second))
         }
@@ -2807,7 +3022,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         }
       }
       elements.append(
-        UIMenu(title: "原盘标题", image: UIImage(systemName: "opticaldisc"), children: choices))
+        UIMenu(
+          title: L10n.text("原盘标题"), image: UIImage(systemName: "opticaldisc"),
+          children: choices))
     }
     elements.append(speedMenu)
     elements.append(contentsOf: [subtitleElement, audioElement])
@@ -3480,6 +3697,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       label.setContentCompressionResistancePriority(.required, for: .horizontal)
     }
     durationLabel.isUserInteractionEnabled = true
+    durationLabel.isAccessibilityElement = true
+    durationLabel.accessibilityLabel = L10n.text("切换剩余时长")
     durationLabel.addGestureRecognizer(
       UITapGestureRecognizer(target: self, action: #selector(toggleRemainingTime)))
 
@@ -3539,7 +3758,13 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       fixedSquareControl(
         skipForwardButton, diameter: 50, storingSizeConstraintsIn: &audioSkipSizeConstraints))
 
-    // 底部实用按钮：歌词视图切换、AirPlay 输出与多曲播放队列（播放倍速统一收纳于右上角菜单）
+    // 底部实用按钮：随机播放、歌词视图切换、AirPlay 输出、循环模式与多曲播放队列（播放倍速统一收纳于右上角菜单）
+    configureMusicUtilityButton(
+      shuffleButton, symbol: "shuffle", accessibility: L10n.text("随机播放"))
+    shuffleButton.accessibilityIdentifier = "music-playback-shuffle"
+    shuffleButton.addAction(
+      UIAction { [weak self] _ in self?.toggleAudioShuffle() }, for: .touchUpInside)
+
     configureMusicUtilityButton(
       lyricsToggleButton, symbol: "quote.bubble", accessibility: L10n.text("切换全屏歌词"))
     lyricsToggleButton.accessibilityIdentifier = "music-playback-lyrics-toggle"
@@ -3550,13 +3775,26 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     routePicker.activeTintColor = .white
     routePicker.tintColor = UIColor.white.withAlphaComponent(0.78)
     routePicker.accessibilityIdentifier = "music-playback-output"
+    routePicker.accessibilityLabel = L10n.text("音频输出设备")
+
+    configureMusicUtilityButton(
+      repeatModeButton, symbol: audioRepeatMode.symbolName, accessibility: L10n.text("循环模式"))
+    repeatModeButton.accessibilityIdentifier = "music-playback-repeat"
+    repeatModeButton.addAction(
+      UIAction { [weak self] _ in self?.cycleAudioRepeatMode() }, for: .touchUpInside)
 
     var utilityViews: [UIView] = [
+      fixedSquareControl(
+        shuffleButton, diameter: 42, storingSizeConstraintsIn: &audioUtilitySizeConstraints),
+      UIView(),
       fixedSquareControl(
         lyricsToggleButton, diameter: 42, storingSizeConstraintsIn: &audioUtilitySizeConstraints),
       UIView(),
       fixedSquareControl(
         routePicker, diameter: 42, storingSizeConstraintsIn: &audioUtilitySizeConstraints),
+      UIView(),
+      fixedSquareControl(
+        repeatModeButton, diameter: 42, storingSizeConstraintsIn: &audioUtilitySizeConstraints),
     ]
     if queue.count > 1 {
       configureMusicUtilityButton(
@@ -3570,6 +3808,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         fixedSquareControl(
           musicQueueButton, diameter: 42, storingSizeConstraintsIn: &audioUtilitySizeConstraints))
     }
+    refreshAudioModeButtons()
 
     let utilityBar = UIStackView(arrangedSubviews: utilityViews)
     utilityBar.axis = .horizontal
@@ -3588,7 +3827,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       rootStack.topAnchor.constraint(equalTo: controls.topAnchor),
       rootStack.bottomAnchor.constraint(equalTo: controls.bottomAnchor),
       progressStack.widthAnchor.constraint(equalTo: controls.widthAnchor),
-      utilityBar.widthAnchor.constraint(equalTo: controls.widthAnchor, multiplier: 0.78),
+      utilityBar.widthAnchor.constraint(equalTo: controls.widthAnchor, multiplier: 0.90),
     ])
   }
 
@@ -4024,6 +4263,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     musicLyricPreviewButton.layer.cornerRadius = 12
     musicLyricPreviewButton.layer.cornerCurve = .continuous
     musicLyricPreviewButton.contentHorizontalAlignment = .leading
+    musicLyricPreviewButton.accessibilityLabel = L10n.text("展开全屏歌词")
     musicLyricPreviewButton.isHidden = true
     musicLyricPreviewButton.addAction(
       UIAction { [weak self] _ in self?.toggleLyricsMode() }, for: .touchUpInside)
@@ -4138,6 +4378,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     miniRow.isUserInteractionEnabled = false
 
     musicMiniHeader.translatesAutoresizingMaskIntoConstraints = false
+    musicMiniHeader.accessibilityLabel = L10n.text("返回封面视图")
     musicMiniHeader.addSubview(miniRow)
     musicMiniHeader.addAction(
       UIAction { [weak self] _ in self?.toggleLyricsMode() }, for: .touchUpInside)
@@ -4432,7 +4673,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     didFallbackFromStrmDirect = false
     routeFallbackTask?.cancel()
     routeFallbackTask = nil
-    prepareResumePosition(automatically: resumeAutomatically)
+    prepareResumePosition(
+      automatically: resumeAutomatically,
+      ignoreSavedPosition: startFromBeginning
+    )
     lastObservedPositionMs = initialPlaybackPositionMs
     do {
       let source: EngineMediaSource
@@ -4458,8 +4702,15 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     return true
   }
 
-  /// 在创建内核之前确定断点，自动续播不再等待播放后的定时刷新触发 seek。
-  private func prepareResumePosition(automatically: Bool) {
+  /// 在创建内核之前确定断点，自动续播不再等待播放后的定时刷新触发 seek；从头播放时强制归零且抑制续播条。
+  private func prepareResumePosition(automatically: Bool, ignoreSavedPosition: Bool = false) {
+    if ignoreSavedPosition {
+      initialPlaybackPositionMs = 0
+      savedProgress = nil
+      resumePromptShown = true
+      resumeDecisionPending = false
+      return
+    }
     let saved = PlaybackResumePolicy.position(
       localMs: UserDefaults.standard.integer(forKey: progressKey),
       serverMs: manifest.resumePositionMs, durationMs: manifest.durationMs,
@@ -4855,12 +5106,24 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       && (position >= duration * 93 / 100 || (duration - position) <= 3_500)
     guard nearEnd else { return }
     reportPlaybackEvent(.finish, positionOverrideMs: duration > 0 ? duration : position)
-    guard queue.indices.contains(queueIndex + 1) else { return }
     if isAudioPlayback {
-      playNextTrack()
-    } else {
-      presentUpNextCountdownIfNeeded()
+      switch audioRepeatMode {
+      case .one:
+        engine?.seek(toMs: 0)
+        lastObservedPositionMs = 0
+        resumeApprovedSource()
+        refreshPlaybackState()
+      case .all:
+        playNextTrack()
+      case .off:
+        if isAudioShuffleEnabled || queue.indices.contains(queueIndex + 1) {
+          playNextTrack()
+        }
+      }
+      return
     }
+    guard queue.indices.contains(queueIndex + 1) else { return }
+    presentUpNextCountdownIfNeeded()
   }
 
   /// 首次进入播放态时同步用户设置的默认倍速。
@@ -5967,7 +6230,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     updateTimeLabels(current: current, duration: duration)
   }
 
-  /// 从继续观看入口直接恢复续播点，其他入口保留继续或从头播放选择。
+  /// 自动恢复上次续播点，并展示非阻塞 6 秒顶部胶囊与「从头开始」按钮。
   private func offerResumeIfNeeded(duration: Int) {
     guard !playingExtra, !resumePromptShown, duration > 0, let saved = savedProgress else { return }
     guard saved < duration * 95 / 100 else {
@@ -5975,40 +6238,64 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       UserDefaults.standard.removeObject(forKey: progressKey)
       return
     }
-    guard
-      PlaybackResumePolicy.canPresentResumePrompt(
-        hasAppeared: playbackDidAppear,
-        hasWindow: view.window != nil,
-        isTransitioning: isBeingPresented || isBeingDismissed,
-        hasPresentedChild: presentedViewController != nil
-      )
-    else { return }
+    guard playbackDidAppear, view.window != nil, !closed else { return }
     resumePromptShown = true
-    resumeDecisionPending = true
-    engine?.pause()
-    let alert = UIAlertController(
-      title: isAudioPlayback ? L10n.text("继续收听？") : L10n.text("继续观看？"),
-      message: L10n.format("上次播放到 %@。", Self.format(milliseconds: saved)), preferredStyle: .alert)
-    alert.addAction(
-      UIAlertAction(
-        title: isAudioPlayback ? L10n.text("继续收听") : L10n.text("继续播放"), style: .default
-      ) { [weak self] _ in
-        guard let self else { return }
-        self.engine?.seek(toMs: saved)
-        self.savedProgress = nil
-        self.resumeDecisionPending = false
-        self.engine?.play()
+    resumeDecisionPending = false
+    savedProgress = nil
+    engine?.seek(toMs: saved)
+    lastObservedPositionMs = saved
+    if !userPausedPlayback && engine?.isPlaying != true {
+      engine?.play()
+    }
+    presentResumeBanner(atMs: saved)
+  }
+
+  /// 展示非阻塞续播提示胶囊，6 秒后自动淡出。
+  private func presentResumeBanner(atMs positionMs: Int) {
+    resumeBannerTask?.cancel()
+    resumeBannerLabel.text = L10n.format("已从 %@ 继续播放", Self.format(milliseconds: positionMs))
+    resumeBannerView.isHidden = false
+    view.bringSubviewToFront(resumeBannerView)
+    UIView.animate(withDuration: 0.22) {
+      self.resumeBannerView.alpha = 1
+    }
+    resumeBannerTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(6))
+      guard !Task.isCancelled, let self else { return }
+      self.dismissResumeBanner()
+    }
+  }
+
+  /// 收起顶部非阻塞续播提示胶囊。
+  private func dismissResumeBanner() {
+    resumeBannerTask?.cancel()
+    resumeBannerTask = nil
+    guard !resumeBannerView.isHidden else { return }
+    UIView.animate(
+      withDuration: 0.22,
+      animations: {
+        self.resumeBannerView.alpha = 0
+      },
+      completion: { [weak self] _ in
+        guard let self, self.resumeBannerView.alpha < 0.05 else { return }
+        self.resumeBannerView.isHidden = true
       })
-    alert.addAction(
-      UIAlertAction(title: L10n.text("从头开始"), style: .cancel) { [weak self] _ in
-        guard let self else { return }
-        UserDefaults.standard.removeObject(forKey: self.progressKey)
-        self.savedProgress = nil
-        self.resumeDecisionPending = false
-        self.engine?.seek(toMs: 0)
-        self.engine?.play()
-      })
-    present(alert, animated: true)
+  }
+
+  /// 点击续播胶囊中的「从头开始」后重置进度并立即从片头播放。
+  private func restartFromBeginningFromBanner() {
+    dismissResumeBanner()
+    UserDefaults.standard.removeObject(forKey: progressKey)
+    savedProgress = nil
+    resumeDecisionPending = false
+    engine?.seek(toMs: 0)
+    lastObservedPositionMs = 0
+    if engine?.isPlaying != true {
+      userPausedPlayback = false
+      engine?.play()
+    }
+    reportPlaybackEvent(.seek, positionOverrideMs: 0)
+    refreshPlaybackState()
   }
 
   /// 根据当前播放状态更新锁屏标题、时长、进度和播放按钮状态。
@@ -6143,11 +6430,165 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
   }
 
-  /// 双击视频左半屏后退 10 秒，双击右半屏前进 10 秒。
+  /// 三区双击手势：左侧 30% 后退 10 秒、中间 40% 播放/暂停、右侧 30% 前进 10 秒。
   @objc private func handleVideoDoubleTap(_ gesture: UITapGestureRecognizer) {
     guard !isAudioPlayback, !isLocked else { return }
-    let location = gesture.location(in: view)
-    skip(seconds: location.x < view.bounds.midX ? -10 : 10, showHud: true)
+    let width = max(1, view.bounds.width)
+    let ratio = gesture.location(in: view).x / width
+    if ratio < 0.30 {
+      skip(seconds: -10, showHud: true)
+    } else if ratio > 0.70 {
+      skip(seconds: 10, showHud: true)
+    } else {
+      togglePlayback()
+      let isPlayingNow = engine?.isPlaying == true || engine?.wantsPlayback == true
+      presentSeekHud(isPlayingNow ? L10n.text("继续播放") : L10n.text("已暂停"), holdMilliseconds: 800)
+    }
+  }
+
+  /// 方向锁定滑动手势：水平滑动调节进度，左半屏垂直滑动调节亮度，右半屏垂直滑动调节系统音量。
+  @objc private func handleVideoPan(_ gesture: UIPanGestureRecognizer) {
+    guard !isAudioPlayback, !isLocked, !closed, videoReadyForControls else {
+      cancelActiveVideoPan()
+      return
+    }
+    let translation = gesture.translation(in: view)
+    switch gesture.state {
+    case .began:
+      videoPanMode = .none
+      videoPanStartLocation = gesture.location(in: view)
+      videoPanStartPositionMs = max(0, engine?.currentTimeMs ?? lastObservedPositionMs)
+      videoPanPreviewTargetMs = nil
+      videoPanStartBrightness = view.window?.windowScene?.screen.brightness ?? 0.5
+      videoPanStartVolume =
+        systemVolumeSlider?.value ?? AVAudioSession.sharedInstance().outputVolume
+    case .changed:
+      if videoPanMode == .none {
+        guard hypot(translation.x, translation.y) >= 10 else { return }
+        if abs(translation.x) > abs(translation.y) {
+          guard engine?.isSeekable == true, (engine?.durationMs ?? 0) > 0 else { return }
+          videoPanMode = .seek
+          isScrubbing = true
+          hideControlsTask?.cancel()
+          hideControlsTask = nil
+        } else if videoPanStartLocation.x < view.bounds.midX {
+          videoPanMode = .brightness
+        } else {
+          videoPanMode = .volume
+        }
+      }
+      switch videoPanMode {
+      case .none:
+        break
+      case .seek:
+        let duration = max(1, engine?.durationMs ?? 0)
+        let spanMs = min(180_000, max(60_000, duration / 4))
+        let deltaMs = Int((Double(translation.x) / max(280, Double(view.bounds.width))) * Double(spanMs))
+        let targetMs = max(0, min(duration, videoPanStartPositionMs + deltaMs))
+        videoPanPreviewTargetMs = targetMs
+        let deltaSec = (targetMs - videoPanStartPositionMs) / 1000
+        let sign = deltaSec >= 0 ? "+" : ""
+        showPersistentPanHud(
+          "\(Self.format(milliseconds: targetMs)) / \(Self.format(milliseconds: duration)) (\(sign)\(deltaSec)s)"
+        )
+        positionSlider.value = Float(targetMs) / Float(duration)
+        updateTimeLabels(current: targetMs, duration: duration)
+      case .brightness:
+        let delta = -translation.y / max(220, view.bounds.height * 0.55)
+        let target = max(0, min(1, videoPanStartBrightness + delta))
+        if let screen = view.window?.windowScene?.screen {
+          screen.brightness = target
+        }
+        showPersistentPanHud(
+          L10n.format("亮度 %d%%", Int((target * 100).rounded())))
+      case .volume:
+        let delta = -Float(translation.y / max(220, view.bounds.height * 0.55))
+        let target = max(0, min(1, videoPanStartVolume + delta))
+        setSystemVolume(target)
+        showPersistentPanHud(
+          L10n.format("音量 %d%%", Int((target * 100).rounded())))
+      }
+    case .ended:
+      let mode = videoPanMode
+      let previewMs = videoPanPreviewTargetMs
+      videoPanMode = .none
+      videoPanPreviewTargetMs = nil
+      switch mode {
+      case .seek:
+        isScrubbing = false
+        if let targetMs = previewMs, engine?.isSeekable == true {
+          let duration = max(0, engine?.durationMs ?? 0)
+          engine?.seek(toMs: targetMs)
+          lastObservedPositionMs = targetMs
+          updateTimeLabels(current: targetMs, duration: duration)
+          reportPlaybackEvent(.seek, positionOverrideMs: targetMs)
+          presentSeekHud(Self.format(milliseconds: targetMs), holdMilliseconds: 650)
+        } else {
+          hidePanHudImmediately()
+        }
+      case .brightness, .volume:
+        fadeOutPanHud()
+      case .none:
+        break
+      }
+    case .cancelled, .failed:
+      cancelActiveVideoPan()
+    default:
+      break
+    }
+  }
+
+  /// 获取隐藏系统音量控件内部的滑块，用于无弹窗平滑调节音量。
+  private var systemVolumeSlider: UISlider? {
+    hiddenVolumeView.subviews.compactMap { $0 as? UISlider }.first
+  }
+
+  /// 通过隐藏 `MPVolumeView` 滑块调节系统输出音量。
+  private func setSystemVolume(_ value: Float) {
+    let clamped = max(0, min(1, value))
+    guard let slider = systemVolumeSlider else { return }
+    slider.setValue(clamped, animated: false)
+    slider.sendActions(for: .touchUpInside)
+  }
+
+  /// 在手势滑动期间保持 HUD 胶囊常亮显示。
+  private func showPersistentPanHud(_ text: String) {
+    seekHudTask?.cancel()
+    seekHudTask = nil
+    seekHudLabel.text = "  \(text)  "
+    if seekHudLabel.alpha < 1 {
+      UIView.animate(withDuration: 0.12) { self.seekHudLabel.alpha = 1 }
+    }
+  }
+
+  /// 手势结束后短暂停留再淡出 HUD 胶囊。
+  private func fadeOutPanHud() {
+    seekHudTask?.cancel()
+    seekHudTask = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(650))
+      guard !Task.isCancelled, let self else { return }
+      UIView.animate(withDuration: 0.22) { self.seekHudLabel.alpha = 0 }
+    }
+  }
+
+  /// 中断或锁屏时重置进行中的滑动手势状态。
+  private func cancelActiveVideoPan() {
+    if videoPanMode == .seek {
+      isScrubbing = false
+    }
+    let wasActive = videoPanMode != .none
+    videoPanMode = .none
+    videoPanPreviewTargetMs = nil
+    if wasActive {
+      hidePanHudImmediately()
+    }
+  }
+
+  /// 立即隐藏滑动手势 HUD。
+  private func hidePanHudImmediately() {
+    seekHudTask?.cancel()
+    seekHudTask = nil
+    UIView.animate(withDuration: 0.18) { self.seekHudLabel.alpha = 0 }
   }
 
   /// 长按视频画面临时 2.0x 倍速快进，松手或取消时恢复原倍速。
@@ -6269,7 +6710,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 切换防误触锁屏并锁住当前方向，竖屏也可原位解锁。
   private func setLocked(_ locked: Bool) {
     guard !isAudioPlayback else { return }
-    if locked { endLongPressBoost() }
+    if locked {
+      endLongPressBoost()
+      cancelActiveVideoPan()
+    }
     if locked {
       let orientation = view.window?.windowScene?.interfaceOrientation
       lockedOrientation =
@@ -6315,20 +6759,101 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
   }
 
+  /// 切换音频随机播放开关并同步按钮视觉状态。
+  private func toggleAudioShuffle() {
+    isAudioShuffleEnabled.toggle()
+    UserDefaults.standard.set(isAudioShuffleEnabled, forKey: "nativeV2.audio.shuffle")
+    if !isAudioShuffleEnabled { audioShuffleHistory.removeAll() }
+    refreshAudioModeButtons()
+    refreshQueueControls(current: max(0, engine?.currentTimeMs ?? 0))
+    notifyMiniMusicStateIfNeeded()
+  }
+
+  /// 依次切换顺序播放、列表循环与单曲循环模式。
+  private func cycleAudioRepeatMode() {
+    audioRepeatMode = audioRepeatMode.next
+    UserDefaults.standard.set(audioRepeatMode.rawValue, forKey: "nativeV2.audio.repeatMode")
+    refreshAudioModeButtons()
+    refreshQueueControls(current: max(0, engine?.currentTimeMs ?? 0))
+    notifyMiniMusicStateIfNeeded()
+  }
+
+  /// 同步随机播放与循环模式按钮的图标、高亮色和无障碍状态。
+  private func refreshAudioModeButtons() {
+    if var shuffleConfig = shuffleButton.configuration {
+      shuffleConfig.baseForegroundColor =
+        isAudioShuffleEnabled ? .systemCyan : UIColor.white.withAlphaComponent(0.76)
+      shuffleConfig.image = UIImage(
+        systemName: "shuffle",
+        withConfiguration: UIImage.SymbolConfiguration(
+          pointSize: 19, weight: isAudioShuffleEnabled ? .semibold : .medium))
+      shuffleButton.configuration = shuffleConfig
+    }
+    shuffleButton.accessibilityValue =
+      isAudioShuffleEnabled ? L10n.text("已开启") : L10n.text("已关闭")
+
+    let repeatActive = audioRepeatMode != .off
+    if var repeatConfig = repeatModeButton.configuration {
+      repeatConfig.baseForegroundColor =
+        repeatActive ? .systemCyan : UIColor.white.withAlphaComponent(0.76)
+      repeatConfig.image = UIImage(
+        systemName: audioRepeatMode.symbolName,
+        withConfiguration: UIImage.SymbolConfiguration(
+          pointSize: 19, weight: repeatActive ? .semibold : .medium))
+      repeatModeButton.configuration = repeatConfig
+    }
+    repeatModeButton.accessibilityValue = audioRepeatMode.localizedTitle
+  }
+
   /// 在首曲播放不足三秒时切到上一首，否则从头重播当前歌曲。
   private func playPreviousTrack() {
     let current = max(0, engine?.currentTimeMs ?? 0)
-    guard current > 3_000 || queueIndex > 0 else { return }
     if current > 3_000 {
       engine?.seek(toMs: 0)
       refreshPlaybackState()
-    } else {
+      return
+    }
+    if isAudioPlayback, isAudioShuffleEnabled, let prevIndex = audioShuffleHistory.popLast(),
+      queue.indices.contains(prevIndex), prevIndex != queueIndex
+    {
+      switchTrack(at: prevIndex)
+      return
+    }
+    if queueIndex > 0 {
       switchTrack(at: queueIndex - 1)
+    } else if isAudioPlayback, audioRepeatMode == .all, queue.count > 1 {
+      switchTrack(at: queue.count - 1)
     }
   }
 
-  /// 播放当前队列中的下一首歌曲。
+  /// 播放当前队列中的下一首歌曲或下一集视频，支持音频随机播放与列表循环。
   private func playNextTrack() {
+    if isAudioPlayback {
+      if queue.count <= 1 {
+        if audioRepeatMode != .off {
+          engine?.seek(toMs: 0)
+          lastObservedPositionMs = 0
+          resumeApprovedSource()
+          refreshPlaybackState()
+        }
+        return
+      }
+      if isAudioShuffleEnabled {
+        let candidates = queue.indices.filter { $0 != queueIndex }
+        if let picked = candidates.randomElement() {
+          audioShuffleHistory.append(queueIndex)
+          if audioShuffleHistory.count > 50 { audioShuffleHistory.removeFirst() }
+          switchTrack(at: picked)
+        }
+        return
+      }
+      if queue.indices.contains(queueIndex + 1) {
+        switchTrack(at: queueIndex + 1)
+      } else if audioRepeatMode == .all {
+        switchTrack(at: 0)
+      }
+      return
+    }
     switchTrack(at: queueIndex + 1)
   }
 
@@ -6346,6 +6871,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     availableMediaSources = []
     cancelQualityChange()
     clearPlaybackInfo()
+    dismissResumeBanner()
     cancelUpNextCountdown(markDismissed: false)
     if hasPlayedCurrentItem {
       reportPlaybackEvent(.stop)
@@ -6525,6 +7051,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     cancelPendingExternalSubtitleLoad()
     let oldFiles = subtitleFiles
     subtitleFiles.removeAll()
+    importedLocalSubtitles.removeAll()
     downloadedSubtitleCache.removeAll()
     failedExternalSubtitleIDs.removeAll()
     activeSubtitleFile = nil
@@ -6564,8 +7091,11 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private func refreshQueueControls(current: Int) {
     let center = MPRemoteCommandCenter.shared()
     if isAudioPlayback {
-      skipBackButton.isEnabled = queueIndex > 0 || current > 3_000
-      skipForwardButton.isEnabled = queue.indices.contains(queueIndex + 1)
+      let hasLoopOrShuffle = queue.count > 1 && (audioRepeatMode == .all || isAudioShuffleEnabled)
+      skipBackButton.isEnabled =
+        queueIndex > 0 || current > 3_000
+        || (queue.count > 1 && (audioRepeatMode == .all || !audioShuffleHistory.isEmpty))
+      skipForwardButton.isEnabled = queue.indices.contains(queueIndex + 1) || hasLoopOrShuffle
       center.previousTrackCommand.isEnabled = skipBackButton.isEnabled
       center.nextTrackCommand.isEnabled = skipForwardButton.isEnabled
     } else {
@@ -6691,6 +7221,24 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     controlsVisible ? hideControls() : showControls()
   }
 
+  /// 顶部和底部 44pt 边缘保留给系统控制中心与主屏幕手势，锁屏时禁用视频滑动手势。
+  func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    if gestureRecognizer === videoPanGesture {
+      guard !isAudioPlayback, !isLocked, !closed, videoReadyForControls else { return false }
+      let location = gestureRecognizer.location(in: view)
+      let edgeMargin: CGFloat = 44
+      guard location.y >= edgeMargin, location.y <= view.bounds.height - edgeMargin else {
+        return false
+      }
+      if !resumeBannerView.isHidden, resumeBannerView.alpha > 0.05,
+        resumeBannerView.frame.contains(location)
+      {
+        return false
+      }
+    }
+    return true
+  }
+
   /// 进度条、菜单和播放按钮自行接收点击，避免一次点击同时执行两个动作。
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch)
     -> Bool
@@ -6796,7 +7344,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       artwork: currentMiniArtworkImage,
       isPlaying: engine?.isPlaying == true,
       progress: lastKnownProgress,
-      hasNext: queue.count > 1 && queueIndex + 1 < queue.count
+      hasNext:
+        queue.count > 1
+        && (queueIndex + 1 < queue.count || audioRepeatMode == .all || isAudioShuffleEnabled)
     )
   }
 
@@ -7029,6 +7579,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     trackSwitchTask?.cancel()
     routeFallbackTask?.cancel()
     routeFallbackTask = nil
+    dismissResumeBanner()
+    cancelActiveVideoPan()
     hideControlsTask?.cancel()
     hideLockedButtonTask?.cancel()
     seekHudTask?.cancel()

@@ -35,6 +35,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,9 +56,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.rustbridge.LoginOutcome
 import com.moviepilot.rustbridge.MoviePilotRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -102,32 +105,71 @@ fun TvConnectScreen(
     }
 
     val pairingServer = remember {
-        TvPairingServer { serverUrl, accessToken ->
-            statusText = "正在验证手机授权凭据…"
-            when (val outcome = repository.loginWithPairedToken(serverUrl, accessToken)) {
-                is LoginOutcome.Success -> {
-                    statusText = "配对成功，正在进入影院首页…"
-                    onConnected()
-                    Result.success(Unit)
+        TvPairingServer(
+            onAuthorized = { serverUrl, accessToken ->
+                statusText = "正在验证手机授权凭据…"
+                when (val outcome = repository.loginWithPairedToken(serverUrl, accessToken)) {
+                    is LoginOutcome.Success -> {
+                        statusText = "配对成功，正在进入影院首页…"
+                        onConnected()
+                        Result.success(Unit)
+                    }
+                    is LoginOutcome.Failure -> {
+                        statusText = outcome.message
+                        Result.failure(IllegalStateException(outcome.message))
+                    }
+                    is LoginOutcome.OtpRequired -> {
+                        statusText = "该账号需要两步验证，请使用手动登录"
+                        Result.failure(IllegalStateException("需要两步验证"))
+                    }
                 }
-                is LoginOutcome.Failure -> {
-                    statusText = outcome.message
-                    Result.failure(IllegalStateException(outcome.message))
+            },
+            onPasswordLogin = { serverUrl, username, password ->
+                statusText = "正在通过手机网页登录…"
+                repository.secretStore.keepLogin = true
+                repository.secretStore.allowSelfSignedTls = true
+                when (val outcome = repository.login(serverUrl, username, password)) {
+                    is LoginOutcome.Success -> {
+                        statusText = "登录成功，正在进入影院首页…"
+                        onConnected()
+                        Result.success(Unit)
+                    }
+                    is LoginOutcome.Failure -> {
+                        statusText = outcome.message
+                        Result.failure(IllegalStateException(outcome.message))
+                    }
+                    is LoginOutcome.OtpRequired -> {
+                        statusText = "该账号开启了双因素认证，请使用手机 App 扫码免密授权"
+                        Result.failure(IllegalStateException("该账号需要两步验证，请改用手机 App 扫码授权"))
+                    }
                 }
-                is LoginOutcome.OtpRequired -> {
-                    statusText = "该账号需要两步验证，请使用手动登录"
-                    Result.failure(IllegalStateException("需要两步验证"))
-                }
-            }
-        }
+            },
+        )
     }
 
     val lanDiscovery = remember(context) { TvLanDiscovery(context) }
     val discoveredServers by lanDiscovery.servers.collectAsState()
     val savedServers by repository.savedServers.collectAsState()
+    var pairingRemainingSec by remember { mutableIntStateOf(TvPairingServer.PAIRING_TTL_SECONDS) }
 
     LaunchedEffect(pairingServer) {
         pairingInfo = withContext(Dispatchers.IO) { runCatching { pairingServer.start() }.getOrNull() }
+        pairingRemainingSec = pairingInfo?.expiresInSeconds ?: TvPairingServer.PAIRING_TTL_SECONDS
+    }
+
+    // 300 秒配对倒计时，到期后自动轮换二维码与 6 位短码防止重放。
+    LaunchedEffect(pairingInfo?.pairingUrl) {
+        val current = pairingInfo ?: return@LaunchedEffect
+        pairingRemainingSec = current.expiresInSeconds
+        while (pairingRemainingSec > 0) {
+            delay(1_000L)
+            pairingRemainingSec--
+        }
+        val rotated = withContext(Dispatchers.IO) { runCatching { pairingServer.start() }.getOrNull() }
+        if (rotated != null) {
+            pairingInfo = rotated
+            statusText = "配对码已过期并自动刷新"
+        }
     }
 
     DisposableEffect(Unit) {
@@ -193,6 +235,8 @@ fun TvConnectScreen(
                     }
 
                     if (pairingInfo != null) {
+                        val mm = pairingRemainingSec / 60
+                        val ss = pairingRemainingSec % 60
                         Text(
                             text = pairingInfo!!.displayCode,
                             color = Color.White,
@@ -206,13 +250,13 @@ fun TvConnectScreen(
                         Text(
                             text = statusText,
                             color = TvPalette.TextSecondary,
-                            fontSize = 11.5.sp,
-                            maxLines = 1,
+                            fontSize = 13.sp,
+                            maxLines = 2,
                         )
                         Text(
-                            text = pairingInfo!!.endpoint,
+                            text = "${pairingInfo!!.endpoint} · %02d:%02d".format(mm, ss),
                             color = TvPalette.TextMuted,
-                            fontSize = 10.5.sp,
+                            fontSize = 12.5.sp,
                             fontFamily = FontFamily.Monospace,
                             maxLines = 1,
                             softWrap = false,
@@ -220,12 +264,13 @@ fun TvConnectScreen(
                     }
 
                     TvGlassPillButton(
-                        text = "刷新二维码",
+                        text = moviePilotText("刷新二维码"),
                         icon = Icons.Rounded.Refresh,
                         primary = true,
                         onClick = {
                             scope.launch {
                                 pairingInfo = withContext(Dispatchers.IO) { runCatching { pairingServer.start() }.getOrNull() }
+                                pairingRemainingSec = pairingInfo?.expiresInSeconds ?: TvPairingServer.PAIRING_TTL_SECONDS
                                 statusText = "二维码已刷新，请使用手机扫码"
                             }
                         },
@@ -435,13 +480,13 @@ fun TvConnectScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             TvGlassPillButton(
-                                text = "取消",
+                                text = moviePilotText("取消"),
                                 enabled = !manualBusy,
                                 onClick = { showManualDialog = false },
                                 modifier = Modifier.weight(1f),
                             )
                             TvGlassPillButton(
-                                text = if (manualBusy) "正在连接…" else "登录",
+                                text = if (manualBusy) moviePilotText("正在连接…") else moviePilotText("登录"),
                                 primary = true,
                                 enabled = !manualBusy && manualServer.isNotBlank() && manualUser.isNotBlank(),
                                 onClick = {

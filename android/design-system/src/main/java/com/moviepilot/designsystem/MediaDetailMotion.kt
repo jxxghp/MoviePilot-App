@@ -1,6 +1,7 @@
 package com.moviepilot.designsystem
 
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -33,13 +35,45 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
+
+/**
+ * 检测系统是否开启了「移除动画 / 减弱动态效果」（`Settings.Global.ANIMATOR_DURATION_SCALE == 0f`）。
+ * 随宿主 `ON_RESUME` 自动同步最新系统无障碍开关，确保切回应用后立即生效。
+ */
+@Composable
+fun rememberReduceMotionEnabled(): Boolean {
+    val context = LocalContext.current
+    fun readReduced(): Boolean = runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) == 0f
+    }.getOrDefault(false)
+    var reduced by remember(context) { mutableStateOf(readReduced()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                reduced = readReduced()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    return reduced
+}
 
 /**
  * 发现页、媒体详情页与媒体库详情页共用的头图缩放及交互式下滑退场纯计算模型（与 iOS / 鸿蒙曲线一致，便于单测）。
@@ -216,7 +250,8 @@ fun MediaZoomDismissContainer(
     modifier: Modifier = Modifier,
     content: @Composable (requestDismiss: () -> Unit) -> Unit,
 ) {
-    val shouldAnimate = enabled && sourceBounds != null
+    val reduceMotion = rememberReduceMotionEnabled()
+    val shouldAnimate = enabled && !reduceMotion && sourceBounds != null
     val scope = rememberCoroutineScope()
     val expandProgress = remember(sourceBounds, shouldAnimate) {
         Animatable(if (shouldAnimate) 0f else 1f)

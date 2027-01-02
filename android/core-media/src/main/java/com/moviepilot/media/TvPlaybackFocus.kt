@@ -1,6 +1,7 @@
 package com.moviepilot.media
 
 import android.content.res.Configuration
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +17,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 /** 允许独立 Android TV 模块显式开启播放器遥控器模式（兼容电视盒子与大屏模拟器）。 */
@@ -29,6 +31,21 @@ internal fun isTelevisionUiMode(uiMode: Int): Boolean =
 @Composable
 internal fun rememberIsTelevision(): Boolean =
     LocalForceTvPlayback.current || isTelevisionUiMode(LocalConfiguration.current.uiMode)
+
+/** 读取系统动画缩放比例，遵循辅助功能「移除动画 / 减弱动态效果」偏好。 */
+@Composable
+internal fun rememberReduceMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+}
 
 /** 播放器控制栏与抽屉项在 TV 遥控焦点下显示高对比亮环与轻盈泛光底色，在明暗画面中都清晰可辨。 */
 internal fun Modifier.remoteFocusHighlight(

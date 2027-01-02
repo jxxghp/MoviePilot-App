@@ -142,6 +142,7 @@ struct NativeAgentFloatingMascot: View {
   var thinking: Bool = false
   var motionActive: Bool = true
   var dockVisible: Bool = true
+  var miniMusicVisible: Bool = false
   var onInteractiveFrameChange: ((_ hitRect: CGRect, _ isDragging: Bool) -> Void)? = nil
 
   @Environment(\.nativeVerticalBarEdge) private var verticalBarEdge
@@ -156,6 +157,7 @@ struct NativeAgentFloatingMascot: View {
       thinking: thinking,
       motionActive: motionActive,
       dockVisible: dockVisible,
+      miniMusicVisible: miniMusicVisible,
       verticalBarEdge: verticalBarEdge,
       isCompactVerticalClass: verticalSizeClass == .compact,
       onInteractiveFrameChange: onInteractiveFrameChange
@@ -235,6 +237,7 @@ private struct NativeMascotInteractiveRepresentable: UIViewRepresentable {
   let thinking: Bool
   let motionActive: Bool
   let dockVisible: Bool
+  let miniMusicVisible: Bool
   let verticalBarEdge: NativeDeviceLayout.VerticalBarEdge
   let isCompactVerticalClass: Bool
   let onInteractiveFrameChange: ((_ hitRect: CGRect, _ isDragging: Bool) -> Void)?
@@ -262,6 +265,7 @@ private struct NativeMascotInteractiveRepresentable: UIViewRepresentable {
       thinking: thinking,
       motionActive: motionActive,
       dockVisible: dockVisible,
+      miniMusicVisible: miniMusicVisible,
       verticalBarEdge: verticalBarEdge,
       isCompactVerticalClass: isCompactVerticalClass,
       onInteractiveFrameChange: onInteractiveFrameChange
@@ -306,6 +310,7 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
   private var thinking: Bool = false
   private var motionActive: Bool = true
   private var dockVisible: Bool = true
+  private var miniMusicVisible: Bool = false
   private var verticalBarEdge: NativeDeviceLayout.VerticalBarEdge = .none
   private var isCompactVerticalClass: Bool = false
 
@@ -399,7 +404,7 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
     if window != nil {
       lastReportedRect = .zero
       repositionAndReport(animated: false, forceReport: true)
-      scheduleIdleDock()
+      scheduleIdleDock(preserveDockedState: true)
       startRandomIdleLoopIfNeeded()
     } else {
       tearDown()
@@ -440,6 +445,7 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
     thinking: Bool,
     motionActive: Bool,
     dockVisible: Bool,
+    miniMusicVisible: Bool = false,
     verticalBarEdge: NativeDeviceLayout.VerticalBarEdge,
     isCompactVerticalClass: Bool,
     onInteractiveFrameChange: ((_ hitRect: CGRect, _ isDragging: Bool) -> Void)?
@@ -453,12 +459,14 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
     let thinkingChanged = self.thinking != thinking
     let motionChanged = self.motionActive != motionActive
     let layoutChanged =
-      self.dockVisible != dockVisible || self.verticalBarEdge != verticalBarEdge
+      self.dockVisible != dockVisible || self.miniMusicVisible != miniMusicVisible
+      || self.verticalBarEdge != verticalBarEdge
       || self.isCompactVerticalClass != isCompactVerticalClass
 
     self.thinking = thinking
     self.motionActive = motionActive
     self.dockVisible = dockVisible
+    self.miniMusicVisible = miniMusicVisible
     self.verticalBarEdge = verticalBarEdge
     self.isCompactVerticalClass = isCompactVerticalClass
 
@@ -473,7 +481,7 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
 
     if motionChanged {
       if motionActive {
-        scheduleIdleDock()
+        scheduleIdleDock(preserveDockedState: true)
         startRandomIdleLoopIfNeeded()
       } else {
         idleDockTask?.cancel()
@@ -487,7 +495,7 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
     }
 
     if layoutChanged && !isDragging {
-      repositionAndReport(animated: false)
+      repositionAndReport(animated: true)
     } else if bounds.width > 1, bounds.height > 1, !isDragging {
       reportHitRect(center: mascotBox.center, dragging: false)
     }
@@ -549,10 +557,11 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
     let leadingClearance: CGFloat = verticalBarEdge == .leading ? 76 : 6
     let trailingClearance: CGFloat = verticalBarEdge == .trailing ? 76 : 6
     let topClearance: CGFloat = NativeDeviceLayout.isIPad ? 72 : (isCompactHeight ? 12 : 52)
-    let bottomClearance: CGFloat =
+    let baseBottomClearance: CGFloat =
       (NativeDeviceLayout.isIPad || verticalBarEdge.isActive)
       ? 28
       : (dockVisible ? (isCompactHeight ? 58 : 94) : 28)
+    let bottomClearance: CGFloat = baseBottomClearance + (miniMusicVisible ? 68 : 0)
 
     let safeLeft = leadingClearance + mascotWidth * 0.5
     let safeRight = max(w - trailingClearance - mascotWidth * 0.5, safeLeft + 1)
@@ -807,8 +816,12 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
 
   // MARK: - 定时贴边与随机待机动作
 
-  private func scheduleIdleDock() {
+  /// 调度 4.2 秒无交互自动贴边；当 `preserveDockedState` 为真且当前已贴边时保持贴边收起，避免切页或弹窗关闭后弹出遮挡卡片。
+  private func scheduleIdleDock(preserveDockedState: Bool = false) {
     idleDockTask?.cancel()
+    if preserveDockedState && isIdleDocked {
+      return
+    }
     isIdleDocked = false
     guard motionActive, !thinking else { return }
     idleDockTask = Task { @MainActor [weak self] in

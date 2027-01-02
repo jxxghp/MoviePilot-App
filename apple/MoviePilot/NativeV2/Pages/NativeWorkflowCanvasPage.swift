@@ -34,9 +34,14 @@ struct NativeWorkflowCanvasPage: View {
   @State private var showsAddNodeSheet = false
   @State private var showsInspectorSheet = false
   @State private var showsLinkSheet = false
+  @State private var hasUnsavedChanges = false
+  @State private var showsUnsavedExitConfirmation = false
+  @State private var pendingUndoDeletion: NativeWorkflowDeletedNodeSnapshot?
+  @State private var undoDismissTask: Task<Void, Never>?
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.verticalSizeClass) private var verticalSizeClass
+  @Environment(\.dismiss) private var dismiss
 
   private let nodeWidth: CGFloat = 196
   private let nodeHeight: CGFloat = 86
@@ -52,15 +57,34 @@ struct NativeWorkflowCanvasPage: View {
     }
     .navigationTitle(detail?.name ?? workflowTitle)
     .navigationBarTitleDisplayMode(.inline)
+    .navigationBarBackButtonHidden(hasUnsavedChanges)
     .nativeTopNavigationBar()
     .nativeImmersiveHiddenTabBar()
     .onAppear {
       NativeAgentPetWindowCoordinator.shared.setCanvasOccluded(true)
     }
     .onDisappear {
+      undoDismissTask?.cancel()
+      undoDismissTask = nil
       NativeAgentPetWindowCoordinator.shared.setCanvasOccluded(false)
     }
     .toolbar {
+      if hasUnsavedChanges {
+        ToolbarItem(placement: .topBarLeading) {
+          Button {
+            showsUnsavedExitConfirmation = true
+          } label: {
+            HStack(spacing: 4) {
+              Image(systemName: "chevron.backward")
+                .font(.body.weight(.semibold))
+              Text("返回")
+            }
+          }
+          .tint(.primary)
+          .accessibilityLabel("返回")
+          .accessibilityIdentifier("native-workflow-canvas-back")
+        }
+      }
       ToolbarItemGroup(placement: .topBarTrailing) {
         Button {
           showsAddNodeSheet = true
@@ -78,7 +102,14 @@ struct NativeWorkflowCanvasPage: View {
           if isSaving {
             ProgressView().controlSize(.small).tint(.primary)
           } else {
-            Text("保存").fontWeight(.semibold)
+            HStack(spacing: 4) {
+              if hasUnsavedChanges {
+                Circle()
+                  .fill(appearance.accentColor)
+                  .frame(width: 6, height: 6)
+              }
+              Text("保存").fontWeight(.semibold)
+            }
           }
         }
         .tint(.primary)
@@ -95,7 +126,9 @@ struct NativeWorkflowCanvasPage: View {
       if let selectedID = selectedNodeID,
         let index = actions.firstIndex(where: { $0.id == selectedID })
       {
-        NativeWorkflowNodeEditorSheet(node: $actions[index])
+        NativeWorkflowNodeEditorSheet(node: $actions[index]) {
+          hasUnsavedChanges = true
+        }
       }
     }
     .sheet(isPresented: $showsLinkSheet) {
@@ -119,6 +152,15 @@ struct NativeWorkflowCanvasPage: View {
       Button("继续保留草稿", role: .cancel) {}
     } message: {
       Text("重新读取会丢弃当前未保存的节点和连线修改。")
+    }
+    .alert("未保存的修改", isPresented: $showsUnsavedExitConfirmation) {
+      Button("放弃修改", role: .destructive) {
+        hasUnsavedChanges = false
+        dismiss()
+      }
+      Button("继续编辑", role: .cancel) {}
+    } message: {
+      Text("当前有未保存的修改，确定放弃并返回吗？")
     }
     .task(id: reloadToken) { await load() }
   }
@@ -174,7 +216,12 @@ struct NativeWorkflowCanvasPage: View {
       }
     } else {
       VStack(spacing: 0) {
-        if let feedback {
+        if let pendingUndoDeletion {
+          undoDeletionBanner(pendingUndoDeletion)
+            .padding(.horizontal, CinematicStyle.margin)
+            .padding(.top, isCompactHeight ? 4 : 8)
+            .transition(.move(edge: .top).combined(with: .opacity))
+        } else if let feedback {
           feedbackBanner(feedback)
             .padding(.horizontal, CinematicStyle.margin)
             .padding(.top, isCompactHeight ? 4 : 8)
@@ -218,7 +265,7 @@ struct NativeWorkflowCanvasPage: View {
         Image(systemName: "minus.magnifyingglass")
           .font(.caption.weight(.semibold))
           .foregroundStyle(.primary)
-          .frame(width: 32, height: 32)
+          .frame(width: 36, height: 36)
           .background(NativeTheme.chipFill, in: Circle())
           .frame(minWidth: 44, minHeight: 44)
           .contentShape(Rectangle())
@@ -251,7 +298,7 @@ struct NativeWorkflowCanvasPage: View {
         Image(systemName: "plus.magnifyingglass")
           .font(.caption.weight(.semibold))
           .foregroundStyle(.primary)
-          .frame(width: 32, height: 32)
+          .frame(width: 36, height: 36)
           .background(NativeTheme.chipFill, in: Circle())
           .frame(minWidth: 44, minHeight: 44)
           .contentShape(Rectangle())
@@ -322,10 +369,13 @@ struct NativeWorkflowCanvasPage: View {
                   }
                   .onEnded { value in
                     if let idx = actions.firstIndex(where: { $0.id == node.id }) {
-                      actions[idx].position.x += Double(
-                        value.translation.width / max(canvasScale, 0.3))
-                      actions[idx].position.y += Double(
-                        value.translation.height / max(canvasScale, 0.3))
+                      let dx = Double(value.translation.width / max(canvasScale, 0.3))
+                      let dy = Double(value.translation.height / max(canvasScale, 0.3))
+                      actions[idx].position.x += dx
+                      actions[idx].position.y += dy
+                      if hypot(dx, dy) > 0.5 {
+                        hasUnsavedChanges = true
+                      }
                     }
                     activeNodeDragID = nil
                     activeNodeDragDelta = .zero
@@ -441,14 +491,14 @@ struct NativeWorkflowCanvasPage: View {
             shape.fill(
               selected
                 ? NativeAppearanceStore.shared.accentColor.opacity(0.22)
-                : Color.white.opacity(0.05)
+                : Color.primary.opacity(colorScheme == .light ? 0.04 : 0.05)
             )
           }
           .overlay {
             shape.strokeBorder(
               selected
                 ? NativeAppearanceStore.shared.accentColor.opacity(0.90)
-                : Color.white.opacity(0.22),
+                : Color.primary.opacity(colorScheme == .light ? 0.12 : 0.14),
               lineWidth: selected ? 1.5 : 0.75)
           }
       }
@@ -539,12 +589,13 @@ struct NativeWorkflowCanvasPage: View {
           .accessibilityIdentifier("native-workflow-link-node")
 
           Button(role: .destructive) {
-            deleteNode(node.id)
+            deleteNodeWithUndo(node.id)
           } label: {
             Image(systemName: "trash")
               .font(.caption.weight(.semibold))
               .foregroundStyle(NativeTheme.danger)
-              .frame(width: 30, height: 30)
+              .frame(minWidth: 44, minHeight: 44)
+              .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
           .accessibilityLabel("删除")
@@ -556,7 +607,8 @@ struct NativeWorkflowCanvasPage: View {
             Image(systemName: "xmark")
               .font(.caption.weight(.semibold))
               .foregroundStyle(.primary.opacity(0.70))
-              .frame(width: 28, height: 30)
+              .frame(minWidth: 44, minHeight: 44)
+              .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
           .accessibilityLabel("取消选中")
@@ -579,9 +631,11 @@ struct NativeWorkflowCanvasPage: View {
               Image(systemName: "xmark")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.primary.opacity(0.70))
-                .frame(width: 30, height: 30)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("取消选中")
           }
           HStack(spacing: 8) {
             Button {
@@ -593,13 +647,14 @@ struct NativeWorkflowCanvasPage: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(fg)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 7)
+                .padding(.vertical, 8)
                 .background {
                   Capsule()
                     .fill(appearance.accentColor)
                     .overlay { Capsule().strokeBorder(fg.opacity(0.20), lineWidth: 0.6) }
                 }
-                .frame(minHeight: 34)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("native-workflow-edit-node")
@@ -611,13 +666,14 @@ struct NativeWorkflowCanvasPage: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 7)
+                .padding(.vertical, 8)
                 .background {
                   Capsule()
                     .fill(.primary.opacity(0.14))
                     .overlay { Capsule().strokeBorder(.primary.opacity(0.20), lineWidth: 0.6) }
                 }
-                .frame(minHeight: 34)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("native-workflow-link-node")
@@ -625,12 +681,14 @@ struct NativeWorkflowCanvasPage: View {
             Spacer()
 
             Button(role: .destructive) {
-              deleteNode(node.id)
+              deleteNodeWithUndo(node.id)
             } label: {
               Label("删除", systemImage: "trash")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(NativeTheme.danger)
-                .frame(minHeight: 34)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("native-workflow-delete-node")
@@ -638,6 +696,34 @@ struct NativeWorkflowCanvasPage: View {
         }
       }
     }
+  }
+
+  /// 节点删除后的 5 秒可撤销横幅，支持一键恢复节点与全部关联连线。
+  private func undoDeletionBanner(_ snapshot: NativeWorkflowDeletedNodeSnapshot) -> some View {
+    CinematicPanel(padding: 10) {
+      HStack(spacing: 10) {
+        Image(systemName: "trash.circle.fill")
+          .foregroundStyle(NativeTheme.warning)
+        Text("已删除节点「\(snapshot.node.name)」")
+          .font(.subheadline)
+          .foregroundStyle(.primary.opacity(0.92))
+          .lineLimit(1)
+        Spacer(minLength: 4)
+        Button {
+          undoLastNodeDeletion()
+        } label: {
+          Text("撤销")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(appearance.accentColor)
+            .padding(.horizontal, 10)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("native-workflow-undo-delete")
+      }
+    }
+    .accessibilityIdentifier("native-workflow-undo-banner")
   }
 
   /// 操作反馈横幅。
@@ -655,15 +741,20 @@ struct NativeWorkflowCanvasPage: View {
             showsConflictReloadConfirmation = true
           }
           .font(.caption.weight(.semibold))
+          .frame(minHeight: 44)
           .accessibilityIdentifier("native-workflow-conflict-reload")
         }
         Button {
           self.feedback = nil
         } label: {
-          Image(systemName: "xmark").font(.caption.weight(.semibold))
-            .foregroundStyle(.primary.opacity(0.65)).frame(width: 28, height: 28)
+          Image(systemName: "xmark")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.primary.opacity(0.65))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("关闭提示")
       }
     }
     .accessibilityIdentifier("native-workflow-canvas-feedback")
@@ -691,7 +782,9 @@ struct NativeWorkflowCanvasPage: View {
       var x = startX
       while x < size.width {
         let rect = CGRect(x: x - 1, y: y - 1, width: 2, height: 2)
-        context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(0.11)))
+        context.fill(
+          Path(ellipseIn: rect),
+          with: .color(.primary.opacity(colorScheme == .light ? 0.16 : 0.22)))
         x += step
       }
       y += step
@@ -800,6 +893,7 @@ struct NativeWorkflowCanvasPage: View {
           condition: nil))
     }
     selectedNodeID = newID
+    hasUnsavedChanges = true
     feedback = NativeWorkflowCanvasFeedback(
       isError: false, message: "已添加节点「\(node.name)」，点击右上角保存生效。")
   }
@@ -817,14 +911,58 @@ struct NativeWorkflowCanvasPage: View {
           animated: true,
           condition: nil))
     }
+    hasUnsavedChanges = true
   }
 
-  /// 删除节点及其关联出入边。
-  private func deleteNode(_ nodeID: String) {
-    actions.removeAll { $0.id == nodeID }
+  /// 删除节点及其关联出入边，并提供 5 秒一键撤销快照防止误删。
+  private func deleteNodeWithUndo(_ nodeID: String) {
+    guard let index = actions.firstIndex(where: { $0.id == nodeID }) else { return }
+    let removedNode = actions[index]
+    let incidentEdges = flows.filter { $0.source == nodeID || $0.target == nodeID }
+    let wasDirty = hasUnsavedChanges
+    actions.remove(at: index)
     flows.removeAll { $0.source == nodeID || $0.target == nodeID }
     if selectedNodeID == nodeID {
       selectedNodeID = nil
+    }
+    hasUnsavedChanges = true
+    let snapshot = NativeWorkflowDeletedNodeSnapshot(
+      node: removedNode,
+      insertionIndex: index,
+      incidentEdges: incidentEdges,
+      wasDirtyBeforeDeletion: wasDirty)
+    withAnimation(.easeInOut(duration: 0.2)) {
+      pendingUndoDeletion = snapshot
+    }
+    undoDismissTask?.cancel()
+    undoDismissTask = Task {
+      try? await Task.sleep(for: .seconds(5))
+      guard !Task.isCancelled else { return }
+      withAnimation(.easeInOut(duration: 0.2)) {
+        pendingUndoDeletion = nil
+      }
+      undoDismissTask = nil
+    }
+  }
+
+  /// 撤销最近一次节点删除，完整还原节点位置与所有关联连线。
+  private func undoLastNodeDeletion() {
+    guard let snapshot = pendingUndoDeletion else { return }
+    undoDismissTask?.cancel()
+    undoDismissTask = nil
+    let safeIndex = min(snapshot.insertionIndex, actions.count)
+    actions.insert(snapshot.node, at: safeIndex)
+    let existingEdgeIDs = Set(flows.map(\.id))
+    let existingNodeIDs = Set(actions.map(\.id))
+    for edge in snapshot.incidentEdges where !existingEdgeIDs.contains(edge.id) {
+      if existingNodeIDs.contains(edge.source) && existingNodeIDs.contains(edge.target) {
+        flows.append(edge)
+      }
+    }
+    selectedNodeID = snapshot.node.id
+    hasUnsavedChanges = snapshot.wasDirtyBeforeDeletion
+    withAnimation(.easeInOut(duration: 0.2)) {
+      pendingUndoDeletion = nil
     }
   }
 
@@ -847,6 +985,10 @@ struct NativeWorkflowCanvasPage: View {
       actions = loadedDetail.normalizedActions
       flows = loadedDetail.flows
       actionCatalog = loadedCatalog
+      hasUnsavedChanges = false
+      pendingUndoDeletion = nil
+      undoDismissTask?.cancel()
+      undoDismissTask = nil
       if selectedNodeID == nil, let first = actions.first {
         selectedNodeID = first.id
       }
@@ -888,6 +1030,10 @@ struct NativeWorkflowCanvasPage: View {
       var savedDetail = detail
       savedDetail.definitionRevision = revision + 1
       self.detail = savedDetail
+      hasUnsavedChanges = false
+      pendingUndoDeletion = nil
+      undoDismissTask?.cancel()
+      undoDismissTask = nil
       feedback = NativeWorkflowCanvasFeedback(isError: false, message: "工作流节点与连线已保存。")
     } catch is CancellationError {
       return
@@ -913,6 +1059,10 @@ struct NativeWorkflowCanvasPage: View {
     flows = []
     selectedNodeID = nil
     feedback = nil
+    hasUnsavedChanges = false
+    pendingUndoDeletion = nil
+    undoDismissTask?.cancel()
+    undoDismissTask = nil
     isLoading = true
     reloadToken += 1
   }
@@ -1014,6 +1164,7 @@ private struct NativeWorkflowAddNodeSheet: View {
 @MainActor
 private struct NativeWorkflowNodeEditorSheet: View {
   @Binding var node: NativeWorkflowNode
+  var onApply: () -> Void = {}
   @Environment(\.dismiss) private var dismiss
   @ObservedObject private var appearance = NativeAppearanceStore.shared
 
@@ -1163,6 +1314,7 @@ private struct NativeWorkflowNodeEditorSheet: View {
         ToolbarItem(placement: .topBarTrailing) {
           Button("应用") {
             applyChanges()
+            onApply()
             dismiss()
           }
           .fontWeight(.semibold)
@@ -1275,7 +1427,6 @@ private struct NativeWorkflowLinkSheet: View {
               let linked = existingTargets.contains(target.id)
               Button {
                 onToggleTarget(target.id)
-                dismiss()
               } label: {
                 CinematicPanel(padding: 12) {
                   HStack {
@@ -1314,11 +1465,27 @@ private struct NativeWorkflowLinkSheet: View {
           .tint(.primary)
           .accessibilityLabel("关闭")
         }
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("完成") {
+            dismiss()
+          }
+          .fontWeight(.semibold)
+          .tint(.primary)
+          .accessibilityIdentifier("native-workflow-link-done")
+        }
       }
     }
     .nativeGlassSheet()
     .nativeAdaptiveSheetSizing()
   }
+}
+
+/// 已删除节点的短期撤销快照。
+private struct NativeWorkflowDeletedNodeSnapshot {
+  let node: NativeWorkflowNode
+  let insertionIndex: Int
+  let incidentEdges: [NativeWorkflowEdge]
+  let wasDirtyBeforeDeletion: Bool
 }
 
 /// 画布反馈提示载体。

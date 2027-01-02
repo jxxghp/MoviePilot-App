@@ -485,7 +485,7 @@ struct NativeCommunityMedalShowcaseView: View {
                       }
                   }
                 }
-                .accessibilityLabel("勋章操作菜单")
+                .accessibilityLabel(L10n.text("勋章操作菜单"))
                 .accessibilityIdentifier("native-medal-showcase-menu")
               }
               Spacer()
@@ -503,9 +503,11 @@ struct NativeCommunityMedalShowcaseView: View {
                         Circle().strokeBorder(.primary.opacity(0.18), lineWidth: 0.6)
                       }
                   }
+                  .frame(minWidth: 44, minHeight: 44)
+                  .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
-              .accessibilityLabel("关闭勋章展示")
+              .accessibilityLabel(L10n.text("关闭勋章展示"))
               .accessibilityIdentifier("native-medal-showcase-close")
             }
             .padding(.horizontal, 20)

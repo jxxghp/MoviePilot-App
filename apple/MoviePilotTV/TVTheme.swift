@@ -17,11 +17,11 @@ enum TVBackgroundPreset: String, CaseIterable, Identifiable {
 
   var title: String {
     switch self {
-    case .graphite: "极简石墨"
-    case .cinematic: "星夜紫玫"
-    case .ocean: "深海极光"
-    case .forest: "静谧松林"
-    case .amber: "暖阳琥珀"
+    case .graphite: L10n.text("极简石墨")
+    case .cinematic: L10n.text("星夜紫玫")
+    case .ocean: L10n.text("深海极光")
+    case .forest: L10n.text("静谧松林")
+    case .amber: L10n.text("暖阳琥珀")
     }
   }
 
@@ -61,11 +61,11 @@ enum TVAccentPreset: String, CaseIterable, Identifiable {
 
   var title: String {
     switch self {
-    case .violet: "星耀紫"
-    case .azure: "极光蓝"
-    case .emerald: "翡翠绿"
-    case .rose: "珊瑚粉"
-    case .amber: "琥珀金"
+    case .violet: L10n.text("星耀紫")
+    case .azure: L10n.text("极光蓝")
+    case .emerald: L10n.text("翡翠绿")
+    case .rose: L10n.text("珊瑚粉")
+    case .amber: L10n.text("琥珀金")
     }
   }
 
@@ -261,6 +261,7 @@ struct TVCinematicBackdrop: View {
   var dimAmount: Double = 0.22
   var bottomFeatherStart: Double = 0.36
 
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @EnvironmentObject private var session: TVSessionManager
   @EnvironmentObject private var prefs: TVPreferencesStore
 
@@ -283,7 +284,7 @@ struct TVCinematicBackdrop: View {
           .blur(radius: blurRadius)
           .saturation(blurRadius > 0 ? 1.35 : 1.06)
           .opacity(1.0 - dimAmount)
-          .transition(.opacity)
+          .transition(reduceMotion ? .identity : .opacity)
           .id(imageURL)
         }
 
@@ -323,7 +324,7 @@ struct TVCinematicBackdrop: View {
           endPoint: .bottom
         )
       }
-      .animation(.easeInOut(duration: 0.55), value: imageURL)
+      .animation(reduceMotion ? nil : .easeInOut(duration: 0.55), value: imageURL)
     }
     .ignoresSafeArea()
   }
@@ -421,9 +422,11 @@ struct TVArtworkFocusStyle: ButtonStyle {
     let cornerRadius: CGFloat
     let focusScale: CGFloat
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
       let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+      let activeScale: CGFloat = reduceMotion ? 1.0 : focusScale
       configuration.label
         .clipShape(shape)
         .overlay {
@@ -447,20 +450,22 @@ struct TVArtworkFocusStyle: ButtonStyle {
                   startPoint: .topLeading,
                   endPoint: .bottomTrailing
                 ),
-                lineWidth: 1.5
+                lineWidth: reduceMotion ? 2.5 : 1.5
               )
             }
             .allowsHitTesting(false)
           }
         }
-        .scaleEffect(configuration.isPressed ? focusScale * 0.96 : (isFocused ? focusScale : 1.0))
+        .scaleEffect(
+          configuration.isPressed ? (reduceMotion ? 0.99 : activeScale * 0.96) : (isFocused ? activeScale : 1.0)
+        )
         .shadow(
           color: Color.black.opacity(isFocused ? 0.68 : 0.34),
           radius: isFocused ? 34 : 14,
           y: isFocused ? 22 : 8
         )
-        .animation(.spring(response: 0.26, dampingFraction: 0.80), value: isFocused)
-        .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        .animation(reduceMotion ? .easeInOut(duration: 0.12) : .spring(response: 0.26, dampingFraction: 0.80), value: isFocused)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
   }
 }
@@ -487,6 +492,7 @@ struct TVGlassRowButtonStyle: ButtonStyle {
     let isSelected: Bool
     let focusScale: CGFloat
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
       let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -517,9 +523,9 @@ struct TVGlassRowButtonStyle: ButtonStyle {
             }
           }
         }
-        .scaleEffect(configuration.isPressed ? 0.98 : (isFocused ? focusScale : 1.0))
-        .animation(.spring(response: 0.22, dampingFraction: 0.82), value: isFocused)
-        .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
+        .scaleEffect(configuration.isPressed ? (reduceMotion ? 1.0 : 0.98) : (isFocused && !reduceMotion ? focusScale : 1.0))
+        .animation(reduceMotion ? .easeInOut(duration: 0.10) : .spring(response: 0.22, dampingFraction: 0.82), value: isFocused)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: configuration.isPressed)
     }
   }
 }
@@ -546,6 +552,7 @@ struct TVTabItemButtonStyle: ButtonStyle {
     let horizontalPadding: CGFloat
     let verticalPadding: CGFloat
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
       configuration.label
@@ -578,9 +585,9 @@ struct TVTabItemButtonStyle: ButtonStyle {
               }
           }
         }
-        .scaleEffect(configuration.isPressed ? 0.96 : (isFocused ? 1.05 : 1.0))
-        .animation(.spring(response: 0.22, dampingFraction: 0.82), value: isFocused)
-        .animation(.easeInOut(duration: 0.18), value: isSelected)
+        .scaleEffect(configuration.isPressed ? (reduceMotion ? 1.0 : 0.96) : (isFocused && !reduceMotion ? 1.05 : 1.0))
+        .animation(reduceMotion ? .easeInOut(duration: 0.10) : .spring(response: 0.22, dampingFraction: 0.82), value: isFocused)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isSelected)
     }
   }
 }
@@ -598,13 +605,15 @@ struct TVPillButtonStyle: ButtonStyle {
   var variant: Variant = .glass
   var horizontalPadding: CGFloat = 28
   var verticalPadding: CGFloat = 14
+  var progressFraction: Double = 0
 
   func makeBody(configuration: Configuration) -> some View {
     TVPillWrapper(
       configuration: configuration,
       variant: variant,
       horizontalPadding: horizontalPadding,
-      verticalPadding: verticalPadding
+      verticalPadding: verticalPadding,
+      progressFraction: progressFraction
     )
   }
 
@@ -613,7 +622,9 @@ struct TVPillButtonStyle: ButtonStyle {
     let variant: Variant
     let horizontalPadding: CGFloat
     let verticalPadding: CGFloat
+    let progressFraction: Double
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var prefs = TVPreferencesStore.shared
 
     /// 解耦 Primary 与 Focused：未聚焦主按钮呈现品牌高亮玻璃态，纯白高亮与外发光独占给聚焦态。
@@ -635,15 +646,28 @@ struct TVPillButtonStyle: ButtonStyle {
         .padding(.horizontal, horizontalPadding)
         .padding(.vertical, verticalPadding)
         .background {
+          let clampedProgress = min(max(progressFraction, 0), 1)
           if isFocused {
-            Capsule()
-              .fill(variant == .destructive ? Color(hex: 0xFF5A68) : Color.white)
-              .shadow(
-                color: (variant == .destructive ? Color(hex: 0xFF5A68) : Color.white).opacity(0.38),
-                radius: 16,
-                y: 0
-              )
-              .shadow(color: Color.black.opacity(0.50), radius: 24, y: 12)
+            ZStack {
+              Capsule()
+                .fill(variant == .destructive ? Color(hex: 0xFF5A68) : Color.white)
+              if clampedProgress > 0 && variant == .primary {
+                GeometryReader { geo in
+                  Rectangle()
+                    .fill(Color.black.opacity(0.11))
+                    .frame(width: geo.size.width * clampedProgress)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .clipShape(Capsule())
+                .allowsHitTesting(false)
+              }
+            }
+            .shadow(
+              color: (variant == .destructive ? Color(hex: 0xFF5A68) : Color.white).opacity(0.38),
+              radius: 16,
+              y: 0
+            )
+            .shadow(color: Color.black.opacity(0.50), radius: 24, y: 12)
           } else {
             switch variant {
             case .primary:
@@ -656,6 +680,16 @@ struct TVPillButtonStyle: ButtonStyle {
                     endPoint: .bottomTrailing
                   )
                 )
+                if clampedProgress > 0 {
+                  GeometryReader { geo in
+                    Rectangle()
+                      .fill(Color.white.opacity(0.22))
+                      .frame(width: geo.size.width * clampedProgress)
+                      .frame(maxWidth: .infinity, alignment: .leading)
+                  }
+                  .clipShape(Capsule())
+                  .allowsHitTesting(false)
+                }
               }
               .overlay {
                 Capsule()
@@ -696,9 +730,81 @@ struct TVPillButtonStyle: ButtonStyle {
             }
           }
         }
-        .scaleEffect(configuration.isPressed ? 0.96 : (isFocused ? 1.07 : 1.0))
-        .animation(.spring(response: 0.22, dampingFraction: 0.80), value: isFocused)
-        .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
+        .scaleEffect(configuration.isPressed ? (reduceMotion ? 1.0 : 0.96) : (isFocused && !reduceMotion ? 1.07 : 1.0))
+        .animation(reduceMotion ? .easeInOut(duration: 0.10) : .spring(response: 0.22, dampingFraction: 0.80), value: isFocused)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: configuration.isPressed)
+    }
+  }
+}
+
+/// 详情页次级图标圆钮样式（从头播放 / 已看 / 收藏）：未聚焦呈克制通透圆玻璃，聚焦抬升为纯白光学圆钮。
+struct TVIconCircleButtonStyle: ButtonStyle {
+  var activeTint: Color? = nil
+  var focusedActiveTint: Color? = nil
+  var diameter: CGFloat = 58
+
+  func makeBody(configuration: Configuration) -> some View {
+    Wrapper(
+      configuration: configuration,
+      activeTint: activeTint,
+      focusedActiveTint: focusedActiveTint,
+      diameter: diameter
+    )
+  }
+
+  private struct Wrapper: View {
+    let configuration: Configuration
+    let activeTint: Color?
+    let focusedActiveTint: Color?
+    let diameter: CGFloat
+    @Environment(\.isFocused) private var isFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var iconForeground: Color {
+      if isFocused {
+        return focusedActiveTint ?? Color(hex: 0x0A0C12)
+      }
+      return activeTint ?? Color.white.opacity(0.90)
+    }
+
+    var body: some View {
+      configuration.label
+        .font(.system(size: 22, weight: .semibold))
+        .foregroundStyle(iconForeground)
+        .frame(width: diameter, height: diameter)
+        .background {
+          if isFocused {
+            Circle()
+              .fill(Color.white)
+              .shadow(color: Color.white.opacity(0.36), radius: 16, y: 0)
+              .shadow(color: Color.black.opacity(0.50), radius: 22, y: 10)
+          } else {
+            ZStack {
+              Circle().fill(.ultraThinMaterial)
+              Circle().fill(
+                activeTint != nil ? (activeTint!.opacity(0.18)) : Color.white.opacity(0.10)
+              )
+            }
+            .overlay {
+              Circle()
+                .strokeBorder(
+                  activeTint != nil ? activeTint!.opacity(0.42) : Color.white.opacity(0.24),
+                  lineWidth: 0.75
+                )
+            }
+          }
+        }
+        .contentShape(Circle())
+        .scaleEffect(
+          configuration.isPressed
+            ? (reduceMotion ? 1.0 : 0.94)
+            : (isFocused && !reduceMotion ? 1.10 : 1.0)
+        )
+        .animation(
+          reduceMotion ? .easeInOut(duration: 0.10) : .spring(response: 0.22, dampingFraction: 0.80),
+          value: isFocused
+        )
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: configuration.isPressed)
     }
   }
 }
@@ -1064,12 +1170,17 @@ struct TVRemoteImage: View {
     func makeRequest() -> URLRequest {
       var req = URLRequest(url: targetURL)
       req.timeoutInterval = timeout
-      if isSameOrigin, let authToken, !authToken.isEmpty {
-        req.setValue("Bearer \(authToken)", forHTTPHeaderField: "Authorization")
+      if isSameOrigin {
+        if let authToken, !authToken.isEmpty {
+          req.setValue("Bearer \(authToken)", forHTTPHeaderField: "Authorization")
+        }
         if let cookie = TVSessionManager.shared.currentResourceCookieHeader(for: targetURL),
           !cookie.isEmpty
         {
           req.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
+        if let address {
+          CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &req, for: address)
         }
       }
       return req
@@ -1101,8 +1212,42 @@ struct TVRemoteImage: View {
   }
 }
 
-/// 全局共享 TV 网络会话，支持局域网自签名 HTTPS 证书开关。
-final class TVInsecureTLSDelegate: NSObject, URLSessionDelegate, Sendable {
+/// 全局共享 TV 网络会话代理：支持局域网自签名 HTTPS 证书开关，并在跨源重定向时剥离敏感认证头。
+final class TVInsecureTLSDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate, Sendable {
+  /// 跨源重定向时剥离 `Authorization`、`Cookie` 与 `cf-access-token`，严防凭据泄露到第三方域。
+  static func sanitizedRedirectRequest(
+    from originalURL: URL?,
+    redirectRequest: URLRequest
+  ) -> URLRequest {
+    var sanitized = redirectRequest
+    guard let originalURL,
+      let nextURL = redirectRequest.url,
+      let origOrigin = WebOrigin(url: originalURL),
+      let nextOrigin = WebOrigin(url: nextURL),
+      origOrigin == nextOrigin
+    else {
+      sanitized.setValue(nil, forHTTPHeaderField: "Authorization")
+      sanitized.setValue(nil, forHTTPHeaderField: "Cookie")
+      sanitized.setValue(nil, forHTTPHeaderField: "cf-access-token")
+      return sanitized
+    }
+    return sanitized
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest,
+    completionHandler: @escaping @Sendable (URLRequest?) -> Void
+  ) {
+    let sanitized = Self.sanitizedRedirectRequest(
+      from: task.originalRequest?.url ?? response.url,
+      redirectRequest: request
+    )
+    completionHandler(sanitized)
+  }
+
   func urlSession(
     _ session: URLSession,
     didReceive challenge: URLAuthenticationChallenge,

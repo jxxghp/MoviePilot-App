@@ -12,6 +12,7 @@ struct TVMediaDetailView: View {
   var canPopBack: Bool = false
   var onPopBack: (() -> Void)? = nil
   let onPlayItem: (TVPlaybackRequest) -> Void
+  var onPlayMusic: (([TVMusicTrack], Int) -> Void)? = nil
   let onOpenDetail: (TVMediaCard) -> Void
 
   @Environment(\.dismiss) private var dismiss
@@ -19,6 +20,7 @@ struct TVMediaDetailView: View {
   @EnvironmentObject private var prefs: TVPreferencesStore
 
   @State private var msDetail: MediaServerItemDetailDTO?
+  @State private var partDetail: MediaServerItemDetailDTO?
   @State private var parentSeriesDetail: MediaServerItemDetailDTO?
   @State private var libraryMatch: TVMediaCard?
   @State private var discoverDetail: TVDiscoverDetailDTO?
@@ -28,6 +30,13 @@ struct TVMediaDetailView: View {
   @State private var similarItems: [TVMediaCard] = []
   @State private var sampleMediaSources: [MediaServerSourceDTO] = []
   @State private var selectedSourceIndex: Int?
+  /// 使用稳定非空标识封装被点击的演职员，避免无服务端 ID 时重复展示弹窗失效。
+  private struct SelectedCastTarget: Identifiable {
+    let person: MediaServerPersonDTO
+    var id: String { person.stableID }
+  }
+
+  @State private var selectedCastTarget: SelectedCastTarget?
   @AppStorage("nativeV2.playback.preferCompatibleSDR") private var preferCompatibleSDR = false
   @State private var focusedArtworkBackdrop: String?
 
@@ -56,10 +65,17 @@ struct TVMediaDetailView: View {
     if raw == "season" || raw == "季" { return .season }
     if raw == "episode" || raw == "单集" { return .episode }
     if raw == "boxset" || raw == "合集" { return .boxSet }
+    if raw == "musicalbum" || raw == "album" || raw == "音乐专辑" { return .musicAlbum }
+    if raw == "audio" || raw == "track" || raw == "song" || raw == "音乐" { return .audio }
     if raw.contains("series") || raw.contains("tv") || raw.contains("电视") || raw.contains("剧") {
       return .series
     }
     return .movie
+  }
+
+  /// 当前已选版本或主详情中包含的可顺序播放多段分卷列表。
+  private var playableParts: [MediaServerPartDTO] {
+    MediaServerMultipart.playableParts((partDetail ?? msDetail)?.parts ?? [])
   }
 
   private var resolvedServer: String? {
@@ -166,7 +182,7 @@ struct TVMediaDetailView: View {
 
   private var nextUpEpisodeIndex: Int {
     if let idx = episodes.firstIndex(where: {
-      ($0.playedPercentage ?? 0) > 1 && ($0.played != true)
+      (($0.resumePositionMs ?? 0) > 0 || ($0.playedPercentage ?? 0) > 1) && ($0.played != true)
     }) {
       return idx
     }
@@ -176,28 +192,95 @@ struct TVMediaDetailView: View {
     return 0
   }
 
-  private var primaryPlayTitle: String {
+  /// 主播放按钮的影院文案、断点时间码与内嵌进度比例快照。
+  private struct TVPrimaryPlayPresentation {
+    let title: String
+    let timecode: String?
+    let useDotSeparator: Bool
+    let progressFraction: Double
+    let resumeMs: Int
+    let isPlayed: Bool
+  }
+
+  private var primaryPlayPresentation: TVPrimaryPlayPresentation {
     switch resolvedKind {
+    case .musicAlbum:
+      if episodes.indices.contains(nextUpEpisodeIndex) {
+        let track = episodes[nextUpEpisodeIndex]
+        let trackPlayed = track.played == true
+        let trackResumeMs = (!trackPlayed && (track.resumePositionMs ?? 0) > 0)
+          ? (track.resumePositionMs ?? 0) : 0
+        if trackResumeMs > 0 {
+          return TVPrimaryPlayPresentation(
+            title: L10n.text("播放"),
+            timecode: CinemaPlaybackFormatting.formatTimecode(ms: trackResumeMs),
+            useDotSeparator: false,
+            progressFraction: CinemaPlaybackFormatting.progressFraction(
+              resumeMs: trackResumeMs,
+              durationMs: track.durationMs,
+              playedPercentage: track.playedPercentage,
+              isPlayed: trackPlayed
+            ),
+            resumeMs: trackResumeMs,
+            isPlayed: trackPlayed
+          )
+        }
+      }
+      return TVPrimaryPlayPresentation(
+        title: L10n.text("播放全部"),
+        timecode: nil,
+        useDotSeparator: false,
+        progressFraction: 0,
+        resumeMs: 0,
+        isPlayed: false
+      )
     case .series, .season:
-      guard episodes.indices.contains(nextUpEpisodeIndex) else { return "立即播放" }
+      guard episodes.indices.contains(nextUpEpisodeIndex) else {
+        return TVPrimaryPlayPresentation(
+          title: L10n.text("播放"),
+          timecode: nil,
+          useDotSeparator: false,
+          progressFraction: 0,
+          resumeMs: 0,
+          isPlayed: isPlayed
+        )
+      }
       let ep = episodes[nextUpEpisodeIndex]
-      if let pct = ep.playedPercentage, pct > 1, ep.played != true {
-        return ep.episodeNumber.map { "继续播放 第 \($0) 集" } ?? "继续播放"
-      }
-      if let num = ep.episodeNumber {
-        return "播放第 \(num) 集"
-      }
-      return "立即播放"
-    case .episode:
-      if let pct = msDetail?.playedPercentage, pct > 1, msDetail?.played != true {
-        return "继续播放"
-      }
-      return "立即播放"
+      let epPlayed = ep.played == true
+      let epResumeMs = (!epPlayed && (ep.resumePositionMs ?? 0) > 0)
+        ? (ep.resumePositionMs ?? 0) : 0
+      let code = ep.episodeCode ?? ep.episodeNumber.map { "第 \($0) 集" }
+      let title = code.map { "\(L10n.text("播放")) \($0)" } ?? L10n.text("播放")
+      return TVPrimaryPlayPresentation(
+        title: title,
+        timecode: epResumeMs > 0 ? CinemaPlaybackFormatting.formatTimecode(ms: epResumeMs) : nil,
+        useDotSeparator: code != nil,
+        progressFraction: CinemaPlaybackFormatting.progressFraction(
+          resumeMs: epResumeMs,
+          durationMs: ep.durationMs,
+          playedPercentage: ep.playedPercentage,
+          isPlayed: epPlayed
+        ),
+        resumeMs: epResumeMs,
+        isPlayed: epPlayed
+      )
     default:
-      if let pct = msDetail?.playedPercentage, pct > 1, msDetail?.played != true {
-        return "继续播放"
-      }
-      return "立即播放"
+      let resumeMs = (!isPlayed && (msDetail?.resumePositionMs ?? 0) > 0)
+        ? (msDetail?.resumePositionMs ?? 0) : 0
+      let durationMs = msDetail?.durationMs ?? activeMediaSource?.durationMs
+      return TVPrimaryPlayPresentation(
+        title: L10n.text("播放"),
+        timecode: resumeMs > 0 ? CinemaPlaybackFormatting.formatTimecode(ms: resumeMs) : nil,
+        useDotSeparator: false,
+        progressFraction: CinemaPlaybackFormatting.progressFraction(
+          resumeMs: resumeMs,
+          durationMs: durationMs,
+          playedPercentage: msDetail?.playedPercentage,
+          isPlayed: isPlayed
+        ),
+        resumeMs: resumeMs,
+        isPlayed: isPlayed
+      )
     }
   }
 
@@ -217,10 +300,20 @@ struct TVMediaDetailView: View {
         VStack(alignment: .leading, spacing: 34) {
           heroStage
 
+          // 多段分卷影片（CD1 / CD2 等）选段横栏
+          if !playableParts.isEmpty {
+            partsShelfSection
+          }
+
+          // 音乐专辑（MusicAlbum）曲目列表
+          if resolvedKind == .musicAlbum && !episodes.isEmpty {
+            albumTracksSection
+          }
+
           // 合集（BoxSet）内含影片海报墙
           if resolvedKind == .boxSet && !collectionItems.isEmpty {
             posterShelfSection(
-              title: "合集影片",
+              title: L10n.text("合集影片"),
               trailing: "共 \(TVFormatters.count(collectionItems.count)) 部",
               cards: collectionItems
             )
@@ -249,14 +342,14 @@ struct TVMediaDetailView: View {
           // 你可能喜欢（类似作品关联推荐）
           if !similarItems.isEmpty {
             posterShelfSection(
-              title: "你可能喜欢",
+              title: L10n.text("你可能喜欢"),
               trailing: "\(TVFormatters.count(similarItems.count)) 部推荐",
               cards: similarItems
             )
           }
 
           // 精简媒体规格条（分辨率 / 编码 / 码率 / 容器 / 体积）
-          if isMediaServerEntry, let source = activeMediaSource {
+          if isMediaServerEntry && resolvedKind != .musicAlbum, let source = activeMediaSource {
             techSpecsSection(source)
           }
         }
@@ -267,13 +360,21 @@ struct TVMediaDetailView: View {
     .onExitCommand {
       handleBackNavigation()
     }
-    .alert("取消订阅确认", isPresented: $confirmCancelSubscribe) {
-      Button("确认取消订阅", role: .destructive) {
+    .alert(L10n.text("取消订阅确认"), isPresented: $confirmCancelSubscribe) {
+      Button(L10n.text("确认取消订阅"), role: .destructive) {
         Task { await performCancelSubscribe() }
       }
-      Button("保留", role: .cancel) {}
+      Button(L10n.text("保留"), role: .cancel) {}
     } message: {
       Text("确定取消订阅《\(titleText)》吗？")
+    }
+    .sheet(item: $selectedCastTarget) { target in
+      TVActorWorksSheet(person: target.person) { selectedWork in
+        selectedCastTarget = nil
+        onOpenDetail(selectedWork)
+      }
+      .environmentObject(session)
+      .environmentObject(prefs)
     }
     .overlay(alignment: .bottom) {
       if let toastMessage {
@@ -284,6 +385,9 @@ struct TVMediaDetailView: View {
     .defaultFocus($heroFocus, .primary)
     .task(id: [card.id, session.activeAccount?.id.uuidString ?? ""]) {
       await loadDetail()
+    }
+    .task(id: "\(msDetail?.itemId ?? "")|\(activeMediaSource?.id ?? "")") {
+      await loadSelectedPartDetail()
     }
   }
 
@@ -296,7 +400,7 @@ struct TVMediaDetailView: View {
         Button {
           handleBackNavigation()
         } label: {
-          Label("返回", systemImage: "chevron.left")
+          Label(L10n.text("返回"), systemImage: "chevron.left")
         }
         .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 22, verticalPadding: 11))
 
@@ -339,8 +443,8 @@ struct TVMediaDetailView: View {
             .frame(width: 8, height: 8)
           Text(
             isMediaServerEntry
-              ? (resolvedServer.map(TVMediaAPI.displayServer) ?? "媒体库")
-              : (isSubscribed ? "已订阅" : "未入库 · 可订阅")
+              ? (resolvedServer.map(TVMediaAPI.displayServer) ?? L10n.text("媒体库"))
+              : (isSubscribed ? L10n.text("已订阅") : L10n.text("未入库 · 可订阅"))
           )
           .font(.system(size: 17, weight: .semibold))
           .foregroundStyle(Color.white.opacity(0.88))
@@ -392,26 +496,62 @@ struct TVMediaDetailView: View {
         .frame(maxWidth: 880, alignment: .leading)
 
       // 影院操作栏
+      let playState = primaryPlayPresentation
+      let canShowPrimaryPlay =
+        isMediaServerEntry && resolvedKind != .boxSet
+        && ((!isTVHierarchy && resolvedKind != .musicAlbum) || resolvedKind == .episode
+          || !episodes.isEmpty)
       HStack(spacing: 16) {
-        if isMediaServerEntry && resolvedKind != .boxSet
-          && ((!isTVHierarchy) || resolvedKind == .episode || !episodes.isEmpty)
-        {
+        if canShowPrimaryPlay {
           Button {
-            launchPrimaryPlayback()
+            launchPrimaryPlayback(startFromBeginning: false)
           } label: {
-            Label(primaryPlayTitle, systemImage: "play.fill")
+            HStack(spacing: 10) {
+              Image(systemName: "play.fill")
+              Text(playState.title)
+              if let tc = playState.timecode {
+                if playState.useDotSeparator {
+                  Text("·")
+                    .opacity(0.55)
+                }
+                Text(tc)
+                  .monospacedDigit()
+                  .opacity(0.78)
+              }
+            }
           }
           .buttonStyle(
-            TVPillButtonStyle(variant: .primary, horizontalPadding: 34, verticalPadding: 15)
+            TVPillButtonStyle(
+              variant: .primary,
+              horizontalPadding: 34,
+              verticalPadding: 15,
+              progressFraction: playState.progressFraction
+            )
           )
           .focused($heroFocus, equals: .primary)
+
+          if playState.resumeMs > 0 && !playState.isPlayed {
+            Button {
+              launchPrimaryPlayback(startFromBeginning: true)
+            } label: {
+              ZStack {
+                Image(systemName: "arrow.counterclockwise")
+                  .font(.system(size: 22, weight: .semibold))
+                Image(systemName: "play.fill")
+                  .font(.system(size: 8.5, weight: .bold))
+                  .offset(x: 0.8, y: 1.4)
+              }
+            }
+            .buttonStyle(TVIconCircleButtonStyle())
+            .accessibilityLabel(L10n.text("从头播放"))
+          }
         }
 
         if !isMediaServerEntry, let libraryMatch {
           Button {
             onOpenDetail(libraryMatch)
           } label: {
-            Label("打开媒体库", systemImage: "play.rectangle.fill")
+            Label(L10n.text("打开媒体库"), systemImage: "play.rectangle.fill")
           }
           .buttonStyle(
             TVPillButtonStyle(variant: .primary, horizontalPadding: 34, verticalPadding: 15)
@@ -419,13 +559,13 @@ struct TVMediaDetailView: View {
           .focused($heroFocus, equals: .primary)
         }
 
-        if effectiveMediaSources.count > 1 {
+        if effectiveMediaSources.count > 1 && resolvedKind != .musicAlbum {
           Button {
             let index = effectiveMediaSources.firstIndex { $0.id == activeMediaSource?.id } ?? 0
             selectedSourceIndex = (index + 1) % effectiveMediaSources.count
-            showToast("已切换版本：\(activeMediaSource?.name ?? "默认版本")")
+            showToast("已切换版本：\(activeMediaSource?.name ?? L10n.text("默认版本"))")
           } label: {
-            Text("版本 · \(activeMediaSource?.name ?? "切换")")
+            Text("\(L10n.text("版本")) · \(activeMediaSource?.name ?? L10n.text("切换"))")
           }
           .buttonStyle(
             TVPillButtonStyle(variant: .glass, horizontalPadding: 26, verticalPadding: 15))
@@ -436,7 +576,7 @@ struct TVMediaDetailView: View {
             Button {
               confirmCancelSubscribe = true
             } label: {
-              Label("取消订阅", systemImage: "bookmark.slash")
+              Label(L10n.text("取消订阅"), systemImage: "bookmark.slash")
             }
             .buttonStyle(
               TVPillButtonStyle(variant: .destructive, horizontalPadding: 26, verticalPadding: 15)
@@ -449,7 +589,10 @@ struct TVMediaDetailView: View {
             Button {
               Task { await performAddSubscribe() }
             } label: {
-              Label(resolvedKind == .season ? "订阅本季" : "添加订阅", systemImage: "plus")
+              Label(
+                resolvedKind == .season ? L10n.text("订阅本季") : L10n.text("添加订阅"),
+                systemImage: "plus"
+              )
             }
             .buttonStyle(
               TVPillButtonStyle(
@@ -466,32 +609,33 @@ struct TVMediaDetailView: View {
         }
 
         if isMediaServerEntry {
+          if resolvedKind != .boxSet && !resolvedKind.isMusic {
+            Button {
+              Task { await togglePlayed() }
+            } label: {
+              Image(systemName: isPlayed ? "checkmark.circle.fill" : "checkmark.circle")
+            }
+            .buttonStyle(
+              TVIconCircleButtonStyle(
+                activeTint: isPlayed ? Color(hex: 0x45DF84) : nil,
+                focusedActiveTint: isPlayed ? Color(hex: 0x168A4A) : nil
+              )
+            )
+            .accessibilityLabel(isPlayed ? L10n.text("取消已观看") : L10n.text("标记为已观看"))
+          }
+
           Button {
             Task { await toggleFavorite() }
           } label: {
             Image(systemName: isFavorited ? "heart.fill" : "heart")
-              .foregroundStyle(isFavorited ? Color(hex: 0xF58FBD) : .primary)
           }
           .buttonStyle(
-            TVPillButtonStyle(
-              variant: isFavorited ? .selected : .glass,
-              horizontalPadding: 20,
-              verticalPadding: 15
+            TVIconCircleButtonStyle(
+              activeTint: isFavorited ? Color(hex: 0xFF5A68) : nil,
+              focusedActiveTint: isFavorited ? Color(hex: 0xE0313F) : nil
             )
           )
-
-          if resolvedKind != .boxSet {
-            Button {
-              Task { await togglePlayed() }
-            } label: {
-              Label(
-                isPlayed ? "已看" : "标为已看",
-                systemImage: isPlayed ? "checkmark.circle.fill" : "checkmark.circle"
-              )
-            }
-            .buttonStyle(
-              TVPillButtonStyle(variant: .glass, horizontalPadding: 24, verticalPadding: 15))
-          }
+          .accessibilityLabel(isFavorited ? L10n.text("取消收藏") : L10n.text("收藏"))
         }
       }
       .padding(.top, 10)
@@ -507,6 +651,9 @@ struct TVMediaDetailView: View {
       msDetail?.yearText ?? parentSeriesDetail?.yearText ?? discoverDetail?.year?.value ?? card.year
     let genreLine = effectiveGenres.prefix(3).joined(separator: " / ")
     let countOrRuntime: String? = {
+      if resolvedKind == .musicAlbum, !episodes.isEmpty {
+        return "共 \(episodes.count) 首"
+      }
       if resolvedKind == .series, !seasons.isEmpty {
         return "共 \(seasons.count) 季"
       }
@@ -516,9 +663,12 @@ struct TVMediaDetailView: View {
       return msDetail?.formattedDuration
         ?? discoverDetail?.runtime.flatMap { $0 > 0 ? "\($0) 分钟" : nil }
     }()
-    let container = activeMediaSource?.container?.uppercased()
+    let container = resolvedKind == .musicAlbum ? nil : activeMediaSource?.container?.uppercased()
 
     var plainParts: [String] = []
+    if resolvedKind.isMusic, let artist = msDetail?.resolvedArtist, !artist.isEmpty {
+      plainParts.append(artist)
+    }
     if let year, !year.isEmpty { plainParts.append(year) }
     if !genreLine.isEmpty { plainParts.append(genreLine) }
     if let countOrRuntime, !countOrRuntime.isEmpty { plainParts.append(countOrRuntime) }
@@ -542,9 +692,9 @@ struct TVMediaDetailView: View {
         Text(part)
       }
 
-      if isMediaServerEntry && resolvedKind != .boxSet {
+      if isMediaServerEntry && resolvedKind != .boxSet && !resolvedKind.isMusic {
         if score != nil || !plainParts.isEmpty { metaDivider }
-        Text(isPlayed ? "已观看" : "未观看")
+        Text(isPlayed ? L10n.text("已观看") : L10n.text("未观看"))
           .foregroundStyle(isPlayed ? Color(hex: 0x8CF0B4) : Color.white.opacity(0.65))
       }
     }
@@ -707,20 +857,130 @@ struct TVMediaDetailView: View {
     }
   }
 
+  // MARK: - Multi-Part Segments & Music Album Tracklist
+
+  /// 展示按后端顺序排列的分卷片段，点击任意分段即可从该段开始顺序连播。
+  private var partsShelfSection: some View {
+    let parts = playableParts
+    return VStack(alignment: .leading, spacing: 18) {
+      TVSectionHeader(
+        title: L10n.text("选段"),
+        trailingText: "共 \(TVFormatters.count(parts.count)) 段 · 顺序连播"
+      )
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 22) {
+          ForEach(Array(parts.enumerated()), id: \.element.id) { index, part in
+            let cleanName = part.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let partLabel = (cleanName?.isEmpty == false) ? cleanName! : titleText
+            let durationText = part.durationMs.flatMap { $0 > 0 ? TVFormatters.duration(seconds: $0 / 1000) : nil }
+            Button {
+              launchMultipartPlayback(startingAt: index)
+            } label: {
+              HStack(spacing: 16) {
+                Image(systemName: "play.circle.fill")
+                  .font(.system(size: 26, weight: .semibold))
+                VStack(alignment: .leading, spacing: 4) {
+                  Text("第 \(index + 1) 段")
+                    .font(.system(size: 16, weight: .semibold))
+                    .opacity(0.72)
+                  Text(partLabel)
+                    .font(.system(size: 21, weight: .bold))
+                    .lineLimit(1)
+                }
+                if let durationText {
+                  Spacer(minLength: 12)
+                  Text(durationText)
+                    .font(.system(size: 17, weight: .medium, design: .monospaced))
+                    .opacity(0.72)
+                }
+              }
+              .padding(.horizontal, 26)
+              .padding(.vertical, 18)
+              .frame(minWidth: 300, alignment: .leading)
+            }
+            .buttonStyle(TVGlassRowButtonStyle(cornerRadius: 20, focusScale: 1.04))
+          }
+        }
+        .padding(.horizontal, 84)
+        .padding(.vertical, 16)
+      }
+    }
+  }
+
+  /// 10 英尺大屏音乐专辑曲目列表，点击任意曲目直接载入整张专辑队列并唤醒全屏 LRC 音乐播放器。
+  private var albumTracksSection: some View {
+    let albumArtist = msDetail?.resolvedArtist ?? card.subtitle ?? ""
+    return VStack(alignment: .leading, spacing: 18) {
+      TVSectionHeader(
+        title: L10n.text("曲目列表"),
+        trailingText: "共 \(TVFormatters.count(episodes.count)) 首"
+      )
+      LazyVStack(spacing: 14) {
+        ForEach(Array(episodes.enumerated()), id: \.element.itemId) { idx, track in
+          let trackNum = track.effectiveTrackNumber ?? (idx + 1)
+          let trackArtist = track.resolvedArtist
+          let showTrackArtist =
+            trackArtist != nil && !trackArtist!.isEmpty
+            && trackArtist!.caseInsensitiveCompare(albumArtist) != .orderedSame
+          Button {
+            playAlbumTrack(at: idx)
+          } label: {
+            HStack(spacing: 22) {
+              Text(String(format: "%02d", trackNum))
+                .font(.system(size: 20, weight: .semibold, design: .monospaced))
+                .opacity(0.65)
+                .frame(width: 44, alignment: .trailing)
+
+              VStack(alignment: .leading, spacing: 4) {
+                Text(track.title)
+                  .font(.system(size: 22, weight: .semibold))
+                  .lineLimit(1)
+                if showTrackArtist, let trackArtist {
+                  Text(trackArtist)
+                    .font(.system(size: 17, weight: .medium))
+                    .opacity(0.68)
+                    .lineLimit(1)
+                }
+              }
+
+              Spacer(minLength: 16)
+
+              if let duration = track.formattedTrackDuration {
+                Text(duration)
+                  .font(.system(size: 18, weight: .medium, design: .monospaced))
+                  .opacity(0.70)
+              }
+
+              Image(systemName: "play.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .opacity(0.82)
+            }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 18)
+          }
+          .buttonStyle(TVGlassRowButtonStyle(cornerRadius: 18, focusScale: 1.02))
+        }
+      }
+      .padding(.horizontal, 84)
+    }
+  }
+
   // MARK: - Cast & Tech Specs
 
-  /// 呈现当前作品的演职人员。
+  /// 呈现当前作品的演职人员，点击任意演职员可展开其作品检索面板。
   private func castSection(_ actors: [MediaServerPersonDTO]) -> some View {
     VStack(alignment: .leading, spacing: 18) {
-      TVSectionHeader(title: "演职人员")
+      TVSectionHeader(title: L10n.text("演职人员"))
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 28) {
-          ForEach(actors.prefix(12), id: \.name) { person in
+          ForEach(actors.prefix(12), id: \.stableID) { person in
             TVCastPersonCard(
               person: person,
               authToken: session.activeToken,
               instanceOrigin: session.activeOrigin
-            )
+            ) {
+              selectedCastTarget = SelectedCastTarget(person: person)
+            }
           }
         }
         .padding(.horizontal, 84)
@@ -761,7 +1021,7 @@ struct TVMediaDetailView: View {
     }
 
     return VStack(alignment: .leading, spacing: 18) {
-      TVSectionHeader(title: "媒体规格")
+      TVSectionHeader(title: L10n.text("媒体规格"))
       HStack(spacing: 0) {
         ForEach(Array(items.prefix(6).enumerated()), id: \.offset) { idx, spec in
           if idx > 0 {
@@ -877,8 +1137,8 @@ struct TVMediaDetailView: View {
     onOpenDetail(seasonCard)
   }
 
-  /// 选集使用该集断点，并将播放页选版传给会话解析器。
-  private func playEpisode(at idx: Int) {
+  /// 选集使用该集断点，并将播放页选版传给会话解析器；`startFromBeginning` 为真时强制从零起播。
+  private func playEpisode(at idx: Int, startFromBeginning: Bool = false) {
     guard episodes.indices.contains(idx) else { return }
     let ep = episodes[idx]
     let showName =
@@ -903,16 +1163,95 @@ struct TVMediaDetailView: View {
         artworkURL: ep.thumb ?? ep.poster ?? backdropRaw,
         queue: queue,
         currentIndex: idx,
-        startPositionMs: ep.resumePositionMs ?? 0,
+        startPositionMs: startFromBeginning ? 0 : (ep.resumePositionMs ?? 0),
+        startFromBeginning: startFromBeginning,
         edition: playbackEdition
       )
     )
   }
 
-  /// 主播放按钮和直接选集共用选版逻辑。
-  private func launchPrimaryPlayback() {
+  /// 播放专辑曲目队列，并按当前路由无缝呈现全屏歌词音乐播放器。
+  private func playAlbumTrack(at idx: Int) {
+    guard episodes.indices.contains(idx) else { return }
+    let tracks = TVMusicTrackMapper.mapAlbumTracks(
+      episodes,
+      albumTitle: msDetail?.album ?? titleText,
+      fallbackArtist: msDetail?.resolvedArtist ?? card.subtitle ?? "",
+      fallbackCoverURL: msDetail?.poster ?? card.posterURL ?? backdropRaw,
+      fallbackServer: resolvedServer
+    )
+    guard tracks.indices.contains(idx) else { return }
+    if let onPlayMusic {
+      onPlayMusic(tracks, idx)
+    } else {
+      TVMusicPlayerController.shared.play(track: tracks[idx], in: tracks, index: idx)
+    }
+  }
+
+  /// 播放单个音频条目，直接进入全屏 LRC 音乐播放器。
+  private func playSingleAudioItem() {
+    guard case .mediaServer(let srv, let id) = card.source else { return }
+    let track = TVMusicTrack(
+      id: id,
+      title: titleText,
+      artist: msDetail?.resolvedArtist ?? card.subtitle ?? "",
+      album: msDetail?.album ?? titleText,
+      coverURL: msDetail?.poster ?? card.posterURL ?? backdropRaw,
+      durationSec: msDetail?.durationMs.map { $0 / 1000 },
+      streamServer: msDetail?.server ?? srv,
+      isPlayable: true
+    )
+    if let onPlayMusic {
+      onPlayMusic([track], 0)
+    } else {
+      TVMusicPlayerController.shared.play(track: track, in: [track], index: 0)
+    }
+  }
+
+  /// 按分卷队列从指定分段起播，并保留后续分段自动衔接。
+  private func launchMultipartPlayback(startingAt index: Int, startFromBeginning: Bool = false) {
+    guard let detail = partDetail ?? msDetail else { return }
+    let queue = TVPlaybackQueueItem.multipartQueue(
+      from: detail,
+      title: titleText,
+      fallbackServer: resolvedServer,
+      artworkURL: backdropRaw
+    )
+    guard queue.indices.contains(index) else { return }
+    let current = queue[index]
+    onPlayItem(
+      TVPlaybackRequest(
+        itemID: current.itemID,
+        server: current.server,
+        title: current.title,
+        subtitle: current.subtitle,
+        artworkURL: current.artworkURL,
+        queue: queue,
+        currentIndex: index,
+        startPositionMs: startFromBeginning ? 0 : current.startPositionMs,
+        startFromBeginning: startFromBeginning,
+        edition: playbackEdition,
+        mediaSourceID: current.mediaSourceID
+      )
+    )
+  }
+
+  /// 主播放按钮和直接选集共用选版逻辑；音乐专辑与多段分卷自动进入各自专用播放队列。
+  private func launchPrimaryPlayback(startFromBeginning: Bool = false) {
+    if resolvedKind == .musicAlbum, !episodes.isEmpty {
+      playAlbumTrack(at: 0)
+      return
+    }
+    if resolvedKind == .audio {
+      playSingleAudioItem()
+      return
+    }
+    if !playableParts.isEmpty {
+      launchMultipartPlayback(startingAt: 0, startFromBeginning: startFromBeginning)
+      return
+    }
     if resolvedKind == .series || resolvedKind == .season, !episodes.isEmpty {
-      playEpisode(at: nextUpEpisodeIndex)
+      playEpisode(at: nextUpEpisodeIndex, startFromBeginning: startFromBeginning)
       return
     }
     guard case .mediaServer(let srv, let id) = card.source else { return }
@@ -934,10 +1273,30 @@ struct TVMediaDetailView: View {
           )
         ],
         currentIndex: 0,
-        startPositionMs: msDetail?.resumePositionMs ?? 0,
+        startPositionMs: startFromBeginning ? 0 : (msDetail?.resumePositionMs ?? 0),
+        startFromBeginning: startFromBeginning,
         edition: playbackEdition
       )
     )
+  }
+
+  /// 随已选版本刷新对应条目的分卷详情，避免将主版本分卷误接到其他版本之后。
+  private func loadSelectedPartDetail() async {
+    guard let detail = msDetail else {
+      partDetail = nil
+      return
+    }
+    let targetID = MediaServerMultipart.detailItemID(
+      itemID: detail.itemId, sourceID: activeMediaSource?.id, serverType: detail.serverType)
+    if targetID == detail.itemId {
+      partDetail = detail
+      return
+    }
+    guard let api = TVMediaAPI.current(),
+      let loaded = try? await api.fetchMediaServerDetail(server: resolvedServer, itemID: targetID),
+      !Task.isCancelled
+    else { return }
+    partDetail = loaded
   }
 
   // MARK: - Data Loading (Aligned with iOS NativeMediaServerDetailPage)
@@ -946,6 +1305,7 @@ struct TVMediaDetailView: View {
   private func loadDetail() async {
     guard !Task.isCancelled else { return }
     msDetail = nil
+    partDetail = nil
     parentSeriesDetail = nil
     libraryMatch = nil
     discoverDetail = nil
@@ -1191,7 +1551,7 @@ struct TVMediaDetailView: View {
     do {
       let createdID = try await api.addSubscription(
         name: baseTitle,
-        mediaType: isTVHierarchy ? "电视剧" : "电影",
+        mediaType: resolvedKind.isMusic ? "音乐" : (isTVHierarchy ? "电视剧" : "电影"),
         year: msDetail?.yearText ?? parentSeriesDetail?.yearText ?? discoverDetail?.year?.value
           ?? card.year,
         season: msDetail?.seasonNumber ?? card.seasonNumber ?? (isTVHierarchy ? 1 : nil),
@@ -1250,55 +1610,195 @@ struct TVMediaDetailView: View {
   }
 }
 
-/// 可遥控器聚焦的演职人员卡片：确保演职人员横栏支持 D-pad 浏览并在聚焦时提供光学缩放高亮。
-/// 适配电视焦点导航的演职员卡片。
+/// 演职员头像卡片专用焦点按钮样式：聚焦时圆环高亮并缩放（自动遵循系统减弱动态效果偏好）。
+private struct TVCastPersonButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    Wrapper(configuration: configuration)
+  }
+
+  private struct Wrapper: View {
+    let configuration: Configuration
+    @Environment(\.isFocused) private var isFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+      configuration.label
+        .scaleEffect(
+          configuration.isPressed
+            ? (reduceMotion ? 1.0 : 0.96)
+            : (isFocused && !reduceMotion ? 1.08 : 1.0)
+        )
+        .animation(
+          reduceMotion ? .easeInOut(duration: 0.12) : .spring(response: 0.24, dampingFraction: 0.80),
+          value: isFocused
+        )
+    }
+  }
+}
+
+/// 可遥控器聚焦并点击检索相关作品的演职人员卡片。
 private struct TVCastPersonCard: View {
   let person: MediaServerPersonDTO
   let authToken: String?
   let instanceOrigin: WebOrigin?
+  let action: () -> Void
   @FocusState private var isFocused: Bool
 
   var body: some View {
-    VStack(spacing: 12) {
-      TVRemoteImage(
-        url: TVMediaAPI.imageURL(raw: person.image, maxWidth: 240),
-        authToken: authToken,
-        instanceOrigin: instanceOrigin,
-        fallbackIcon: "person.fill"
-      )
-      .frame(width: 122, height: 122)
-      .clipShape(Circle())
-      .overlay {
-        Circle()
-          .strokeBorder(
-            isFocused ? Color.white.opacity(0.95) : Color.white.opacity(0.16),
-            lineWidth: isFocused ? 3.0 : 0.75
-          )
-      }
-      .shadow(
-        color: Color.black.opacity(isFocused ? 0.62 : 0.40),
-        radius: isFocused ? 22 : 14,
-        y: isFocused ? 10 : 6
-      )
+    Button(action: action) {
+      VStack(spacing: 12) {
+        TVRemoteImage(
+          url: TVMediaAPI.imageURL(raw: person.image, maxWidth: 240),
+          authToken: authToken,
+          instanceOrigin: instanceOrigin,
+          fallbackIcon: "person.fill"
+        )
+        .frame(width: 122, height: 122)
+        .clipShape(Circle())
+        .overlay {
+          Circle()
+            .strokeBorder(
+              isFocused ? Color.white.opacity(0.95) : Color.white.opacity(0.16),
+              lineWidth: isFocused ? 3.0 : 0.75
+            )
+        }
+        .shadow(
+          color: Color.black.opacity(isFocused ? 0.62 : 0.40),
+          radius: isFocused ? 22 : 14,
+          y: isFocused ? 10 : 6
+        )
 
-      VStack(spacing: 4) {
-        Text(person.name)
-          .font(.system(size: 18, weight: isFocused ? .bold : .semibold))
-          .foregroundStyle(isFocused ? .white : Color.white.opacity(0.92))
-          .lineLimit(1)
-        if let role = person.role, !role.isEmpty {
-          Text(role)
-            .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(isFocused ? Color.white.opacity(0.86) : Color.white.opacity(0.70))
+        VStack(spacing: 4) {
+          Text(person.name)
+            .font(.system(size: 18, weight: isFocused ? .bold : .semibold))
+            .foregroundStyle(isFocused ? .white : Color.white.opacity(0.92))
             .lineLimit(1)
+          if let role = person.role, !role.isEmpty {
+            Text(role)
+              .font(.system(size: 16, weight: .medium))
+              .foregroundStyle(isFocused ? Color.white.opacity(0.86) : Color.white.opacity(0.70))
+              .lineLimit(1)
+          }
         }
       }
+      .frame(width: 148)
+      .padding(.vertical, 8)
     }
-    .frame(width: 148)
-    .padding(.vertical, 8)
-    .scaleEffect(isFocused ? 1.08 : 1.0)
-    .animation(.spring(response: 0.24, dampingFraction: 0.80), value: isFocused)
-    .focusable(true)
+    .buttonStyle(TVCastPersonButtonStyle())
     .focused($isFocused)
+  }
+}
+
+/// 演职人员相关作品检索浮层：并发检索媒体库与可订阅发现源，点击任意作品可继续深入详情。
+private struct TVActorWorksSheet: View {
+  let person: MediaServerPersonDTO
+  let onOpenDetail: (TVMediaCard) -> Void
+
+  @Environment(\.dismiss) private var dismiss
+  @EnvironmentObject private var session: TVSessionManager
+  @EnvironmentObject private var prefs: TVPreferencesStore
+
+  @State private var libraryWorks: [TVMediaCard] = []
+  @State private var discoverWorks: [TVMediaCard] = []
+  @State private var isLoading = true
+
+  private let columns = Array(
+    repeating: GridItem(.flexible(), spacing: 28, alignment: .top), count: 5)
+
+  private var mergedWorks: [TVMediaCard] {
+    var seen = Set<String>()
+    var combined: [TVMediaCard] = []
+    for card in libraryWorks + discoverWorks {
+      if seen.insert(card.id).inserted {
+        combined.append(card)
+      }
+    }
+    return combined
+  }
+
+  var body: some View {
+    ZStack {
+      TVAmbientBackground()
+
+      VStack(alignment: .leading, spacing: 28) {
+        HStack(spacing: 22) {
+          TVRemoteImage(
+            url: TVMediaAPI.imageURL(raw: person.image, maxWidth: 240),
+            authToken: session.activeToken,
+            instanceOrigin: session.activeOrigin,
+            fallbackIcon: "person.fill"
+          )
+          .frame(width: 88, height: 88)
+          .clipShape(Circle())
+
+          VStack(alignment: .leading, spacing: 6) {
+            Text(person.name)
+              .font(.system(size: 38, weight: .bold))
+              .foregroundStyle(.white)
+            if let role = person.role, !role.isEmpty {
+              Text(role)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.72))
+            }
+          }
+
+          Spacer()
+
+          Button(L10n.text("关闭")) {
+            dismiss()
+          }
+          .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 26, verticalPadding: 12))
+        }
+
+        if isLoading {
+          HStack(spacing: 14) {
+            ProgressView().tint(.white)
+            Text(L10n.text("正在检索相关作品…"))
+              .font(.system(size: 22))
+              .foregroundStyle(Color.white.opacity(0.72))
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if mergedWorks.isEmpty {
+          TVEmptyStateView(
+            icon: "person.crop.rectangle.stack",
+            title: L10n.text("未找到相关作品"),
+            message: "媒体库与发现源中暂未检索到与「\(person.name)」匹配的作品。"
+          )
+        } else {
+          ScrollView(.vertical, showsIndicators: false) {
+            LazyVGrid(columns: columns, spacing: 36) {
+              ForEach(mergedWorks) { item in
+                TVPosterCardView(
+                  card: item,
+                  width: 248,
+                  badgeOverride: item.isInLibrary ? (L10n.text("媒体库"), .success) : nil
+                ) {
+                  onOpenDetail(item)
+                }
+              }
+            }
+            .padding(.vertical, 16)
+          }
+        }
+      }
+      .padding(.horizontal, 84)
+      .padding(.vertical, 54)
+    }
+    .task(id: person.stableID) {
+      await loadWorks()
+    }
+  }
+
+  /// 并发检索媒体库与在线发现中与演职员姓名匹配的作品。
+  private func loadWorks() async {
+    isLoading = true
+    defer { isLoading = false }
+    guard let api = TVMediaAPI.current() else { return }
+    async let lib = (try? api.searchMediaServer(title: person.name)) ?? []
+    async let disc = (try? api.searchDiscoverMedia(title: person.name)) ?? []
+    let (l, d) = await (lib, disc)
+    guard !Task.isCancelled else { return }
+    libraryWorks = l
+    discoverWorks = d
   }
 }

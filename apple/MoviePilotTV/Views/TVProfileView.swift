@@ -1,3 +1,4 @@
+import MoviePilotCore
 import SwiftUI
 
 /// 无边框圆形头像焦点样式（彻底去除矩形外框）：聚焦时圆盘悬浮放大并泛起柔和光学光晕。
@@ -12,10 +13,15 @@ private struct TVCircularAvatarStyle: ButtonStyle {
     let configuration: Configuration
     let isActive: Bool
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
       configuration.label
-        .scaleEffect(configuration.isPressed ? 0.96 : (isFocused ? 1.12 : 1.0))
+        .scaleEffect(
+          configuration.isPressed
+            ? (reduceMotion ? 1.0 : 0.96)
+            : (isFocused && !reduceMotion ? 1.12 : 1.0)
+        )
         .shadow(
           color: Color.black.opacity(isFocused ? 0.62 : 0.34),
           radius: isFocused ? 36 : 16,
@@ -39,8 +45,11 @@ private struct TVCircularAvatarStyle: ButtonStyle {
               .padding(-8)
           }
         }
-        .animation(.spring(response: 0.26, dampingFraction: 0.80), value: isFocused)
-        .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
+        .animation(
+          reduceMotion ? .easeInOut(duration: 0.12) : .spring(response: 0.26, dampingFraction: 0.80),
+          value: isFocused
+        )
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: configuration.isPressed)
     }
   }
 }
@@ -71,10 +80,10 @@ struct TVProfileView: View {
 
       VStack(spacing: 56) {
         VStack(spacing: 12) {
-          Text("谁正在观看？")
+          Text(L10n.text("谁正在观看？"))
             .font(.system(size: 56, weight: .bold))
             .foregroundStyle(.white)
-          Text("选择成员以载入独立的观看进度、收藏与订阅列表")
+          Text(L10n.text("选择成员以载入独立的观看进度、收藏与订阅列表"))
             .font(.system(size: 23))
             .foregroundStyle(Color.white.opacity(0.58))
         }
@@ -94,7 +103,7 @@ struct TVProfileView: View {
         .frame(maxWidth: .infinity)
 
         if session.isAuthenticated {
-          Button("返回影院") {
+          Button(L10n.text("返回影院")) {
             session.closeProfileSwitcher()
           }
           .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 34, verticalPadding: 14))
@@ -142,8 +151,8 @@ struct TVProfileView: View {
 
       // 添加新账号（Liquid Glass 透明圆盘）
       ProfileAvatarItem(
-        title: "添加账号",
-        subtitle: "扫码或局域网连接",
+        title: L10n.text("添加账号"),
+        subtitle: L10n.text("扫码或局域网连接"),
         isActive: false
       ) {
         session.beginAddAccount()
@@ -176,6 +185,7 @@ private struct ProfileAvatarItem<Content: View>: View {
   let action: () -> Void
   @ViewBuilder let content: () -> Content
 
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var isFocused: Bool
 
   var body: some View {
@@ -195,8 +205,10 @@ private struct ProfileAvatarItem<Content: View>: View {
           .font(.system(size: 18, weight: .medium))
           .foregroundStyle(isFocused ? Color.white.opacity(0.76) : Color.white.opacity(0.46))
       }
-      .offset(y: isFocused ? 10 : 0)
-      .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isFocused)
+      .offset(y: (isFocused && !reduceMotion) ? 10 : 0)
+      .animation(
+        reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: isFocused
+      )
     }
   }
 }

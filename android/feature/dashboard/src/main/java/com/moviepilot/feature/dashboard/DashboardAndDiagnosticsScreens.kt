@@ -36,6 +36,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Book
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Book
@@ -59,8 +61,11 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
@@ -69,8 +74,10 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
@@ -110,6 +117,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -118,11 +126,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -153,6 +163,7 @@ import com.moviepilot.designsystem.NativeSectionHeader
 import com.moviepilot.designsystem.NativeSettingsDivider
 import com.moviepilot.designsystem.NativeSettingsItemRow
 import com.moviepilot.designsystem.SkeletonCardStyle
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.designsystem.rememberMoviePilotStrings
 import com.moviepilot.medal3d.CommunityProfile
 import com.moviepilot.medal3d.NativeCommunityMedalsWidget
@@ -162,12 +173,15 @@ import com.moviepilot.pluginhost.parseNativePluginDocument
 import com.moviepilot.rustbridge.DashboardResourceSessionSnapshot
 import com.moviepilot.rustbridge.DashboardSessionSnapshot
 import com.moviepilot.rustbridge.DashboardStatsDto
+import com.moviepilot.rustbridge.EpisodeFormatRuleDto
+import com.moviepilot.rustbridge.FilterRuleGroupDto
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.NetTestResultDto
 import com.moviepilot.rustbridge.NetTestTargetDto
 import com.moviepilot.rustbridge.PluginDashboardMetaDto
 import com.moviepilot.rustbridge.RecognizeResultDto
+import com.moviepilot.rustbridge.RuleTestResultDto
 import com.moviepilot.rustbridge.ScheduledServiceDto
 import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.SystemMessageDto
@@ -178,6 +192,7 @@ import com.moviepilot.rustbridge.allowsManagement
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -601,6 +616,14 @@ fun DashboardScreen(
                 isSuperuser = it.identity.isSuperuser,
                 originCookies = repository.exportOriginCookieEntries(),
                 cloudflareAccessToken = repository.buildPlaybackHeaders(it.serverUrl)["cf-access-token"],
+                userLevel = it.identity.level,
+                permissions = mapOf(
+                    "discovery" to it.permissions.discovery,
+                    "search" to it.permissions.search,
+                    "subscribe" to it.permissions.subscribe,
+                    "manage" to it.permissions.manage,
+                    "admin" to it.permissions.admin,
+                ),
             )
         }
     }
@@ -753,7 +776,7 @@ fun DashboardScreen(
                         val ratio = if (stats.totalBytes > 0) (stats.usedBytes / stats.totalBytes).toFloat().coerceIn(0f, 1f) else 0f
                         val freeBytes = (stats.totalBytes - stats.usedBytes).coerceAtLeast(0.0)
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            NativeSectionHeader(title = "存储空间", subtitle = "服务器")
+                            NativeSectionHeader(title = moviePilotText("存储空间"), subtitle = moviePilotText("服务器"))
                             CinematicPanel(padding = 18.dp) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -797,8 +820,8 @@ fun DashboardScreen(
                                             fontSize = 18.sp,
                                             fontWeight = FontWeight.Bold,
                                         )
-                                        Text("已用 / 总容量", color = colors.textSecondary, fontSize = 13.sp)
-                                        Text("剩余 ${formatStorage(freeBytes)}", color = colors.success, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(moviePilotText("已用 / 总容量"), color = colors.textSecondary, fontSize = 13.sp)
+                                        Text("${moviePilotText("剩余")} ${formatStorage(freeBytes)}", color = colors.success, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -808,7 +831,7 @@ fun DashboardScreen(
                         val downloaderActive = resourcesActive && includeDownloader
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             NativeSectionHeader(
-                                title = "下载器",
+                                title = moviePilotText("下载器"),
                                 subtitle = dashboardDownloaderHeaderLabel(
                                     downloadSpeed = resourceState.downloadSpeed,
                                     uploadSpeed = resourceState.uploadSpeed,
@@ -819,14 +842,14 @@ fun DashboardScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         SpeedSubBox(
-                                            label = "下载速度",
+                                            label = moviePilotText("下载速度"),
                                             icon = Icons.Rounded.ArrowDownward,
                                             tint = colors.success,
                                             modifier = Modifier.weight(1f),
                                             reading = resourceState.downloadSpeed,
                                         )
                                         SpeedSubBox(
-                                            label = "上传速度",
+                                            label = moviePilotText("上传速度"),
                                             icon = Icons.Rounded.ArrowUpward,
                                             tint = colors.info,
                                             modifier = Modifier.weight(1f),
@@ -837,7 +860,7 @@ fun DashboardScreen(
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Icon(Icons.Rounded.CloudDownload, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(15.dp))
                                             Text(
-                                                "累计下载 ${dashboardDownloaderTotalLabel(resourceState.totalDownloadBytes.value)}",
+                                                "${moviePilotText("累计下载")} ${dashboardDownloaderTotalLabel(resourceState.totalDownloadBytes.value)}",
                                                 color = colors.textSecondary,
                                                 fontSize = 12.sp,
                                             )
@@ -857,7 +880,7 @@ fun DashboardScreen(
                     }
                     "cpu" -> {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            NativeSectionHeader(title = "CPU 占用")
+                            NativeSectionHeader(title = moviePilotText("CPU 占用"))
                             CinematicPanel(padding = 16.dp, showsShadow = false) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(
@@ -886,7 +909,7 @@ fun DashboardScreen(
                     }
                     "memory" -> {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            NativeSectionHeader(title = "内存占用")
+                            NativeSectionHeader(title = moviePilotText("内存占用"))
                             CinematicPanel(padding = 16.dp, showsShadow = false) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(dashboardResourcePercentLabel(resourceState.memory.value), color = colors.accent, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
@@ -1127,6 +1150,16 @@ fun DashboardScreen(
                                 subtitle = membersSub,
                                 icon = Icons.Outlined.Group,
                                 highlightBadge = pendingAuthCount > 0,
+                                onClick = onOpenMembersAndAuth,
+                            ),
+                        )
+                    } else {
+                        add(
+                            MineOperationRowEntry(
+                                id = "channel_auth",
+                                title = strings.text("渠道授权"),
+                                subtitle = strings.text("机器人私聊绑定与授权"),
+                                icon = Icons.Outlined.Group,
                                 onClick = onOpenMembersAndAuth,
                             ),
                         )
@@ -1630,7 +1663,7 @@ fun DashboardScreen(
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowUpward,
-                                        contentDescription = "上移",
+                                        contentDescription = moviePilotText("上移"),
                                         tint = if (visibleIdx > 0) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -1651,7 +1684,7 @@ fun DashboardScreen(
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowDownward,
-                                        contentDescription = "下移",
+                                        contentDescription = moviePilotText("下移"),
                                         tint = if (visibleIdx < editableModules.lastIndex) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -1822,7 +1855,7 @@ private fun MinePipelineHorizontalCard(
         ) {
             Icon(
                 imageVector = entry.icon,
-                contentDescription = null,
+                contentDescription = entry.title,
                 tint = entry.iconTint,
                 modifier = Modifier.size(26.dp),
             )
@@ -1878,7 +1911,7 @@ private fun MinePipelineCompactCard(
         ) {
             Icon(
                 imageVector = entry.icon,
-                contentDescription = null,
+                contentDescription = entry.title,
                 tint = entry.iconTint,
                 modifier = Modifier.size(26.dp),
             )
@@ -2481,7 +2514,7 @@ private fun resolveModuleLogoKind(mod: SystemModuleStatusDto): Pair<String, Stri
  * - `定时服务`：`GET /api/v1/dashboard/schedule` + `/api/v1/system/runscheduler`；
  * - `词表`：5 类识别/屏蔽/剧集规则词表读取与保存。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ShortcutsDiagnosticsScreen(
     repository: MoviePilotRepository,
@@ -2513,12 +2546,16 @@ fun ShortcutsDiagnosticsScreen(
         activeTool == "词表" -> strings.text("词表管理")
         else -> strings.text(activeTool)
     }
+    val clipboardManager = LocalClipboardManager.current
     var services by remember { mutableStateOf<List<ScheduledServiceDto>>(emptyList()) }
     var isLoadingServices by remember { mutableStateOf(false) }
+    val triggeringJobIds = remember { mutableStateMapOf<String, Boolean>() }
     var liveLogs by remember { mutableStateOf<List<String>>(emptyList()) }
     var logLevelFilter by remember { mutableStateOf("全部") }
     var logKeyword by remember { mutableStateOf("") }
     var isRefreshingLogs by remember { mutableStateOf(false) }
+    var logFollowEnabled by remember { mutableStateOf(true) }
+    val logListState = rememberLazyListState()
 
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     // 健康检查真实状态
@@ -2528,14 +2565,24 @@ fun ShortcutsDiagnosticsScreen(
     }
     var isLoadingModules by remember { mutableStateOf(false) }
     var isTestingAllModules by remember { mutableStateOf(false) }
+    var hasAutoTestedModules by remember { mutableStateOf(false) }
+    var healthStatusFilter by remember { mutableStateOf("全部") }
     val testingModuleIds = remember { mutableStateMapOf<String, Boolean>() }
 
-    // 名称识别真实状态
+    // 名称识别与过滤规则测试真实状态
+    var recognizeSubMode by remember { mutableStateOf("名称识别") }
     var recognizeTitle by remember { mutableStateOf("") }
     var recognizeSubtitle by remember { mutableStateOf("") }
+    var recognizeCustomWords by remember { mutableStateOf("") }
     var isRecognizing by remember { mutableStateOf(false) }
     var recognizeResult by remember { mutableStateOf<RecognizeResultDto?>(null) }
     var recognizeError by remember { mutableStateOf<String?>(null) }
+    var ruleGroups by remember { mutableStateOf<List<FilterRuleGroupDto>>(emptyList()) }
+    var isLoadingRuleGroups by remember { mutableStateOf(false) }
+    var selectedRuleGroupName by remember { mutableStateOf("") }
+    var ruleTestResult by remember { mutableStateOf<RuleTestResultDto?>(null) }
+    var ruleTestError by remember { mutableStateOf<String?>(null) }
+    var isRunningRuleTest by remember { mutableStateOf(false) }
 
     // 网络测试真实状态（严格对齐 iOS `nettestContent`：拉取服务端目标清单并逐项测速）
     var netTargets by remember { mutableStateOf<List<NetTestTargetDto>>(emptyList()) }
@@ -2547,6 +2594,11 @@ fun ShortcutsDiagnosticsScreen(
     var activeWordTab by remember { mutableStateOf("识别词") }
     val wordDrafts = remember { mutableStateMapOf<String, String>() }
     var wordEditorText by remember { mutableStateOf("") }
+    var episodeRules by remember { mutableStateOf<List<EpisodeFormatRuleDto>>(emptyList()) }
+    var hasLoadedEpisodeRules by remember { mutableStateOf(false) }
+    var editingEpisodeRuleIndex by remember { mutableStateOf<Int?>(null) }
+    var editingEpisodeRuleDraft by remember { mutableStateOf<EpisodeFormatRuleDto?>(null) }
+    var isSavingWords by remember { mutableStateOf(false) }
     var isLoadingWords by remember { mutableStateOf(false) }
     var guideExpanded by remember { mutableStateOf(false) }
     var saveMsg by remember { mutableStateOf<String?>(null) }
@@ -2683,10 +2735,21 @@ fun ShortcutsDiagnosticsScreen(
 
     LaunchedEffect(activeTool) {
         when (activeTool) {
-            "健康检查" -> if (visibleSystemModules.isEmpty()) {
-                isLoadingModules = true
-                reloadSystemModules()
-                isLoadingModules = false
+            "健康检查" -> {
+                if (visibleSystemModules.isEmpty()) {
+                    isLoadingModules = true
+                    reloadSystemModules()
+                    isLoadingModules = false
+                }
+                if (!hasAutoTestedModules && visibleSystemModules.isNotEmpty() && !isTestingAllModules) {
+                    hasAutoTestedModules = true
+                    isTestingAllModules = true
+                    try {
+                        visibleSystemModules.forEach { mod -> testSingleModule(mod.id) }
+                    } finally {
+                        isTestingAllModules = false
+                    }
+                }
             }
             "定时服务" -> {
                 if (services.isEmpty()) isLoadingServices = true
@@ -2719,19 +2782,62 @@ fun ShortcutsDiagnosticsScreen(
             }
         }
     }
+    LaunchedEffect(activeTool, recognizeSubMode) {
+        if (activeTool == "名称识别" && recognizeSubMode == "过滤规则测试" && ruleGroups.isEmpty() && !isLoadingRuleGroups) {
+            isLoadingRuleGroups = true
+            val loaded = runCatching { repository.fetchSubscriptionRuleOptions().orEmpty() }.getOrDefault(emptyList())
+            ruleGroups = loaded
+            if (selectedRuleGroupName.isBlank() && loaded.isNotEmpty()) {
+                selectedRuleGroupName = loaded.first().name
+            }
+            isLoadingRuleGroups = false
+        }
+    }
+    // 实时日志 3.5s 轮询（仅在「实时日志」且开启「跟随中」时生效）
+    LaunchedEffect(activeTool, logFollowEnabled) {
+        if (activeTool == "实时日志" && logFollowEnabled) {
+            while (true) {
+                delay(3_500L)
+                val latest = repository.fetchSystemLogs(150)
+                if (latest.isNotEmpty()) {
+                    liveLogs = latest
+                }
+            }
+        }
+    }
+    // 用户手动向下翻看历史日志时自动暂停「跟随中」，避免阅读被打断
+    LaunchedEffect(activeTool, logListState) {
+        if (activeTool == "实时日志") {
+            snapshotFlow { logListState.isScrollInProgress to logListState.firstVisibleItemIndex }
+                .collect { (scrolling, firstVisible) ->
+                    if (scrolling && firstVisible > 1 && logFollowEnabled) {
+                        logFollowEnabled = false
+                    }
+                }
+        }
+    }
     LaunchedEffect(activeWordTab, activeTool) {
         if (activeTool == "词表") {
-            val cached = wordDrafts[activeWordTab]
-            if (cached != null) {
-                wordEditorText = cached
-                isLoadingWords = false
+            if (currentWordMeta.key == "EpisodeFormatRuleTable") {
+                if (!hasLoadedEpisodeRules) {
+                    isLoadingWords = true
+                    episodeRules = repository.fetchEpisodeFormatRules()
+                    hasLoadedEpisodeRules = true
+                    isLoadingWords = false
+                }
             } else {
-                isLoadingWords = true
-                val list = repository.fetchCustomWordList(currentWordMeta.key)
-                val joined = list.joinToString("\n")
-                wordDrafts[activeWordTab] = joined
-                wordEditorText = joined
-                isLoadingWords = false
+                val cached = wordDrafts[activeWordTab]
+                if (cached != null) {
+                    wordEditorText = cached
+                    isLoadingWords = false
+                } else {
+                    isLoadingWords = true
+                    val list = repository.fetchCustomWordList(currentWordMeta.key)
+                    val joined = list.joinToString("\n")
+                    wordDrafts[activeWordTab] = joined
+                    wordEditorText = joined
+                    isLoadingWords = false
+                }
             }
         }
     }
@@ -2758,11 +2864,26 @@ fun ShortcutsDiagnosticsScreen(
                 {
                     Surface(
                         onClick = {
-                            val lines = wordEditorText.lines().map { it.trim() }.filter { it.isNotBlank() }
-                            val body = lines.joinToString(",", "[", "]") { "\"${it.replace("\"", "\\\"")}\"" }
+                            if (isSavingWords) return@Surface
                             scope.launch {
-                                val ok = repository.saveSettingValue(currentWordMeta.key, body)
-                                saveMsg = if (ok) "已保存「$activeWordTab」(${lines.size} 条)" else "保存失败，请重试"
+                                isSavingWords = true
+                                try {
+                                    if (currentWordMeta.key == "EpisodeFormatRuleTable") {
+                                        val ok = repository.saveEpisodeFormatRules(episodeRules)
+                                        saveMsg = if (ok) {
+                                            "已保存「$activeWordTab」(${episodeRules.size} 条结构化规则)"
+                                        } else {
+                                            "保存失败，请重试"
+                                        }
+                                    } else {
+                                        val lines = wordEditorText.lines().map { it.trim() }.filter { it.isNotBlank() }
+                                        val body = JsonArray(lines.map { JsonPrimitive(it) }).toString()
+                                        val ok = repository.saveSettingValue(currentWordMeta.key, body)
+                                        saveMsg = if (ok) "已保存「$activeWordTab」(${lines.size} 条)" else "保存失败，请重试"
+                                    }
+                                } finally {
+                                    isSavingWords = false
+                                }
                             }
                         },
                         shape = CircleShape,
@@ -2770,7 +2891,7 @@ fun ShortcutsDiagnosticsScreen(
                         contentColor = colors.primaryButtonFg,
                     ) {
                         Text(
-                            "保存",
+                            if (isSavingWords) "保存中…" else "保存",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
@@ -2803,7 +2924,7 @@ fun ShortcutsDiagnosticsScreen(
                     }
                 }
             }
-            "名称识别" -> if (recognizeTitle.isNotBlank() || recognizeSubtitle.isNotBlank() || recognizeResult != null || recognizeError != null) {
+            "名称识别" -> if (recognizeTitle.isNotBlank() || recognizeSubtitle.isNotBlank() || recognizeCustomWords.isNotBlank() || recognizeResult != null || recognizeError != null || ruleTestResult != null || ruleTestError != null) {
                 {
                     ExpressiveHeaderActionButton(
                         icon = Icons.Rounded.Refresh,
@@ -2811,15 +2932,67 @@ fun ShortcutsDiagnosticsScreen(
                         onClick = {
                             recognizeTitle = ""
                             recognizeSubtitle = ""
+                            recognizeCustomWords = ""
                             recognizeResult = null
                             recognizeError = null
+                            ruleTestResult = null
+                            ruleTestError = null
                         },
                     )
                 }
             } else {
                 null
             }
-            "实时日志" -> null
+            "实时日志" -> {
+                {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NativeAdaptivePill(
+                            title = if (logFollowEnabled) "跟随中" else "已暂停",
+                            selected = logFollowEnabled,
+                            icon = if (logFollowEnabled) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            onClick = {
+                                val next = !logFollowEnabled
+                                logFollowEnabled = next
+                                if (next) {
+                                    scope.launch {
+                                        liveLogs = repository.fetchSystemLogs(150)
+                                        logListState.animateScrollToItem(0)
+                                    }
+                                }
+                            },
+                        )
+                        Surface(
+                            onClick = {
+                                if (filteredLogs.isNotEmpty()) {
+                                    clipboardManager.setText(AnnotatedString(filteredLogs.joinToString("\n")))
+                                    scope.launch {
+                                        snackbar?.showSnackbar("已复制 ${filteredLogs.size} 条日志")
+                                    }
+                                }
+                            },
+                            shape = CircleShape,
+                            color = colors.chipFill,
+                            contentColor = colors.textPrimary,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = "复制日志",
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text("复制", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
             "网络测试" -> {
                 {
                     Surface(
@@ -2899,69 +3072,93 @@ fun ShortcutsDiagnosticsScreen(
                     },
                     modifier = Modifier.weight(1f),
                 ) {
-                    LazyColumn(
-                        contentPadding = PaddingValues(
-                            start = margin,
-                            end = margin,
-                            top = 14.dp,
-                            bottom = bottomOverlayInset + 28.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        item(key = "live_log_filter_bar") {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    val levels = listOf("全部", "INFO", "WARNING", "ERROR", "DEBUG")
-                                    items(levels) { lv ->
-                                        NativeAdaptivePill(
-                                            title = lv,
-                                            selected = logLevelFilter == lv,
-                                            onClick = { logLevelFilter = lv },
+                    SelectionContainer {
+                        LazyColumn(
+                            state = logListState,
+                            contentPadding = PaddingValues(
+                                start = margin,
+                                end = margin,
+                                top = 14.dp,
+                                bottom = bottomOverlayInset + 28.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            item(key = "live_log_filter_bar") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        val levels = listOf("全部", "INFO", "WARNING", "ERROR", "DEBUG")
+                                        items(levels) { lv ->
+                                            NativeAdaptivePill(
+                                                title = lv,
+                                                selected = logLevelFilter == lv,
+                                                onClick = { logLevelFilter = lv },
+                                            )
+                                        }
+                                    }
+                                    NativeFormSearchBar(
+                                        value = logKeyword,
+                                        onValueChange = { logKeyword = it },
+                                        placeholder = "过滤日志关键字（模块名 / 异常信息）",
+                                    )
+                                }
+                            }
+                            if (isRefreshingLogs && liveLogs.isEmpty()) {
+                                item(key = "logs_skeleton") {
+                                    NativeCardListSkeleton(
+                                        style = SkeletonCardStyle.LogLines,
+                                        count = 8,
+                                        contentPadding = PaddingValues(0.dp),
+                                        scrollable = false,
+                                    )
+                                }
+                            } else if (filteredLogs.isEmpty()) {
+                                item {
+                                    CinematicPanel(padding = 18.dp, showsShadow = false) {
+                                        Text(
+                                            text = if (liveLogs.isEmpty()) "暂无服务端实时日志输出" else "当前筛选条件下无匹配日志",
+                                            color = colors.textSecondary,
+                                            fontSize = 13.sp,
                                         )
                                     }
                                 }
-                                NativeFormSearchBar(
-                                    value = logKeyword,
-                                    onValueChange = { logKeyword = it },
-                                    placeholder = "过滤日志关键字（模块名 / 异常信息）",
-                                )
-                            }
-                        }
-                        if (isRefreshingLogs && liveLogs.isEmpty()) {
-                            item(key = "logs_skeleton") {
-                                NativeCardListSkeleton(
-                                    style = SkeletonCardStyle.LogLines,
-                                    count = 8,
-                                    contentPadding = PaddingValues(0.dp),
-                                    scrollable = false,
-                                )
-                            }
-                        } else if (filteredLogs.isEmpty()) {
-                            item {
-                                CinematicPanel(padding = 18.dp, showsShadow = false) {
-                                    Text(
-                                        text = if (liveLogs.isEmpty()) "暂无服务端实时日志输出" else "当前筛选条件下无匹配日志",
-                                        color = colors.textSecondary,
-                                        fontSize = 13.sp,
-                                    )
-                                }
-                            }
-                        } else {
-                            itemsIndexed(filteredLogs) { idx, line ->
-                                val tint = when {
-                                    line.contains("ERROR", true) || line.contains("CRITICAL", true) -> colors.danger
-                                    line.contains("WARN", true) -> colors.warning
-                                    line.contains("DEBUG", true) -> colors.textMuted
-                                    else -> colors.textSecondary
-                                }
-                                CinematicPanel(padding = 10.dp, showsShadow = false) {
-                                    Text(
-                                        text = line,
-                                        color = tint,
-                                        fontSize = 11.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
+                            } else {
+                                itemsIndexed(filteredLogs) { idx, line ->
+                                    val parsed = remember(line) { parseStructuredLogLine(line) }
+                                    val levelTint = when (parsed.level) {
+                                        "ERROR", "CRITICAL" -> colors.danger
+                                        "WARNING", "WARN" -> colors.warning
+                                        "DEBUG" -> colors.textMuted
+                                        "INFO" -> colors.info
+                                        else -> colors.textSecondary
+                                    }
+                                    CinematicPanel(padding = 11.dp, showsShadow = false) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            if (parsed.level.isNotBlank() || parsed.timestamp.isNotBlank() || parsed.module.isNotBlank()) {
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
+                                                    if (parsed.level.isNotBlank()) {
+                                                        NativeAdaptiveBadge(parsed.level, tint = levelTint)
+                                                    }
+                                                    if (parsed.module.isNotBlank()) {
+                                                        NativeAdaptiveBadge(parsed.module, tint = colors.accent)
+                                                    }
+                                                    if (parsed.timestamp.isNotBlank()) {
+                                                        NativeAdaptiveBadge(parsed.timestamp, tint = colors.textMuted)
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                text = parsed.message,
+                                                color = if (parsed.level in setOf("ERROR", "CRITICAL", "WARNING", "WARN")) levelTint else colors.textPrimary,
+                                                fontSize = 11.5.sp,
+                                                lineHeight = 16.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2997,7 +3194,176 @@ fun ShortcutsDiagnosticsScreen(
                                 }
                             }
                         }
-                        if (isLoadingWords && wordEditorText.isEmpty()) {
+                        if (currentWordMeta.key == "EpisodeFormatRuleTable") {
+                            if (isLoadingWords && !hasLoadedEpisodeRules) {
+                                item(key = "episode_rules_skeleton") {
+                                    NativeCardListSkeleton(
+                                        style = SkeletonCardStyle.FormPanel,
+                                        count = 3,
+                                        contentPadding = PaddingValues(0.dp),
+                                        scrollable = false,
+                                    )
+                                }
+                            } else {
+                                item(key = "episode_rules_header") {
+                                    CinematicPanel(padding = 14.dp, showsShadow = false) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    currentWordMeta.title,
+                                                    color = colors.textPrimary,
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    NativeAdaptiveBadge("${episodeRules.size} 条", tint = colors.info)
+                                                    NativeAdaptivePill(
+                                                        title = "新增规则",
+                                                        selected = true,
+                                                        icon = Icons.Rounded.Add,
+                                                        onClick = {
+                                                            val nextOrder = (episodeRules.maxOfOrNull { it.order } ?: 0) + 1
+                                                            editingEpisodeRuleIndex = null
+                                                            editingEpisodeRuleDraft = EpisodeFormatRuleDto(
+                                                                name = "",
+                                                                enabled = true,
+                                                                order = nextOrder,
+                                                                pattern = "",
+                                                                minFileSizeMb = 0.0,
+                                                            )
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                "结构化管理剧集识别规则表（含优先级、最小大小与启停开关），修改后点击右上角「保存」生效。",
+                                                color = colors.textSecondary,
+                                                fontSize = 12.sp,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (episodeRules.isEmpty()) {
+                                    item(key = "episode_rules_empty") {
+                                        CinematicPanel(padding = 18.dp, showsShadow = false) {
+                                            Text(
+                                                "暂无自定义剧集识别规则，可点击上方「新增规则」创建。",
+                                                color = colors.textSecondary,
+                                                fontSize = 13.sp,
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    itemsIndexed(episodeRules, key = { idx, r -> "${idx}_${r.name}_${r.order}" }) { idx, rule ->
+                                        CinematicPanel(
+                                            padding = 14.dp,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .clickable {
+                                                    editingEpisodeRuleIndex = idx
+                                                    editingEpisodeRuleDraft = rule
+                                                },
+                                        ) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        ) {
+                                                            NativeAdaptiveBadge("#${rule.order}", tint = colors.accent)
+                                                            Text(
+                                                                text = rule.name.ifBlank { "未命名规则" },
+                                                                color = colors.textPrimary,
+                                                                fontSize = 15.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f, fill = false),
+                                                            )
+                                                        }
+                                                        val minMb = rule.minFileSizeMb
+                                                        if (minMb != null && minMb > 0.0) {
+                                                            val mbText = if (minMb == minMb.toLong().toDouble()) "${minMb.toLong()}" else String.format("%.1f", minMb)
+                                                            Text(
+                                                                "最小文件：$mbText MB",
+                                                                color = colors.textMuted,
+                                                                fontSize = 11.5.sp,
+                                                            )
+                                                        }
+                                                    }
+                                                    Switch(
+                                                        checked = rule.enabled,
+                                                        onCheckedChange = { checked ->
+                                                            episodeRules = episodeRules.toMutableList().apply {
+                                                                this[idx] = rule.copy(enabled = checked)
+                                                            }
+                                                            saveMsg = null
+                                                        },
+                                                        colors = SwitchDefaults.colors(
+                                                            checkedTrackColor = colors.accent,
+                                                            checkedThumbColor = colors.primaryButtonFg,
+                                                        ),
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(colors.chipFill)
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                ) {
+                                                    Text(
+                                                        text = rule.pattern.ifBlank { "（空正则表达式）" },
+                                                        color = colors.textPrimary,
+                                                        fontSize = 12.sp,
+                                                        fontFamily = FontFamily.Monospace,
+                                                    )
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.End,
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    TextButton(
+                                                        onClick = {
+                                                            editingEpisodeRuleIndex = idx
+                                                            editingEpisodeRuleDraft = rule
+                                                        },
+                                                    ) {
+                                                        Icon(Icons.Rounded.Edit, contentDescription = "编辑剧集规则", modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("编辑", fontSize = 12.5.sp)
+                                                    }
+                                                    TextButton(
+                                                        onClick = {
+                                                            episodeRules = episodeRules.toMutableList().apply { removeAt(idx) }
+                                                            saveMsg = null
+                                                        },
+                                                    ) {
+                                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除剧集规则", tint = colors.danger, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("删除", color = colors.danger, fontSize = 12.5.sp)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (isLoadingWords && wordEditorText.isEmpty()) {
                             item(key = "word_skeleton_$activeWordTab") {
                                 NativeCardListSkeleton(
                                     style = SkeletonCardStyle.FormPanel,
@@ -3121,18 +3487,34 @@ fun ShortcutsDiagnosticsScreen(
                             }
                         } else {
                             items(services, key = { it.id }) { svc ->
+                                val isTriggering = triggeringJobIds[svc.id] == true
                                 CinematicPanel(padding = 14.dp) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(svc.name, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                                             Text("${svc.provider} · 下次：${svc.nextRun.ifBlank { svc.status }}", color = colors.textMuted, fontSize = 12.sp)
                                         }
-                                        NativeAdaptivePill("触发", selected = false, icon = Icons.Rounded.PlayArrow, onClick = {
-                                            scope.launch {
-                                                repository.authedRequest(listOf("system", "runscheduler"), query = listOf("jobid" to svc.id))
-                                                saveMsg = "已触发定时任务：${svc.name}"
-                                            }
-                                        })
+                                        NativeAdaptivePill(
+                                            title = if (isTriggering) "执行中…" else "触发",
+                                            selected = isTriggering,
+                                            icon = if (isTriggering) null else Icons.Rounded.PlayArrow,
+                                            onClick = {
+                                                if (isTriggering) return@NativeAdaptivePill
+                                                scope.launch {
+                                                    triggeringJobIds[svc.id] = true
+                                                    try {
+                                                        val resp = repository.authedRequest(listOf("system", "runscheduler"), query = listOf("jobid" to svc.id)).getOrNull()
+                                                        val ok = resp != null && resp.status in 200..299
+                                                        saveMsg = if (ok) "已触发定时任务：${svc.name}" else "触发定时任务失败，请稍后重试"
+                                                        if (ok) {
+                                                            services = repository.fetchScheduledServices()
+                                                        }
+                                                    } finally {
+                                                        triggeringJobIds.remove(svc.id)
+                                                    }
+                                                }
+                                            },
+                                        )
                                     }
                                 }
                             }
@@ -3171,95 +3553,129 @@ fun ShortcutsDiagnosticsScreen(
                                 }
                             }
                         } else {
+                            val passCount = visibleSystemModules.count { it.ok == true }
+                            val failCount = visibleSystemModules.count { it.ok == false }
+                            val pendingCount = visibleSystemModules.count { it.ok == null }
+                            val filteredModules = visibleSystemModules.filter { mod ->
+                                when (healthStatusFilter) {
+                                    "正常" -> mod.ok == true
+                                    "异常" -> mod.ok == false
+                                    "待检测" -> mod.ok == null
+                                    else -> true
+                                }
+                            }
                             item(key = "health_summary_header") {
-                                val passCount = visibleSystemModules.count { it.ok == true }
-                                val failCount = visibleSystemModules.count { it.ok == false }
-                                CinematicPanel(padding = 14.dp, showsShadow = false) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text("共 ${visibleSystemModules.size} 个系统组件", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                            Text("点击右上角「全部自检」或单项「检测」调用服务端 moduletest", color = colors.textMuted, fontSize = 12.sp)
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    CinematicPanel(padding = 14.dp, showsShadow = false) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text("共 ${visibleSystemModules.size} 个系统组件", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                                Text("进入自动巡检，可点击右上角「全部自检」或单项「检测」复查", color = colors.textMuted, fontSize = 12.sp)
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                if (passCount > 0) NativeAdaptiveBadge("通过 $passCount", tint = colors.success)
+                                                if (failCount > 0) NativeAdaptiveBadge("异常 $failCount", tint = colors.danger)
+                                            }
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            if (passCount > 0) NativeAdaptiveBadge("通过 $passCount", tint = colors.success)
-                                            if (failCount > 0) NativeAdaptiveBadge("异常 $failCount", tint = colors.danger)
+                                    }
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        val filters = listOf(
+                                            "全部" to visibleSystemModules.size,
+                                            "正常" to passCount,
+                                            "异常" to failCount,
+                                            "待检测" to pendingCount,
+                                        )
+                                        items(filters) { (label, count) ->
+                                            NativeAdaptivePill(
+                                                title = "$label ($count)",
+                                                selected = healthStatusFilter == label,
+                                                onClick = { healthStatusFilter = label },
+                                            )
                                         }
                                     }
                                 }
                             }
-                            items(visibleSystemModules, key = { it.id }) { mod ->
-                                val isTesting = testingModuleIds[mod.id] == true
-                                val logoSpec = remember(mod.id, mod.name, mod.moduleType, mod.subType) { resolveModuleLogoKind(mod) }
-                                val badgeTint = when (mod.ok) {
-                                    true -> colors.success
-                                    false -> colors.danger
-                                    null -> colors.textMuted
+                            if (filteredModules.isEmpty()) {
+                                item(key = "health_filtered_empty") {
+                                    CinematicPanel(padding = 16.dp, showsShadow = false) {
+                                        Text("当前状态筛选下暂无系统模块", color = colors.textSecondary, fontSize = 13.sp)
+                                    }
                                 }
-                                val badgeLabel = when {
-                                    isTesting -> "检测中…"
-                                    mod.ok == true -> "正常"
-                                    mod.ok == false -> "异常"
-                                    else -> "待检测"
-                                }
-                                CinematicPanel(padding = 14.dp) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        if (logoSpec != null) {
-                                            NativeEntityLogo(
-                                                kind = logoSpec.first,
-                                                value = logoSpec.second,
-                                                size = 38.dp,
-                                                cornerRadius = 10.dp,
-                                            )
-                                        } else {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(38.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(badgeTint.copy(alpha = 0.16f)),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (mod.ok == false) Icons.Rounded.ErrorOutline else Icons.Rounded.Shield,
-                                                    contentDescription = null,
-                                                    tint = badgeTint,
-                                                    modifier = Modifier.size(20.dp),
+                            } else {
+                                items(filteredModules, key = { it.id }) { mod ->
+                                    val isTesting = testingModuleIds[mod.id] == true
+                                    val logoSpec = remember(mod.id, mod.name, mod.moduleType, mod.subType) { resolveModuleLogoKind(mod) }
+                                    val badgeTint = when (mod.ok) {
+                                        true -> colors.success
+                                        false -> colors.danger
+                                        null -> colors.textMuted
+                                    }
+                                    val badgeLabel = when {
+                                        isTesting -> "检测中…"
+                                        mod.ok == true -> "正常"
+                                        mod.ok == false -> "异常"
+                                        else -> "待检测"
+                                    }
+                                    CinematicPanel(padding = 14.dp) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            if (logoSpec != null) {
+                                                NativeEntityLogo(
+                                                    kind = logoSpec.first,
+                                                    value = logoSpec.second,
+                                                    size = 38.dp,
+                                                    cornerRadius = 10.dp,
                                                 )
-                                            }
-                                        }
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text(mod.name, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                                NativeAdaptiveBadge(badgeLabel, tint = badgeTint)
-                                            }
-                                            val metaLine = listOf(mod.moduleType, mod.subType).filter { it.isNotBlank() }.joinToString(" · ")
-                                            if (metaLine.isNotBlank()) {
-                                                Text(metaLine, color = colors.textMuted, fontSize = 12.sp)
-                                            }
-                                            if (mod.message.isNotBlank() && mod.message != "待检测") {
-                                                Text(
-                                                    text = mod.message,
-                                                    color = if (mod.ok == false) colors.danger else colors.textSecondary,
-                                                    fontSize = 12.sp,
-                                                )
-                                            }
-                                        }
-                                        NativeAdaptivePill(
-                                            title = if (isTesting) "…" else "检测",
-                                            selected = false,
-                                            onClick = {
-                                                if (!isTesting) {
-                                                    scope.launch { testSingleModule(mod.id) }
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(badgeTint.copy(alpha = 0.16f)),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (mod.ok == false) Icons.Rounded.ErrorOutline else Icons.Rounded.Shield,
+                                                        contentDescription = mod.name,
+                                                        tint = badgeTint,
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
                                                 }
-                                            },
-                                        )
+                                            }
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Text(mod.name, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                                    NativeAdaptiveBadge(badgeLabel, tint = badgeTint)
+                                                }
+                                                val metaLine = listOf(mod.moduleType, mod.subType).filter { it.isNotBlank() }.joinToString(" · ")
+                                                if (metaLine.isNotBlank()) {
+                                                    Text(metaLine, color = colors.textMuted, fontSize = 12.sp)
+                                                }
+                                                if (mod.message.isNotBlank() && mod.message != "待检测") {
+                                                    Text(
+                                                        text = mod.message,
+                                                        color = if (mod.ok == false) colors.danger else colors.textSecondary,
+                                                        fontSize = 12.sp,
+                                                    )
+                                                }
+                                            }
+                                            NativeAdaptivePill(
+                                                title = if (isTesting) "…" else "检测",
+                                                selected = false,
+                                                onClick = {
+                                                    if (!isTesting) {
+                                                        scope.launch { testSingleModule(mod.id) }
+                                                    }
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -3267,6 +3683,186 @@ fun ShortcutsDiagnosticsScreen(
                     }
 
                     "名称识别" -> {
+                        item(key = "recognize_mode_switch") {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(listOf("名称识别", "过滤规则测试")) { modeLabel ->
+                                    NativeAdaptivePill(
+                                        title = modeLabel,
+                                        selected = recognizeSubMode == modeLabel,
+                                        onClick = { recognizeSubMode = modeLabel },
+                                    )
+                                }
+                            }
+                        }
+                        if (recognizeSubMode == "过滤规则测试") {
+                            item(key = "ruletest_input_card") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    NativeFormSection(
+                                        title = "过滤规则测试",
+                                        footer = "调用服务端 /api/v1/system/ruletest 验证种子标题能否通过指定优先级规则组。",
+                                    ) {
+                                        NativeFormMultilineRow(
+                                            label = "种子标题 / 文件名",
+                                            value = recognizeTitle,
+                                            onValueChange = { recognizeTitle = it },
+                                            placeholder = "例如：Dune.Part.Two.2024.2160p.UHD.BluRay.REMUX.DV.Atmos",
+                                            minLines = 2,
+                                            maxLines = 4,
+                                            monospace = true,
+                                        )
+                                        NativeFormDivider()
+                                        NativeFormInputRow(
+                                            label = "副标题 / 描述",
+                                            value = recognizeSubtitle,
+                                            onValueChange = { recognizeSubtitle = it },
+                                            placeholder = "可选，例如：官组中字 / 第1-12集",
+                                        )
+                                        NativeFormDivider()
+                                        if (ruleGroups.isNotEmpty()) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Text("选择优先级规则组", color = colors.textSecondary, fontSize = 12.sp)
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    ruleGroups.forEach { group ->
+                                                        NativeAdaptivePill(
+                                                            title = group.name,
+                                                            selected = selectedRuleGroupName == group.name,
+                                                            onClick = { selectedRuleGroupName = group.name },
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            NativeFormInputRow(
+                                                label = "规则组名称",
+                                                value = selectedRuleGroupName,
+                                                onValueChange = { selectedRuleGroupName = it },
+                                                placeholder = if (isLoadingRuleGroups) "正在加载规则组…" else "输入优先级规则组名称",
+                                            )
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Surface(
+                                            onClick = {
+                                                val target = recognizeTitle.trim()
+                                                val group = selectedRuleGroupName.trim()
+                                                if (target.isBlank()) {
+                                                    ruleTestError = "请输入待测试的种子标题或文件名"
+                                                    return@Surface
+                                                }
+                                                if (group.isBlank()) {
+                                                    ruleTestError = "请选择或输入过滤规则组名称"
+                                                    return@Surface
+                                                }
+                                                scope.launch {
+                                                    isRunningRuleTest = true
+                                                    ruleTestError = null
+                                                    val res = repository.testFilterRule(target, group, recognizeSubtitle)
+                                                    isRunningRuleTest = false
+                                                    if (res == null) {
+                                                        ruleTestResult = null
+                                                        ruleTestError = "过滤规则测试请求失败，请检查网络连接或管理员权限"
+                                                    } else {
+                                                        ruleTestResult = res
+                                                    }
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            color = colors.accent,
+                                            contentColor = colors.primaryButtonFg,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                if (isRunningRuleTest) {
+                                                    CircularProgressIndicator(
+                                                        color = colors.primaryButtonFg,
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(15.dp),
+                                                    )
+                                                } else {
+                                                    Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(17.dp))
+                                                }
+                                                Text(if (isRunningRuleTest) "正在测试…" else "测试过滤规则", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                    ruleTestError?.let { err ->
+                                        Text(err, color = colors.warning, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                            ruleTestResult?.let { res ->
+                                item(key = "ruletest_result_card") {
+                                    CinematicPanel(padding = 16.dp) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    NativeAdaptiveBadge(
+                                                        if (res.matched) "命中规则" else "未通过",
+                                                        tint = if (res.matched) colors.success else colors.danger,
+                                                    )
+                                                    res.priority?.let { p ->
+                                                        NativeAdaptiveBadge("优先级 P$p", tint = colors.accent)
+                                                    }
+                                                }
+                                                if (res.ruleGroupName.isNotBlank()) {
+                                                    Text(res.ruleGroupName, color = colors.textMuted, fontSize = 12.sp)
+                                                }
+                                            }
+                                            Text(
+                                                text = res.message.ifBlank { res.mediaTitle },
+                                                color = colors.textPrimary,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                            if (res.tags.isNotEmpty()) {
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    res.tags.forEach { tag ->
+                                                        NativeAdaptiveBadge(tag, tint = colors.info)
+                                                    }
+                                                }
+                                            }
+                                            if (res.ruleString.isNotBlank()) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(colors.chipFill)
+                                                        .padding(10.dp),
+                                                ) {
+                                                    Text(
+                                                        text = res.ruleString,
+                                                        color = colors.textSecondary,
+                                                        fontSize = 11.5.sp,
+                                                        fontFamily = FontFamily.Monospace,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
                         item(key = "recognize_input_card") {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 NativeFormSection(
@@ -3289,6 +3885,16 @@ fun ShortcutsDiagnosticsScreen(
                                         onValueChange = { recognizeSubtitle = it },
                                         placeholder = "例如：第1-12集 全集（可选）",
                                     )
+                                    NativeFormDivider()
+                                    NativeFormMultilineRow(
+                                        label = "临时自定义识别词",
+                                        value = recognizeCustomWords,
+                                        onValueChange = { recognizeCustomWords = it },
+                                        placeholder = "可选，临时调试用识别词（不会写入全局词表）",
+                                        minLines = 2,
+                                        maxLines = 4,
+                                        monospace = true,
+                                    )
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Surface(
@@ -3301,7 +3907,7 @@ fun ShortcutsDiagnosticsScreen(
                                                 scope.launch {
                                                     isRecognizing = true
                                                     recognizeError = null
-                                                    val res = repository.recognizeMediaTitle(target, recognizeSubtitle)
+                                                    val res = repository.recognizeMediaTitle(target, recognizeSubtitle, recognizeCustomWords)
                                                     isRecognizing = false
                                                     if (res == null || (res.recognizedTitle.isBlank() && res.cnName.isBlank() && res.enName.isBlank() && res.tmdbId == null)) {
                                                         recognizeResult = res
@@ -3332,13 +3938,14 @@ fun ShortcutsDiagnosticsScreen(
                                                 Text(if (isRecognizing) "正在识别…" else "开始识别", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
-                                        if (recognizeTitle.isNotBlank() || recognizeResult != null) {
+                                        if (recognizeTitle.isNotBlank() || recognizeCustomWords.isNotBlank() || recognizeResult != null) {
                                             NativeAdaptivePill(
                                                 title = "清空",
                                                 selected = false,
                                                 onClick = {
                                                     recognizeTitle = ""
                                                     recognizeSubtitle = ""
+                                                    recognizeCustomWords = ""
                                                     recognizeResult = null
                                                     recognizeError = null
                                                 },
@@ -3423,7 +4030,8 @@ fun ShortcutsDiagnosticsScreen(
                                 }
                             }
                         }
-                        if (isWordsAndRecognitionWorkspace && (recognizeError != null || recognizeResult != null)) {
+                        }
+                        if (isWordsAndRecognitionWorkspace && (recognizeError != null || recognizeResult != null || ruleTestResult != null)) {
                             item(key = "recognize_goto_words") {
                                 CinematicPanel(
                                     padding = 13.dp,
@@ -3494,67 +4102,247 @@ fun ShortcutsDiagnosticsScreen(
                         }
                     }
 
-                    else -> {
-                        item(key = "live_log_filter_bar") {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    val levels = listOf("全部", "INFO", "WARNING", "ERROR", "DEBUG")
-                                    items(levels) { lv ->
-                                        NativeAdaptivePill(
-                                            title = lv,
-                                            selected = logLevelFilter == lv,
-                                            onClick = { logLevelFilter = lv },
-                                        )
-                                    }
-                                }
-                                NativeFormSearchBar(
-                                    value = logKeyword,
-                                    onValueChange = { logKeyword = it },
-                                    placeholder = "过滤日志关键字（模块名 / 异常信息）",
-                                )
-                            }
-                        }
-                        if (isRefreshingLogs && liveLogs.isEmpty()) {
-                            item(key = "logs_skeleton") {
-                                NativeCardListSkeleton(
-                                    style = SkeletonCardStyle.LogLines,
-                                    count = 8,
-                                    contentPadding = PaddingValues(0.dp),
-                                    scrollable = false,
-                                )
-                            }
-                        } else if (filteredLogs.isEmpty()) {
-                            item {
-                                CinematicPanel(padding = 18.dp, showsShadow = false) {
-                                    Text(
-                                        text = if (liveLogs.isEmpty()) "暂无服务端实时日志输出" else "当前筛选条件下无匹配日志",
-                                        color = colors.textSecondary,
-                                        fontSize = 13.sp,
-                                    )
-                                }
-                            }
-                        } else {
-                            itemsIndexed(filteredLogs) { idx, line ->
-                                val tint = when {
-                                    line.contains("ERROR", true) || line.contains("CRITICAL", true) -> colors.danger
-                                    line.contains("WARN", true) -> colors.warning
-                                    line.contains("DEBUG", true) -> colors.textMuted
-                                    else -> colors.textSecondary
-                                }
-                                CinematicPanel(padding = 10.dp, showsShadow = false) {
-                                    Text(
-                                        text = line,
-                                        color = tint,
-                                        fontSize = 11.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    else -> Unit
                 }
             }
             }
+        }
+    }
+
+    editingEpisodeRuleDraft?.let { draftRule ->
+        EpisodeFormatRuleEditorSheet(
+            initialRule = draftRule,
+            isNew = editingEpisodeRuleIndex == null,
+            onDismiss = {
+                editingEpisodeRuleDraft = null
+                editingEpisodeRuleIndex = null
+            },
+            onSave = { updated ->
+                val list = episodeRules.toMutableList()
+                val targetIndex = editingEpisodeRuleIndex
+                if (targetIndex != null && targetIndex in list.indices) {
+                    list[targetIndex] = updated
+                } else {
+                    list.add(updated)
+                }
+                episodeRules = list.sortedBy { it.order }
+                editingEpisodeRuleDraft = null
+                editingEpisodeRuleIndex = null
+                saveMsg = null
+            },
+        )
+    }
+}
+
+/** 结构化解析后的单行系统日志，拆分级别、时间戳、模块与正文消息。 */
+private data class ParsedLogEntry(
+    val level: String = "",
+    val timestamp: String = "",
+    val module: String = "",
+    val message: String,
+)
+
+private val STRUCTURED_LOG_REGEX = Regex(
+    """^【(CRITICAL|ERROR|WARNING|WARN|INFO|DEBUG)】\s*([0-9T:\-.\s]+?)\s*-\s*([^\s\-]+)\s*-\s*(.*)$""",
+    RegexOption.IGNORE_CASE,
+)
+private val BRACKET_LOG_REGEX = Regex(
+    """^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)\s+\[?(CRITICAL|ERROR|WARNING|WARN|INFO|DEBUG)\]?\s*(?:\[([^\]]+)\]|([A-Za-z0-9_.-]+):)?\s*(.*)$""",
+    RegexOption.IGNORE_CASE,
+)
+
+private fun parseStructuredLogLine(raw: String): ParsedLogEntry {
+    val trimmed = raw.trim()
+    STRUCTURED_LOG_REGEX.matchEntire(trimmed)?.let { m ->
+        return ParsedLogEntry(
+            level = m.groupValues[1].uppercase(),
+            timestamp = m.groupValues[2].trim(),
+            module = m.groupValues[3].trim(),
+            message = m.groupValues[4].trim().ifBlank { trimmed },
+        )
+    }
+    BRACKET_LOG_REGEX.matchEntire(trimmed)?.let { m ->
+        return ParsedLogEntry(
+            level = m.groupValues[2].uppercase(),
+            timestamp = m.groupValues[1].trim(),
+            module = m.groupValues[3].ifBlank { m.groupValues[4] }.trim(),
+            message = m.groupValues[5].trim().ifBlank { trimmed },
+        )
+    }
+    val detectedLevel = when {
+        trimmed.contains("CRITICAL", ignoreCase = true) -> "CRITICAL"
+        trimmed.contains("ERROR", ignoreCase = true) -> "ERROR"
+        trimmed.contains("WARN", ignoreCase = true) -> "WARNING"
+        trimmed.contains("DEBUG", ignoreCase = true) -> "DEBUG"
+        trimmed.contains("INFO", ignoreCase = true) -> "INFO"
+        else -> ""
+    }
+    return ParsedLogEntry(level = detectedLevel, message = trimmed)
+}
+
+/** 剧集识别规则编辑弹窗（对齐 iOS `NativeEpisodeRuleEditorSheet`，完整编辑对象属性并保留扩展键）。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EpisodeFormatRuleEditorSheet(
+    initialRule: EpisodeFormatRuleDto,
+    isNew: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (EpisodeFormatRuleDto) -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    var name by remember(initialRule) { mutableStateOf(initialRule.name) }
+    var pattern by remember(initialRule) { mutableStateOf(initialRule.pattern) }
+    var order by remember(initialRule) { mutableIntStateOf(initialRule.order.coerceIn(1, 999)) }
+    var minSizeMbText by remember(initialRule) {
+        val raw = initialRule.minFileSizeMb
+        val formatted = when {
+            raw == null || raw <= 0.0 -> "0"
+            raw == raw.toLong().toDouble() -> raw.toLong().toString()
+            else -> raw.toString()
+        }
+        mutableStateOf(formatted)
+    }
+    var enabled by remember(initialRule) { mutableStateOf(initialRule.enabled) }
+    val canConfirm = name.trim().isNotEmpty() && pattern.trim().isNotEmpty()
+
+    NativeGlassSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("取消", color = colors.textSecondary)
+                }
+                Text(
+                    text = if (isNew) "新增剧集规则" else "编辑剧集规则",
+                    color = colors.textPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                TextButton(
+                    onClick = {
+                        val parsedMinMb = minSizeMbText.trim().toDoubleOrNull()?.coerceAtLeast(0.0)
+                        onSave(
+                            initialRule.copy(
+                                name = name.trim(),
+                                pattern = pattern.trim(),
+                                order = order.coerceIn(1, 999),
+                                minFileSizeMb = parsedMinMb,
+                                enabled = enabled,
+                            ),
+                        )
+                    },
+                    enabled = canConfirm,
+                ) {
+                    Text(
+                        "确定",
+                        color = if (canConfirm) colors.accent else colors.textMuted,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            NativeFormSection(
+                title = "规则参数",
+                footer = "正则表达式必须包含 (?<ep>...) 命名组；小于最小大小的文件将不参与匹配。",
+            ) {
+                NativeFormInputRow(
+                    label = "规则名称",
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = "输入规则名称",
+                )
+                NativeFormDivider()
+                NativeFormMultilineRow(
+                    label = "正则表达式",
+                    value = pattern,
+                    onValueChange = { pattern = it },
+                    placeholder = "^.*\\[(?<ep>\\d{2,3})\\].*$",
+                    minLines = 2,
+                    maxLines = 4,
+                    monospace = true,
+                )
+                NativeFormDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("排序优先级", color = colors.textPrimary, fontSize = 14.sp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        IconButton(
+                            onClick = { if (order > 1) order -= 1 },
+                            enabled = order > 1,
+                        ) {
+                            Icon(Icons.Rounded.Remove, contentDescription = "降低优先级数字", tint = colors.textPrimary)
+                        }
+                        Text(
+                            "$order",
+                            color = colors.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        IconButton(
+                            onClick = { if (order < 999) order += 1 },
+                            enabled = order < 999,
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "提高优先级数字", tint = colors.textPrimary)
+                        }
+                    }
+                }
+                NativeFormDivider()
+                NativeFormInputRow(
+                    label = "最小大小 (MB)",
+                    value = minSizeMbText,
+                    onValueChange = { input ->
+                        if (input.isEmpty() || input.matches(Regex("^\\d*\\.?\\d*$"))) {
+                            minSizeMbText = input
+                        }
+                    },
+                    placeholder = "0（不限制）",
+                )
+                NativeFormDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("启用此规则", color = colors.textPrimary, fontSize = 14.sp)
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = { enabled = it },
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = colors.accent,
+                            checkedThumbColor = colors.primaryButtonFg,
+                        ),
+                    )
+                }
+            }
+
+            CinematicPanel(padding = 14.dp, showsShadow = false) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("ⓘ 规则编写提示", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("从上到下按优先级依次匹配，第一个命中的规则生效。", color = colors.textSecondary, fontSize = 12.sp)
+                    Text("集数必须使用命名分组 (?<ep>...) 标记；如需字面匹配 [](). 等字符请转义，建议使用 ^ 和 $ 完整约束文件名。", color = colors.textSecondary, fontSize = 12.sp)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

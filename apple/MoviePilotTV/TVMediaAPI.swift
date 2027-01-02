@@ -40,6 +40,7 @@ final class TVMediaAPI {
     }
     var request = URLRequest(url: url)
     request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
     return LocalPlaybackOutbox(
       address: address, accountID: accountID, request: request, session: session)
   }
@@ -78,6 +79,7 @@ final class TVMediaAPI {
     var request = URLRequest(
       url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
     request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
     return PlaybackTrackMemory(
       scope: PlaybackQueueScope.storageKey(address: address, accountID: account.userID),
       request: request, session: session)
@@ -126,6 +128,7 @@ final class TVMediaAPI {
     req.httpMethod = method
     req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
     req.setValue("application/json", forHTTPHeaderField: "Accept")
+    CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &req, for: address)
     for (headerName, headerValue) in ClientDeviceContext.currentHeaders() {
       req.setValue(headerValue, forHTTPHeaderField: headerName)
     }
@@ -1162,6 +1165,7 @@ final class TVMediaAPI {
     req.timeoutInterval = 10
     if let origin = WebOrigin(url: lyricsURL), origin == address.origin {
       req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+      CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &req, for: address)
     }
     do {
       let (data, resp) = try await session.data(for: req)
@@ -1198,6 +1202,7 @@ final class TVMediaAPI {
     var req = URLRequest(url: url)
     req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
     req.setValue("application/json", forHTTPHeaderField: "Accept")
+    CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &req, for: address)
     for (headerName, headerValue) in ClientDeviceContext.currentHeaders() {
       req.setValue(headerValue, forHTTPHeaderField: headerName)
     }
@@ -1228,6 +1233,7 @@ final class TVMediaAPI {
     let url = try buildURL(["mediaserver", "playback", id])
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 13)
     request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
     return LocalPlaybackControl(request: request, session: session, position: position, terminate: terminate)
   }
 
@@ -1237,6 +1243,7 @@ final class TVMediaAPI {
     var request = URLRequest(
       url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
     request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
     let (_, response) = try await session.data(for: request)
     guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
       TVSessionManager.shared.activeToken == accessToken

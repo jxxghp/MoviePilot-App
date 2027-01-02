@@ -14,7 +14,18 @@ final class AetherSubtitleOverlayView: UIView {
   private var renderedViews: [UIView] = []
   private var fonts: SubtitleFontLibrary.Playback?
   private var registeredFonts: [URL] = []
-  private let scale = PlaybackEnginePreferences.subtitleScale
+  /// 字幕字号缩放倍率，支持在播放过程中动态调整并即时重排。
+  var fontScale: CGFloat = CGFloat(PlaybackEnginePreferences.subtitleScale) {
+    didSet {
+      let clamped = max(0.5, min(2.0, fontScale))
+      if fontScale != clamped {
+        fontScale = clamped
+        return
+      }
+      guard abs(fontScale - oldValue) > 0.001 else { return }
+      if !cues.isEmpty { setNeedsLayout() }
+    }
+  }
   private let plainText = PlaybackEnginePreferences.ignoreAssStyle
 
   /// 字幕不拦截点击、拖动与播放器控件。
@@ -136,7 +147,7 @@ final class AetherSubtitleOverlayView: UIView {
     let label = OutlinedSubtitleLabel()
     label.numberOfLines = 0
     label.textAlignment = .center
-    let size = min(38, max(15, height * 0.054)) * scale
+    let size = min(38, max(15, height * 0.054)) * fontScale
     let fallback =
       fonts.flatMap { UIFont.fontNames(forFamilyName: $0.family).first }
       .flatMap { UIFont(name: $0, size: size) }

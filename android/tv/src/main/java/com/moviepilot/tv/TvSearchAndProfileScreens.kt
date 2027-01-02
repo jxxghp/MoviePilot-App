@@ -31,14 +31,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SpaceBar
@@ -47,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,16 +79,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import coil.imageLoader
 import com.moviepilot.designsystem.PlaybackPreferencesStore
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.SessionState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
 /** 区分来自不同媒体服务器和不同来源的重名条目。 */
@@ -133,6 +143,11 @@ fun TvSearchScreen(
         mutableStateOf(if (start in listOf("媒体库", "影视", "音乐")) start else "媒体库")
     }
     var query by remember { mutableStateOf(initialQuery) }
+    LaunchedEffect(initialQuery) {
+        if (initialQuery.isNotBlank() && initialQuery != query) {
+            query = initialQuery
+        }
+    }
     var results by remember { mutableStateOf<List<MediaCardItem>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var searchedOnce by remember { mutableStateOf(false) }
@@ -487,7 +502,7 @@ fun TvSearchScreen(
                 Text(
                     text = "支持拼音首字母实时搜索 · 点搜索框中文/语音",
                     color = TvPalette.TextMuted,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -837,16 +852,22 @@ private fun TvSearchUtilityKey(
     }
 }
 
-/** Android TV 账号与精简设置页（对标 Apple TV TVProfileView / TVSettingsView，不含后台管理项）。 */
+/** Android TV 账号与精简设置页（对标 Apple TV TVProfileView / TVSettingsView，支持多成员切换与缓存清理）。 */
+@OptIn(coil.annotation.ExperimentalCoilApi::class)
 @Composable
 fun TvProfileSettingsScreen(
     auth: SessionState.Authenticated,
     onBack: () -> Unit,
     onSwitchAccount: () -> Unit,
     onSignOut: () -> Unit,
+    repository: MoviePilotRepository = MoviePilotRepository.shared(LocalContext.current),
+    onServerSwitched: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val playback = remember(context) { PlaybackPreferencesStore(context) }
+    val savedServers by repository.savedServers.collectAsState()
+    var cacheTip by remember { mutableStateOf<String?>(null) }
     val initialFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         androidx.compose.runtime.withFrameNanos { }
@@ -863,7 +884,7 @@ fun TvProfileSettingsScreen(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             TvGlassPillButton(
-                text = "返回",
+                text = moviePilotText("返回"),
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
                 onClick = onBack,
             )
@@ -873,17 +894,25 @@ fun TvProfileSettingsScreen(
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Bold,
             )
+            if (!cacheTip.isNullOrBlank()) {
+                TvMetaPill(cacheTip!!, highlight = true)
+            }
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
             horizontalArrangement = Arrangement.spacedBy(28.dp),
         ) {
             TvGlassPanel(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(28.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -909,7 +938,37 @@ fun TvProfileSettingsScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
+
+                    if (savedServers.isNotEmpty()) {
+                        Text(
+                            text = "已保存实例与成员",
+                            color = TvPalette.TextSecondary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        savedServers.take(5).forEach { entry ->
+                            val isCurrent = entry.url == auth.serverUrl
+                            val labelTitle = entry.name.ifBlank { entry.url }
+                            val memberText = entry.username.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                            TvGlassPillButton(
+                                text = if (isCurrent) "$labelTitle$memberText（当前）" else "$labelTitle$memberText",
+                                icon = if (isCurrent) Icons.Rounded.CheckCircle else Icons.Rounded.Person,
+                                selected = isCurrent,
+                                onClick = {
+                                    if (!isCurrent) {
+                                        val ok = repository.selectSavedServer(entry)
+                                        if (ok) {
+                                            cacheTip = "已切换至 $labelTitle"
+                                            onServerSwitched()
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
                     TvGlassPillButton(
                         text = "切换成员 / 扫码绑定新账号",
                         icon = Icons.Rounded.QrCode2,
@@ -931,7 +990,10 @@ fun TvProfileSettingsScreen(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(28.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     Text(
                         text = "关于 MoviePilot TV",
                         color = Color.White,
@@ -944,14 +1006,32 @@ fun TvProfileSettingsScreen(
                         onClick = {
                             playback.updatePlayerEngine(if (playback.playerEngine == "exo") "mpv" else "exo")
                         },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     TvGlassPillButton(
                         text = if (playback.hwDecode) "解码模式 · 自动" else "解码模式 · 强制软解",
                         onClick = { playback.updateHwDecode(!playback.hwDecode) },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     TvGlassPillButton(
                         text = if (playback.bufferProfile == "large") "缓冲 · 大" else "缓冲 · 标准",
                         onClick = { playback.updateBufferProfile(if (playback.bufferProfile == "large") "standard" else "large") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    TvGlassPillButton(
+                        text = "清理海报图片缓存",
+                        icon = Icons.Rounded.CleaningServices,
+                        onClick = {
+                            scope.launch {
+                                val loader = context.imageLoader
+                                loader.memoryCache?.clear()
+                                withContext(Dispatchers.IO) {
+                                    runCatching { loader.diskCache?.clear() }
+                                }
+                                cacheTip = "已清理海报图片缓存"
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     TvInfoRow("遥控交互", "D-Pad 焦点导航 + 播放器快捷键")
                     TvInfoRow("配对方式", "三端手机 App 扫一扫免密授权")

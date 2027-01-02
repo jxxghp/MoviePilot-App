@@ -134,6 +134,8 @@ export interface StreamPlaybackBuildExtras {
   queue?: HarmonyQueueItem[];
   queueIndex?: number;
   overrideResumeMs?: number;
+  /** 显式要求从 00:00 重新开始播放，忽略服务端与本地断点。 */
+  forceRestartFromZero?: boolean;
   overrideArtworkUrl?: string;
 }
 
@@ -151,16 +153,16 @@ export function closeLocalPlaybackStream(request: HarmonyPlaybackRequest | null)
   }
 }
 
-/** 6 档标准倍速数值数组。 */
-export const HARMONY_SPEED_VALUES: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+/** 8 档标准倍速数值数组（含 2.5x 与 3.0x）。 */
+export const HARMONY_SPEED_VALUES: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0];
 
-/** 6 档标准倍速展示文案数组。 */
-export const HARMONY_SPEED_LABELS: string[] = ['0.5x', '0.75x', '1.0x', '1.25x', '1.5x', '2.0x'];
+/** 8 档标准倍速展示文案数组。 */
+export const HARMONY_SPEED_LABELS: string[] = ['0.5x', '0.75x', '1.0x', '1.25x', '1.5x', '2.0x', '2.5x', '3.0x'];
 
-/** `1.0x` 在 6 档倍速数组中的下标。 */
+/** `1.0x` 在 8 档倍速数组中的下标。 */
 export const DEFAULT_AUDIO_SPEED_INDEX: number = 2;
 
-/** `2.0x` 在 6 档倍速数组中的下标（用于长按二倍速加速）。 */
+/** `2.0x` 在 8 档倍速数组中的下标（用于长按二倍速加速）。 */
 export const BOOST_2X_SPEED_INDEX: number = 5;
 
 /** 将毫秒格式化为 `MM:SS` 或 `H:MM:SS`。 */
@@ -300,10 +302,13 @@ export function buildPlaybackRequestFromStreamInfo(
   if (isAudio && (artist.length > 0 || album.length > 0)) {
     subtitle = artist.length > 0 && album.length > 0 ? `${artist} · ${album}` : (artist || album);
   }
-  // 自有库取流返回的是该用户最新进度，零表示从头播放，不能被旧页面快照覆盖。
-  const resumeMs = stream.serverType !== 'local' && extras?.overrideResumeMs !== undefined && extras.overrideResumeMs > 0
-    ? extras.overrideResumeMs
-    : stream.resumePositionMs;
+  const forceZero = extras?.forceRestartFromZero === true;
+  // 自有库取流返回的是该用户最新进度，零表示从头播放，不能被旧页面快照覆盖；显式从头播放时强制归零。
+  const resumeMs = forceZero
+    ? 0
+    : (stream.serverType !== 'local' && extras?.overrideResumeMs !== undefined && extras.overrideResumeMs > 0
+      ? extras.overrideResumeMs
+      : stream.resumePositionMs);
   const artwork = (extras?.overrideArtworkUrl && extras.overrideArtworkUrl.length > 0)
     ? extras.overrideArtworkUrl
     : stream.artworkUrl;
@@ -328,6 +333,7 @@ export function buildPlaybackRequestFromStreamInfo(
     playSessionId: stream.playSessionId,    playbackLease: stream.playbackLease,
     progressSyncMode: stream.progressSyncMode,
     resumePositionMs: resumeMs,
+    initialPositionMsOverride: forceZero ? 0 : undefined,
     subtitles: mapExternalSubtitlesToOptions(stream.subtitles),
     chapters: stream.chapters ?? [],
     preferredAudioLang: extras?.preferredAudioLang,

@@ -6,6 +6,7 @@ import android.graphics.Color as AndroidColor
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
@@ -15,6 +16,9 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -90,8 +94,10 @@ import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.FloatingAgentMascot
 import com.moviepilot.designsystem.LocalAppearanceStore
 import com.moviepilot.designsystem.LocalMoviePilotColors
+import com.moviepilot.designsystem.LocalNativeAppLanguage
 import com.moviepilot.designsystem.PetCardEdges
 import com.moviepilot.designsystem.LocalPetPageKey
+import com.moviepilot.designsystem.nativeSystemLanguage
 import com.moviepilot.pluginhost.VuePluginSessionPayload
 import com.moviepilot.rustbridge.DirectHttp
 import com.moviepilot.rustbridge.AgentPetDeclarationDto
@@ -521,22 +527,39 @@ fun AndroidAgentPetOverlayHost(
         AndroidAgentPetManager.ensureLoaded(repository, accountScopeKey)
     }
 
+    val context = LocalContext.current
+    val pageKey = LocalPetPageKey.current
+    val isSuppressedRoute = remember(pageKey) {
+        val lower = pageKey.lowercase()
+        lower.contains("workflow") ||
+            lower.contains("canvas") ||
+            lower.contains("player") ||
+            lower.contains("playback")
+    }
+    val isReducedMotion = remember(context) {
+        runCatching {
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        }.getOrDefault(false)
+    }
+    val effectiveVisible = isVisible && !isSuppressedRoute
+
     val effectivePet = AndroidAgentPetManager.effectivePet
     if (effectivePet != null) {
         AndroidPluginAgentPetRuntimeOverlay(
             pet = effectivePet,
             repository = repository,
             session = session,
-            isVisible = isVisible,
+            isVisible = effectiveVisible,
             panelOpen = panelOpen,
             dockVisible = dockVisible,
             isWideCanvas = isWideCanvas,
             showMiniMusicBar = showMiniMusicBar,
+            isReducedMotion = isReducedMotion,
             onOpenAgent = onOpenAgent,
             onCloseAgent = onCloseAgent,
             modifier = modifier,
         )
-    } else if (isVisible && !panelOpen) {
+    } else if (effectiveVisible && !panelOpen) {
         val mascotBottom = when {
             isWideCanvas && showMiniMusicBar -> 92.dp
             isWideCanvas -> 24.dp
@@ -548,7 +571,7 @@ fun AndroidAgentPetOverlayHost(
         Box(modifier = modifier.fillMaxSize()) {
             FloatingAgentMascot(
                 onClick = { onOpenAgent(null) },
-                motionActive = true,
+                motionActive = !isReducedMotion,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
@@ -569,6 +592,7 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
     dockVisible: Boolean,
     isWideCanvas: Boolean,
     showMiniMusicBar: Boolean,
+    isReducedMotion: Boolean = false,
     onOpenAgent: (draft: String?) -> Unit,
     onCloseAgent: () -> Unit,
     modifier: Modifier = Modifier,
@@ -578,6 +602,8 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
     val appearance = LocalAppearanceStore.current
     val density = LocalDensity.current
     val layoutDir = LocalLayoutDirection.current
+    val activeLocale = session.locale?.takeIf { it.isNotBlank() }
+        ?: (LocalNativeAppLanguage.current ?: nativeSystemLanguage()).tag
     val safePadding = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
 
     val visualTokens = remember(colors, appearance.pureBlackDark, density.fontScale) {
@@ -638,7 +664,7 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
         }
     }
 
-    val motionActive = isVisible && !panelOpen
+    val motionActive = isVisible && !panelOpen && !isReducedMotion
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val widthDp = maxWidth.value
@@ -654,9 +680,9 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
             put("panelOpen", panelOpen)
             put("thinking", false)
             put("phase", "idle")
-            put("pageVisible", motionActive)
+            put("pageVisible", isVisible && !panelOpen)
             put("motionAllowed", motionActive)
-            put("reducedMotion", !motionActive)
+            put("reducedMotion", isReducedMotion || !motionActive)
             put("theme", if (colors.isDark) "dark" else "light")
             put("isMobile", widthDp < 960f)
             if (dockVisible && !isWideCanvas) {
@@ -809,7 +835,7 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
                 )
                 put("agentHostState", buildStateJson())
                 put("remoteEntryUrl", virtualEntryUrl)
-                put("locale", "zh-CN")
+                put("locale", activeLocale)
                 put("visualTokens", visualTokens.toJsonObject())
                 put(
                     "safeArea",
@@ -820,6 +846,8 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
                         put("right", safeRightDp.toDouble())
                     },
                 )
+                val resolvedLevel = session.userLevel ?: if (session.isSuperuser) 2 else 1
+                val perms = session.permissions
                 put(
                     "user",
                     buildJsonObject {
@@ -827,15 +855,15 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
                         put("superUser", session.isSuperuser)
                         put("userName", session.userName)
                         put("avatar", session.avatar)
-                        put("level", if (session.isSuperuser) 2 else 1)
+                        put("level", resolvedLevel)
                         put(
                             "permissions",
                             buildJsonObject {
-                                put("discovery", true)
-                                put("search", true)
-                                put("subscribe", true)
-                                put("manage", session.isSuperuser)
-                                put("admin", session.isSuperuser)
+                                put("discovery", session.isSuperuser || (perms?.get("discovery") ?: false))
+                                put("search", session.isSuperuser || (perms?.get("search") ?: false))
+                                put("subscribe", session.isSuperuser || (perms?.get("subscribe") ?: false))
+                                put("manage", session.isSuperuser || (perms?.get("manage") ?: false))
+                                put("admin", session.isSuperuser || (perms?.get("admin") ?: false))
                             },
                         )
                     },
@@ -945,12 +973,10 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
                 }
             }
         } else {
-            // renderer 模式：原生可拖拽悬浮盒 + 透明 WebView（跨会话持久化拖拽偏移）
+            // renderer 模式：原生可拖拽悬浮盒 + 透明 WebView（跨会话持久化拖拽偏移，松手自动吸附左右屏边）
             val prefs = remember(context) { context.getSharedPreferences("mp_agent_pet_prefs", Context.MODE_PRIVATE) }
             val boxW = 86.dp
             val boxH = 96.dp
-            var dragOffX by remember(pet.id) { mutableFloatStateOf(prefs.getFloat("renderer_dx", 0f)) }
-            var dragOffY by remember(pet.id) { mutableFloatStateOf(prefs.getFloat("renderer_dy", 0f)) }
             val baseBottom = when {
                 isWideCanvas && showMiniMusicBar -> 92.dp
                 isWideCanvas -> 24.dp
@@ -958,34 +984,52 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
                 dockVisible -> 92.dp
                 else -> 24.dp
             }
+            val minOffXPx = -((widthDp - boxW.value - 24f - safeLeftDp - safeRightDp).coerceAtLeast(0f)) * density.density
+            val maxOffXPx = 0f
+            val minOffYPx = -((heightDp - baseBottom.value - boxH.value - safeTopDp - 16f).coerceAtLeast(0f)) * density.density
+            val maxOffYPx = (baseBottom.value - 16f).coerceAtLeast(0f) * density.density
+            var dragOffX by remember(pet.id) { mutableFloatStateOf(prefs.getFloat("renderer_dx", 0f).coerceIn(minOffXPx, maxOffXPx)) }
+            var dragOffY by remember(pet.id) { mutableFloatStateOf(prefs.getFloat("renderer_dy", 0f).coerceIn(minOffYPx, maxOffYPx)) }
+            var isDraggingRenderer by remember(pet.id) { mutableStateOf(false) }
+            val animatedOffX by animateFloatAsState(
+                targetValue = dragOffX,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+                label = "agentPetSnapX",
+            )
+            val displayedOffX = if (isDraggingRenderer || isReducedMotion) dragOffX else animatedOffX
             Box(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .navigationBarsPadding()
                         .padding(end = 12.dp, bottom = baseBottom)
-                        .offset { IntOffset(dragOffX.roundToInt(), dragOffY.roundToInt()) }
+                        .offset { IntOffset(displayedOffX.roundToInt(), dragOffY.roundToInt()) }
                         .size(width = boxW, height = boxH)
                         .then(
                             if (petInteractive) {
                                 Modifier
-                                    .pointerInput(pet.id) {
+                                    .pointerInput(pet.id, minOffXPx, maxOffXPx, minOffYPx, maxOffYPx) {
                                         detectDragGestures(
+                                            onDragStart = { isDraggingRenderer = true },
+                                            onDragCancel = { isDraggingRenderer = false },
                                             onDragEnd = {
-                                                // 靠近右边缘释放时自动吸附回停靠位，避免轻微误拖后悬停遮挡正文。
-                                                if (dragOffX in -120f..120f) {
-                                                    dragOffX = 0f
-                                                }
+                                                isDraggingRenderer = false
+                                                // 松手时按水平中心线平滑吸附至最近的左/右屏幕边缘
+                                                val midX = (minOffXPx + maxOffXPx) * 0.5f
+                                                dragOffX = if (dragOffX < midX) minOffXPx else maxOffXPx
+                                                dragOffY = dragOffY.coerceIn(minOffYPx, maxOffYPx)
                                                 prefs.edit()
                                                     .putFloat("renderer_dx", dragOffX)
                                                     .putFloat("renderer_dy", dragOffY)
                                                     .apply()
-                                                rendererAction = "nod"
+                                                if (!isReducedMotion) {
+                                                    rendererAction = "nod"
+                                                }
                                             },
                                         ) { change, dragAmount ->
                                             change.consume()
-                                            dragOffX += dragAmount.x
-                                            dragOffY += dragAmount.y
+                                            dragOffX = (dragOffX + dragAmount.x).coerceIn(minOffXPx, maxOffXPx)
+                                            dragOffY = (dragOffY + dragAmount.y).coerceIn(minOffYPx, maxOffYPx)
                                         }
                                     }
                                     .clickable { onOpenAgent(null) }
@@ -1023,7 +1067,7 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
                                 .align(Alignment.BottomEnd)
                                 .navigationBarsPadding()
                                 .padding(end = 16.dp, bottom = baseBottom + boxH + 6.dp)
-                                .offset { IntOffset(dragOffX.roundToInt(), dragOffY.roundToInt()) },
+                                .offset { IntOffset(displayedOffX.roundToInt(), dragOffY.roundToInt()) },
                         )
                     }
                 }
@@ -1035,7 +1079,7 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
             val fallbackBottom = if (dockVisible && !isWideCanvas) 92.dp else 24.dp
             FloatingAgentMascot(
                 onClick = { onOpenAgent(null) },
-                motionActive = true,
+                motionActive = !isReducedMotion,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()

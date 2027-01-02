@@ -209,7 +209,7 @@ export class HarmonyAgentPetManager {
     try {
       const policy = await repo.fetchGlobalAgentPolicy(clearFailures ? 0 : 30_000);
       if (policy !== null) {
-        this.agentEnabled = policy.enabled;
+        this.agentEnabled = (policy.appAgentEnabled !== false) && policy.enabled;
         this.agentEntryHidden = policy.hideEntry;
         this.adminDefaultPetId = policy.defaultPetId;
         this.hasLoadedPolicy = true;
@@ -899,12 +899,17 @@ struct HarmonyPluginAgentPetWebLayer {
             this.dragDy = this.dragStartDy + ev.offsetY;
           })
           .onActionEnd(() => {
-            // 靠近右边缘释放时自动吸附回停靠位，避免轻微误拖后长期悬停遮挡正文。
-            if (Math.abs(this.dragDx) < 60) {
-              this.dragDx = 0;
-            }
-            AppStorage.setOrCreate('mp_agent_pet_dx', this.dragDx);
-            AppStorage.setOrCreate('mp_agent_pet_dy', this.dragDy);
+            // 松手后自动吸附至最近的屏幕左/右边缘，并限制垂直偏移不越过安全区。
+            const maxLeftDx = -Math.max(0, this.windowWidthVp - 86 - 24);
+            const snapDx = this.dragDx < maxLeftDx * 0.5 ? maxLeftDx : 0;
+            const maxUpDy = -Math.max(0, this.windowHeightVp - 220 - Math.max(24, this.safeTopVp));
+            const clampedDy = Math.max(maxUpDy, Math.min(40, this.dragDy));
+            this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
+              this.dragDx = snapDx;
+              this.dragDy = clampedDy;
+            });
+            AppStorage.setOrCreate('mp_agent_pet_dx', snapDx);
+            AppStorage.setOrCreate('mp_agent_pet_dy', clampedDy);
           })
       )
     }
@@ -917,6 +922,7 @@ struct HarmonyPluginAgentPetWebLayer {
 @Component
 export struct HarmonyAgentPetOverlayHost {
   @StorageProp(HarmonyAgentPetManager.KEY_REV) petRev: number = 0;
+  @StorageProp('mp_workflow_canvas_active') workflowCanvasActive: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_BOTTOM_VP) safeBottomVp: number = 16;
 
@@ -930,9 +936,17 @@ export struct HarmonyAgentPetOverlayHost {
   @Prop dockVisible: boolean = true;
   @Prop isWideLayout: boolean = false;
   @Prop miniMusicVisible: boolean = false;
+  @Prop activeRoute: string = '';
 
   onOpenAgent: (draft: string) => void = () => {};
   onCloseAgent: () => void = () => {};
+
+  /** 判定当前宿主浮层是否可见（工作流画布等全屏交互页自动隐藏避免遮挡）。 */
+  private effectiveVisible(): boolean {
+    if (!this.isVisible || this.workflowCanvasActive) { return false; }
+    if (this.activeRoute === 'workflowCanvas' || this.activeRoute === 'workflow_canvas') { return false; }
+    return true;
+  }
 
   /** 初始化页面可见期间所需的助手数据和宿主桥。 */
   aboutToAppear(): void {
@@ -969,7 +983,7 @@ export struct HarmonyAgentPetOverlayHost {
           userName: this.userName,
           userAvatar: this.userAvatar,
           isSuperuser: this.isSuperuser,
-          isVisible: this.isVisible,
+          isVisible: this.effectiveVisible(),
           panelOpen: this.panelOpen,
           dockVisible: this.dockVisible,
           isWideLayout: this.isWideLayout,
@@ -983,7 +997,7 @@ export struct HarmonyAgentPetOverlayHost {
             }
           }
         })
-      } else if (this.isVisible && !this.panelOpen) {
+      } else if (this.effectiveVisible() && !this.panelOpen) {
         FloatingAiMascotButton({
           miniMusicVisible: this.miniMusicVisible,
           baseRight: this.isWideLayout ? 22 : 14,

@@ -114,9 +114,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.TransformOrigin
 import com.moviepilot.designsystem.MediaDetailHeroMotion
 import com.moviepilot.designsystem.rememberMediaZoomSourceTracker
+import com.moviepilot.designsystem.rememberReduceMotionEnabled
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -368,6 +370,7 @@ fun DiscoverScreen(
         embyPlaySessionId: String?,
         embyMediaSourceId: String?,
     ) -> Boolean = { _, _, _, _, _, _, _, _, _ -> false },
+    scrollToTopNonce: Int = 0,
 ) {
     val currentSession by repository.session.collectAsState()
     val canBrowse = (currentSession as? com.moviepilot.rustbridge.SessionState.Authenticated)?.permissions?.library == true
@@ -542,8 +545,15 @@ fun DiscoverScreen(
     var seenImageConfigVersion by remember { mutableLongStateOf(imageConfigVersion) }
     val foregroundRevision = rememberForegroundRevision()
     val isResumed = rememberIsResumed()
+    val reduceMotion = rememberReduceMotionEnabled()
     var mediaSyncedAtMs by remember { mutableLongStateOf(initialSnapshot?.mediaSyncedAtMs ?: 0L) }
     var isSyncingMediaContent by remember { mutableStateOf(false) }
+
+    LaunchedEffect(scrollToTopNonce) {
+        if (scrollToTopNonce > 0) {
+            if (reduceMotion) listState.scrollToItem(0) else listState.animateScrollToItem(0)
+        }
+    }
 
     val discUnavailable = moviePilotText("原盘路径不可访问，已直接继续播放")
 
@@ -791,79 +801,11 @@ fun DiscoverScreen(
         }
     }
 
-    /**
-     * 静默补拉媒体服务器内容（「最新入库」+「我的媒体库」），不重拉豆瓣、热门与插件推荐栏，
-     * 也不改动滚动位置。空响应保留旧数据：接口层无法区分「库内确实为空」与「网络/服务器失败」，
-     * 直接覆盖会让整栏消失（比旧内容更糟）。
-     * 前台恢复或通知失效触发时可同时补拉「继续观看」。
-     */
-    suspend fun syncMediaContent(includeContinueWatching: Boolean = false) {
-        if (!canBrowse) return
-        if (isSyncingMediaContent) return
-        isSyncingMediaContent = true
-        try {
-            coroutineScope {
-                val latestDef = async { repository.fetchMediaServerLatest() }
-                val favoritesDef = async { refreshFavorites() }
-                val libsDef = async { repository.fetchMediaServerLibraries() }
-                val continueDef = if (includeContinueWatching) {
-                    async { repository.fetchContinueWatching() }
-                } else {
-                    null
-                }
-                val loadedLatest = latestDef.await()
-                favoritesDef.await()
-                val loadedLibraries = libsDef.await()
-                // 关闭服务或撤权后移除旧会话留下的本地内容，外部库沿用原有空响应处理。
-                val hasLocalContent = mediaLibraries.any { it.server == LOCAL_LIBRARY } ||
-                    latestItems.any { it.serverName == LOCAL_LIBRARY } || continueItems.any { it.server == LOCAL_LIBRARY }
-                if (hasLocalContent && (loadedLatest.isEmpty() || loadedLibraries.isEmpty()) &&
-                    repository.fetchMediaServerClients().none { it.name == LOCAL_LIBRARY }
-                ) {
-                    latestItems = latestItems.filterNot { it.serverName == LOCAL_LIBRARY }
-                    mediaLibraries = mediaLibraries.filterNot { it.server == LOCAL_LIBRARY }
-                    continueItems = continueItems.filterNot { it.server == LOCAL_LIBRARY }
-                }
-                if (loadedLatest.isNotEmpty()) latestItems = loadedLatest
-                if (loadedLibraries.isNotEmpty()) mediaLibraries = loadedLibraries
-                if (continueDef != null) continueItems = continueDef.await()
-                mediaSyncedAtMs = System.currentTimeMillis()
-                syncDiscoverCache()
-            }
-        } finally {
-            isSyncingMediaContent = false
-        }
-    }
-
+    // 媒体库类货架（继续观看 / 我的媒体库 / 最新入库 / 我的收藏）已迁移至独立「片库」Tab，
+    // 发现页不再发起冗余的媒体服务器网络预取，仅加载公共探索与插件推荐榜单。
     LaunchedEffect(Unit) {
-        val invalidated = repository.consumeContentInvalidations(DISCOVER_CONTENT_CONSUMER, MEDIA_LIBRARY_INVALIDATIONS).isNotEmpty()
         if (trending.isEmpty()) {
             loadAll()
-        } else if (invalidated || System.currentTimeMillis() - mediaSyncedAtMs > MEDIA_CONTENT_STALE_MS) {
-            syncMediaContent(includeContinueWatching = invalidated)
-        }
-    }
-
-    LaunchedEffect(repository) {
-        kotlinx.coroutines.flow.merge(repository.playbackProgressReporter.playbackStoppedEvents, repository.watchStateChanges).collect {
-            if (!canBrowse) return@collect
-            coroutineScope {
-                val latestDef = async { repository.fetchMediaServerLatest() }
-                val favoritesDef = async { refreshFavorites() }
-                val refreshed = repository.fetchContinueWatching()
-                continueItems = refreshed
-                latestItems = latestDef.await()
-                favoritesDef.await()
-                // 不推进全量媒体同步时间，媒体库仍按自身过期策略刷新。
-                syncDiscoverCache()
-            }
-        }
-    }
-
-    LaunchedEffect(repository) {
-        repository.favoriteChanges.collect {
-            refreshFavorites()
-            syncDiscoverCache()
         }
     }
 
@@ -876,23 +818,10 @@ fun DiscoverScreen(
         }
     }
 
-    // 通知同步（前台活跃轮询或后台 WorkManager）读到入库/订阅消息后立即刷新；
-    // 页面不在前台时不消费标记，留到回到前台的 foregroundRevision 分支处理，避免锁屏后台请求。
-    LaunchedEffect(repository, isResumed) {
-        if (!isResumed) return@LaunchedEffect
-        repository.contentInvalidationEvents.collect {
-            if (repository.consumeContentInvalidations(DISCOVER_CONTENT_CONSUMER, MEDIA_LIBRARY_INVALIDATIONS).isEmpty()) return@collect
-            if (trending.isEmpty()) loadAll() else syncMediaContent(includeContinueWatching = true)
-        }
-    }
-
     LaunchedEffect(foregroundRevision) {
         if (foregroundRevision == 0) return@LaunchedEffect
-        val invalidated = repository.consumeContentInvalidations(DISCOVER_CONTENT_CONSUMER, MEDIA_LIBRARY_INVALIDATIONS).isNotEmpty()
         if (trending.isEmpty()) {
             loadAll()
-        } else if (invalidated || System.currentTimeMillis() - mediaSyncedAtMs > MEDIA_CONTENT_STALE_MS) {
-            syncMediaContent(includeContinueWatching = true)
         }
     }
 
@@ -1022,12 +951,12 @@ fun DiscoverScreen(
     }
     val currentHero = heroItems.getOrNull(pagerState.currentPage)
 
-    // 自动轮播（用户拖拽中或 Hero 已滚出视口时自动暂停，保持与 iOS/鸿蒙一致的 5.5s 节奏）
-    LaunchedEffect(heroItems.size, pagerState.isScrollInProgress, isHeroScrolledAway) {
-        if (heroItems.size <= 1 || pagerState.isScrollInProgress || isHeroScrolledAway) return@LaunchedEffect
+    // 自动轮播（用户拖拽中、Hero 已滚出视口或系统开启减弱动态效果时自动暂停，保持与 iOS/鸿蒙一致的 5.5s 节奏）
+    LaunchedEffect(heroItems.size, pagerState.isScrollInProgress, isHeroScrolledAway, reduceMotion) {
+        if (reduceMotion || heroItems.size <= 1 || pagerState.isScrollInProgress || isHeroScrolledAway) return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay(5_500L)
-            if (!pagerState.isScrollInProgress && !isHeroScrolledAway && heroItems.size > 1) {
+            if (!reduceMotion && !pagerState.isScrollInProgress && !isHeroScrolledAway && heroItems.size > 1) {
                 val nextPage = (pagerState.currentPage + 1) % heroItems.size
                 runCatching { pagerState.animateScrollToPage(nextPage) }
             }
@@ -1127,11 +1056,12 @@ fun DiscoverScreen(
                                 val heroScale = MediaDetailHeroMotion.scrollUpScale(
                                     scrollUpPx = sPx,
                                     heroHeightPx = heroHeightPx,
+                                    reduceMotion = reduceMotion,
                                 )
                                 scaleX = heroScale
                                 scaleY = heroScale
                                 transformOrigin = TransformOrigin(0.5f, 0.38f)
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                if (!reduceMotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                                     val blurRadius = easedVal * maxBlurPx
                                     renderEffect = if (blurRadius >= 0.5f) {
                                         AndroidRenderEffect.createBlurEffect(
@@ -1174,7 +1104,15 @@ fun DiscoverScreen(
                                                 .fillMaxSize()
                                                 .background(
                                                     Brush.verticalGradient(
-                                                        listOf(Color(0xFF4B3D6B), Color(0xFF2F2342), Color(0xFF241D34)),
+                                                        if (colors.isDark) {
+                                                            listOf(Color(0xFF4B3D6B), Color(0xFF2F2342), Color(0xFF241D34))
+                                                        } else {
+                                                            listOf(
+                                                                colors.accent.copy(alpha = 0.24f),
+                                                                colors.surfaceContainerHigh,
+                                                                fadeBase,
+                                                            )
+                                                        },
                                                     ),
                                                 ),
                                         )
@@ -1309,7 +1247,11 @@ fun DiscoverScreen(
                                                                     blurRadius = 14f,
                                                                 )
                                                             } else {
-                                                                null
+                                                                Shadow(
+                                                                    color = Color.White.copy(alpha = 0.78f),
+                                                                    offset = Offset(0f, 1.5f),
+                                                                    blurRadius = 10f,
+                                                                )
                                                             },
                                                         ),
                                                         textAlign = TextAlign.Center,
@@ -1326,7 +1268,27 @@ fun DiscoverScreen(
                                                         modifier = Modifier
                                                             .widthIn(max = if (compactHeight) 220.dp else 278.dp)
                                                             .fillMaxWidth(0.76f)
-                                                            .height(if (compactHeight) 48.dp else 76.dp),
+                                                            .height(if (compactHeight) 48.dp else 76.dp)
+                                                            .then(
+                                                                if (!colors.isDark && logoReady) {
+                                                                    Modifier.drawBehind {
+                                                                        val r = maxOf(size.width, size.height) * 0.62f
+                                                                        drawRect(
+                                                                            brush = Brush.radialGradient(
+                                                                                colors = listOf(
+                                                                                    Color.Black.copy(alpha = 0.34f),
+                                                                                    Color.Black.copy(alpha = 0.14f),
+                                                                                    Color.Transparent,
+                                                                                ),
+                                                                                center = center,
+                                                                                radius = r.coerceAtLeast(1f),
+                                                                            ),
+                                                                        )
+                                                                    }
+                                                                } else {
+                                                                    Modifier
+                                                                },
+                                                            ),
                                                     )
                                                 }
                                             }
@@ -2054,7 +2016,7 @@ fun DiscoverScreen(
                                                         if (showingAllServers) {
                                                             Icon(
                                                                 imageVector = Icons.Rounded.Dns,
-                                                                contentDescription = null,
+                                                                contentDescription = moviePilotText("媒体服务器"),
                                                                 tint = colors.textSecondary,
                                                                 modifier = Modifier.size(15.dp),
                                                             )
@@ -2461,7 +2423,7 @@ fun DiscoverScreen(
                                         }
                                     },
                                     enabled = idx > 0,
-                                    modifier = Modifier.size(32.dp),
+                                    modifier = Modifier.size(44.dp),
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowUpward,
@@ -2479,7 +2441,7 @@ fun DiscoverScreen(
                                         }
                                     },
                                     enabled = idx < modules.lastIndex,
-                                    modifier = Modifier.size(32.dp),
+                                    modifier = Modifier.size(44.dp),
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowDownward,
@@ -3009,7 +2971,16 @@ fun ExploreScreen(
     val tmdbSorts = listOf("热门", "最新", "高分")
     val tmdbGenres = listOf("全部类型", "动作", "科幻", "动画", "喜剧", "剧情", "悬疑", "犯罪", "奇幻")
     val tmdbLangs = listOf("全部语言", "华语", "英语", "日语", "韩语")
+    val doubanSorts = listOf("U" to "综合", "R" to "最新上线", "T" to "近期热门", "S" to "高分优先")
     val doubanTags = listOf("全部", "华语", "欧美", "韩国", "日本", "动作", "喜剧", "科幻", "悬疑")
+    val bangumiCats = listOf("" to "全部", "1" to "TV", "3" to "剧场版", "2" to "OVA", "5" to "WEB", "0" to "其他")
+    val bangumiYears = remember {
+        val currentYear = java.time.LocalDate.now().year
+        listOf("" to "全部年份") + (0 until 10).map { offset ->
+            val y = (currentYear - offset).toString()
+            y to y
+        }
+    }
     val musicFeeds = listOf("douban" to "豆瓣音乐", "weekly" to "本周榜单", "popular" to "热门专辑", "latest" to "近期新发")
 
     var activeSource by rememberSaveable { mutableStateOf(initialSource) }
@@ -3023,7 +2994,10 @@ fun ExploreScreen(
     var activeSort by rememberSaveable { mutableStateOf("热门") }
     var activeGenre by rememberSaveable { mutableStateOf("全部类型") }
     var activeLang by rememberSaveable { mutableStateOf("全部语言") }
+    var activeDoubanSort by rememberSaveable { mutableStateOf("U") }
     var activeDoubanTag by rememberSaveable { mutableStateOf("全部") }
+    var activeBangumiCat by rememberSaveable { mutableStateOf("") }
+    var activeBangumiYear by rememberSaveable { mutableStateOf("") }
     var activeMusicFeed by rememberSaveable { mutableStateOf("douban") }
 
     val isPluginRecommendSource = activeSource.startsWith(PLUGIN_RECOMMEND_PREFIX)
@@ -3042,11 +3016,23 @@ fun ExploreScreen(
         }
     }
 
-    val cacheKey = remember(activeSource, activeSort, activeGenre, activeLang, activeDoubanTag, activeMusicFeed) {
+    val cacheKey = remember(
+        activeSource,
+        activeSort,
+        activeGenre,
+        activeLang,
+        activeDoubanSort,
+        activeDoubanTag,
+        activeBangumiCat,
+        activeBangumiYear,
+        activeMusicFeed,
+    ) {
         when {
             isPluginRecommendSource -> activeSource
             activeSource == "music" -> "music|$activeMusicFeed"
-            else -> "$activeSource|$activeSort|$activeGenre|$activeLang|$activeDoubanTag"
+            activeSource.startsWith("douban") -> "$activeSource|$activeDoubanSort|$activeDoubanTag"
+            activeSource == "bangumi" -> "$activeSource|$activeSort|$activeBangumiCat|$activeBangumiYear"
+            else -> "$activeSource|$activeSort|$activeGenre|$activeLang"
         }
     }
     val initialCached = remember(cacheKey) { repository.cachedExplore[cacheKey] }
@@ -3062,39 +3048,63 @@ fun ExploreScreen(
     var activeQuickSubscribeEditor by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var isSavingQuickEditor by remember { mutableStateOf(false) }
 
+    /** 按当前数据源与筛选项请求指定页码（豆瓣 4 排序与 Bangumi 分类/年份走同源相对接口）。 */
+    suspend fun fetchExplorePage(targetPage: Int): List<MediaCardItem> = when {
+        isPluginRecommendSource -> repository.fetchRecommendByApiPath(pluginRecommendApiPath, page = targetPage)
+        activeSource.startsWith("douban") -> {
+            val queryParts = buildList {
+                add("page=$targetPage")
+                add("sort=$activeDoubanSort")
+                if (activeDoubanTag.isNotBlank() && activeDoubanTag != "全部") {
+                    add("tags=${java.net.URLEncoder.encode(activeDoubanTag, "UTF-8")}")
+                }
+            }.joinToString("&")
+            repository.fetchRecommendByApiPath("/api/v1/discover/$activeSource?$queryParts", page = targetPage)
+        }
+        activeSource == "bangumi" -> {
+            val mappedSort = when (activeSort) {
+                "高分" -> "rank"
+                "最新" -> "date"
+                else -> "heat"
+            }
+            val queryParts = buildList {
+                add("page=$targetPage")
+                add("type=2")
+                add("count=30")
+                add("sort=$mappedSort")
+                if (activeBangumiCat.isNotBlank()) add("cat=$activeBangumiCat")
+                if (activeBangumiYear.isNotBlank()) add("year=$activeBangumiYear")
+            }.joinToString("&")
+            repository.fetchRecommendByApiPath("/api/v1/discover/bangumi?$queryParts", page = targetPage)
+        }
+        else -> repository.fetchExplore(
+            source = activeSource,
+            page = targetPage,
+            genre = activeGenre,
+            sort = activeSort,
+            language = activeLang,
+            doubanTag = activeDoubanTag,
+        )
+    }
+
     suspend fun reloadCurrent(showMainLoader: Boolean = true) {
         if (!repository.musicEnabled.value && activeSource == "music") { activeSource = "tmdb_movies"; return }
         if (showMainLoader) isLoading = true
         page = 1
         canLoadMore = true
-        if (isPluginRecommendSource) {
-            val fetched = repository.fetchRecommendByApiPath(pluginRecommendApiPath, page = 1)
-            items = fetched
-            canLoadMore = fetched.isNotEmpty()
-            repository.cachedExplore[cacheKey] = ExploreSessionSnapshot(
-                items = fetched,
-                page = 1,
-                hasMore = canLoadMore,
-            )
-        } else if (activeSource == "music") {
+        if (activeSource == "music") {
             val fetchedMusic = repository.fetchMusicFeed(activeMusicFeed, 1)
             musicAlbums = fetchedMusic
+            canLoadMore = fetchedMusic.size >= 15
             repository.cachedExplore[cacheKey] = ExploreSessionSnapshot(
                 musicAlbums = fetchedMusic,
                 page = 1,
-                hasMore = false,
+                hasMore = canLoadMore,
             )
         } else {
-            val fetched = repository.fetchExplore(
-                source = activeSource,
-                page = 1,
-                genre = activeGenre,
-                sort = activeSort,
-                language = activeLang,
-                doubanTag = activeDoubanTag,
-            )
+            val fetched = fetchExplorePage(1)
             items = fetched
-            canLoadMore = fetched.size >= 15
+            canLoadMore = if (isPluginRecommendSource) fetched.isNotEmpty() else fetched.size >= 15
             repository.cachedExplore[cacheKey] = ExploreSessionSnapshot(
                 items = fetched,
                 page = 1,
@@ -3224,8 +3234,38 @@ fun ExploreScreen(
                             )
                         }
                     }
-                    items(musicAlbumItems, key = { it.key }) { entry ->
+                    itemsIndexed(musicAlbumItems, key = { _, it -> it.key }) { idx, entry ->
                         val album = entry.album
+                        if (idx >= musicAlbumItems.size - 4 && canLoadMore && !isLoading) {
+                            LaunchedEffect(page, activeMusicFeed) {
+                                isLoading = true
+                                val nextPage = page + 1
+                                val more = runCatching {
+                                    repository.fetchMusicFeed(activeMusicFeed, nextPage)
+                                }.getOrDefault(emptyList())
+                                val seen = musicAlbums.map { "${it.id}|${it.albumId}|${it.title}" }.toHashSet()
+                                val uniqueMore = more.filter { seen.add("${it.id}|${it.albumId}|${it.title}") }
+                                if (uniqueMore.isNotEmpty()) {
+                                    val merged = musicAlbums + uniqueMore
+                                    musicAlbums = merged
+                                    page = nextPage
+                                    canLoadMore = more.size >= 15
+                                    repository.cachedExplore[cacheKey] = ExploreSessionSnapshot(
+                                        musicAlbums = merged,
+                                        page = nextPage,
+                                        hasMore = canLoadMore,
+                                    )
+                                } else {
+                                    canLoadMore = false
+                                    repository.cachedExplore[cacheKey] = ExploreSessionSnapshot(
+                                        musicAlbums = musicAlbums,
+                                        page = page,
+                                        hasMore = false,
+                                    )
+                                }
+                                isLoading = false
+                            }
+                        }
                         CinematicPanel(
                             padding = 10.dp,
                             cornerRadius = 20.dp,
@@ -3242,7 +3282,7 @@ fun ExploreScreen(
                                         .background(Brush.linearGradient(listOf(colors.accent.copy(alpha = 0.55f), Color(0xFF281F3D)))),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(38.dp))
+                                    Icon(Icons.Rounded.MusicNote, contentDescription = album.title, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(38.dp))
                                     if (!album.coverUrl.isNullOrBlank()) {
                                         AsyncImage(
                                             model = album.coverUrl,
@@ -3276,25 +3316,57 @@ fun ExploreScreen(
                             }
                         }
                     }
+                    if (isLoading && musicAlbums.isNotEmpty()) {
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(color = colors.accent, modifier = Modifier.size(24.dp))
+                            }
+                        }
+                    }
                 }
             }
         } else {
             // 影视筛选胶囊栏（TMDB / 豆瓣 / Bangumi 各自适配）
-            LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(tmdbSorts) { s -> NativeAdaptivePill(s, selected = s == activeSort, onClick = { activeSort = s }) }
-            }
-            Spacer(Modifier.height(if (compactHeight) 5.dp else 8.dp))
-            if (activeSource.startsWith("tmdb")) {
-                LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(tmdbGenres) { g -> NativeAdaptivePill(g, selected = g == activeGenre, onClick = { activeGenre = g }) }
-                }
-                Spacer(Modifier.height(if (compactHeight) 5.dp else 8.dp))
-                LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(tmdbLangs) { l -> NativeAdaptivePill(l, selected = l == activeLang, onClick = { activeLang = l }) }
-                }
-            } else if (activeSource.startsWith("douban")) {
-                LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(doubanTags) { tag -> NativeAdaptivePill(tag, selected = tag == activeDoubanTag, onClick = { activeDoubanTag = tag }) }
+            if (!isPluginRecommendSource) {
+                if (activeSource.startsWith("douban")) {
+                    LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(doubanSorts) { (code, label) ->
+                            NativeAdaptivePill(label, selected = code == activeDoubanSort, onClick = { activeDoubanSort = code })
+                        }
+                    }
+                    Spacer(Modifier.height(if (compactHeight) 5.dp else 8.dp))
+                    LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(doubanTags) { tag -> NativeAdaptivePill(tag, selected = tag == activeDoubanTag, onClick = { activeDoubanTag = tag }) }
+                    }
+                } else {
+                    LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(tmdbSorts) { s -> NativeAdaptivePill(s, selected = s == activeSort, onClick = { activeSort = s }) }
+                    }
+                    Spacer(Modifier.height(if (compactHeight) 5.dp else 8.dp))
+                    if (activeSource.startsWith("tmdb")) {
+                        LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(tmdbGenres) { g -> NativeAdaptivePill(g, selected = g == activeGenre, onClick = { activeGenre = g }) }
+                        }
+                        Spacer(Modifier.height(if (compactHeight) 5.dp else 8.dp))
+                        LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(tmdbLangs) { l -> NativeAdaptivePill(l, selected = l == activeLang, onClick = { activeLang = l }) }
+                        }
+                    } else if (activeSource == "bangumi") {
+                        LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(bangumiCats) { (code, label) ->
+                                NativeAdaptivePill(label, selected = code == activeBangumiCat, onClick = { activeBangumiCat = code })
+                            }
+                        }
+                        Spacer(Modifier.height(if (compactHeight) 5.dp else 8.dp))
+                        LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(bangumiYears) { (code, label) ->
+                                NativeAdaptivePill(label, selected = code == activeBangumiYear, onClick = { activeBangumiYear = code })
+                            }
+                        }
+                    }
                 }
             }
 
@@ -3332,18 +3404,7 @@ fun ExploreScreen(
                                 LaunchedEffect(page) {
                                     isLoading = true
                                     val nextPage = page + 1
-                                    val more = if (isPluginRecommendSource) {
-                                        repository.fetchRecommendByApiPath(pluginRecommendApiPath, page = nextPage)
-                                    } else {
-                                        repository.fetchExplore(
-                                            source = activeSource,
-                                            page = nextPage,
-                                            genre = activeGenre,
-                                            sort = activeSort,
-                                            language = activeLang,
-                                            doubanTag = activeDoubanTag,
-                                        )
-                                    }
+                                    val more = fetchExplorePage(nextPage)
                                     val seen = items.map { it.resolvedId }.toHashSet()
                                     val uniqueMore = more.filter { seen.add(it.resolvedId) }
                                     if (uniqueMore.isNotEmpty()) {
@@ -3917,7 +3978,7 @@ fun GlobalSearchScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(start = 4.dp),
                 ) {
-                    Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textSecondary)
+                    Icon(Icons.Rounded.Search, contentDescription = moviePilotText("搜索"), tint = colors.textSecondary)
                     Box(modifier = Modifier.weight(1f)) {
                         if (query.isEmpty()) {
                             Text(

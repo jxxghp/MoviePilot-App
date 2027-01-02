@@ -44,6 +44,7 @@ struct NativeMediaServerDetailPage: View {
   @State private var subscribedRecordIDs: [Int: Int] = [:]
   @State private var pendingCancelSubscribe: MediaServerCancelSubscribeTarget?
   @State private var activeFilesTarget: NativeSubscribeFilesTarget?
+  @State private var activeEditorTarget: MediaServerSubscribeEditTarget?
   @State private var synopsisExpanded = false
   @State private var feedbackMessage: (text: String, isError: Bool)?
   @State private var scrollOffset: CGFloat = 0
@@ -113,6 +114,17 @@ struct NativeMediaServerDetailPage: View {
     let index: Int
     let episode: MediaServerBrowseItemDTO
     let sources: [MediaServerSourceDTO]
+    let startFromBeginning: Bool
+  }
+
+  /// 一级播放胶囊展示快照（标题、等宽断点时间码、内嵌填充比例与目标条目）。
+  private struct PrimaryPlayPresentation {
+    let title: String
+    let timecode: String?
+    let useDotSeparator: Bool
+    let progressFraction: Double
+    let resumeMs: Int
+    let isPlayed: Bool
   }
 
   private static var mediaLogoCache: [String: MediaServerLogoCacheEntry] = [:]
@@ -299,6 +311,24 @@ struct NativeMediaServerDetailPage: View {
       )
     }
     .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      if let detail {
+        let subscribeTarget = effectiveExternalIdentity
+        let externalURL = detail.playUrl.flatMap(URL.init(string:))
+        let canTogglePlayed =
+          !detail.kind.isMusic && detail.kind != .boxSet && !(resolvedServer ?? "").isEmpty
+        if subscribeTarget != nil || externalURL != nil || canTogglePlayed {
+          ToolbarItem(placement: .topBarTrailing) {
+            overflowActionMenu(
+              detail: detail,
+              external: subscribeTarget,
+              externalURL: externalURL
+            )
+            .tint(.primary)
+          }
+        }
+      }
+    }
     .task(
       id:
         "parts|\(prePlayState.activeOwnerItemID ?? itemID)|\(activeMediaSource?.id ?? "")|\(detail?.id ?? "")"
@@ -373,6 +403,42 @@ struct NativeMediaServerDetailPage: View {
       NativeSubscribeFilesSheet(session: session, target: target)
         .nativeAdaptiveSheetSizing()
     }
+    .sheet(item: $activeEditorTarget) { target in
+      NativeSubscribeEditorSheet(
+        session: session,
+        subscribeID: target.subscribeID,
+        title: target.title,
+        onSaved: {
+          NativePageDataCache.shared.remove("subscriptions|list", session: session)
+          feedbackMessage = ("订阅规则已更新。", false)
+          Task {
+            if let detail, let ext = effectiveExternalIdentity,
+              let snapshot = await fetchSubscriptionSnapshot(detail, external: ext)
+            {
+              isSubscribed = snapshot.subscribed
+              subscribedSeasons = snapshot.seasons
+            }
+          }
+        },
+        onDeleted: {
+          NativePageDataCache.shared.remove("subscriptions|list", session: session)
+          if let season = target.season {
+            subscribedSeasons.remove(season)
+            subscribedRecordIDs.removeValue(forKey: season)
+            isSubscribed = !subscribedSeasons.isEmpty
+          } else {
+            subscribedSeasons.removeAll()
+            subscribedRecordIDs = subscribedRecordIDs.filter { $0.value != target.subscribeID }
+            isSubscribed = false
+          }
+          feedbackMessage = (
+            target.season.map { "已取消第 \($0) 季订阅。" } ?? "已取消订阅。",
+            false
+          )
+        }
+      )
+      .nativeAdaptiveSheetSizing()
+    }
     .alert(
       "取消订阅",
       isPresented: Binding(
@@ -405,7 +471,12 @@ struct NativeMediaServerDetailPage: View {
             preferChineseSub: preferChineseSubtitle
           )
           pendingEpisodeVersionPicker = nil
-          Task { await launchEpisodePlayback(index: picker.index) }
+          Task {
+            await launchEpisodePlayback(
+              index: picker.index,
+              startFromBeginning: picker.startFromBeginning
+            )
+          }
         }
       }
       Button("取消", role: .cancel) {}
@@ -629,7 +700,7 @@ struct NativeMediaServerDetailPage: View {
           )
           .frame(width: width, height: backdropHeight)
         }
-      } else {
+      } else if let ref, !ref.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         NativeMediaArtwork(
           session: session,
           reference: ref,
@@ -640,15 +711,31 @@ struct NativeMediaServerDetailPage: View {
         .frame(width: width, height: backdropHeight)
         .scaleEffect(heroScale, anchor: UnitPoint(x: 0.5, y: 0.38))
         .clipped()
+      } else {
+        LinearGradient(
+          colors: isLight
+            ? [
+              appearance.accentColor.opacity(0.18),
+              fadeBase.opacity(0.84),
+              fadeBase,
+            ]
+            : [
+              appearance.accentColor.opacity(0.24),
+              fadeBase,
+            ],
+          startPoint: .topLeading,
+          endPoint: .bottomTrailing
+        )
+        .frame(width: width, height: backdropHeight)
       }
 
       // 仅底部平滑融底托起 Logo 与信息区，顶部保持 100% 纯净无遮挡。
       LinearGradient(
         stops: isLight
           ? [
-            .init(color: .clear, location: 0.48),
-            .init(color: fadeBase.opacity(0.42), location: 0.68),
-            .init(color: fadeBase.opacity(0.88), location: 0.86),
+            .init(color: .clear, location: 0.38),
+            .init(color: fadeBase.opacity(0.58), location: 0.62),
+            .init(color: fadeBase.opacity(0.94), location: 0.82),
             .init(color: fadeBase, location: 1),
           ]
           : [
@@ -770,18 +857,33 @@ struct NativeMediaServerDetailPage: View {
       if let musicSubtitle, !musicSubtitle.isEmpty {
         Text(musicSubtitle)
           .font(isCompactLandscape ? .footnote.weight(.medium) : .subheadline.weight(.medium))
-          .foregroundStyle(isLight ? Color.primary.opacity(0.76) : Color.white.opacity(0.78))
+          .foregroundStyle(isLight ? Color.primary.opacity(0.80) : Color.white.opacity(0.78))
+          .shadow(color: isLight ? .white.opacity(0.72) : .clear, radius: 6, y: 0)
           .multilineTextAlignment(.center)
           .lineLimit(1)
       }
 
+      if let cert = detail.officialRating?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !cert.isEmpty
+      {
+        CinemaCertificationBadge(text: cert)
+      }
+
       let meta = metadataLineParts(detail)
       if !meta.isEmpty {
-        Text(meta.joined(separator: " · "))
-          .font(isCompactLandscape ? .footnote.weight(.medium) : .subheadline.weight(.medium))
-          .foregroundStyle(isLight ? Color.primary.opacity(0.82) : Color.white.opacity(0.86))
+        Text(meta.joined(separator: "  "))
+          .font(isCompactLandscape ? .caption.weight(.medium) : .footnote.weight(.medium))
+          .foregroundStyle(isLight ? Color.primary.opacity(0.84) : Color.white.opacity(0.88))
           .multilineTextAlignment(.center)
           .lineLimit(isCompactLandscape ? 1 : 2)
+      }
+
+      if !detail.genres.isEmpty {
+        Text(detail.genres.prefix(isWide ? 4 : 3).joined(separator: " · "))
+          .font(isCompactLandscape ? .caption.weight(.medium) : .footnote.weight(.medium))
+          .foregroundStyle(isLight ? Color.primary.opacity(0.76) : Color.white.opacity(0.80))
+          .multilineTextAlignment(.center)
+          .lineLimit(1)
       }
 
       let ratingBadges = displayedRatings(detail)
@@ -792,57 +894,9 @@ struct NativeMediaServerDetailPage: View {
           compact: isCompactLandscape
         )
       }
-
-      HStack(spacing: 6) {
-        Text(dimensionBadgeTitle(detail))
-          .font(.caption2.weight(.bold))
-          .foregroundStyle(.white)
-          .padding(.horizontal, 9)
-          .padding(.vertical, isCompactLandscape ? 3 : 4)
-          .background(appearance.accentColor.opacity(0.88), in: Capsule())
-
-        if let serverName = resolvedServer, !serverName.isEmpty {
-          Text(serverName == LocalPlaybackOutbox.server ? L10n.text("本地") : serverName)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(.primary.opacity(0.84))
-            .padding(.horizontal, 8)
-            .padding(.vertical, isCompactLandscape ? 3 : 4)
-            .background(.primary.opacity(0.12), in: Capsule())
-        }
-
-        if !detail.kind.isMusic {
-          if detail.played == true {
-            Label("已看", systemImage: "checkmark.circle.fill")
-              .font(.caption2.weight(.semibold))
-              .foregroundStyle(NativeTheme.success)
-          } else if detail.kind == .episode {
-            Text(detail.played == false ? "未播放" : "播放状态未知")
-              .font(.caption2.weight(.semibold))
-              .foregroundStyle(.secondary)
-          } else if let pct = detail.playedPercentage, pct > 1 {
-            Text("已观看 \(Int(pct.rounded()))%")
-              .font(.caption2.weight(.semibold))
-              .foregroundStyle(appearance.accentColor)
-          }
-        }
-      }
-
-      if !detail.genres.isEmpty {
-        HStack(spacing: 6) {
-          ForEach(detail.genres.prefix(isWide ? 4 : 3), id: \.self) { genre in
-            Text(genre)
-              .font(.caption2.weight(.medium))
-              .lineLimit(1)
-              .foregroundStyle(.primary.opacity(0.82))
-              .padding(.horizontal, 9)
-              .padding(.vertical, isCompactLandscape ? 3 : 4)
-              .background(.primary.opacity(0.10), in: Capsule())
-          }
-        }
-      }
     }
     .padding(.horizontal, margin)
-    .padding(.bottom, isCompactLandscape ? 8 : 16)
+    .padding(.bottom, isCompactLandscape ? 8 : 14)
     .frame(maxWidth: .infinity, minHeight: height, alignment: .bottom)
   }
 
@@ -1008,231 +1062,141 @@ struct NativeMediaServerDetailPage: View {
     }
   }
 
-  // MARK: - Action Bar (Play / Subscribe / Search)
+  // MARK: - Action Bar (Tier 1 Play Pill + Tier 2 Centered Minimalist Icon Row)
 
-  /// 渲染详情页播放、订阅和资源搜索操作，并按屏幕方向切换排列方式。
+  /// 渲染两层影院式操作区：一级全宽纯白内嵌进度播放胶囊 + 二级居中无边框极简图标行（从头播放 / 已观看 / 收藏 / 订阅 / 搜索资源）。
   private func actionBar(
     _ detail: MediaServerItemDetailDTO, isCompactLandscape: Bool = false
   ) -> some View {
     let hasPlayAction = canInitiatePlayback(detail)
     let subscribeTarget = effectiveExternalIdentity
-    let externalURL = detail.playUrl.flatMap(URL.init(string:))
-    let hasOverflowActions = subscribeTarget != nil || externalURL != nil
-    let useSingleRow = isCompactLandscape && !dynamicTypeSize.isAccessibilitySize
-    let content = AnyView(
-      actionBarContents(
-        detail,
-        hasPlayAction: hasPlayAction,
-        subscribeTarget: subscribeTarget,
-        externalURL: externalURL,
-        hasOverflowActions: hasOverflowActions,
-        useSingleRow: useSingleRow
-      )
-    )
-    return Group {
-      if useSingleRow {
-        HStack(spacing: 10) { content }
-      } else {
-        VStack(spacing: 10) { content }
-      }
-    }
-  }
+    let playInfo = primaryPlayPresentation(detail)
+    let hasServer = !(resolvedServer ?? "").isEmpty
+    let showRestart = hasPlayAction && playInfo.resumeMs > 0 && !playInfo.isPlayed
+    let showPlayed =
+      hasServer && !detail.kind.isMusic && detail.kind != .boxSet
+      && (detail.kind == .movie || detail.kind == .episode || detail.kind == .season
+        || detail.kind == .series)
+    let showFavorite = hasServer
+    let showSubscribe = canSubscribe && !detail.kind.isMusic && subscribeTarget != nil
+    let showSearch = canSearchResources
+    let hasSecondaryRow = showRestart || showPlayed || showFavorite || showSubscribe || showSearch
 
-  /// 生成详情页操作按钮内容，单独擦除内部 SwiftUI 泛型以避免动态布局元数据过深。
-  @ViewBuilder
-  private func actionBarContents(
-    _ detail: MediaServerItemDetailDTO,
-    hasPlayAction: Bool,
-    subscribeTarget: (source: String, mediaID: String, type: String)?,
-    externalURL: URL?,
-    hasOverflowActions: Bool,
-    useSingleRow: Bool
-  ) -> some View {
-    if hasPlayAction {
-      HStack(spacing: 10) {
+    return VStack(spacing: isCompactLandscape ? 8 : 10) {
+      if hasPlayAction {
         Button {
-          Task { await triggerPrimaryPlay(detail) }
+          Task { await triggerPrimaryPlay(detail, startFromBeginning: false) }
         } label: {
-          HStack(spacing: 8) {
-            if isLaunchingPlayback {
-              ProgressView()
-                .controlSize(.small)
-                .tint(colorScheme == .light ? .white : .black)
-            } else {
-              Image(systemName: "play.fill")
-                .font(.subheadline.weight(.bold))
-            }
-            Text(primaryPlayLabel(detail))
-              .font(.subheadline.weight(.bold))
-              .lineLimit(1)
-          }
-          .foregroundStyle(
-            colorScheme == .light ? .white : Color(red: 0.08, green: 0.08, blue: 0.12)
+          CinemaPlayProgressPillLabel(
+            title: playInfo.title,
+            timecode: playInfo.timecode,
+            useDotSeparator: playInfo.useDotSeparator,
+            progressFraction: playInfo.progressFraction,
+            isLoading: isLaunchingPlayback,
+            isCompactLandscape: isCompactLandscape
           )
-          .frame(maxWidth: .infinity)
-          .frame(height: 48)
-          .background {
-            Capsule().fill(colorScheme == .light ? appearance.accentColor : .white)
-          }
         }
         .buttonStyle(.plain)
         .disabled(isLaunchingPlayback)
         .accessibilityIdentifier("native-mediaserver-detail-play")
-
-        if !useSingleRow {
-          favoriteCircleButton(detail, size: 48)
-        }
-
-        if hasOverflowActions && !useSingleRow {
-          overflowActionMenu(detail: detail, external: subscribeTarget, externalURL: externalURL)
-        }
       }
-    }
 
-    if (canSubscribe && subscribeTarget != nil) || canSearchResources
-      || !hasPlayAction || useSingleRow
-    {
-      HStack(spacing: 10) {
-        if canSubscribe, let ext = subscribeTarget {
-          let subscribedNow = isCurrentlySubscribed(detail, external: ext)
-          Button {
-            if subscribedNow {
-              let targetSeason = resolveCancelSeason(detail, external: ext)
-              let titleText = detail.seriesName ?? detail.title
-              let message =
-                targetSeason.map { "确认取消《\(titleText)》第 \($0) 季的订阅吗？" }
-                ?? "确认取消《\(titleText)》的订阅吗？"
-              pendingCancelSubscribe = MediaServerCancelSubscribeTarget(
-                source: ext.source,
-                mediaID: ext.mediaID,
-                type: ext.type,
-                season: targetSeason,
-                message: message
-              )
-            } else {
-              subscriptionDraft = NativeSubscribeCreateSeed(
-                name: subscriptionBaseTitle(detail), year: detail.yearText ?? "",
-                mediaType: ext.type, mediaSource: ext.source, mediaID: ext.mediaID,
-                season: ext.type == "电视剧"
-                  ? (selectedSeasonNumber ?? detail.seasonNumber ?? 1) : nil,
-                upgrade: libraryComplete == true)
+      if hasSecondaryRow {
+        HStack(spacing: 22) {
+          if showRestart {
+            Button {
+              Task { await triggerPrimaryPlay(detail, startFromBeginning: true) }
+            } label: {
+              CinemaReplayPlayIcon()
+                .foregroundStyle(.primary.opacity(0.68))
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
             }
-          } label: {
-            HStack(spacing: 6) {
-              if isSubscribing {
-                ProgressView().controlSize(.mini).tint(.primary)
-              } else {
-                Image(systemName: subscribedNow ? "checkmark.circle.fill" : "plus")
-                  .font(.subheadline.weight(.semibold))
-              }
-              Text(subscribeButtonTitle(detail, subscribed: subscribedNow))
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-            }
-            .foregroundStyle(
-              subscribedNow ? Color(red: 0.44, green: 0.90, blue: 0.66) : .primary
-            )
-            .frame(maxWidth: .infinity)
-            .frame(height: useSingleRow ? 48 : 46)
-            .background {
-              Capsule()
-                .fill(
-                  subscribedNow
-                    ? Color(red: 0.24, green: 0.66, blue: 0.46).opacity(0.24)
-                    : .primary.opacity(colorScheme == .light ? 0.08 : 0.13)
-                )
-                .overlay {
-                  Capsule().strokeBorder(
-                    subscribedNow
-                      ? Color(red: 0.44, green: 0.90, blue: 0.66).opacity(0.36)
-                      : .primary.opacity(0.20),
-                    lineWidth: 0.7
-                  )
-                }
-            }
+            .buttonStyle(.plain)
+            .disabled(isLaunchingPlayback)
+            .accessibilityLabel("从头播放")
+            .accessibilityIdentifier("native-mediaserver-detail-restart")
           }
-          .buttonStyle(.plain)
-          .disabled(isSubscribing)
-          .contextMenu {
-            if subscribedNow {
-              Button {
-                openSubscribeFiles(detail, external: ext)
-              } label: {
-                Label("订阅文件详情", systemImage: "doc.text.magnifyingglass")
-              }
-            }
-          }
-          .accessibilityIdentifier("native-mediaserver-detail-subscribe")
-        }
 
-        if canSearchResources {
-          NavigationLink {
-            resourceSearchDestination(detail)
-          } label: {
-            HStack(spacing: 6) {
+          if showPlayed {
+            watchedIconButton(detail)
+          }
+
+          if showFavorite {
+            favoriteIconButton(detail)
+          }
+
+          if showSubscribe, let ext = subscribeTarget {
+            subscribeIconButton(detail, external: ext)
+          }
+
+          if showSearch {
+            NavigationLink {
+              resourceSearchDestination(detail)
+            } label: {
               Image(systemName: "magnifyingglass")
-                .font(.subheadline.weight(.semibold))
-              Text("搜索资源")
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
+                .font(.system(size: 20, weight: .regular))
+                .foregroundStyle(.primary.opacity(0.68))
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
             }
-            .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity)
-            .frame(height: useSingleRow ? 48 : 46)
-            .background {
-              Capsule()
-                .fill(.primary.opacity(colorScheme == .light ? 0.08 : 0.13))
-                .overlay { Capsule().strokeBorder(.primary.opacity(0.20), lineWidth: 0.7) }
-            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("搜索资源")
+            .accessibilityIdentifier("native-mediaserver-detail-search")
           }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("native-mediaserver-detail-search")
         }
-
-        if !hasPlayAction || useSingleRow {
-          favoriteCircleButton(detail, size: 48)
-        }
-
-        if (!hasPlayAction || useSingleRow) && hasOverflowActions {
-          overflowActionMenu(detail: detail, external: subscribeTarget, externalURL: externalURL)
-        }
+        .frame(maxWidth: .infinity)
       }
     }
+    .frame(maxWidth: .infinity)
   }
 
-  /// 心形收藏圆形按钮：已收藏展示红色实心心形，未收藏展示空心心形，与 Emby 交互习惯一致。
-  private func favoriteCircleButton(_ detail: MediaServerItemDetailDTO, size: CGFloat = 48)
-    -> some View
-  {
+  /// 已观看极简圆钮：已观看高亮翡翠绿实心勾，未观看保持克制浅描边。
+  private func watchedIconButton(_ detail: MediaServerItemDetailDTO) -> some View {
+    let isPlayed = detail.played == true
+    let isMutating = updatingPlayedItemID == detail.itemId
+    return Button {
+      Task { await setPlayed(itemID: detail.itemId, played: !isPlayed) }
+    } label: {
+      Group {
+        if isMutating {
+          ProgressView()
+            .controlSize(.small)
+            .tint(isPlayed ? NativeTheme.success : .primary)
+        } else {
+          Image(systemName: isPlayed ? "checkmark.circle.fill" : "checkmark.circle")
+            .font(.system(size: 20, weight: .regular))
+            .foregroundStyle(isPlayed ? NativeTheme.success : .primary.opacity(0.68))
+        }
+      }
+      .frame(width: 44, height: 44)
+      .contentShape(Circle())
+    }
+    .buttonStyle(.plain)
+    .disabled(updatingPlayedItemID != nil || (resolvedServer ?? "").isEmpty)
+    .accessibilityLabel(isPlayed ? "取消已观看" : "标记为已观看")
+    .accessibilityIdentifier("native-mediaserver-detail-played")
+  }
+
+  /// 心形收藏极简图标按钮：已收藏高亮红色实心心形，未收藏展示克制空心轮廓。
+  private func favoriteIconButton(_ detail: MediaServerItemDetailDTO) -> some View {
     let redAccent = Color(red: 1.0, green: 0.23, blue: 0.19)
     return Button {
       Task { await toggleFavorite(detail) }
     } label: {
       Group {
         if isUpdatingFavorite {
-          ProgressView().controlSize(.small).tint(isFavorited ? redAccent : .primary)
+          ProgressView()
+            .controlSize(.small)
+            .tint(isFavorited ? redAccent : .primary)
         } else {
           Image(systemName: isFavorited ? "heart.fill" : "heart")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(isFavorited ? redAccent : .primary)
-            .scaleEffect(isFavorited ? 1.06 : 1.0)
+            .font(.system(size: 20, weight: .regular))
+            .foregroundStyle(isFavorited ? redAccent : .primary.opacity(0.68))
+            .scaleEffect(isFavorited ? 1.08 : 1.0)
         }
       }
-      .frame(width: size, height: size)
-      .background {
-        Circle()
-          .fill(
-            isFavorited
-              ? redAccent.opacity(colorScheme == .light ? 0.13 : 0.20)
-              : .primary.opacity(colorScheme == .light ? 0.08 : 0.13)
-          )
-          .overlay {
-            Circle().strokeBorder(
-              isFavorited ? redAccent.opacity(0.42) : .primary.opacity(0.20),
-              lineWidth: 0.7
-            )
-          }
-      }
+      .frame(width: 44, height: 44)
       .contentShape(Circle())
     }
     .buttonStyle(.plain)
@@ -1242,23 +1206,81 @@ struct NativeMediaServerDetailPage: View {
     .accessibilityIdentifier("native-mediaserver-detail-favorite")
   }
 
-  /// 将原先右上角的更多选项收拢至操作栏圆形「…」玻璃菜单，保持顶部海报区域纯净无多余按钮。
+  /// 订阅/洗版极简图标按钮：长按弹出编辑订阅规则与订阅文件详情。
+  private func subscribeIconButton(
+    _ detail: MediaServerItemDetailDTO,
+    external ext: (source: String, mediaID: String, type: String)
+  ) -> some View {
+    let subscribedNow = isCurrentlySubscribed(detail, external: ext)
+    let knownID = resolvedSubscribeRecordID(detail, external: ext)
+    let targetSeason = resolveCancelSeason(detail, external: ext)
+    return Button {
+      if subscribedNow {
+        let titleText = detail.seriesName ?? detail.title
+        let message =
+          targetSeason.map { "确认取消《\(titleText)》第 \($0) 季的订阅吗？" }
+          ?? "确认取消《\(titleText)》的订阅吗？"
+        pendingCancelSubscribe = MediaServerCancelSubscribeTarget(
+          source: ext.source,
+          mediaID: ext.mediaID,
+          type: ext.type,
+          season: targetSeason,
+          message: message
+        )
+      } else {
+        subscriptionDraft = NativeSubscribeCreateSeed(
+          name: subscriptionBaseTitle(detail), year: detail.yearText ?? "",
+          mediaType: ext.type, mediaSource: ext.source, mediaID: ext.mediaID,
+          season: ext.type == "电视剧"
+            ? (selectedSeasonNumber ?? detail.seasonNumber ?? 1) : nil,
+          upgrade: libraryComplete == true)
+      }
+    } label: {
+      Group {
+        if isSubscribing {
+          ProgressView()
+            .controlSize(.small)
+            .tint(subscribedNow ? NativeTheme.success : .primary)
+        } else {
+          Image(systemName: subscribedNow ? "bookmark.fill" : "bookmark")
+            .font(.system(size: 20, weight: .regular))
+            .foregroundStyle(subscribedNow ? NativeTheme.success : .primary.opacity(0.68))
+        }
+      }
+      .frame(width: 44, height: 44)
+      .contentShape(Circle())
+    }
+    .buttonStyle(.plain)
+    .disabled(isSubscribing)
+    .contextMenu {
+      if subscribedNow {
+        if let knownID, knownID > 0 {
+          Button {
+            openSubscribeEditor(detail, external: ext, subscribeID: knownID, season: targetSeason)
+          } label: {
+            Label("编辑订阅规则", systemImage: "slider.horizontal.3")
+          }
+        }
+        Button {
+          openSubscribeFiles(detail, external: ext)
+        } label: {
+          Label("订阅文件详情", systemImage: "doc.text.magnifyingglass")
+        }
+      }
+    }
+    .accessibilityLabel(subscribeButtonTitle(detail, subscribed: subscribedNow))
+    .accessibilityIdentifier("native-mediaserver-detail-subscribe")
+  }
+
+  /// 顶部导航栏右上角圆形「···」更多操作菜单。
   private func overflowActionMenu(
     detail: MediaServerItemDetailDTO,
     external: (source: String, mediaID: String, type: String)?,
     externalURL: URL?
   ) -> some View {
-    Menu {
-      if detail.kind == .episode {
-        Button {
-          Task { await setPlayed(itemID: detail.itemId, played: detail.played != true) }
-        } label: {
-          Label(
-            detail.played == true ? "取消已播放" : "标记为已播放",
-            systemImage: detail.played == true ? "arrow.uturn.backward" : "checkmark.circle")
-        }
-        .disabled(updatingPlayedItemID != nil)
-      }
+    let canTogglePlayed =
+      !detail.kind.isMusic && detail.kind != .boxSet && !(resolvedServer ?? "").isEmpty
+    return Menu {
       if let ext = external {
         NavigationLink {
           NativeMediaDetailPage(
@@ -1275,6 +1297,14 @@ struct NativeMediaServerDetailPage: View {
           } label: {
             Label("订阅文件详情", systemImage: "doc.text.magnifyingglass")
           }
+          if let subID = resolvedSubscribeRecordID(detail, external: ext), subID > 0 {
+            let targetSeason = resolveCancelSeason(detail, external: ext)
+            Button {
+              openSubscribeEditor(detail, external: ext, subscribeID: subID, season: targetSeason)
+            } label: {
+              Label("编辑订阅规则", systemImage: "slider.horizontal.3")
+            }
+          }
         }
       }
       if let url = externalURL {
@@ -1284,17 +1314,19 @@ struct NativeMediaServerDetailPage: View {
           Label("在外部媒体服务器打开", systemImage: "arrow.up.right.square")
         }
       }
-    } label: {
-      Image(systemName: "ellipsis")
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(.primary)
-        .frame(width: 48, height: 48)
-        .background {
-          Circle()
-            .fill(.primary.opacity(colorScheme == .light ? 0.08 : 0.13))
-            .overlay { Circle().strokeBorder(.primary.opacity(0.20), lineWidth: 0.7) }
+      if canTogglePlayed {
+        Button {
+          Task { await setPlayed(itemID: detail.itemId, played: detail.played != true) }
+        } label: {
+          Label(
+            detail.played == true ? "取消已观看" : "标记为已观看",
+            systemImage: detail.played == true ? "arrow.uturn.backward" : "checkmark.circle"
+          )
         }
-        .contentShape(Circle())
+        .disabled(updatingPlayedItemID != nil)
+      }
+    } label: {
+      CinemaTopBarEllipsisLabel()
     }
     .accessibilityLabel("更多选项")
     .accessibilityIdentifier("native-mediaserver-detail-menu")
@@ -1599,7 +1631,8 @@ struct NativeMediaServerDetailPage: View {
                 }
                 .overlay {
                   RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(.white.opacity(0.14), lineWidth: 0.6)
+                    .strokeBorder(
+                      .primary.opacity(colorScheme == .light ? 0.12 : 0.16), lineWidth: 0.6)
                 }
                 .nativeMediaZoomSource(id: zoomSourceID, in: detailZoomNamespace, cornerRadius: 12)
 
@@ -1685,7 +1718,7 @@ struct NativeMediaServerDetailPage: View {
       }
       .overlay {
         RoundedRectangle(cornerRadius: 12, style: .continuous)
-          .strokeBorder(.white.opacity(0.14), lineWidth: 0.6)
+          .strokeBorder(.primary.opacity(colorScheme == .light ? 0.12 : 0.16), lineWidth: 0.6)
       }
       .nativeMediaZoomSource(id: zoomSourceID, in: detailZoomNamespace, cornerRadius: 12)
 
@@ -2129,7 +2162,7 @@ struct NativeMediaServerDetailPage: View {
                     session: session, reference: image, role: .poster, maximumWidth: 180)
                 } else {
                   ZStack {
-                    Circle().fill(.white.opacity(0.10))
+                    Circle().fill(.primary.opacity(colorScheme == .light ? 0.08 : 0.10))
                     Image(systemName: "person.fill")
                       .font(.title3)
                       .foregroundStyle(.primary.opacity(0.55))
@@ -2138,7 +2171,10 @@ struct NativeMediaServerDetailPage: View {
               }
               .frame(width: 68, height: 68)
               .clipShape(Circle())
-              .overlay { Circle().strokeBorder(.white.opacity(0.16), lineWidth: 0.6) }
+              .overlay {
+                Circle().strokeBorder(
+                  .primary.opacity(colorScheme == .light ? 0.12 : 0.16), lineWidth: 0.6)
+              }
 
               Text(person.name)
                 .font(.caption.weight(.semibold))
@@ -2650,24 +2686,6 @@ struct NativeMediaServerDetailPage: View {
 
   // MARK: - Formatting Helpers
 
-  private func dimensionBadgeTitle(_ detail: MediaServerItemDetailDTO) -> String {
-    switch detail.kind {
-    case .movie: "电影"
-    case .series: "剧集"
-    case .season: "分季"
-    case .episode:
-      if let s = detail.seasonNumber, let e = detail.episodeNumber {
-        String(format: "S%02dE%02d", s, e)
-      } else {
-        "单集"
-      }
-    case .musicAlbum: "专辑"
-    case .audio: "音乐"
-    case .boxSet: "合集"
-    default: detail.mediaType ?? "媒体"
-    }
-  }
-
   private func resolvedSeriesTitle(_ detail: MediaServerItemDetailDTO) -> String? {
     if let series = detail.seriesName?.trimmingCharacters(in: .whitespacesAndNewlines),
       !series.isEmpty
@@ -2737,11 +2755,18 @@ struct NativeMediaServerDetailPage: View {
 
   private func metadataLineParts(_ detail: MediaServerItemDetailDTO) -> [String] {
     var parts: [String] = []
-    if let year = detail.yearText, !year.isEmpty { parts.append(year) }
+    if detail.kind == .episode, let s = detail.seasonNumber, let e = detail.episodeNumber {
+      parts.append(String(format: "S%02dE%02d", s, e))
+    }
     if detail.kind == .audio {
       if let dur = detail.formattedTrackDuration { parts.append(dur) }
     } else if let dur = detail.formattedDuration {
       parts.append(dur)
+    }
+    if let dateText = CinemaPlaybackFormatting.formatPremiereDate(
+      detail.premiereDate, fallbackYear: detail.yearText)
+    {
+      parts.append(dateText)
     }
     if detail.kind == .series {
       if let sc = detail.seasonCount, sc > 0 { parts.append("共 \(sc) 季") }
@@ -2759,11 +2784,22 @@ struct NativeMediaServerDetailPage: View {
     {
       parts.append("共 \(count) 部")
     }
+    if !detail.kind.isMusic && detail.kind != .boxSet, let source = displayInfoMediaSource {
+      if let video = source.videoStreams.first {
+        if let res = video.resolutionLabel { parts.append(res) }
+        if let range = CinemaPlaybackFormatting.formatVideoRange(video.videoRange) {
+          parts.append(range)
+        }
+        if let fps = CinemaPlaybackFormatting.formatFrameRate(video.frameRate) {
+          parts.append(fps)
+        }
+      }
+      if let sizeText = CinemaPlaybackFormatting.formatCompactFileSize(source.size) {
+        parts.append(sizeText)
+      }
+    }
     if displayedRatings(detail).isEmpty, let rating = detail.rating, rating > 0 {
       parts.append(String(format: "★ %.1f", rating))
-    }
-    if let official = detail.officialRating, !official.isEmpty {
-      parts.append(official)
     }
     return parts
   }
@@ -2795,37 +2831,101 @@ struct NativeMediaServerDetailPage: View {
     return false
   }
 
-  private func primaryPlayLabel(_ detail: MediaServerItemDetailDTO) -> String {
+  /// 解析一级播放胶囊所需的文案、断点时间码与内嵌进度比例。
+  private func primaryPlayPresentation(
+    _ detail: MediaServerItemDetailDTO
+  ) -> PrimaryPlayPresentation {
     if detail.kind.isDirectlyPlayable {
-      let hasResume =
-        if detail.kind == .audio {
-          detail.played != true
-            && ((detail.resumePositionMs ?? 0) > 1_000 || (detail.playedPercentage ?? 0) > 1)
-        } else {
-          (detail.resumePositionMs ?? 0) > 30_000
-        }
-      return hasResume ? "继续播放" : "立即播放"
+      let played = detail.played == true
+      let resumeMs = (!played && (detail.resumePositionMs ?? 0) > 0)
+        ? (detail.resumePositionMs ?? 0) : 0
+      let durationMs = detail.durationMs ?? activeMediaSource?.durationMs
+      let progress = CinemaPlaybackFormatting.progressFraction(
+        resumeMs: resumeMs,
+        durationMs: durationMs,
+        playedPercentage: detail.playedPercentage,
+        isPlayed: played
+      )
+      return PrimaryPlayPresentation(
+        title: "播放",
+        timecode: resumeMs > 0 ? CinemaPlaybackFormatting.formatTimecode(ms: resumeMs) : nil,
+        useDotSeparator: false,
+        progressFraction: progress,
+        resumeMs: resumeMs,
+        isPlayed: played
+      )
     }
     if detail.kind == .series || detail.kind == .season {
       if let target = nextPlayableEpisodeIndex(), episodes.indices.contains(target) {
         let ep = episodes[target]
-        if let code = ep.episodeCode {
-          return (ep.resumePositionMs ?? 0) > 30_000 ? "继续播放 \(code)" : "播放 \(code)"
-        }
+        let epPlayed = ep.played == true
+        let epResumeMs = (!epPlayed && (ep.resumePositionMs ?? 0) > 0)
+          ? (ep.resumePositionMs ?? 0) : 0
+        let progress = CinemaPlaybackFormatting.progressFraction(
+          resumeMs: epResumeMs,
+          durationMs: ep.durationMs,
+          playedPercentage: ep.playedPercentage,
+          isPlayed: epPlayed
+        )
+        let title = ep.episodeCode.map { "播放 \($0)" } ?? "播放"
+        return PrimaryPlayPresentation(
+          title: title,
+          timecode: epResumeMs > 0 ? CinemaPlaybackFormatting.formatTimecode(ms: epResumeMs) : nil,
+          useDotSeparator: ep.episodeCode != nil,
+          progressFraction: progress,
+          resumeMs: epResumeMs,
+          isPlayed: epPlayed
+        )
       }
-      return detail.kind == .season ? "播放本季" : "开始播放"
+      return PrimaryPlayPresentation(
+        title: detail.kind == .season ? "播放本季" : "播放",
+        timecode: nil,
+        useDotSeparator: false,
+        progressFraction: 0,
+        resumeMs: 0,
+        isPlayed: detail.played == true
+      )
     }
     if detail.kind == .musicAlbum {
       if let target = nextPlayableEpisodeIndex(), episodes.indices.contains(target) {
-        let ep = episodes[target]
-        let isResuming =
-          ep.played != true
-          && ((ep.resumePositionMs ?? 0) > 1_000 || (ep.playedPercentage ?? 0) > 1)
-        if isResuming { return "继续播放" }
+        let track = episodes[target]
+        let trackPlayed = track.played == true
+        let trackResumeMs = (!trackPlayed && (track.resumePositionMs ?? 0) > 0)
+          ? (track.resumePositionMs ?? 0) : 0
+        if trackResumeMs > 0 {
+          let progress = CinemaPlaybackFormatting.progressFraction(
+            resumeMs: trackResumeMs,
+            durationMs: track.durationMs,
+            playedPercentage: track.playedPercentage,
+            isPlayed: trackPlayed
+          )
+          return PrimaryPlayPresentation(
+            title: "播放",
+            timecode: CinemaPlaybackFormatting.formatTimecode(ms: trackResumeMs),
+            useDotSeparator: false,
+            progressFraction: progress,
+            resumeMs: trackResumeMs,
+            isPlayed: trackPlayed
+          )
+        }
       }
-      return "播放全部"
+      return PrimaryPlayPresentation(
+        title: "播放全部",
+        timecode: nil,
+        useDotSeparator: false,
+        progressFraction: 0,
+        resumeMs: 0,
+        isPlayed: false
+      )
     }
-    return "立即播放"
+    return PrimaryPlayPresentation(
+      title: "播放",
+      timecode: nil,
+      useDotSeparator: false,
+      progressFraction: 0,
+      resumeMs: 0,
+      isPlayed: detail.played == true
+    )
   }
 
   /// 当前季必须独立匹配，不能因同剧其他季已有订阅而阻止新增。
@@ -2880,12 +2980,12 @@ struct NativeMediaServerDetailPage: View {
   private func nextPlayableEpisodeIndex() -> Int? {
     if detail?.kind == .musicAlbum {
       if let resumeIdx = episodes.firstIndex(where: {
-        $0.played != true && (($0.resumePositionMs ?? 0) > 1_000 || ($0.playedPercentage ?? 0) > 1)
+        $0.played != true && (($0.resumePositionMs ?? 0) > 0 || ($0.playedPercentage ?? 0) > 1)
       }) {
         return resumeIdx
       }
     } else if let resumeIdx = episodes.firstIndex(where: {
-      ($0.resumePositionMs ?? 0) > 30_000 && $0.played != true
+      ($0.resumePositionMs ?? 0) > 0 && $0.played != true
     }) {
       return resumeIdx
     }
@@ -2920,8 +3020,11 @@ struct NativeMediaServerDetailPage: View {
     }
   }
 
-  /// 从主操作入口播放当前作品或其默认分集。
-  private func triggerPrimaryPlay(_ detail: MediaServerItemDetailDTO) async {
+  /// 从主操作入口播放当前作品或其默认分集；`startFromBeginning` 为真时强制从 `00:00:00` 起播。
+  private func triggerPrimaryPlay(
+    _ detail: MediaServerItemDetailDTO,
+    startFromBeginning: Bool = false
+  ) async {
     if detail.kind.isDirectlyPlayable {
       isLaunchingPlayback = true
       defer { isLaunchingPlayback = false }
@@ -2937,6 +3040,7 @@ struct NativeMediaServerDetailPage: View {
         session: session, raw: detail.poster ?? detail.thumb)
       let resolvedSelection = prePlayState.resolvedTrackSelection(
         for: detail.itemId, preferChineseSub: preferChineseSubtitle)
+      let hasResume = detail.played != true && (detail.resumePositionMs ?? 0) > 0
       if let err = await NativeMediaPlaybackLauncher.shared.playMediaServerItem(
         session: session,
         itemID: detail.itemId,
@@ -2945,7 +3049,9 @@ struct NativeMediaServerDetailPage: View {
         artworkURL: artwork,
         queue: queue,
         queueIndex: queueIndex,
-        trackSelection: resolvedSelection
+        trackSelection: resolvedSelection,
+        resumeAutomatically: !startFromBeginning && hasResume,
+        startFromBeginning: startFromBeginning
       ) {
         feedbackMessage = (err, true)
       }
@@ -2953,12 +3059,12 @@ struct NativeMediaServerDetailPage: View {
     }
 
     if let targetIndex = nextPlayableEpisodeIndex() {
-      await playEpisodeAt(index: targetIndex)
+      await playEpisodeAt(index: targetIndex, startFromBeginning: startFromBeginning)
     }
   }
 
   /// 从分集列表或剧集主播放按钮起播指定分集：若尚未加载该集媒体源则先补拉并缓存；若存在多版本且未由播前卡或用户确认，先弹出版本选择再起播。
-  private func playEpisodeAt(index: Int) async {
+  private func playEpisodeAt(index: Int, startFromBeginning: Bool = false) async {
     guard episodes.indices.contains(index), !isLaunchingPlayback else { return }
     let ep = episodes[index]
     if detail?.kind != .musicAlbum {
@@ -2987,16 +3093,17 @@ struct NativeMediaServerDetailPage: View {
           id: ep.itemId,
           index: index,
           episode: ep,
-          sources: sources
+          sources: sources,
+          startFromBeginning: startFromBeginning
         )
         return
       }
     }
-    await launchEpisodePlayback(index: index)
+    await launchEpisodePlayback(index: index, startFromBeginning: startFromBeginning)
   }
 
   /// 携带当前分集已选版本/音轨/字幕发起原生播放器起播。
-  private func launchEpisodePlayback(index: Int) async {
+  private func launchEpisodePlayback(index: Int, startFromBeginning: Bool = false) async {
     guard episodes.indices.contains(index) else { return }
     isLaunchingPlayback = true
     defer { isLaunchingPlayback = false }
@@ -3010,6 +3117,7 @@ struct NativeMediaServerDetailPage: View {
       ? nil
       : prePlayState.resolvedTrackSelection(
         for: ep.itemId, preferChineseSub: preferChineseSubtitle)
+    let hasResume = ep.played != true && (ep.resumePositionMs ?? 0) > 0
     if let err = await NativeMediaPlaybackLauncher.shared.playMediaServerItem(
       session: session,
       itemID: ep.itemId,
@@ -3018,10 +3126,43 @@ struct NativeMediaServerDetailPage: View {
       artworkURL: artwork,
       queue: queue,
       queueIndex: index,
-      trackSelection: resolvedSelection
+      trackSelection: resolvedSelection,
+      resumeAutomatically: !startFromBeginning && hasResume,
+      startFromBeginning: startFromBeginning
     ) {
       feedbackMessage = (err, true)
     }
+  }
+
+  /// 解析当前媒体库条目的已知订阅记录 ID（若已通过订阅探测获取）。
+  private func resolvedSubscribeRecordID(
+    _ detail: MediaServerItemDetailDTO,
+    external: (source: String, mediaID: String, type: String)
+  ) -> Int? {
+    let season = resolveCancelSeason(detail, external: external)
+    let key = external.type == "电视剧" ? (season ?? -1) : -1
+    return subscribedRecordIDs[key] ?? subscribedRecordIDs[-1]
+  }
+
+  /// 打开当前媒体库作品的订阅规则编辑弹窗。
+  private func openSubscribeEditor(
+    _ detail: MediaServerItemDetailDTO,
+    external: (source: String, mediaID: String, type: String),
+    subscribeID: Int,
+    season: Int?
+  ) {
+    let baseTitle = detail.seriesName ?? detail.title
+    let displayTitle =
+      if let season, external.type == "电视剧" {
+        "\(baseTitle) S\(String(format: "%02d", season))"
+      } else {
+        baseTitle
+      }
+    activeEditorTarget = MediaServerSubscribeEditTarget(
+      subscribeID: subscribeID,
+      title: displayTitle,
+      season: external.type == "电视剧" ? season : nil
+    )
   }
 
   /// 打开当前媒体库作品的订阅文件详情弹窗。
@@ -3929,6 +4070,14 @@ private struct MediaServerCancelSubscribeTarget: Identifiable {
   let message: String
 }
 
+/// 媒体库详情页直达订阅规则编辑器的目标载体。
+private struct MediaServerSubscribeEditTarget: Identifiable {
+  let subscribeID: Int
+  let title: String
+  var season: Int? = nil
+  var id: Int { subscribeID }
+}
+
 private struct MediaServerDetailScrollOffsetKey: PreferenceKey {
   static let defaultValue: CGFloat = 0
   static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
@@ -4013,7 +4162,6 @@ struct NativeMediaServerDetailSkeletonView: View {
 
   var body: some View {
     let isLight = colorScheme == .light
-    let useSingleActionRow = isCompactLandscape && !dynamicTypeSize.isAccessibilitySize
     let supportsExternalActions =
       (kind == .movie || kind.isTelevisionHierarchy) && (canSubscribe || canSearchResources)
 
@@ -4046,18 +4194,9 @@ struct NativeMediaServerDetailSkeletonView: View {
           )
         }
 
-        NativeSkeletonBlock(width: 176, height: 14, cornerRadius: 6)
-
-        HStack(spacing: 6) {
-          NativeSkeletonBlock(width: 44, height: 20, cornerRadius: 10)
-          NativeSkeletonBlock(width: 58, height: 20, cornerRadius: 10)
-        }
-
-        HStack(spacing: 6) {
-          ForEach(0..<3, id: \.self) { _ in
-            NativeSkeletonBlock(width: 48, height: 20, cornerRadius: 10)
-          }
-        }
+        NativeSkeletonBlock(width: 44, height: 16, cornerRadius: 4)
+        NativeSkeletonBlock(width: 224, height: 13, cornerRadius: 5)
+        NativeSkeletonBlock(width: 132, height: 12, cornerRadius: 5)
       }
       .padding(.horizontal, horizontalMargin)
       .padding(.bottom, isCompactLandscape ? 8 : 16)
@@ -4075,37 +4214,23 @@ struct NativeMediaServerDetailSkeletonView: View {
           }
         }
 
-        if useSingleActionRow {
-          HStack(spacing: 10) {
-            NativeSkeletonBlock(height: 48, cornerRadius: 24)
+        VStack(spacing: isCompactLandscape ? 8 : 10) {
+          NativeSkeletonBlock(height: isCompactLandscape ? 44 : 50, cornerRadius: 25)
+            .frame(maxWidth: 460)
+          HStack(spacing: 22) {
+            NativeSkeletonBlock(width: 28, height: 28, cornerRadius: 14)
+            NativeSkeletonBlock(width: 28, height: 28, cornerRadius: 14)
             if supportsExternalActions {
               if canSubscribe {
-                NativeSkeletonBlock(height: 48, cornerRadius: 24)
+                NativeSkeletonBlock(width: 28, height: 28, cornerRadius: 14)
               }
               if canSearchResources {
-                NativeSkeletonBlock(height: 48, cornerRadius: 24)
-              }
-            }
-            NativeSkeletonBlock(width: 48, height: 48, cornerRadius: 24)
-          }
-        } else {
-          VStack(spacing: 10) {
-            HStack(spacing: 10) {
-              NativeSkeletonBlock(height: 48, cornerRadius: 24)
-              NativeSkeletonBlock(width: 48, height: 48, cornerRadius: 24)
-            }
-            if supportsExternalActions {
-              HStack(spacing: 10) {
-                if canSubscribe {
-                  NativeSkeletonBlock(height: 46, cornerRadius: 23)
-                }
-                if canSearchResources {
-                  NativeSkeletonBlock(height: 46, cornerRadius: 23)
-                }
+                NativeSkeletonBlock(width: 28, height: 28, cornerRadius: 14)
               }
             }
           }
         }
+        .frame(maxWidth: .infinity)
 
         if kind.isDirectlyPlayable {
           prePlaySelectorSkeleton

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -414,20 +416,26 @@ fun NativeFormInputRow(
                 )
             }
             if (isPassword && enabled) {
-                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                IconButton(
+                    onClick = { passwordVisible = !passwordVisible },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
                     Icon(
                         imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                        contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
+                        contentDescription = moviePilotText(if (passwordVisible) "隐藏密码" else "显示密码"),
                         tint = colors.textMuted,
                         modifier = Modifier.size(20.dp),
                     )
                 }
             }
             if (showClearButton && enabled && value.isNotEmpty()) {
-                IconButton(onClick = { onValueChange("") }) {
+                IconButton(
+                    onClick = { onValueChange("") },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Cancel,
-                        contentDescription = "清空",
+                        contentDescription = moviePilotText("清空"),
                         tint = colors.textMuted.copy(alpha = 0.72f),
                         modifier = Modifier.size(18.dp),
                     )
@@ -489,10 +497,13 @@ fun NativeFormMultilineRow(
                 }
             }
             if (showClearButton && enabled && value.isNotEmpty()) {
-                IconButton(onClick = { onValueChange("") }) {
+                IconButton(
+                    onClick = { onValueChange("") },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Cancel,
-                        contentDescription = "清空",
+                        contentDescription = moviePilotText("清空"),
                         tint = colors.textMuted.copy(alpha = 0.72f),
                         modifier = Modifier.size(18.dp),
                     )
@@ -597,9 +608,10 @@ fun NativeFormSearchBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 11.dp),
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 14.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.Search,
@@ -631,14 +643,15 @@ fun NativeFormSearchBar(
             if (value.isNotEmpty()) {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(44.dp)
+                        .minimumInteractiveComponentSize()
                         .clip(CircleShape)
                         .clickable { onValueChange("") },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "清空",
+                        contentDescription = moviePilotText("清空"),
                         tint = colors.textMuted,
                         modifier = Modifier.size(16.dp),
                     )

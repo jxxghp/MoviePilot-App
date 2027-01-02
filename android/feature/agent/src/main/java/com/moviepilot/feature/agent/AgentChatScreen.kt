@@ -129,6 +129,7 @@ import com.moviepilot.rustbridge.AgentConversationTool
 import com.moviepilot.rustbridge.AgentCommandDto
 import com.moviepilot.rustbridge.AgentSessionSummaryDto
 import com.moviepilot.rustbridge.MoviePilotRepository
+import com.moviepilot.rustbridge.SessionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -250,6 +251,8 @@ fun AgentChatScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val snapshot = repository.agentConversationSession.collectAsState().value
+    val sessionState by repository.session.collectAsState()
+    val isSuperuser = (sessionState as? SessionState.Authenticated)?.identity?.isSuperuser == true
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val startup = remember(repository, snapshot) {
         AgentPageSessionStartup(snapshot?.let(repository::lastAgentSessionId)) {
@@ -424,8 +427,13 @@ fun AgentChatScreen(
             if (operation.isPageCurrent(repository) && read == sessionRead) isLoadingSessions = false
         }
     }
-    /** 指令目录失败保留先前结果，不以预置命令冒充服务端读取成功。 */
+    /** 指令目录失败保留先前结果，不以预置命令冒充服务端读取成功；非管理员直接跳过避免 403 报错。 */
     suspend fun refreshCommands() {
+        if (!isSuperuser) {
+            commands = emptyList()
+            commandsError = null
+            return
+        }
         val operation = captureOperation()
         val read = ++commandRead
         try {
@@ -461,7 +469,7 @@ fun AgentChatScreen(
         feedbackBanner = null
     }
     // 目录只提供标题和快捷命令，恢复正文无需等待它们返回。
-    LaunchedEffect(controller) { refreshCommands() }
+    LaunchedEffect(controller, isSuperuser) { refreshCommands() }
     LaunchedEffect(controller) { refreshSessions() }
     LaunchedEffect(controller) {
         val operation = captureOperation()
@@ -798,12 +806,91 @@ fun AgentChatScreen(
                                     )
                                 }
                                 Text(att.name.ifBlank { att.kind }, color = colors.textPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .clickable { pendingUploads.remove(att) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "移除附件",
+                                        tint = colors.textMuted,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 行内 / 斜杠命令自动补全横条（输入以 / 开头时弹出，点击填充 "/cmd " 以便补充参数）
+                val slashAutocompleteMatches = remember(input, commands, isRecording) {
+                    if (isRecording || !input.startsWith("/") || commands.isEmpty()) {
+                        emptyList()
+                    } else {
+                        val query = input.removePrefix("/").substringBefore(" ").trim()
+                        if (input.contains(" ")) {
+                            emptyList()
+                        } else if (query.isEmpty()) {
+                            commands
+                        } else {
+                            commands.filter { cmd ->
+                                cmd.command.removePrefix("/").contains(query, ignoreCase = true) ||
+                                    cmd.description.contains(query, ignoreCase = true)
+                            }
+                        }
+                    }
+                }
+                AnimatedVisibility(visible = slashAutocompleteMatches.isNotEmpty()) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = margin, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        items(slashAutocompleteMatches, key = { it.command }) { cmd ->
+                            val normalizedCmd = cmd.command.trim().let { if (it.startsWith("/")) it else "/$it" }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.chipFill)
+                                    .border(0.7.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        val filled = "$normalizedCmd "
+                                        input = filled
+                                        controller.updateDraft(filled, presentation.presentationEpoch)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = "移除附件",
-                                    tint = colors.textMuted,
-                                    modifier = Modifier.size(16.dp).clickable { pendingUploads.remove(att) },
+                                    Icons.Rounded.Terminal,
+                                    contentDescription = normalizedCmd,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(15.dp),
                                 )
+                                Column {
+                                    Text(
+                                        text = normalizedCmd,
+                                        color = colors.textPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                    )
+                                    if (cmd.description.isNotBlank()) {
+                                        Text(
+                                            text = cmd.description,
+                                            color = colors.textSecondary,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 160.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -851,19 +938,26 @@ fun AgentChatScreen(
                         .border(0.7.dp, colors.divider, inputShape),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(colors.accent.copy(alpha = 0.22f))
                                 .clickable { showAttachSheet = true },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "附件与命令", tint = colors.accent, modifier = Modifier.size(20.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.accent.copy(alpha = 0.22f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = "附件与命令", tint = colors.accent, modifier = Modifier.size(20.dp))
+                            }
                         }
                         Box(modifier = Modifier.weight(1f)) {
                             if (input.isEmpty()) Text("输入消息或 / 命令…", color = colors.textMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -881,9 +975,8 @@ fun AgentChatScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(if (isRecording) colors.danger else colors.surfaceContainerHigh)
                                 .clickable {
                                     if (isRecording) {
                                         finishRecording(sendImmediately = true)
@@ -897,12 +990,20 @@ fun AgentChatScreen(
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                                contentDescription = if (isRecording) "停止录音" else "语音录音",
-                                tint = if (isRecording) Color.White else colors.textPrimary,
-                                modifier = Modifier.size(19.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isRecording) colors.danger else colors.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                    contentDescription = if (isRecording) "停止录音" else "语音录音",
+                                    tint = if (isRecording) Color.White else colors.textPrimary,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
                         }
                         val canSend = input.isNotBlank() || pendingUploads.isNotEmpty()
                         IconButton(
@@ -913,27 +1014,32 @@ fun AgentChatScreen(
                                     sendPrompt(input)
                                 }
                             },
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when {
-                                        presentation.busy && !canSend -> colors.danger
-                                        canSend -> colors.accent
-                                        else -> colors.surfaceContainerHigh
-                                    },
-                                ),
+                            modifier = Modifier.size(48.dp),
                         ) {
-                            Icon(
-                                imageVector = if (presentation.busy && !canSend) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
-                                contentDescription = if (presentation.busy && !canSend) "停止生成" else "发送",
-                                tint = when {
-                                    presentation.busy && !canSend -> Color.White
-                                    canSend -> colors.primaryButtonFg
-                                    else -> colors.textMuted
-                                },
-                                modifier = Modifier.size(19.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            presentation.busy && !canSend -> colors.danger
+                                            canSend -> colors.accent
+                                            else -> colors.surfaceContainerHigh
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = if (presentation.busy && !canSend) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
+                                    contentDescription = if (presentation.busy && !canSend) "停止生成" else "发送",
+                                    tint = when {
+                                        presentation.busy && !canSend -> Color.White
+                                        canSend -> colors.primaryButtonFg
+                                        else -> colors.textMuted
+                                    },
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1145,32 +1251,39 @@ fun AgentChatScreen(
                     )
                 }
 
-                commandsError?.let { error ->
-                    Text(error, color = colors.danger, fontSize = 13.sp)
-                    TextButton(onClick = { scope.launch { refreshCommands() } }) { Text("重试") }
-                }
-                val cmdList = commands
-                Text("快捷命令", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    cmdList.take(8).forEach { cmd ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(colors.chipFill)
-                                .clickable {
-                                    showAttachSheet = false
-                                    sendPrompt(cmd.command)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(Icons.Rounded.Terminal, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(cmd.command, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                                if (cmd.description.isNotBlank()) {
-                                    Text(cmd.description, color = colors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (isSuperuser) {
+                    commandsError?.let { error ->
+                        Text(error, color = colors.danger, fontSize = 13.sp)
+                        TextButton(onClick = { scope.launch { refreshCommands() } }) { Text("重试") }
+                    }
+                    val cmdList = commands
+                    if (cmdList.isNotEmpty()) {
+                        Text("快捷命令", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            cmdList.take(8).forEach { cmd ->
+                                val normalizedCmd = cmd.command.trim().let { if (it.startsWith("/")) it else "/$it" }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colors.chipFill)
+                                        .clickable {
+                                            showAttachSheet = false
+                                            val filled = "$normalizedCmd "
+                                            input = filled
+                                            controller.updateDraft(filled, presentation.presentationEpoch)
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Terminal, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(normalizedCmd, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                                        if (cmd.description.isNotBlank()) {
+                                            Text(cmd.description, color = colors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1382,7 +1495,7 @@ private fun AgentToolGroupCard(tools: List<AgentConversationTool>, revision: Lon
             } else {
                 Icon(
                     if (errorCount > 0) Icons.Rounded.ErrorOutline else if (cancelledCount > 0) Icons.Rounded.Stop else Icons.Rounded.Build,
-                    contentDescription = null,
+                    contentDescription = headerText,
                     tint = if (errorCount > 0) colors.warning else colors.success,
                     modifier = Modifier.size(16.dp),
                 )
@@ -1398,7 +1511,7 @@ private fun AgentToolGroupCard(tools: List<AgentConversationTool>, revision: Lon
             )
             Icon(
                 if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                contentDescription = null,
+                contentDescription = if (expanded) "收起工具调用详情" else "展开工具调用详情",
                 tint = colors.textMuted,
                 modifier = Modifier.size(18.dp),
             )

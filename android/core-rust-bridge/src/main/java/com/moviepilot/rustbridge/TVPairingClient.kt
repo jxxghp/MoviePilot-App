@@ -17,7 +17,7 @@ import java.net.URI
 import java.util.concurrent.TimeUnit
 
 /**
- * Apple TV 局域网免密扫码配对目标解析器。
+ * 电视端局域网免密扫码配对目标解析器。
  * 严格限制目标必须位于私有局域网 IPv4、回环地址或 `.local` 域名且携带一次性配对令牌，
  * 防止公网恶意二维码套取当前会话访问令牌。
  */
@@ -105,7 +105,7 @@ data class TVPairingTarget(
     }
 }
 
-/** Apple TV 局域网免密授权请求执行器（独立无重定向、10 秒超时）。 */
+/** 电视端局域网免密授权请求执行器（独立无重定向、10 秒超时）。 */
 internal object TVPairingSubmitter {
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
@@ -127,7 +127,7 @@ internal object TVPairingSubmitter {
         httpClient: OkHttpClient = client,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (!TVPairingTarget.isLocalNetworkHost(target.host)) {
-            return@withContext Result.failure(IllegalArgumentException("仅允许向同一局域网内的 Apple TV 发起免密配对"))
+            return@withContext Result.failure(IllegalArgumentException("仅允许向同一局域网内的电视端发起免密配对"))
         }
         val cleanServer = serverUrl.trim().trimEnd('/')
         if (cleanServer.isEmpty() || accessToken.isBlank()) {
@@ -152,14 +152,14 @@ internal object TVPairingSubmitter {
                     return@runCatching Unit
                 }
                 if (response.code == 403) {
-                    throw IllegalStateException("配对二维码已过期，请在 Apple TV 上刷新二维码后重新扫描")
+                    throw IllegalStateException("配对二维码已过期，请在电视端上刷新二维码后重新扫描")
                 }
                 val msg = obj?.get("message")?.jsonPrimitive?.contentOrNull.orEmpty().trim()
-                throw IllegalStateException(msg.ifEmpty { "Apple TV 验证失败，请刷新电视二维码后重试" })
+                throw IllegalStateException(msg.ifEmpty { "电视端验证失败，请刷新电视二维码后重试" })
             }
         }.recoverCatching { err ->
             if (err is IllegalStateException || err is IllegalArgumentException) throw err
-            throw IllegalStateException("无法连接到 Apple TV，请确认手机与电视位于同一局域网")
+            throw IllegalStateException("无法连接到电视端，请确认手机与电视位于同一局域网")
         }
     }
 }

@@ -740,4 +740,188 @@ final class MoviePilotTVTests: XCTestCase {
     _ = try await api.fetchMediaServerClients()
     XCTAssertEqual(MockClientsProtocol.requestCount, 2)
   }
+
+  /// 验证 Top Shelf 本地图片缓存命中 `file://` 回写、未命中回退远程 URL、格式识别与过期文件清理。
+  func testTopShelfSnapshotUsesLocalCachedImageAndPrunesStaleFiles() throws {
+    let cachesRoot = try XCTUnwrap(
+      FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first)
+    let dir = cachesRoot.appendingPathComponent(
+      "MoviePilotTVTopShelfTest-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let cachedRemote = try XCTUnwrap(URL(string: "https://nas.example.test/api/v1/system/img/0?id=1"))
+    let uncachedRemote = try XCTUnwrap(URL(string: "https://nas.example.test/api/v1/system/img/0?id=2"))
+
+    // 1. 生成合成 PNG，验证魔数格式判断并写入缓存目录。
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64))
+    let synthetic = renderer.image { ctx in
+      UIColor.systemPurple.setFill()
+      ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+    }
+    let pngData = try XCTUnwrap(synthetic.pngData())
+    let normalized = try XCTUnwrap(TVTopShelfStore.normalizedImagePayload(from: pngData))
+    XCTAssertEqual(normalized.ext, "png")
+
+    let keptFileName = "\(TVTopShelfStore.imageStem(for: cachedRemote)).\(normalized.ext)"
+    let keptFileURL = dir.appendingPathComponent(keptFileName)
+    try normalized.data.write(to: keptFileURL)
+
+    let staleFileURL = dir.appendingPathComponent("stale-poster.jpg")
+    try Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]).write(to: staleFileURL)
+
+    // 2. 验证存在性查找与快照构建：已缓存条目使用 `file://`，未缓存条目保留远程 URL。
+    let foundLocal = try XCTUnwrap(TVTopShelfStore.existingLocalImageURL(for: cachedRemote, in: dir))
+    XCTAssertEqual(foundLocal.lastPathComponent, keptFileName)
+    XCTAssertNil(TVTopShelfStore.existingLocalImageURL(for: uncachedRemote, in: dir))
+
+    let rawCW = [
+      TVTopShelfItemSnapshot(
+        id: "1", title: "已缓存影片", subtitle: "继续观看",
+        imageURL: cachedRemote.absoluteString, server: "Emby", itemID: "1", progressPercent: 45),
+      TVTopShelfItemSnapshot(
+        id: "2", title: "未缓存影片", subtitle: nil,
+        imageURL: uncachedRemote.absoluteString, server: "Emby", itemID: "2", progressPercent: nil),
+    ]
+    let snapshot = TVTopShelfStore.buildSnapshot(
+      continueWatching: rawCW,
+      latest: [],
+      localURLByRemoteString: [cachedRemote.absoluteString: foundLocal]
+    )
+    XCTAssertEqual(snapshot.continueWatching[0].imageURL, foundLocal.absoluteString)
+    XCTAssertTrue(snapshot.continueWatching[0].imageURL?.hasPrefix("file://") == true)
+    XCTAssertEqual(snapshot.continueWatching[1].imageURL, uncachedRemote.absoluteString)
+
+    // 3. 过期图片文件必须被清理，当前引用的文件保留。
+    TVTopShelfStore.pruneStaleImages(in: dir, keeping: [keptFileName])
+    XCTAssertTrue(FileManager.default.fileExists(atPath: keptFileURL.path))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: staleFileURL.path))
+  }
+
+  /// 验证多段分卷影片自动展开为顺序播放队列，单段或旧版响应保持单文件行为。
+  func testMultipartQueueExpandsPlayablePartsWithIndependentMediaSources() throws {
+    let multipartJSON = """
+      {
+        "item_id": "movie-1",
+        "server": "HomeEmby",
+        "item_type": "Movie",
+        "title": "指环王：王者无敌",
+        "resume_position_ms": 120000,
+        "part_count": 2,
+        "parts": [
+          {"item_id": "movie-1", "index": 0, "name": "CD1", "duration_ms": 5400000, "media_source_id": "src-cd1"},
+          {"item_id": "movie-2", "index": 1, "name": "CD2", "duration_ms": 6100000, "media_source_id": "src-cd2"}
+        ]
+      }
+      """
+    let detail = try JSONDecoder().decode(
+      MediaServerItemDetailDTO.self, from: Data(multipartJSON.utf8))
+    let queue = TVPlaybackQueueItem.multipartQueue(
+      from: detail,
+      title: detail.title,
+      fallbackServer: nil,
+      artworkURL: "/backdrop.jpg"
+    )
+    XCTAssertEqual(queue.count, 2)
+    XCTAssertEqual(queue[0].itemID, "movie-1")
+    XCTAssertEqual(queue[0].mediaSourceID, "src-cd1")
+    XCTAssertEqual(queue[0].startPositionMs, 120_000)
+    XCTAssertEqual(queue[0].subtitle, "第 1 段 · CD1")
+    XCTAssertEqual(queue[1].itemID, "movie-2")
+    XCTAssertEqual(queue[1].mediaSourceID, "src-cd2")
+    XCTAssertEqual(queue[1].startPositionMs, 0)
+    XCTAssertEqual(queue[1].subtitle, "第 2 段 · CD2")
+    XCTAssertEqual(queue[0].partGroupID, queue[1].partGroupID)
+
+    let singleJSON = #"{"item_id":"single-1","item_type":"Movie","title":"单段影片"}"#
+    let singleDetail = try JSONDecoder().decode(
+      MediaServerItemDetailDTO.self, from: Data(singleJSON.utf8))
+    XCTAssertTrue(
+      TVPlaybackQueueItem.multipartQueue(
+        from: singleDetail, title: singleDetail.title, fallbackServer: "Emby", artworkURL: nil
+      ).isEmpty
+    )
+  }
+
+  /// 验证音乐专辑曲目映射为 `TVMusicTrack` 队列时保留艺人、封面、时长与可播放标记。
+  func testAlbumTracksMappingToMusicQueue() throws {
+    let items = [
+      MediaServerBrowseItemDTO(
+        itemId: "track-1",
+        server: "Navidrome",
+        itemType: "Audio",
+        title: "第一首歌",
+        artist: "独立艺人",
+        album: "测试专辑",
+        durationMs: 215_000,
+        poster: "/track1.jpg",
+        trackNumber: 1
+      ),
+      MediaServerBrowseItemDTO(
+        itemId: "track-2",
+        server: nil,
+        itemType: "Audio",
+        title: "第二首歌",
+        durationMs: 180_000,
+        trackNumber: 2
+      ),
+    ]
+    let tracks = TVMusicTrackMapper.mapAlbumTracks(
+      items,
+      albumTitle: "默认专辑",
+      fallbackArtist: "专辑歌手",
+      fallbackCoverURL: "/album.jpg",
+      fallbackServer: "Navidrome"
+    )
+    XCTAssertEqual(tracks.count, 2)
+    XCTAssertEqual(tracks[0].id, "track-1")
+    XCTAssertEqual(tracks[0].artist, "独立艺人")
+    XCTAssertEqual(tracks[0].album, "测试专辑")
+    XCTAssertEqual(tracks[0].coverURL, "/track1.jpg")
+    XCTAssertEqual(tracks[0].durationSec, 215)
+    XCTAssertEqual(tracks[0].streamServer, "Navidrome")
+    XCTAssertTrue(tracks[0].isPlayable)
+
+    XCTAssertEqual(tracks[1].artist, "专辑歌手")
+    XCTAssertEqual(tracks[1].album, "默认专辑")
+    XCTAssertEqual(tracks[1].coverURL, "/album.jpg")
+    XCTAssertEqual(tracks[1].streamServer, "Navidrome")
+  }
+
+  /// 验证配对载荷 Cloudflare Access 令牌解析，以及跨源重定向自动剥离敏感认证头。
+  func testCloudflareAccessPairingTokenAndCrossOriginRedirectSanitization() throws {
+    XCTAssertEqual(
+      TVSessionManager.parsePairingCloudflareToken(from: ["cf-access-token": "  cf-tok-1  "]),
+      "cf-tok-1"
+    )
+    XCTAssertEqual(
+      TVSessionManager.parsePairingCloudflareToken(from: ["cf_access_token": "cf-tok-2"]),
+      "cf-tok-2"
+    )
+    XCTAssertNil(TVSessionManager.parsePairingCloudflareToken(from: ["cf-access-token": "   "]))
+
+    let originURL = try XCTUnwrap(URL(string: "https://mp.example.test/api/v1/system/img/0"))
+    let sameOriginNext = try XCTUnwrap(URL(string: "https://mp.example.test/api/v1/system/img/1"))
+    let crossOriginNext = try XCTUnwrap(URL(string: "https://cdn.other.test/poster.jpg"))
+
+    var sameReq = URLRequest(url: sameOriginNext)
+    sameReq.setValue("Bearer tok", forHTTPHeaderField: "Authorization")
+    sameReq.setValue("sid=1", forHTTPHeaderField: "Cookie")
+    sameReq.setValue("cf-tok-1", forHTTPHeaderField: "cf-access-token")
+    let keptSame = TVInsecureTLSDelegate.sanitizedRedirectRequest(
+      from: originURL, redirectRequest: sameReq)
+    XCTAssertEqual(keptSame.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
+    XCTAssertEqual(keptSame.value(forHTTPHeaderField: "Cookie"), "sid=1")
+    XCTAssertEqual(keptSame.value(forHTTPHeaderField: "cf-access-token"), "cf-tok-1")
+
+    var crossReq = URLRequest(url: crossOriginNext)
+    crossReq.setValue("Bearer tok", forHTTPHeaderField: "Authorization")
+    crossReq.setValue("sid=1", forHTTPHeaderField: "Cookie")
+    crossReq.setValue("cf-tok-1", forHTTPHeaderField: "cf-access-token")
+    let strippedCross = TVInsecureTLSDelegate.sanitizedRedirectRequest(
+      from: originURL, redirectRequest: crossReq)
+    XCTAssertNil(strippedCross.value(forHTTPHeaderField: "Authorization"))
+    XCTAssertNil(strippedCross.value(forHTTPHeaderField: "Cookie"))
+    XCTAssertNil(strippedCross.value(forHTTPHeaderField: "cf-access-token"))
+  }
 }

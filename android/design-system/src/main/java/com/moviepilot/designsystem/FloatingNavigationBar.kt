@@ -74,6 +74,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -372,6 +373,7 @@ fun MoviePilotBottomNavigationBar(
     userAvatarUrl: String? = null,
     userInitial: String = "M",
     hazeState: HazeState? = LocalHazeState.current,
+    searchSelected: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -438,7 +440,7 @@ fun MoviePilotBottomNavigationBar(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         navigation.tabs.forEach { tab ->
-                            val active = tab == selectedTab
+                            val active = !searchSelected && tab == selectedTab
                             val pillBg by animateColorAsState(
                                 targetValue = if (active) activePillTarget else Color.Transparent,
                                 animationSpec = tween(200),
@@ -540,8 +542,22 @@ fun MoviePilotBottomNavigationBar(
             }
         }
 
-        // 右侧分离圆形平面磨砂「全局搜索」按钮（仅拥有发现/片库/站点资源任一搜索权限时展示）
+        // 右侧分离圆形平面磨砂「全局搜索」按钮（仅拥有发现/片库/站点资源任一搜索权限时展示；搜索页置顶时高亮强调色）
         if (navigation.canSearch) {
+            val searchFill by animateColorAsState(
+                targetValue = if (searchSelected) scheme.primary else Color.Transparent,
+                animationSpec = tween(200),
+                label = "bottomNavSearchFill",
+            )
+            val searchIconTint by animateColorAsState(
+                targetValue = when {
+                    searchSelected -> scheme.onPrimary
+                    colors.isDark -> Color.White.copy(alpha = 0.92f)
+                    else -> Color(0xFF141821)
+                },
+                animationSpec = tween(200),
+                label = "bottomNavSearchTint",
+            )
             FloatingNavGlassCapsule(
                 shape = CircleShape,
                 isFloating = isFloating,
@@ -551,7 +567,10 @@ fun MoviePilotBottomNavigationBar(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .padding(if (searchSelected) 4.dp else 0.dp)
                         .clip(CircleShape)
+                        .background(searchFill, CircleShape)
+                        .semantics { selected = searchSelected }
                         .clickable(
                             interactionSource = searchInteraction,
                             indication = ripple(bounded = true, color = scheme.primary),
@@ -566,7 +585,7 @@ fun MoviePilotBottomNavigationBar(
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = moviePilotText("全局搜索"),
-                        tint = if (colors.isDark) Color.White.copy(alpha = 0.92f) else Color(0xFF141821),
+                        tint = searchIconTint,
                         modifier = Modifier.size(24.dp),
                     )
                 }
@@ -589,6 +608,7 @@ fun FloatingNavigationRail(
     onSearchClick: () -> Unit,
     userAvatarUrl: String? = null,
     userInitial: String = "M",
+    searchSelected: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -619,16 +639,35 @@ fun FloatingNavigationRail(
                 verticalArrangement = Arrangement.spacedBy(if (compactHeight) 3.dp else 8.dp),
             ) {
                 if (navigation.canSearch) {
+                    val railSearchBg by animateColorAsState(
+                        targetValue = if (searchSelected) scheme.primary else scheme.secondaryContainer,
+                        animationSpec = tween(200),
+                        label = "railSearchBg",
+                    )
+                    val railSearchFg by animateColorAsState(
+                        targetValue = if (searchSelected) scheme.onPrimary else scheme.onSecondaryContainer,
+                        animationSpec = tween(200),
+                        label = "railSearchFg",
+                    )
                     Surface(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             currentOnSearchClick()
                         },
                         shape = CircleShape,
-                        color = scheme.primary,
-                        contentColor = scheme.onPrimary,
-                        shadowElevation = 2.dp,
-                        modifier = Modifier.size(if (compactHeight) 42.dp else 52.dp),
+                        color = railSearchBg,
+                        contentColor = railSearchFg,
+                        shadowElevation = if (searchSelected) 4.dp else 1.dp,
+                        modifier = Modifier
+                            .size(if (compactHeight) 42.dp else 52.dp)
+                            .semantics { selected = searchSelected }
+                            .then(
+                                if (searchSelected) {
+                                    Modifier.border(1.5.dp, scheme.primary.copy(alpha = 0.45f), CircleShape)
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                             Icon(
@@ -643,7 +682,7 @@ fun FloatingNavigationRail(
                 }
 
                 navigation.tabs.forEach { tab ->
-                    val active = tab == selectedTab
+                    val active = !searchSelected && tab == selectedTab
                     val pillBg by animateColorAsState(
                         targetValue = if (active) scheme.secondaryContainer else Color.Transparent,
                         animationSpec = tween(200),

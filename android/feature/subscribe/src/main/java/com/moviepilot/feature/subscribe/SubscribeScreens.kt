@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,12 +19,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -60,6 +63,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -81,6 +85,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Switch
@@ -89,6 +94,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import com.moviepilot.rustbridge.SubscribeOrderMerger
 import com.moviepilot.rustbridge.SubscribeTypeCountsDto
 import kotlinx.coroutines.delay
@@ -149,6 +155,7 @@ import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeCardListSkeleton
 import com.moviepilot.designsystem.NativeEntityLogo
 import com.moviepilot.designsystem.NativeFormInputRow
+import com.moviepilot.designsystem.NativeFormMultilineRow
 import com.moviepilot.designsystem.NativeFormToggleRow
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.designsystem.NativeInlineChipRowSkeleton
@@ -183,6 +190,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.key
 import com.moviepilot.designsystem.rememberForegroundRevision
 import com.moviepilot.designsystem.rememberIsResumed
+import com.moviepilot.designsystem.rememberReduceMotionEnabled
 import com.moviepilot.rustbridge.InvalidatedContentKind
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -220,6 +228,7 @@ fun SubscriptionsScreen(
     onOpenMedia: (MediaCardItem) -> Unit = {},
     onPlayMedia: ((MediaPlaybackRequest) -> Unit)? = null,
     onOpenServerItem: ((itemId: String, server: String, fallbackTitle: String) -> Unit)? = null,
+    scrollToTopNonce: Int = 0,
 ) {
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
@@ -242,12 +251,20 @@ fun SubscriptionsScreen(
     val initialCachedAtMs = remember { repository.cachedSubscriptionsAtMs }
     val foregroundRevision = rememberForegroundRevision()
     val isResumed = rememberIsResumed()
+    val reduceMotion = rememberReduceMotionEnabled()
     val cardCols = AdaptiveDeviceLayout.cardGridColumns()
     val pageSize = 20
     var items by remember { mutableStateOf<List<SubscribeItemDto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var isLoadingMore by remember { mutableStateOf(false) }
+    var loadMoreError by remember { mutableStateOf<String?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(scrollToTopNonce) {
+        if (scrollToTopNonce > 0) {
+            if (reduceMotion) listState.scrollToItem(0) else listState.animateScrollToItem(0)
+        }
+    }
     var currentPage by remember { mutableIntStateOf(1) }
     var hasMore by remember { mutableStateOf(false) }
     var totalMatchedCount by remember { mutableIntStateOf(0) }
@@ -351,6 +368,7 @@ fun SubscriptionsScreen(
         val gen = ++queryGeneration
         if (items.isEmpty()) isLoading = true
         isLoadingMore = false
+        loadMoreError = null
         hasMore = false
         currentPage = 1
         try {
@@ -386,6 +404,7 @@ fun SubscriptionsScreen(
         val gen = queryGeneration
         val nextPage = currentPage + 1
         isLoadingMore = true
+        loadMoreError = null
         try {
             val result = repository.fetchSubscriptionsPage(
                 page = nextPage,
@@ -404,6 +423,12 @@ fun SubscriptionsScreen(
             typeCounts = result.typeCounts
             currentPage = nextPage
             hasMore = result.hasMore && result.items.isNotEmpty()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (gen == queryGeneration) {
+                loadMoreError = e.message?.takeIf { it.isNotBlank() } ?: "加载失败，点击重试"
+            }
         } finally {
             if (gen == queryGeneration) {
                 isLoadingMore = false
@@ -528,7 +553,7 @@ fun SubscriptionsScreen(
             val layout = listState.layoutInfo
             val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
             val totalVisible = layout.totalItemsCount
-            val shouldLoad = !isLoading && !isLoadingMore && hasMore &&
+            val shouldLoad = !isLoading && !isLoadingMore && loadMoreError == null && hasMore &&
                 items.isNotEmpty() && totalVisible >= items.size &&
                 (!listState.canScrollForward || lastVisible >= totalVisible - 4)
             if (shouldLoad) currentPage + 1 else -1
@@ -1076,22 +1101,38 @@ fun SubscriptionsScreen(
                                                     }
                                                 }
                                             } else {
-                                                // 压图高对比胶囊：深色高遮蔽底 + 语义细描边，防止亮部特效吞字。
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(Color(0xFF0A0F18).copy(alpha = 0.62f))
-                                                        .border(0.75.dp, badgeTint.copy(alpha = 0.48f), CircleShape)
-                                                        .padding(horizontal = 9.dp, vertical = 3.5.dp),
-                                                    contentAlignment = Alignment.Center,
+                                                // 压图高对比胶囊 + 显式「···」操作入口（48dp 触控热区，兼顾点按与长按发现性）。
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                                                 ) {
-                                                    Text(
-                                                        text = badgeText,
-                                                        color = badgeTint,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1,
-                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(CircleShape)
+                                                            .background(Color(0xFF0A0F18).copy(alpha = 0.62f))
+                                                            .border(0.75.dp, badgeTint.copy(alpha = 0.48f), CircleShape)
+                                                            .padding(horizontal = 9.dp, vertical = 3.5.dp),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Text(
+                                                            text = badgeText,
+                                                            color = badgeTint,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = { actionSheetSub = sub },
+                                                        modifier = Modifier.size(48.dp),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.MoreHoriz,
+                                                            contentDescription = "更多订阅操作",
+                                                            tint = onMediaPrimary.copy(alpha = 0.90f),
+                                                            modifier = Modifier.size(20.dp),
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -1176,6 +1217,31 @@ fun SubscriptionsScreen(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     CircularProgressIndicator(color = colors.accent, modifier = Modifier.size(24.dp))
+                                }
+                            }
+                        } else if (loadMoreError != null && hasMore) {
+                            item(key = "sub_load_more_error") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    TextButton(onClick = { scope.launch { loadMoreSubs() } }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            tint = colors.accent,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "加载失败，点击重试",
+                                            color = colors.accent,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1400,6 +1466,18 @@ fun SubscriptionsScreen(
             } else {
                 null
             },
+            onEditRules = {
+                viewingFilesItem = null
+                openRules(targetSub.type, targetSub.id)
+            },
+            onSearchNow = if (resourceSearchEnabled) {
+                {
+                    viewingFilesItem = null
+                    triggerSubSearch(targetSub)
+                }
+            } else {
+                null
+            },
         )
     }
 
@@ -1508,8 +1586,72 @@ fun SubscribeEditorSheet(
     var mediaCategory by remember(item) { mutableStateOf(item.mediaCategory) }
     var customWords by remember(item) { mutableStateOf(item.customWords) }
 
+    val initialQuality = remember(item) { MoviePilotRepository.normalizeSubscribeFilterOption("quality", item.quality) }
+    val initialResolution = remember(item) { MoviePilotRepository.normalizeSubscribeFilterOption("resolution", item.resolution) }
+    val initialEffect = remember(item) { MoviePilotRepository.normalizeSubscribeFilterOption("effect", item.effect) }
+    val initialSeasonText = remember(item) { item.season?.toString().orEmpty() }
+    val initialTotalEpText = remember(item) { if (item.totalEpisode > 0) item.totalEpisode.toString() else "" }
+    val initialStartEpText = remember(item) { item.startEpisode?.toString().orEmpty() }
+    val initialDownloader = remember(item) { item.downloader.ifBlank { "默认" } }
+    val initialIntervalText = remember(item) { item.searchInterval?.toString() }
+    val isDirty = seasonText != initialSeasonText ||
+        totalEpText != initialTotalEpText ||
+        startEpText != initialStartEpText ||
+        episodeGroup != item.episodeGroup ||
+        quality != initialQuality ||
+        resolution != initialResolution ||
+        effect != initialEffect ||
+        audioQuality != item.audioQuality ||
+        audioFormat != item.audioFormat ||
+        minBitrate != item.minBitrate ||
+        minBitDepth != item.minBitDepth ||
+        minSampleRate != item.minSampleRate ||
+        bestVersion != item.bestVersion ||
+        bestVersionFull != (item.bestVersion && item.bestVersionFull) ||
+        downloader != initialDownloader ||
+        savePath != item.savePath ||
+        selectedSiteIds != item.sites.toSet() ||
+        selectedFilterGroups != item.filterGroups.toSet() ||
+        searchImdbId != item.searchImdbId ||
+        showEditDialog != item.showEditDialog ||
+        interval.text != initialIntervalText ||
+        keyword != item.keyword ||
+        includeWord != item.include ||
+        excludeWord != item.exclude ||
+        mediaCategory != item.mediaCategory ||
+        customWords != item.customWords
+    var showDiscardConfirm by remember(item) { mutableStateOf(false) }
+    val currentIsDirty by rememberUpdatedState(isDirty)
+    val currentIsSaving by rememberUpdatedState(isSaving)
+    val requestDismissEditor: () -> Unit = {
+        if (!currentIsSaving) {
+            if (currentIsDirty) showDiscardConfirm = true else onDismiss()
+        }
+    }
+    BackHandler(enabled = !isSaving && isDirty) {
+        showDiscardConfirm = true
+    }
+    val editorSheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { next ->
+            if (next == SheetValue.Hidden) {
+                if (currentIsSaving) {
+                    false
+                } else if (currentIsDirty) {
+                    showDiscardConfirm = true
+                    false
+                } else {
+                    true
+                }
+            } else {
+                true
+            }
+        },
+    )
+
     var categories by remember(item) { mutableStateOf<List<String>>(emptyList()) }
     var episodeGroups by remember(item) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var quickDirectories by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     LaunchedEffect(item, isDefaultRule) {
         if (!isDefaultRule) categories = repository.fetchSubscriptionCategories(item.type)
     }
@@ -1539,10 +1681,30 @@ fun SubscribeEditorSheet(
             } else {
                 null
             }
+            val dirsDef: kotlinx.coroutines.Deferred<List<com.moviepilot.rustbridge.DirectoryConfigDto>>? = if (resourceSearchEnabled) {
+                async { runCatching { repository.fetchDirectories() }.getOrDefault(emptyList()) }
+            } else {
+                null
+            }
             val activeSites = sitesDef?.await().orEmpty()
             allSites = activeSites
             allRuleGroups = groupsDef.await()
             allDownloaders = dlsDef?.await().orEmpty()
+            val dirs = dirsDef?.await().orEmpty()
+            val seenPaths = LinkedHashSet<String>()
+            val resolvedDirs = mutableListOf<Pair<String, String>>()
+            dirs.forEach { d ->
+                val dlPath = d.downloadPath.trim()
+                if (dlPath.isNotEmpty() && seenPaths.add(dlPath)) {
+                    resolvedDirs += (d.name.ifBlank { dlPath } to dlPath)
+                }
+                val libPath = d.libraryPath.trim()
+                if (libPath.isNotEmpty() && seenPaths.add(libPath)) {
+                    val label = if (d.name.isNotBlank()) "${d.name}（媒体库）" else libPath
+                    resolvedDirs += (label to libPath)
+                }
+            }
+            quickDirectories = resolvedDirs
             isLoadingOptions = false
             if (resourceSearchEnabled) {
                 val iconSemaphore = kotlinx.coroutines.sync.Semaphore(4)
@@ -1565,7 +1727,10 @@ fun SubscribeEditorSheet(
         }
     }
 
-    NativeGlassSheet(onDismissRequest = { if (!isSaving) onDismiss() }) {
+    NativeGlassSheet(
+        onDismissRequest = requestDismissEditor,
+        sheetState = editorSheetState,
+    ) {
         Column(
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
         ) {
@@ -1575,7 +1740,7 @@ fun SubscribeEditorSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                NativeAdaptivePill("取消", selected = false, enabled = !isSaving, onClick = onDismiss)
+                NativeAdaptivePill("取消", selected = false, enabled = !isSaving, onClick = requestDismissEditor)
                 Text(
                     text = if (isDefaultRule) {
                         "默认订阅规则 · ${item.type}"
@@ -1729,11 +1894,11 @@ fun SubscribeEditorSheet(
                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                         EditorIntPickerRow("最低采样率", minSampleRate, SUBSCRIBE_AUDIO_SAMPLE_RATE_OPTIONS) { minSampleRate = it }
                     } else {
-                        EditorMappedPickerRow("质量", quality, SUBSCRIBE_QUALITY_OPTIONS) { quality = it }
+                        EditorMappedPickerRow("质量", quality, SUBSCRIBE_QUALITY_OPTIONS, allowCustomRegex = true) { quality = it }
                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                        EditorMappedPickerRow("分辨率", resolution, SUBSCRIBE_RESOLUTION_OPTIONS) { resolution = it }
+                        EditorMappedPickerRow("分辨率", resolution, SUBSCRIBE_RESOLUTION_OPTIONS, allowCustomRegex = true) { resolution = it }
                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                        EditorMappedPickerRow("特效", effect, SUBSCRIBE_EFFECT_OPTIONS) { effect = it }
+                        EditorMappedPickerRow("特效", effect, SUBSCRIBE_EFFECT_OPTIONS, allowCustomRegex = true) { effect = it }
                     }
                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                     Row(
@@ -1812,6 +1977,27 @@ fun SubscribeEditorSheet(
                         }
                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                         EditorInlineInputRow("保存路径", savePath, "留空遵循目录配置") { savePath = it }
+                        if (quickDirectories.isNotEmpty()) {
+                            LazyRow(
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                item(key = "dir_default") {
+                                    NativeAdaptivePill(
+                                        title = "默认目录",
+                                        selected = savePath.isBlank(),
+                                        onClick = { savePath = "" },
+                                    )
+                                }
+                                items(quickDirectories, key = { it.second }) { (dirLabel, dirPath) ->
+                                    NativeAdaptivePill(
+                                        title = dirLabel,
+                                        selected = savePath.trim() == dirPath,
+                                        onClick = { savePath = dirPath },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1978,7 +2164,15 @@ fun SubscribeEditorSheet(
                         }
                         if (item.type != "音乐") {
                             HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                            EditorInlineInputRow("自定义识别词", customWords, "支持多条或 @global") { customWords = it }
+                            NativeFormMultilineRow(
+                                label = "自定义识别词",
+                                value = customWords,
+                                onValueChange = { customWords = it },
+                                placeholder = "每行一条规则，支持多条或 @global",
+                                monospace = true,
+                                minLines = 3,
+                                maxLines = 6,
+                            )
                         }
                     }
                 }
@@ -2004,6 +2198,29 @@ fun SubscribeEditorSheet(
             Spacer(Modifier.height(22.dp))
             }
         }
+    }
+
+    if (showDiscardConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDiscardConfirm = false },
+            title = { Text("放弃未保存的修改？") },
+            text = { Text("当前订阅规则有未保存的更改，确定放弃并关闭吗？") },
+            dismissButton = {
+                TextButton(onClick = { showDiscardConfirm = false }) {
+                    Text("继续编辑")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardConfirm = false
+                        onDismiss()
+                    },
+                ) {
+                    Text("放弃修改", color = colors.danger)
+                }
+            },
+        )
     }
 }
 
@@ -2118,39 +2335,88 @@ private fun EditorIntPickerRow(
     }
 }
 
-/** 展示可读选项标题、底层提交正则取值并保留自定义表达式的订阅筛选下拉行。 */
+/** 展示可读选项标题、底层提交正则取值并支持「自定义」胶囊展开手工正则输入的订阅筛选行。 */
 @Composable
 private fun EditorMappedPickerRow(
     label: String,
     value: String,
     options: List<Pair<String, String>>,
+    allowCustomRegex: Boolean = false,
     onSelect: (String) -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
     var expanded by remember { mutableStateOf(false) }
-    val displayTitle = options.firstOrNull { it.first == value }?.second ?: "自定义 ($value)"
-    Box {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { expanded = true }
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(label, color = colors.textPrimary, fontSize = 15.sp)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(displayTitle, color = colors.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Icon(Icons.Rounded.UnfoldMore, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
+    val isPreset = options.any { it.first == value }
+    var customMode by remember(label, options) { mutableStateOf(allowCustomRegex && value.isNotEmpty() && !isPreset) }
+    val displayTitle = options.firstOrNull { it.first == value }?.second ?: if (value.isBlank()) "全部" else "自定义 ($value)"
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = true }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, color = colors.textPrimary, fontSize = 15.sp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (allowCustomRegex) {
+                        NativeAdaptivePill(
+                            title = "自定义",
+                            selected = customMode,
+                            onClick = { customMode = !customMode },
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = displayTitle,
+                            color = colors.accent,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 140.dp),
+                        )
+                        Icon(Icons.Rounded.UnfoldMore, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { (optionValue, optionTitle) ->
+                    DropdownMenuItem(
+                        text = { Text(optionTitle) },
+                        onClick = {
+                            onSelect(optionValue)
+                            customMode = false
+                            expanded = false
+                        },
+                    )
+                }
+                if (allowCustomRegex) {
+                    DropdownMenuItem(
+                        text = { Text("自定义正则…") },
+                        onClick = {
+                            customMode = true
+                            expanded = false
+                        },
+                    )
+                } else if (value.isNotEmpty() && !isPreset) {
+                    DropdownMenuItem(text = { Text("自定义 ($value)") }, onClick = { expanded = false })
+                }
             }
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { (optionValue, optionTitle) ->
-                DropdownMenuItem(text = { Text(optionTitle) }, onClick = { onSelect(optionValue); expanded = false })
-            }
-            if (value.isNotEmpty() && options.none { it.first == value }) {
-                DropdownMenuItem(text = { Text("自定义 ($value)") }, onClick = { expanded = false })
-            }
+        if (allowCustomRegex && customMode) {
+            NativeFormInputRow(
+                label = "自定义${label}正则",
+                value = value,
+                placeholder = "输入正则表达式",
+                monospace = true,
+                onValueChange = onSelect,
+            )
         }
     }
 }
@@ -2273,85 +2539,11 @@ fun CalendarScreen(
     }
     val dayItems = entriesByDate[selectedDate.format(dateFmt)].orEmpty()
 
-    ExpressiveTintedScaffold(
-        title = "追剧日历 · ${selectedDate.monthValue}月",
-        subtitle = if (calendarEntries.isNotEmpty()) "近期共 ${calendarEntries.size} 集待播/更新" else null,
-        onBack = onBack,
-        actions = {
-            NativeAdaptivePill(
-                title = "今天",
-                selected = selectedDate == today,
-                onClick = { selectedDateStr = today.toString() },
-            )
-        },
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            calendarError?.let { Text(it, color = colors.textSecondary, modifier = Modifier.padding(horizontal = margin)) }
-            Spacer(Modifier.height(10.dp))
+    val isWideCanvas = AdaptiveDeviceLayout.isWideCanvas()
 
-            // 周视图日期条
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { selectedDateStr = weekStart.minusWeeks(1).toString() }) {
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上一周", tint = colors.textSecondary)
-                }
-                weekDates.forEachIndexed { idx, d ->
-                    val dKey = d.format(dateFmt)
-                    val isSelected = d == selectedDate
-                    val isToday = d == today
-                    val hasAiring = !entriesByDate[dKey].isNullOrEmpty()
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isSelected) colors.activeIndicator else Color.Transparent)
-                            .border(
-                                width = if (isSelected) 1.dp else 0.dp,
-                                color = if (isSelected) colors.accent.copy(alpha = 0.55f) else Color.Transparent,
-                                shape = RoundedCornerShape(14.dp),
-                            )
-                            .clickable { selectedDateStr = d.toString() }
-                            .padding(vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Text(
-                            text = d.dayOfMonth.toString(),
-                            color = when {
-                                isToday -> colors.pink
-                                isSelected -> colors.accent
-                                else -> colors.textPrimary
-                            },
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = weekdayLabels[idx],
-                            color = if (isToday) colors.pink else colors.textSecondary,
-                            fontSize = 11.sp,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(5.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when {
-                                        hasAiring && isSelected -> colors.accent
-                                        hasAiring -> colors.accent.copy(alpha = 0.78f)
-                                        else -> Color.Transparent
-                                    },
-                                ),
-                        )
-                    }
-                }
-                IconButton(onClick = { selectedDateStr = weekStart.plusWeeks(1).toString() }) {
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "下一周", tint = colors.textSecondary)
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
+    @Composable
+    fun CalendarEpisodeListPane(modifier: Modifier = Modifier) {
+        Column(modifier = modifier) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = margin),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2399,7 +2591,7 @@ fun CalendarScreen(
                                 ) {
                                     Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(34.dp))
                                     Text("当日暂无订阅剧集更新", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("可切换上方带圆点的日期查看近期排播单集", color = colors.textMuted, fontSize = 12.sp)
+                                    Text("可切换带圆点的日期查看近期排播单集", color = colors.textMuted, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -2487,6 +2679,183 @@ fun CalendarScreen(
             }
         }
     }
+
+    ExpressiveTintedScaffold(
+        title = "追剧日历 · ${selectedDate.monthValue}月",
+        subtitle = if (calendarEntries.isNotEmpty()) "近期共 ${calendarEntries.size} 集待播/更新" else null,
+        onBack = onBack,
+        actions = {
+            NativeAdaptivePill(
+                title = "今天",
+                selected = selectedDate == today,
+                onClick = { selectedDateStr = today.toString() },
+            )
+        },
+    ) {
+        if (isWideCanvas) {
+            // 平板 / 宽屏双栏分屏布局：左栏周历选择面板，右栏当日剧集排播卡片
+            Row(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 250.dp, max = 330.dp)
+                        .weight(0.36f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = margin, end = 14.dp, top = 14.dp, bottom = bottomOverlayInset + 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    calendarError?.let {
+                        Text(it, color = colors.textSecondary, fontSize = 12.sp)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        IconButton(onClick = { selectedDateStr = weekStart.minusWeeks(1).toString() }) {
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上一周", tint = colors.textSecondary)
+                        }
+                        Text(
+                            text = "${weekStart.monthValue}/${weekStart.dayOfMonth} – ${weekStart.plusDays(6).monthValue}/${weekStart.plusDays(6).dayOfMonth}",
+                            color = colors.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        IconButton(onClick = { selectedDateStr = weekStart.plusWeeks(1).toString() }) {
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "下一周", tint = colors.textSecondary)
+                        }
+                    }
+                    weekDates.forEachIndexed { idx, d ->
+                        val dKey = d.format(dateFmt)
+                        val isSelected = d == selectedDate
+                        val isToday = d == today
+                        val dayCount = entriesByDate[dKey].orEmpty().size
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isSelected) colors.activeIndicator else colors.surfaceContainerLow)
+                                .border(
+                                    width = if (isSelected) 1.dp else 0.6.dp,
+                                    color = if (isSelected) colors.accent.copy(alpha = 0.55f) else colors.divider,
+                                    shape = RoundedCornerShape(14.dp),
+                                )
+                                .clickable { selectedDateStr = d.toString() }
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = "${d.monthValue}/${d.dayOfMonth}",
+                                    color = when {
+                                        isToday -> colors.pink
+                                        isSelected -> colors.accent
+                                        else -> colors.textPrimary
+                                    },
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "周${weekdayLabels[idx]}",
+                                    color = if (isToday) colors.pink else colors.textSecondary,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                            if (dayCount > 0) {
+                                NativeAdaptiveBadge("$dayCount", tint = colors.accent)
+                            }
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .width(0.8.dp)
+                        .background(colors.divider),
+                )
+                CalendarEpisodeListPane(
+                    modifier = Modifier
+                        .weight(0.64f)
+                        .fillMaxHeight()
+                        .padding(top = 14.dp),
+                )
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                calendarError?.let { Text(it, color = colors.textSecondary, modifier = Modifier.padding(horizontal = margin)) }
+                Spacer(Modifier.height(10.dp))
+
+                // 周视图日期条
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { selectedDateStr = weekStart.minusWeeks(1).toString() }) {
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上一周", tint = colors.textSecondary)
+                    }
+                    weekDates.forEachIndexed { idx, d ->
+                        val dKey = d.format(dateFmt)
+                        val isSelected = d == selectedDate
+                        val isToday = d == today
+                        val hasAiring = !entriesByDate[dKey].isNullOrEmpty()
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isSelected) colors.activeIndicator else Color.Transparent)
+                                .border(
+                                    width = if (isSelected) 1.dp else 0.dp,
+                                    color = if (isSelected) colors.accent.copy(alpha = 0.55f) else Color.Transparent,
+                                    shape = RoundedCornerShape(14.dp),
+                                )
+                                .clickable { selectedDateStr = d.toString() }
+                                .padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = d.dayOfMonth.toString(),
+                                color = when {
+                                    isToday -> colors.pink
+                                    isSelected -> colors.accent
+                                    else -> colors.textPrimary
+                                },
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = weekdayLabels[idx],
+                                color = if (isToday) colors.pink else colors.textSecondary,
+                                fontSize = 11.sp,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            hasAiring && isSelected -> colors.accent
+                                            hasAiring -> colors.accent.copy(alpha = 0.78f)
+                                            else -> Color.Transparent
+                                        },
+                                    ),
+                            )
+                        }
+                    }
+                    IconButton(onClick = { selectedDateStr = weekStart.plusWeeks(1).toString() }) {
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "下一周", tint = colors.textSecondary)
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                CalendarEpisodeListPane(modifier = Modifier.weight(1f).fillMaxWidth())
+            }
+        }
+    }
 }
 
 /**
@@ -2528,7 +2897,7 @@ fun SubscribeCommunityScreen(
 }
 
 /** 订阅广场在热门电影、热门剧集与社区分享之间切换，并保持各分类的筛选。 */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun SubscribeCommunityContent(
     repository: MoviePilotRepository,
@@ -2637,15 +3006,18 @@ private fun SubscribeCommunityContent(
         }
     }
 
+    val shareCols = if (AdaptiveDeviceLayout.isWideCanvas() && !AdaptiveDeviceLayout.isAccessibilityFontScale()) 2 else 1
+
     // Compose 滚动布局的末尾进入视口时触发，失败页只由重试按钮重新发起。
-    LaunchedEffect(tab, authScope, owner != null, listState) {
+    LaunchedEffect(tab, authScope, owner != null, listState, shareCols) {
         if (tab != "shares" || owner == null) return@LaunchedEffect
         snapshotFlow {
             val layout = listState.layoutInfo
             val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val expectedRows = if (shares.isEmpty()) 0 else (shares.size + shareCols - 1) / shareCols
             nextSharePage.takeIf {
                 sharesHaveMore && !isLoadingShares && !isLoadingMoreShares && failedSharePage == null &&
-                    layout.totalItemsCount == shares.size && last >= shares.lastIndex
+                    expectedRows > 0 && layout.totalItemsCount == expectedRows && last >= expectedRows - 1
             }
         }.collect { page ->
             if (page != null) loadShares(first = false)
@@ -2720,6 +3092,7 @@ private fun SubscribeCommunityContent(
                 onRefresh = { scope.launch { loadShares(first = true) } },
                 modifier = Modifier.weight(1f),
             ) {
+                val chunkedShares = remember(shares, shareCols) { shares.chunked(shareCols) }
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomPadding),
@@ -2738,96 +3111,125 @@ private fun SubscribeCommunityContent(
                             Text(moviePilotText("暂无匹配的订阅分享"), modifier = Modifier.padding(vertical = 24.dp), color = colors.textSecondary)
                         }
                     }
-                    items(shares, key = { it.id }) { entry ->
-                        val share = entry.card
-                        val shareKey = entry.id
-                        val isForked = shareKey in forkedIds
-                        val isForking = forkingId == shareKey
-                        CinematicPanel(padding = 14.dp) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier.width(58.dp).height(86.dp).clip(RoundedCornerShape(10.dp)).background(colors.chipFill),
-                                ) {
-                                    if (!share.posterPath.isNullOrBlank()) {
-                                        AsyncImage(model = share.posterPath, contentDescription = share.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                    }
+                    items(chunkedShares, key = { row -> row.joinToString("|") { it.id } }) { rowEntries ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            rowEntries.forEach { entry ->
+                                val share = entry.card
+                                val shareKey = entry.id
+                                val isForked = shareKey in forkedIds
+                                val isForking = forkingId == shareKey
+                                val ruleBadges = remember(share.rawJson, share.season, share.type) {
+                                    extractSubscribeShareRuleBadges(share)
                                 }
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = share.title,
-                                            color = colors.textPrimary,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        if (share.popularityCount > 0) {
+                                CinematicPanel(
+                                    padding = 14.dp,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier.width(58.dp).height(86.dp).clip(RoundedCornerShape(10.dp)).background(colors.chipFill),
+                                        ) {
+                                            if (!share.posterPath.isNullOrBlank()) {
+                                                AsyncImage(model = share.posterPath, contentDescription = share.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                             Row(
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(colors.warning.copy(alpha = if (colors.isDark) 0.18f else 0.12f))
-                                                    .border(0.6.dp, colors.warning.copy(alpha = 0.34f), CircleShape)
-                                                    .padding(horizontal = 7.dp, vertical = 2.5.dp),
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.LocalFireDepartment,
-                                                    contentDescription = "复用次数",
-                                                    tint = colors.warning,
-                                                    modifier = Modifier.size(12.dp),
-                                                )
                                                 Text(
-                                                    text = "${share.popularityCount}",
-                                                    color = colors.warning,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold,
+                                                    text = share.title,
+                                                    color = colors.textPrimary,
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                if (share.popularityCount > 0) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .clip(CircleShape)
+                                                            .background(colors.warning.copy(alpha = if (colors.isDark) 0.18f else 0.12f))
+                                                            .border(0.6.dp, colors.warning.copy(alpha = 0.34f), CircleShape)
+                                                            .padding(horizontal = 7.dp, vertical = 2.5.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.LocalFireDepartment,
+                                                            contentDescription = "复用次数",
+                                                            tint = colors.warning,
+                                                            modifier = Modifier.size(12.dp),
+                                                        )
+                                                        Text(
+                                                            text = "${share.popularityCount}",
+                                                            color = colors.warning,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (ruleBadges.isNotEmpty()) {
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
+                                                    ruleBadges.forEach { (badgeLabel, isAccent) ->
+                                                        NativeAdaptiveBadge(
+                                                            text = badgeLabel,
+                                                            tint = if (isAccent) colors.accent else null,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (!share.shareComment.isNullOrBlank()) {
+                                                Text(share.shareComment!!, color = colors.textSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                if (!share.shareUser.isNullOrBlank()) {
+                                                    Text(
+                                                        text = moviePilotText("分享者：%@", share.shareUser.orEmpty()),
+                                                        color = colors.textMuted,
+                                                        fontSize = 11.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                } else {
+                                                    Spacer(Modifier.weight(1f))
+                                                }
+                                                Spacer(Modifier.width(8.dp))
+                                                NativeAdaptivePill(
+                                                    title = when {
+                                                        isForked -> moviePilotText("已复用")
+                                                        isForking -> moviePilotText("复用中…")
+                                                        else -> moviePilotText("复用订阅")
+                                                    },
+                                                    selected = !isForked,
+                                                    onClick = {
+                                                        if (!isForked && !isForking) {
+                                                            pendingForkShare = entry
+                                                        }
+                                                    },
                                                 )
                                             }
                                         }
                                     }
-                                    if (!share.shareComment.isNullOrBlank()) {
-                                        Text(share.shareComment!!, color = colors.textSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        if (!share.shareUser.isNullOrBlank()) {
-                                            Text(
-                                                text = moviePilotText("分享者：%@", share.shareUser.orEmpty()),
-                                                color = colors.textMuted,
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        } else {
-                                            Spacer(Modifier.weight(1f))
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        NativeAdaptivePill(
-                                            title = when {
-                                                isForked -> moviePilotText("已复用")
-                                                isForking -> moviePilotText("复用中…")
-                                                else -> moviePilotText("复用订阅")
-                                            },
-                                            selected = !isForked,
-                                            onClick = {
-                                                if (!isForked && !isForking) {
-                                                    pendingForkShare = entry
-                                                }
-                                            },
-                                        )
-                                    }
                                 }
+                            }
+                            if (shareCols >= 2 && rowEntries.size == 1) {
+                                Spacer(Modifier.weight(1f))
                             }
                         }
                     }
@@ -3141,6 +3543,8 @@ fun SubscribeFilesSheet(
     onPlayMedia: ((MediaPlaybackRequest) -> Unit)? = null,
     onOpenServerItem: ((itemId: String, server: String, fallbackTitle: String) -> Unit)? = null,
     onOpenMediaDetail: (() -> Unit)? = null,
+    onEditRules: (() -> Unit)? = null,
+    onSearchNow: (() -> Unit)? = null,
 ) {
     val colors = LocalMoviePilotColors.current
     val context = LocalContext.current
@@ -3361,6 +3765,39 @@ fun SubscribeFilesSheet(
                                     tint = colors.textMuted,
                                     modifier = Modifier.size(20.dp),
                                 )
+                            }
+                        }
+
+                        if (onEditRules != null || onSearchNow != null || onOpenMediaDetail != null) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (onEditRules != null) {
+                                    NativeAdaptivePill(
+                                        title = "编辑规则",
+                                        selected = false,
+                                        icon = Icons.Rounded.Edit,
+                                        onClick = onEditRules,
+                                    )
+                                }
+                                if (onSearchNow != null) {
+                                    NativeAdaptivePill(
+                                        title = "立即搜索",
+                                        selected = true,
+                                        icon = Icons.Rounded.Search,
+                                        tint = colors.accent,
+                                        onClick = onSearchNow,
+                                    )
+                                }
+                                if (onOpenMediaDetail != null) {
+                                    NativeAdaptivePill(
+                                        title = "媒体详情",
+                                        selected = false,
+                                        icon = Icons.Rounded.VideoLibrary,
+                                        onClick = onOpenMediaDetail,
+                                    )
+                                }
                             }
                         }
 
@@ -4474,4 +4911,60 @@ private fun SubscribeItemDto.toHistoryMediaCardOrNull(): MediaCardItem? {
         mediaId = rawId,
         season = season,
     )
+}
+
+/** 从社区订阅分享的原始 JSON 与字段中提取 2~3 枚精简规则摘要徽标（分辨率/画质、洗版、总集数或季号）。 */
+private fun extractSubscribeShareRuleBadges(share: MediaCardItem): List<Pair<String, Boolean>> {
+    val obj = share.rawJson.takeIf { it.isNotBlank() }?.let { raw ->
+        runCatching { org.json.JSONObject(raw) }.getOrNull()
+    }
+    fun str(key: String): String =
+        obj?.optString(key, "")?.trim()?.takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+
+    val badges = mutableListOf<Pair<String, Boolean>>()
+    val rawRes = str("resolution")
+    if (rawRes.isNotEmpty()) {
+        val normRes = MoviePilotRepository.normalizeSubscribeFilterOption("resolution", rawRes)
+        val resLabel = SUBSCRIBE_RESOLUTION_OPTIONS.firstOrNull { it.first == normRes }?.second
+            ?.takeIf { it != "全部" }
+            ?: rawRes.take(12)
+        badges += resLabel to true
+    } else {
+        val rawQuality = str("quality")
+        if (rawQuality.isNotEmpty()) {
+            val normQ = MoviePilotRepository.normalizeSubscribeFilterOption("quality", rawQuality)
+            val qLabel = SUBSCRIBE_QUALITY_OPTIONS.firstOrNull { it.first == normQ }?.second
+                ?.takeIf { it != "全部" }
+                ?: rawQuality.take(12)
+            badges += qLabel to true
+        }
+    }
+
+    val bestVersion = obj?.let {
+        it.optBoolean("best_version", false) || it.optInt("best_version", 0) == 1
+    } == true
+    if (bestVersion) {
+        badges += "洗版" to true
+    }
+
+    val totalEpisode = obj?.optInt("total_episode", 0) ?: 0
+    if (totalEpisode > 0) {
+        badges += "共 ${totalEpisode} 集" to false
+    } else if (share.season != null && MoviePilotRepository.isTvType(share.type)) {
+        badges += "S%02d".format(share.season) to false
+    } else if (share.year.isNotBlank() && badges.size < 2) {
+        badges += share.year to false
+    }
+
+    if (badges.size < 3) {
+        val rawEffect = str("effect")
+        if (rawEffect.isNotEmpty()) {
+            val normEff = MoviePilotRepository.normalizeSubscribeFilterOption("effect", rawEffect)
+            val effLabel = SUBSCRIBE_EFFECT_OPTIONS.firstOrNull { it.first == normEff }?.second
+                ?.takeIf { it != "全部" }
+                ?: rawEffect.take(10)
+            badges += effLabel to false
+        }
+    }
+    return badges.take(3)
 }

@@ -1,5 +1,7 @@
 package com.moviepilot.feature.library
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +56,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -68,6 +72,7 @@ import androidx.compose.material.icons.rounded.Preview
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.UnfoldMore
@@ -1921,6 +1926,61 @@ fun FileManagerScreen(
                 }
             }
         }
+
+        if (selectMode) {
+            val batchHasLocalSmb = selectedItems.any { isLocalSmbReference(it.storage) }
+            val canBatchTransfer = selectedItems.isNotEmpty() && !batchHasLocalSmb
+            val canBatchDelete = selectedItems.isNotEmpty() && (canManage || selectedItems.all { isLocalSmbReference(it.storage) })
+            CinematicPanel(
+                padding = 12.dp,
+                cornerRadius = 22.dp,
+                elevatedBlur = true,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(start = margin, end = margin, bottom = 14.dp + bottomOverlayInset)
+                    .fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    NativeAdaptivePill(
+                        title = if (allDisplayedSelected) strings.text("取消全选") else strings.text("全选"),
+                        selected = allDisplayedSelected,
+                        icon = Icons.Rounded.SelectAll,
+                        onClick = {
+                            selectedKeys = if (allDisplayedSelected) {
+                                emptySet()
+                            } else {
+                                files.map { it.selectionKey() }.toSet()
+                            }
+                        },
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NativeAdaptivePill(
+                            title = if (selectedItems.isEmpty()) strings.text("整理") else strings.text("整理 (%d)", selectedItems.size),
+                            selected = canBatchTransfer,
+                            enabled = canBatchTransfer,
+                            icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                            onClick = { beginTransfer(selectedItems) },
+                        )
+                        NativeAdaptivePill(
+                            title = if (selectedItems.isEmpty()) strings.text("删除") else strings.text("删除 (%d)", selectedItems.size),
+                            selected = false,
+                            enabled = canBatchDelete,
+                            icon = Icons.Rounded.Delete,
+                            tint = colors.danger,
+                            onClick = { beginDelete(selectedItems) },
+                        )
+                    }
+                }
+            }
+        }
     }
 
     actionTarget?.let { target ->
@@ -2306,7 +2366,7 @@ private fun BlurayDiscBanner(
         ) {
             Icon(
                 Icons.Rounded.Album,
-                contentDescription = null,
+                contentDescription = strings.text("蓝光原盘"),
                 tint = colors.accent,
                 modifier = Modifier.size(30.dp),
             )
@@ -3221,7 +3281,7 @@ private fun BatchRenameSheet(
                             }
                             BatchRenameItemState.IDLE -> Icon(
                                 Icons.Rounded.RadioButtonUnchecked,
-                                contentDescription = null,
+                                contentDescription = strings.text("待识别"),
                                 tint = colors.textMuted,
                                 modifier = Modifier.size(22.dp),
                             )
@@ -4211,6 +4271,7 @@ fun TransferHistoryScreen(
     initialSearch: String = "",
     onBack: () -> Unit,
     onPlayMedia: ((MediaPlaybackRequest) -> Unit)? = null,
+    onOpenMedia: ((MediaCardItem) -> Unit)? = null,
 ) {
     val colors = LocalMoviePilotColors.current
     val strings = rememberMoviePilotStrings()
@@ -4219,6 +4280,19 @@ fun TransferHistoryScreen(
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
+    val expandedPathIds = remember { mutableStateMapOf<Int, Boolean>() }
+    val removingQueuePaths = remember { mutableStateMapOf<String, Boolean>() }
+
+    fun copyPathToClipboard(label: String, text: String) {
+        if (text.isBlank()) return
+        runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("transfer_path", text))
+        }
+        scope.launch {
+            snackbar?.showSnackbar("${strings.text("已复制")} $label")
+        }
+    }
     val listState = rememberLazyListState()
     var search by rememberSaveable { mutableStateOf(initialSearch) }
     var statusFilter by rememberSaveable { mutableStateOf("全部") }
@@ -4479,6 +4553,7 @@ fun TransferHistoryScreen(
                         }
                         items(visible, key = { it.id }) { rec ->
                         var rowMenuOpen by remember { mutableStateOf(false) }
+                        val isPathExpanded = expandedPathIds[rec.id] == true
                         val destPlayableKind = remember(rec.status, rec.dest) {
                             if (rec.status && rec.dest.isNotBlank()) RustCoreBridge.detectMediaKind(rec.dest, false) else null
                         }
@@ -4489,7 +4564,7 @@ fun TransferHistoryScreen(
                             padding = 14.dp,
                             cornerRadius = 22.dp,
                             showsShadow = false,
-                            modifier = Modifier.clickable { retransferTarget = rec },
+                            modifier = Modifier.clickable { expandedPathIds[rec.id] = !isPathExpanded },
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 // 顶部：2:3 封面 + 片名季集 + 成功/失败状态胶囊 + 显式 `⋮` 更多菜单
@@ -4522,6 +4597,64 @@ fun TransferHistoryScreen(
                                                     Icon(Icons.Rounded.MoreVert, contentDescription = strings.text("更多操作"), tint = colors.textMuted, modifier = Modifier.size(18.dp))
                                                 }
                                                 DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
+                                                    DropdownMenuItem(
+                                                        text = { Text(strings.text("重新整理")) },
+                                                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
+                                                        onClick = {
+                                                            rowMenuOpen = false
+                                                            retransferTarget = rec
+                                                        },
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text(strings.text("查看影视详情")) },
+                                                        leadingIcon = { Icon(Icons.Rounded.Movie, contentDescription = null) },
+                                                        onClick = {
+                                                            rowMenuOpen = false
+                                                            scope.launch {
+                                                                val recognized = runCatching {
+                                                                    repository.recognizeMediaTitle(rec.title.ifBlank { rec.src.substringAfterLast('/') })
+                                                                }.getOrNull()
+                                                                if (onOpenMedia != null) {
+                                                                    onOpenMedia(
+                                                                        recognized?.toMediaCardItem() ?: MediaCardItem(
+                                                                            title = rec.title.ifBlank { rec.src.substringAfterLast('/') },
+                                                                            year = rec.year,
+                                                                            type = rec.type.ifBlank { "电影" },
+                                                                            posterPath = rec.image,
+                                                                        ),
+                                                                    )
+                                                                } else {
+                                                                    val info = listOfNotNull(
+                                                                        recognized?.recognizedTitle?.ifBlank { null } ?: rec.title,
+                                                                        rec.year.takeIf { it.isNotBlank() },
+                                                                        recognized?.tmdbId?.let { "TMDB #$it" },
+                                                                    ).joinToString(" · ")
+                                                                    snackbar?.showSnackbar(info.ifBlank { strings.text("暂无关联影视详情") })
+                                                                }
+                                                            }
+                                                        },
+                                                    )
+                                                    if (rec.src.isNotBlank()) {
+                                                        DropdownMenuItem(
+                                                            text = { Text(strings.text("复制源路径")) },
+                                                            leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                                                            onClick = {
+                                                                rowMenuOpen = false
+                                                                copyPathToClipboard(strings.text("源路径"), rec.src)
+                                                            },
+                                                        )
+                                                    }
+                                                    if (rec.dest.isNotBlank()) {
+                                                        DropdownMenuItem(
+                                                            text = { Text(strings.text("复制目标路径")) },
+                                                            leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                                                            onClick = {
+                                                                rowMenuOpen = false
+                                                                copyPathToClipboard(strings.text("目标路径"), rec.dest)
+                                                            },
+                                                        )
+                                                    }
+                                                    HorizontalDivider(color = colors.fieldBorder)
                                                     DropdownMenuItem(
                                                         text = { Text(strings.text("删除记录…"), color = colors.danger) },
                                                         leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = colors.danger) },
@@ -4557,35 +4690,83 @@ fun TransferHistoryScreen(
                                             }
                                         }
                                         if (!rec.status && !rec.errmsg.isNullOrBlank()) {
-                                            Text(rec.errmsg!!, color = colors.danger, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(rec.errmsg!!, color = colors.danger, fontSize = 12.sp, maxLines = if (isPathExpanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
 
-                                // 链式源 → 目标路径暗透子卡（带真实存储品牌 Logo）
-                                Row(
+                                // 链式源 → 目标路径暗透子卡（点击卡片可展开完整源/目标路径并一键复制）
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(Color.Black.copy(alpha = if (colors.isDark) 0.22f else 0.05f))
                                         .border(0.6.dp, colors.chipBorder, RoundedCornerShape(14.dp))
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Box(modifier = Modifier.size(7.dp).border(1.4.dp, colors.textMuted, CircleShape))
-                                        Box(modifier = Modifier.width(1.2.dp).height(14.dp).background(colors.divider))
-                                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(colors.accent))
-                                    }
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            StorageTag(rec.srcStorage, storages)
-                                            Text(rec.src.substringAfterLast('/'), color = colors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Box(modifier = Modifier.size(7.dp).border(1.4.dp, colors.textMuted, CircleShape))
+                                            Box(modifier = Modifier.width(1.2.dp).height(14.dp).background(colors.divider))
+                                            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(colors.accent))
                                         }
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            StorageTag(rec.destStorage, storages)
-                                            Text(rec.dest.substringAfterLast('/'), color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                StorageTag(rec.srcStorage, storages)
+                                                Text(
+                                                    text = if (isPathExpanded) rec.src else rec.src.substringAfterLast('/'),
+                                                    color = colors.textSecondary,
+                                                    fontSize = 12.sp,
+                                                    maxLines = if (isPathExpanded) Int.MAX_VALUE else 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                StorageTag(rec.destStorage, storages)
+                                                Text(
+                                                    text = if (isPathExpanded) rec.dest else rec.dest.substringAfterLast('/'),
+                                                    color = colors.textPrimary,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = if (isPathExpanded) Int.MAX_VALUE else 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                        }
+                                        Icon(
+                                            imageVector = if (isPathExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = strings.text(if (isPathExpanded) "收起完整路径" else "展开完整路径"),
+                                            tint = colors.textMuted,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    if (isPathExpanded) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            if (rec.src.isNotBlank()) {
+                                                TextButton(onClick = { copyPathToClipboard(strings.text("源路径"), rec.src) }) {
+                                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(strings.text("复制源路径"), fontSize = 12.sp)
+                                                }
+                                            }
+                                            if (rec.dest.isNotBlank()) {
+                                                TextButton(onClick = { copyPathToClipboard(strings.text("目标路径"), rec.dest) }) {
+                                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(strings.text("复制目标路径"), fontSize = 12.sp)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -4657,16 +4838,59 @@ fun TransferHistoryScreen(
                     }
                 } else {
                     queueItems.forEach { q ->
+                        val qKey = q.path.ifBlank { q.src }
+                        val isRemoving = removingQueuePaths[qKey] == true
                         CinematicPanel(padding = 14.dp, showsShadow = false) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(q.title.ifBlank { strings.text("未知文件") }, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    NativeAdaptiveBadge(
-                                        queueStateKey(q.state)?.let { strings.text(it) } ?: q.state,
-                                        tint = colors.accent,
-                                    )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            q.title.ifBlank { strings.text("未知文件") },
+                                            color = colors.textPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        NativeAdaptiveBadge(
+                                            queueStateKey(q.state)?.let { strings.text(it) } ?: q.state,
+                                            tint = colors.accent,
+                                        )
+                                    }
+                                    Text(q.src, color = colors.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                Text(q.src, color = colors.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                NativeAdaptivePill(
+                                    title = strings.text(if (isRemoving) "取消中…" else "取消"),
+                                    selected = false,
+                                    enabled = !isRemoving && qKey.isNotBlank(),
+                                    icon = Icons.Rounded.Close,
+                                    tint = colors.danger,
+                                    onClick = {
+                                        if (isRemoving) return@NativeAdaptivePill
+                                        removingQueuePaths[qKey] = true
+                                        scope.launch {
+                                            try {
+                                                val (ok, msg) = repository.removeFromTransferQueue(q)
+                                                if (ok) {
+                                                    queueItems = queueItems.filterNot { (it.path.ifBlank { it.src }) == qKey }
+                                                    queueAttempt++
+                                                }
+                                                snackbar?.showSnackbar(msg)
+                                            } finally {
+                                                removingQueuePaths.remove(qKey)
+                                            }
+                                        }
+                                    },
+                                )
                             }
                         }
                     }

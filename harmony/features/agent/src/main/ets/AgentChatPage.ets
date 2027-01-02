@@ -11,6 +11,7 @@ import {
   MpAgentCommand,
   MpAgentSessionSummary,
   MpAgentAttachment,
+  MpRemoteImage,
   AgentConversationController,
   AgentConversationMessage,
   AgentConversationSegment,
@@ -36,6 +37,7 @@ import {
   HarmonySkeletonBlock,
   HarmonyCardGridSkeleton,
   HarmonyAgentChatSkeleton,
+  mpOnAccentText,
   mpPrimaryText,
   mpSecondaryText,
   HarmonyDynamicLight
@@ -217,16 +219,38 @@ struct AgentMessageItemView {
     return attachment.name || (attachment.kind === 'image' ? '图片' : (attachment.kind === 'audio' ? '语音消息' : '附件'));
   }
 
-  /** 为输入和回复提供同一组附件动作。 */
+  /** 为输入和回复提供同一组附件动作，图片附件附带内联缩略图预览。 */
   @Builder
   private attachmentAction(attachment: AgentConversationAttachment, index: number) {
-    NativeAdaptivePill({
-      title: (this.activeReplyKey === this.msg.uiId + agentRenderKey('attachment', index, attachment)
-        ? (attachment.kind === 'audio' ? '停止播放' : '正在处理…')
-        : (attachment.kind === 'audio' ? '播放' : (attachment.kind === 'image' ? '预览' : '保存'))) +
-        ' ' + this.attachmentName(attachment) + (attachment.size ? ' · ' + formatByteSize(attachment.size) : ''),
-      onTap: () => this.onDownloadAttachment(attachment, this.msg.uiId + agentRenderKey('attachment', index, attachment))
-    })
+    if (attachment.kind === 'image' && ((attachment.url && attachment.url.length > 0) || (attachment.download_url && attachment.download_url.length > 0))) {
+      Column({ space: 6 }) {
+        MpRemoteImage({
+          src: MoviePilotRepository.shared().resolveImageUrl(attachment.url || attachment.download_url || ''),
+          imgWidth: 132,
+          imgHeight: 96,
+          imgRadius: 12,
+          placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
+        })
+        Text(this.attachmentName(attachment))
+          .fontSize(11)
+          .fontColor(mpSecondaryText(this.isDark))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: 132 })
+      }
+      .padding(6)
+      .borderRadius(14)
+      .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+      .onClick(() => this.onDownloadAttachment(attachment, this.msg.uiId + agentRenderKey('attachment', index, attachment)))
+    } else {
+      NativeAdaptivePill({
+        title: (this.activeReplyKey === this.msg.uiId + agentRenderKey('attachment', index, attachment)
+          ? (attachment.kind === 'audio' ? '停止播放' : '正在处理…')
+          : (attachment.kind === 'audio' ? '播放' : (attachment.kind === 'image' ? '预览' : '保存'))) +
+          ' ' + this.attachmentName(attachment) + (attachment.size ? ' · ' + formatByteSize(attachment.size) : ''),
+        onTap: () => this.onDownloadAttachment(attachment, this.msg.uiId + agentRenderKey('attachment', index, attachment))
+      })
+    }
   }
 
   /** 绑定表达式显式读取 revision 以追踪原位变化；返回值仍是同一规范消息引用。 */
@@ -244,6 +268,7 @@ struct AgentMessageItemView {
             .fontColor(mpPrimaryText(this.isDark))
             .width('100%')
             .margin({ top: 4 })
+            .copyOption(CopyOptions.LocalDevice)
         } else if (blk.kind === 'code') {
           Column({ space: 6 }) {
             Row() {
@@ -258,6 +283,7 @@ struct AgentMessageItemView {
                 .fontSize(12)
                 .fontColor(mpPrimaryText(this.isDark))
                 .lineHeight(18)
+                .copyOption(CopyOptions.LocalDevice)
             }.scrollable(ScrollDirection.Horizontal).align(Alignment.Start).scrollBar(BarState.Off).width('100%')
           }
           .width('100%')
@@ -268,11 +294,13 @@ struct AgentMessageItemView {
           Row({ space: 8 }) {
             Column().width(3).height(20).borderRadius(1.5).backgroundColor(this.accentHex)
             Text(blk.text).fontSize(13).fontColor(mpSecondaryText(this.isDark)).lineHeight(20).layoutWeight(1)
+              .copyOption(CopyOptions.LocalDevice)
           }.width('100%').padding({ top: 2, bottom: 2 })
         } else if (blk.kind === 'bullet') {
           Row({ space: 6 }) {
             Text('•').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.accentHex)
             Text(blk.text).fontSize(14).fontColor(mpPrimaryText(this.isDark)).lineHeight(21).layoutWeight(1)
+              .copyOption(CopyOptions.LocalDevice)
           }.width('100%').alignItems(VerticalAlign.Top)
         } else if (blk.kind === 'table' && blk.rows) {
           Column({ space: 4 }) {
@@ -285,6 +313,7 @@ struct AgentMessageItemView {
                     .fontColor(mpPrimaryText(this.isDark))
                     .layoutWeight(1)
                     .maxLines(2)
+                    .copyOption(CopyOptions.LocalDevice)
                 }, (cell: string, cIdx: number) => agentRenderKey(`cell-${rIdx}`, cIdx, cell))
               }
               .width('100%')
@@ -303,6 +332,7 @@ struct AgentMessageItemView {
             .fontColor(mpPrimaryText(this.isDark))
             .lineHeight(22)
             .width('100%')
+            .copyOption(CopyOptions.LocalDevice)
         }
       }, (blk: MdBlock, idx: number) => agentRenderKey('markdown', idx, blk))
     }.width('100%')
@@ -415,9 +445,10 @@ struct AgentMessageItemView {
         }
         Row() {
           Blank()
-          Text(this.currentMessage(this.revision).content).fontSize(15).fontColor(Color.White)
+          Text(this.currentMessage(this.revision).content).fontSize(15).fontColor(mpOnAccentText(this.accentHex))
             .padding({ left: 15, right: 15, top: 10, bottom: 10 })
             .borderRadius(20).backgroundColor(this.accentHex).constraintSize({ maxWidth: '84%' })
+            .copyOption(CopyOptions.LocalDevice)
         }.width('100%')
       }.width('100%')
     } else {
@@ -537,6 +568,8 @@ export struct HarmonyAgentChatPage {
   private recordFileFd: number = -1;
   private recordTimer: number = -1;
   private msgScroller: Scroller = new Scroller();
+  private userScrolledUp: boolean = false;
+  @Prop isSuperuser: boolean = true;
   @Prop canOpenPetPicker: boolean = false;
   onBack: () => void = () => {};
   onOpenPetPicker: () => void = () => {};
@@ -659,6 +692,40 @@ export struct HarmonyAgentChatPage {
     this.pendingSessionIDs = controller.pendingSessions;
     const summary = this.sessions.find((item: MpAgentSessionSummary) => item.sessionId === controller.sessionID);
     if (summary) { this.activeSessionTitle = summary.title; }
+    if (rows.length > 0 && !this.userScrolledUp) {
+      this.scrollMessagesToBottom();
+    }
+  }
+
+  /** 新消息到达或流式增量到达时自动滚动到底部；用户主动上翻时不打断阅读。 */
+  private scrollMessagesToBottom(): void {
+    try {
+      this.msgScroller.scrollEdge(Edge.Bottom);
+    } catch {
+      // ignore in non-ArkUI unit test VM
+    }
+  }
+
+  /** 判定顶部提示是否属于失败/错误消息以区分警告红与成功绿。 */
+  private isErrorNotice(text: string): boolean {
+    const s = text.trim();
+    return s.includes('失败') || s.includes('无法') || s.includes('错误') || s.includes('超过') ||
+      s.includes('不能') || s.includes('未选择') || s.includes('不完整') || s.includes('断开') || s.includes('超时');
+  }
+
+  /** 匹配输入框 `/` 前缀的斜杠快捷命令列表。 */
+  private matchingSlashCommands(): MpAgentCommand[] {
+    const trimmed = this.prompt.trimStart();
+    if (!trimmed.startsWith('/') || trimmed.includes(' ')) { return []; }
+    const q = trimmed.toLowerCase();
+    return this.commands.filter((cmd: MpAgentCommand) => cmd.command.toLowerCase().startsWith(q));
+  }
+
+  /** 主动取消当前录音并丢弃临时音频文件，不触发上传。 */
+  private cancelVoiceRecord(): void {
+    if (!this.recording) { return; }
+    this.cleanupRecorder();
+    this.notice = '已取消录音';
   }
 
   /** 两类目录并发独立提交；单个接口失败不阻止另一目录或选择用户会话。 */
@@ -702,14 +769,27 @@ export struct HarmonyAgentChatPage {
     }
   }
 
-  /** 命令目录绑定页面与认证而非会话别名，失败保留旧命令且不清除其他业务提示。 */
+  /** 命令目录绑定页面与认证而非会话别名，非管理员跳过拉取以避免 403，失败保留旧命令且不清除其他业务提示。 */
   private async refreshCommands(): Promise<void> {
     const ticket = this.pageTicket();
     if (!ticket) { return; }
+    const repo = MoviePilotRepository.shared();
+    let allowCommands = this.isSuperuser;
+    try {
+      if (repo.currentIsSuperuser() === false) { allowCommands = false; }
+    } catch {
+      // 兼容单元测试精简仓库桩对象
+    }
+    if (!allowCommands) {
+      this.commands = [];
+      this.commandsError = '';
+      this.loadingCommands = false;
+      return;
+    }
     const sequence = ++this.commandRequestSequence;
     this.loadingCommands = true;
     try {
-      const commands = await MoviePilotRepository.shared().fetchAgentCommands();
+      const commands = await repo.fetchAgentCommands();
       if (this.isTicketCurrent(ticket, false) && sequence === this.commandRequestSequence) {
         this.commands = commands;
         this.commandsError = '';
@@ -1003,6 +1083,7 @@ export struct HarmonyAgentChatPage {
     this.prompt = '';
     this.pendingAttachments = [];
     this.notice = '';
+    this.userScrolledUp = false;
     if (ticket.controller.messages.length === 0 && text.length > 0) { this.activeSessionTitle = text.substring(0, 24); }
     let accepted = false;
     try {
@@ -1421,7 +1502,7 @@ export struct HarmonyAgentChatPage {
       if (this.notice.length > 0 || this.controllerNotice.length > 0) {
         Text(harmonyText(this.locale, this.getUIContext(), this.notice || this.controllerNotice))
           .fontSize(12)
-          .fontColor('#34C759')
+          .fontColor(this.isErrorNotice(this.notice || this.controllerNotice) ? '#FF453A' : '#34C759')
           .padding({ left: 16, right: 16, bottom: 4 })
           .width('100%')
           .constraintSize({ maxWidth: 780 })
@@ -1519,6 +1600,16 @@ export struct HarmonyAgentChatPage {
         .width('100%')
         .alignItems(HorizontalAlign.Center)
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
+        .onDidScroll((_xOff: number, yOff: number) => {
+          if (yOff < -12) {
+            this.userScrolledUp = true;
+          }
+        })
+        .onScrollEdge((side: Edge) => {
+          if (side === Edge.Bottom) {
+            this.userScrolledUp = false;
+          }
+        })
 
       if (this.canContinueChannel) {
         NativeAdaptivePill({ title: harmonyText(this.locale, this.getUIContext(), '在此继续'),
@@ -1529,10 +1620,53 @@ export struct HarmonyAgentChatPage {
           .fontSize(14).fontColor(mpPrimaryText(this.isDark)).padding(12)
           .margin({ bottom: this.safeBottomVp })
       } else {
+        if (this.matchingSlashCommands().length > 0) {
+          Scroll() {
+            Row({ space: 8 }) {
+              ForEach(this.matchingSlashCommands(), (cmd: MpAgentCommand) => {
+                Row({ space: 6 }) {
+                  Text(cmd.command)
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.accentHex)
+                  if (cmd.description.length > 0) {
+                    Text(cmd.description)
+                      .fontSize(11)
+                      .fontColor(mpSecondaryText(this.isDark))
+                      .maxLines(1)
+                  }
+                }
+                .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+                .borderRadius(14)
+                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                .border({ width: 0.6, color: HarmonyThemeColors.borderSubtle(this.isDark), radius: 14 })
+                .onClick(() => {
+                  this.prompt = `${cmd.command} `;
+                })
+              }, (cmd: MpAgentCommand) => `slash_${cmd.command}`)
+            }
+          }
+          .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
+          .scrollBar(BarState.Off)
+          .width('92%')
+          .constraintSize({ maxWidth: 748 })
+          .margin({ bottom: 6 })
+        }
+
         if (this.pendingAttachments.length > 0 || this.uploading || this.recording) {
           Row({ space: 8 }) {
             if (this.recording) {
-              NativeAdaptiveBadge({ text: `🎙 正在录音 ${this.recordSeconds}s（点击麦克风停止上传）`, tintHex: '#E84855', filled: true })
+              NativeAdaptiveBadge({ text: `🎙 正在录音 ${this.recordSeconds}s`, tintHex: '#E84855', filled: true })
+              Button('取消录音')
+                .height(30)
+                .padding({ left: 10, right: 10 })
+                .borderRadius(15)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#FF453A')
+                .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                .accessibilityText('取消当前录音')
+                .onClick(() => { this.cancelVoiceRecord(); })
             }
             if (this.uploading) {
               NativeAdaptiveBadge({ text: '正在上传附件…', tintHex: this.accentHex })
@@ -1560,7 +1694,7 @@ export struct HarmonyAgentChatPage {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.plus')).fontSize(18).fontColor([mpPrimaryText(this.isDark)])
           }
-          .width(36).height(36)
+          .width(44).height(44)
           .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
           .accessibilityText('添加附件或命令')
           .onClick(() => {
@@ -1583,7 +1717,7 @@ export struct HarmonyAgentChatPage {
               .fontSize(17)
               .fontColor([this.recording ? Color.White : mpPrimaryText(this.isDark)])
           }
-          .width(36).height(36)
+          .width(44).height(44)
           .backgroundColor(this.recording ? '#E84855' : HarmonyThemeColors.chipFill(this.isDark))
           .accessibilityText(this.recording ? '停止录音' : '语音输入')
           .onClick(() => this.toggleVoiceRecord())
@@ -1592,12 +1726,12 @@ export struct HarmonyAgentChatPage {
             SymbolGlyph($r(this.sending && !this.hasDraft() ? 'sys.symbol.square_fill' : 'sys.symbol.arrow_up'))
               .fontSize(18)
               .fontColor([
-                (this.sending && !this.hasDraft()) || this.canSubmit()
+                this.sending && !this.hasDraft()
                   ? Color.White
-                  : (this.isDark ? '#6E7789' : '#9AA1AE')
+                  : (this.canSubmit() ? mpOnAccentText(this.accentHex) : (this.isDark ? '#6E7789' : '#9AA1AE'))
               ])
           }
-          .width(36).height(36)
+          .width(44).height(44)
           .backgroundColor(
             this.sending && !this.hasDraft()
               ? '#E84855'

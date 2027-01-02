@@ -23,6 +23,7 @@ struct NativeWorkflowsPage: View {
   @State private var feedback: NativeWorkflowFeedback?
   @State private var containerWidth: CGFloat = 0
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     let resolvedWidth = NativeDeviceLayout.resolvedContainerWidth(containerWidth)
@@ -198,28 +199,45 @@ struct NativeWorkflowsPage: View {
             .lineLimit(2)
         }
         HStack(spacing: 8) {
+          let runForeground = NativeTheme.onAccentForeground(
+            for: NativeTheme.info, colorScheme: colorScheme)
           Button {
             Task { await performRun(workflow, fromBegin: true) }
           } label: {
             HStack(spacing: 5) {
               if isMutating {
-                ProgressView().controlSize(.mini).tint(.white)
+                ProgressView().controlSize(.mini).tint(runForeground)
               } else {
                 Image(systemName: "play.fill").font(.caption2.weight(.semibold))
               }
               Text("运行").font(.caption.weight(.semibold))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(runForeground)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(NativeTheme.info, in: Capsule())
-            .frame(minHeight: 34)
+            .frame(minHeight: 36)
           }
           .buttonStyle(.plain)
           .disabled(mutatingID != nil)
           .accessibilityIdentifier("native-workflow-run-\(workflow.id)")
 
           Spacer()
+
+          Menu {
+            workflowMenuActions(workflow)
+          } label: {
+            Image(systemName: "ellipsis")
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(.secondary)
+              .frame(width: 34, height: 34)
+              .background(NativeTheme.chipFill, in: Circle())
+              .frame(minWidth: 44, minHeight: 44)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("更多操作")
+          .accessibilityIdentifier("native-workflow-more-\(workflow.id)")
         }
       }
     }
@@ -229,41 +247,47 @@ struct NativeWorkflowsPage: View {
     }
     .accessibilityIdentifier("native-workflow-card-\(workflow.id)")
     .contextMenu {
-      Button {
-        editingWorkflow = workflow
-      } label: {
-        Label("编辑工作流", systemImage: "pencil")
-      }
-      Button {
-        Task { await performRun(workflow, fromBegin: false) }
-      } label: {
-        Label("继续运行", systemImage: "forward.end.fill")
-      }
-      Button {
-        let nextAction = workflow.isPaused ? "start" : "pause"
-        let label = workflow.isPaused ? "已启用工作流。" : "已停用工作流。"
-        Task { await performAction(workflow, action: nextAction, label: label) }
-      } label: {
-        Label(
-          workflow.isPaused ? "启用工作流" : "停用工作流",
-          systemImage: workflow.isPaused ? "checkmark.circle" : "pause.circle")
-      }
-      Button {
-        Task { await shareWorkflow(workflow) }
-      } label: {
-        Label("分享到社区", systemImage: "square.and.arrow.up")
-      }
-      Divider()
-      Button {
-        pendingReset = workflow
-      } label: {
-        Label("重置状态", systemImage: "arrow.counterclockwise")
-      }
-      Button(role: .destructive) {
-        pendingDelete = workflow
-      } label: {
-        Label("删除工作流", systemImage: "trash")
-      }
+      workflowMenuActions(workflow)
+    }
+  }
+
+  /// 工作流卡片共用的操作菜单项，供显式 `···` 按钮与长按菜单复用。
+  @ViewBuilder
+  private func workflowMenuActions(_ workflow: NativeWorkflowItem) -> some View {
+    Button {
+      editingWorkflow = workflow
+    } label: {
+      Label("编辑工作流", systemImage: "pencil")
+    }
+    Button {
+      Task { await performRun(workflow, fromBegin: false) }
+    } label: {
+      Label("继续运行", systemImage: "forward.end.fill")
+    }
+    Button {
+      let nextAction = workflow.isPaused ? "start" : "pause"
+      let label = workflow.isPaused ? "已启用工作流。" : "已停用工作流。"
+      Task { await performAction(workflow, action: nextAction, label: label) }
+    } label: {
+      Label(
+        workflow.isPaused ? "启用工作流" : "停用工作流",
+        systemImage: workflow.isPaused ? "checkmark.circle" : "pause.circle")
+    }
+    Button {
+      Task { await shareWorkflow(workflow) }
+    } label: {
+      Label("分享到社区", systemImage: "square.and.arrow.up")
+    }
+    Divider()
+    Button {
+      pendingReset = workflow
+    } label: {
+      Label("重置状态", systemImage: "arrow.counterclockwise")
+    }
+    Button(role: .destructive) {
+      pendingDelete = workflow
+    } label: {
+      Label("删除工作流", systemImage: "trash")
     }
   }
 

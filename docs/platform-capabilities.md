@@ -19,8 +19,8 @@
 
 | 能力 | iOS / iPadOS | Android（手机/平板） | HarmonyOS NEXT（手机/平板） | 三大电视端（Apple TV / Android TV / 鸿蒙智慧屏） |
 | --- | --- | --- | --- | --- |
-| 内置播放 | 标准包 AetherEngine 7.83.1，兼容包 AetherEngine 6.89.1 | MPV，系统播控使用 Media3 会话 | IJK，系统播控使用 AVSession | **Apple TV**：AetherEngine 7.83.1；**Android TV**：MPV 4K 硬件解码 + 弹幕；**鸿蒙智慧屏**：原生 `@kit.MediaKit` AVPlayer + XComponent 4K 硬解。三端均内置全屏音乐与 LRC 同步歌词 |
-| 业务范围 | 完整功能（含管理、下载、插件与 AI） | 完整功能（已精简移除电视端专用逻辑） | 完整功能 | 客厅观影聚焦：媒体浏览、三层剧集详情与「你可能喜欢」、播放、精简订阅（添加/取消，零按钮卡片 + 玻璃操作弹窗）、30 天追剧日历、全局搜索与全屏音乐（不含复杂编辑与后台管理） |
+| 内置播放 | 标准包 AetherEngine 7.83.1，兼容包 AetherEngine 6.89.1 | ExoPlayer + MPV 双内核，系统播控使用 Media3 会话 | IJK，系统播控使用 AVSession | **Apple TV**：AetherEngine 7.83.1；**Android TV**：ExoPlayer + MPV 双内核 4K 硬件解码 + 弹幕；**鸿蒙智慧屏**：共享 `@moviepilot/media_player` IJK + XComponent 4K 硬解 + 弹幕。三端均内置全屏音乐 LRC 同步歌词、多段 `parts` 连播与后台迷你播控胶囊 |
+| 业务范围 | 完整功能（含管理、下载、插件与 AI） | 完整功能（已精简移除电视端专用逻辑） | 完整功能 | 客厅观影聚焦：五栏主导航（片库、发现、订阅、日历、音乐）与独立片库中枢、三层剧集详情与「你可能喜欢」、播放、精简订阅（含热门订阅发现墙、暂停/恢复与取消确认）、30 天追剧日历、分栏实时搜索与全屏音乐（不含复杂编辑与后台管理） |
 | 设备端 SMB | 可保存共享、浏览和播放 | 可保存共享、浏览和播放 | 可保存共享、浏览和播放 | 暂未接入，聚焦媒体服务器直连/中转播放 |
 | 无保护蓝光 | 两个包均可打开本地 ISO 并选择正片和章节。标准包还可打开授权的 BDMV 目录 | arm64 可打开 ISO 正片和可识别的蓝光菜单。armeabi-v7a 和 x86_64 的目录盘可回退到单片段，ISO 和蓝光菜单受打包的原生库限制 | 可读取 ISO 的播放列表和章节，目录播放依赖系统文件夹授权 | 依赖媒体服务器直连/中转播放 |
 | 字幕字体 | 支持导入并排序 TTF、OTF、TTC、OTC，用于引擎输出的文本字幕 | 支持导入、排序和移除字体，播放结果取决于内核 | 支持 TTF、OTF，API 23 起支持读取 TTC 首张字体，位图字幕由内核渲染 | 使用系统与播放器内置字幕样式 |
@@ -33,7 +33,7 @@
 
 | 能力 | iOS / iPadOS | Android（手机/平板） | HarmonyOS NEXT（手机/平板） | 三大电视端（Apple TV / Android TV / 鸿蒙智慧屏） |
 | --- | --- | --- | --- | --- |
-| 登录与配对 | 实例地址 + 密码 / 通行密钥 / OAuth，支持「设置 → 连接电视端」扫一扫免密授权三大电视端 | 实例地址 + 密码 / 通行密钥 / OAuth，支持「设置 → 连接电视端」扫一扫免密授权三大电视端 | 实例地址 + 密码 / 通行密钥 / OAuth，支持「设置 → 连接电视端」扫一扫免密授权三大电视端 | 统一局域网一次性令牌协议：三端手机 App 扫一扫免密授权（附系统相机网页兜底）、局域网发现（Apple TV Bonjour / Android TV NSD）、手动输入与家庭多成员切换 |
+| 登录与配对 | 实例地址 + 密码 / 通行密钥 / OAuth，支持「设置 → 连接电视端」扫一扫免密授权三大电视端 | 实例地址 + 密码 / 通行密钥 / OAuth，支持「设置 → 连接电视端」扫一扫免密授权三大电视端 | 实例地址 + 密码 / 通行密钥 / OAuth，支持「设置 → 连接电视端」扫一扫免密授权三大电视端 | 统一局域网一次性令牌协议：三端手机 App 扫一扫免密授权（附系统相机网页令牌与账号密码登录兜底）、局域网发现（Apple TV Bonjour / Android TV NSD / 鸿蒙智慧屏 mDNS）、手动输入与家庭多成员切换 |
 | MoviePilot 业务通知 | 签名应用经 APNs 接收，依赖服务端启用 AppPush | 按允许的前后台策略同步消息 | 签名应用经 Push Kit 接收，依赖 AppPush 注册和服务端投递 | 不适用（保持大屏观影无打扰） |
 | 桌面推荐 / 小组件 | WidgetKit 调度，主体刷新依赖 App 账号授权及一致的 App Group | Glance / WorkManager，受系统调度约束 | 系统卡片回调与主 App 更新。主体卡片可为当前账号开启独立后台授权 | Apple TV 提供 `MoviePilotTVTopShelf` 扩展；Android TV 提供 Leanback 桌面横幅入口；鸿蒙智慧屏为纯 TV 桌面应用 |
 | 客户端更新 | 在设置中检查 GitHub 发布，IPA 安装取决于签名方式 | 查找符合架构的 APK，在安装前核对包名、签名和校验和 | AppGallery 版打开商店商品页，GitHub 版查找对应 HAP | 均随 GitHub Release 同步发布：`tvos-unsigned.ipa`、`android-tv-arm64-v8a.apk` / `android-tv-universal.apk`、`harmony-tv-unsigned.hap` |

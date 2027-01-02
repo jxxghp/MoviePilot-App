@@ -83,6 +83,29 @@ def keyed_resources(entries: dict[str, dict[str, str]], prefix: str) -> dict[str
     return keys
 
 
+def harmony_preserved_entries(path: Path, default_app_name: str) -> list[dict[str, str]]:
+    """保留目标 HAP 自身的 app_name 及非 mp_* 词条，避免同步覆盖应用名或自定义键。"""
+    app_name = default_app_name
+    extras: list[dict[str, str]] = []
+    if path.exists():
+        try:
+            existing = json.loads(path.read_text(encoding="utf-8")).get("string", [])
+        except (ValueError, AttributeError):
+            existing = []
+        for entry in existing:
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("name")
+            value = entry.get("value")
+            if not isinstance(name, str) or not isinstance(value, str):
+                continue
+            if name == "app_name":
+                app_name = value
+            elif not name.startswith("mp_"):
+                extras.append({"name": name, "value": value})
+    return [{"name": "app_name", "value": app_name}, *extras]
+
+
 def write_or_check(path: Path, content: str, check: bool, drifted: list[str], root: Path) -> None:
     """按模式写入生成物，或记录内容和路径的漂移。"""
     old = path.read_text(encoding="utf-8") if path.exists() else None
@@ -132,25 +155,31 @@ def sync_l10n(root: Path = ROOT, check: bool = False) -> list[str]:
             root,
         )
 
-    # HarmonyOS resources/(base|zh_CN|zh_TW|en_US)/element/string.json
+    # HarmonyOS entry 与 tv_entry 各自的 resources/(base|zh_CN|zh_TW|en_US)/element/string.json
     harmony_langs = [
         ("base", "zh-Hans"),
         ("zh_CN", "zh-Hans"),
         ("zh_TW", "zh-Hant"),
         ("en_US", "en"),
     ]
-    for folder, lang in harmony_langs:
-        items = [{"name": "app_name", "value": "MoviePilot"}]
-        for key_id in sorted(merged.keys()):
-            items.append({"name": key_id, "value": to_harmony_format(merged[key_id][lang])})
-        payload = json.dumps({"string": items}, ensure_ascii=False, indent=2) + "\n"
-        write_or_check(
-            root / f"harmony/entry/src/main/resources/{folder}/element/string.json",
-            payload,
-            check,
-            drifted,
-            root,
-        )
+    harmony_modules = (
+        ("harmony/entry", "MoviePilot"),
+        ("harmony/tv_entry", "MoviePilot TV"),
+    )
+    for module_dir, default_app_name in harmony_modules:
+        for folder, lang in harmony_langs:
+            target = root / f"{module_dir}/src/main/resources/{folder}/element/string.json"
+            items = harmony_preserved_entries(target, default_app_name)
+            for key_id in sorted(merged.keys()):
+                items.append({"name": key_id, "value": to_harmony_format(merged[key_id][lang])})
+            payload = json.dumps({"string": items}, ensure_ascii=False, indent=2) + "\n"
+            write_or_check(
+                target,
+                payload,
+                check,
+                drifted,
+                root,
+            )
 
     # 应用与 WidgetKit 保持各自资源包，扩展可独立解析现有词条。
     for folder, catalog in (

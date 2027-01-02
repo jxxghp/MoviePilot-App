@@ -7,6 +7,7 @@ import { KeyCode } from '@kit.InputKit';
 import { chapterAt, continueSeason, skipSegment, PlaybackTrackStore, preferredAudio, preferredSubtitle, supportsHdr,
   audioOutputKind, editionSignature, recommendedEdition, playbackEditionLabel } from './PlaybackContinuity';
 import { thermal } from '@kit.BasicServicesKit';
+import { vibrator } from '@kit.SensorServiceKit';
 import { hidebug } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
 import {
@@ -197,6 +198,8 @@ export struct NativeMediaPlayerView {
   @State private activeSubtitleText: string = '';
   @State private subtitleFontFamilies: string = 'HarmonyOS Sans';
   private subtitleFontLoadGeneration: number = 0;
+  private embeddedSubDelayTimer: number = -1;
+  @State private tvFocusedControl: string = '';
 
   @State private audioTrackOptions: HarmonyAudioTrackOption[] = [];
   @State private selectedAudioTrackIndex: number = -1;
@@ -609,18 +612,49 @@ export struct NativeMediaPlayerView {
     return '自适应';
   }
 
-  /** 循环切换自适应 / 铺满裁剪 / 拉伸填充，不请求屏幕旋转。 */
+  /** 仅在自适应与铺满裁剪间切换，避免默认快速切换进入变形拉伸。 */
   private handleToggleAspectFill(): void {
-    const next: PlaybackScaleMode =
-      this.scaleMode === 'fit' ? 'fill' : (this.scaleMode === 'fill' ? 'stretch' : 'fit');
+    const next: PlaybackScaleMode = this.scaleMode === 'fit' ? 'fill' : 'fit';
     this.scaleMode = next;
     PlaybackPreferencesStore.setScaleMode(this.scaleMode);
-    const hint =
-      this.scaleMode === 'fill'
-        ? '画面已铺满裁剪'
-        : (this.scaleMode === 'stretch' ? '画面已拉伸填充' : '画面已恢复自适应');
+    const hint = this.scaleMode === 'fill' ? '画面已铺满裁剪' : '画面已恢复自适应';
     this.showTransientHud('aspect_ratio', hint);
     this.resetControlsAutoHideTimer();
+  }
+
+  /** 按当前倍速数组查找最接近的下标，兼容新增的 2.5x 与 3.0x 档位。 */
+  private resolveSpeedIndex(speed: number): number {
+    if (!Number.isFinite(speed) || speed <= 0) {
+      return DEFAULT_AUDIO_SPEED_INDEX;
+    }
+    let bestIdx: number = DEFAULT_AUDIO_SPEED_INDEX;
+    let minDiff: number = 999;
+    for (let i = 0; i < HARMONY_SPEED_VALUES.length; i++) {
+      const diff = Math.abs(HARMONY_SPEED_VALUES[i] - speed);
+      if (diff < minDiff) {
+        minDiff = diff;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  /** 判断是否为电视遥控器确认键抬起事件，避免按下与抬起重复触发。 */
+  private isTvConfirmKey(event: KeyEvent): boolean {
+    return event.type === KeyType.Up &&
+      (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_DPAD_CENTER);
+  }
+
+  /** 手机端长按倍速触发轻微触觉反馈，电视端与不支持设备静默跳过。 */
+  private triggerSubtleHaptic(): void {
+    if (this.television) {
+      return;
+    }
+    try {
+      vibrator.startVibration({ type: 'time', duration: 12 }, { id: 0, usage: 'touch' }).catch(() => {});
+    } catch {
+      // 忽略不支持触觉反馈的设备
+    }
   }
 
   /** 手动进入系统画中画；不可用时给出提示并保持当前播放会话。 */
@@ -639,6 +673,7 @@ export struct NativeMediaPlayerView {
     this.displayArtworkUrl = this.request.artworkUrl ?? '';
 
     if (this.request.isAudio) {
+      if (this.television) { this.registerBack((): boolean => this.handleRemoteBack()); }
       const audioSess = HarmonyAudioSession.shared();
       audioSess.subscribe(this.audioListener);
       const ctx = this.getUIContext().getHostContext() ?? undefined;
@@ -663,7 +698,7 @@ export struct NativeMediaPlayerView {
       }
       this.applyWindowKeepScreenOn(true);
       this.scaleMode = PlaybackPreferencesStore.getScaleMode();
-      this.speedIndex = PlaybackPreferencesStore.speedToIndex(PlaybackPreferencesStore.getDefaultVideoSpeed());
+      this.speedIndex = this.resolveSpeedIndex(PlaybackPreferencesStore.getDefaultVideoSpeed());
       this.pipSupported = HarmonyPipController.isSupported();
       this.activeVideoReq = this.request;
       if (this.request.queue && this.request.queue.length > 0) {
@@ -702,6 +737,7 @@ export struct NativeMediaPlayerView {
     this.clearPlaybackInfo();
     this.clearControlsAutoHideTimer();
     this.clearResumeBannerTimer();
+    this.clearEmbeddedSubDelayTimer();
     if (this.hudHideTimer !== -1) {
       clearTimeout(this.hudHideTimer);
       this.hudHideTimer = -1;
@@ -907,11 +943,23 @@ export struct NativeMediaPlayerView {
 
   /** 倒计时跟随真实播放时钟，暂停、缓冲或拖动不会提前截断正片。 */
   private checkUpNextTrigger(): void {
+    const wasShowing = this.showUpNextCard;
     const remaining = this.durationMs - this.positionMs;
     this.showUpNextCard = !this.request.isAudio && this.activeVideoReq?.remotePlaylistId === undefined &&
       !this.upNextDismissedForCurrent && this.durationMs >= 20000 &&
       this.videoQueueIdx + 1 < this.videoQueue.length && remaining > 0 && remaining <= 5000;
-    if (this.showUpNextCard) { this.upNextCountdownSec = Math.ceil(remaining / 1000); }
+    if (this.showUpNextCard) {
+      this.upNextCountdownSec = Math.ceil(remaining / 1000);
+      if (this.television && !wasShowing) {
+        setTimeout(() => {
+          try {
+            this.getUIContext().getFocusController().requestFocus('mp_tv_upnext_play');
+          } catch {
+            // 忽略焦点请求失败
+          }
+        }, 60);
+      }
+    }
   }
 
   /** 取消本集的自动连播。 */
@@ -1013,11 +1061,51 @@ export struct NativeMediaPlayerView {
     return false;
   }
 
-  /** 方向键在可见面板内用于焦点移动，隐藏控制栏时直接快进快退。 */
+  /** 方向键在可见面板内用于焦点移动，隐藏控制栏时直接快进快退；智慧屏全屏音乐支持遥控播控与焦点导航。 */
   private handleRemoteKey(event: KeyEvent): void {
     if (this.showDiscMenu) { return; }
-    if (!this.television || event.type !== KeyType.Down || this.request.isAudio || !this.videoReadyForControls) { return; }
+    if (!this.television || event.type !== KeyType.Down) { return; }
     const code = event.keyCode;
+    if (this.request.isAudio) {
+      if (code === KeyCode.KEYCODE_MENU) {
+        if (!this.handleRemoteBack()) { this.openSheet('queue'); }
+      } else if (code === KeyCode.KEYCODE_MEDIA_PLAY_PAUSE || code === KeyCode.KEYCODE_SPACE) {
+        this.handleTogglePlay();
+      } else if (code === KeyCode.KEYCODE_MEDIA_PLAY || code === KeyCode.KEYCODE_MEDIA_PAUSE) {
+        if (this.isPlaying !== (code === KeyCode.KEYCODE_MEDIA_PLAY)) { this.handleTogglePlay(); }
+      } else if (code === KeyCode.KEYCODE_MEDIA_PREVIOUS) {
+        HarmonyAudioSession.shared().playPrevious().catch(() => {});
+      } else if (code === KeyCode.KEYCODE_MEDIA_NEXT) {
+        HarmonyAudioSession.shared().playNext(false).catch(() => {});
+      } else if (code === KeyCode.KEYCODE_MEDIA_REWIND) {
+        HarmonyAudioSession.shared().seekMs(Math.max(0, this.positionMs - 10000));
+      } else if (code === KeyCode.KEYCODE_MEDIA_FAST_FORWARD) {
+        HarmonyAudioSession.shared().seekMs(this.positionMs + 10000);
+      } else if (this.showPlayerSheet) {
+        return;
+      } else if (this.tvFocusedControl.length > 0) {
+        return;
+      } else if (code === KeyCode.KEYCODE_DPAD_LEFT) {
+        if (this.audioQueue.length > 1) {
+          HarmonyAudioSession.shared().playPrevious().catch(() => {});
+        } else {
+          HarmonyAudioSession.shared().seekMs(Math.max(0, this.positionMs - 10000));
+        }
+      } else if (code === KeyCode.KEYCODE_DPAD_RIGHT) {
+        if (this.audioQueue.length > 1) {
+          HarmonyAudioSession.shared().playNext(false).catch(() => {});
+        } else {
+          HarmonyAudioSession.shared().seekMs(this.positionMs + 10000);
+        }
+      } else if (code === KeyCode.KEYCODE_DPAD_CENTER || code === KeyCode.KEYCODE_ENTER) {
+        this.handleTogglePlay();
+      } else {
+        return;
+      }
+      event.stopPropagation();
+      return;
+    }
+    if (!this.videoReadyForControls) { return; }
     if (code === KeyCode.KEYCODE_MENU) {
       if (!this.handleRemoteBack()) { this.openSheet('more'); }
     } else if (code === KeyCode.KEYCODE_MEDIA_PLAY_PAUSE || code === KeyCode.KEYCODE_SPACE) {
@@ -1028,7 +1116,7 @@ export struct NativeMediaPlayerView {
     else if (code === KeyCode.KEYCODE_MEDIA_NEXT) { this.playNextVideoEpisode(); }
     else if (code === KeyCode.KEYCODE_MEDIA_REWIND) { this.seekVideoRelativeMs(-10000); }
     else if (code === KeyCode.KEYCODE_MEDIA_FAST_FORWARD) { this.seekVideoRelativeMs(10000); }
-    else if (this.showPlayerSheet || this.infoMode === 'panel' || this.controlsVisible) {
+    else if (this.showPlayerSheet || this.infoMode === 'panel' || this.controlsVisible || this.showUpNextCard || this.resumeBannerText.length > 0) {
       this.resetControlsAutoHideTimer();
       return;
     } else if (code === KeyCode.KEYCODE_DPAD_LEFT || code === KeyCode.KEYCODE_DPAD_RIGHT) {
@@ -1548,7 +1636,7 @@ export struct NativeMediaPlayerView {
       onTimedText: (text: string) => {
         if (gen !== this.videoLoadGeneration) { return; }
         if (!this.activeSubIsExternal && this.selectedSubId !== 'off') {
-          this.activeSubtitleText = text;
+          this.handleEmbeddedTimedText(text, gen);
         }
       },
       onCompletion: () => {
@@ -1859,6 +1947,7 @@ export struct NativeMediaPlayerView {
     }
     if (subSeq !== this.subtitleLoadSeq) { return; }
 
+    this.clearEmbeddedSubDelayTimer();
     this.activeSubtitleText = '';
     this.externalSubCues = [];
 
@@ -1964,10 +2053,37 @@ export struct NativeMediaPlayerView {
     this.secondSubText = findActiveSubtitleText(cues, this.positionMs - this.subtitleOffsetMs);
   }
 
-  /** 正偏移延后外挂字幕，暂停时也立刻刷新。 */
+  /** 清理内封字幕延时展示定时器。 */
+  private clearEmbeddedSubDelayTimer(): void {
+    if (this.embeddedSubDelayTimer !== -1) {
+      clearTimeout(this.embeddedSubDelayTimer);
+      this.embeddedSubDelayTimer = -1;
+    }
+  }
+
+  /** 应用内封字幕文本并响应正值字幕延迟设置。 */
+  private handleEmbeddedTimedText(text: string, gen: number): void {
+    this.clearEmbeddedSubDelayTimer();
+    const delayMs = this.subtitleOffsetMs > 0 ? Math.min(30000, Math.round(this.subtitleOffsetMs)) : 0;
+    if (delayMs <= 0) {
+      this.activeSubtitleText = text;
+      return;
+    }
+    this.embeddedSubDelayTimer = setTimeout(() => {
+      this.embeddedSubDelayTimer = -1;
+      if (gen !== this.videoLoadGeneration || this.activeSubIsExternal || this.selectedSubId === 'off') {
+        return;
+      }
+      this.activeSubtitleText = text;
+    }, delayMs);
+  }
+
+  /** 正偏移延后字幕，支持外挂与内封字幕并即时刷新显示与提示。 */
   private adjustSubtitleOffset(delta: number): void {
     this.subtitleOffsetMs = delta === 0 ? 0 : Math.min(30000, Math.max(-30000, this.subtitleOffsetMs + delta));
     this.refreshTextTracks(this.positionMs);
+    const secLabel = `${this.subtitleOffsetMs > 0 ? '+' : ''}${(this.subtitleOffsetMs / 1000).toFixed(1)}s`;
+    this.showTransientHud('AI_subtitles', delta === 0 ? '字幕延迟已重置' : `字幕延迟 ${secLabel}`, 1400);
   }
 
   /** 用已确认的进度同步两条文本字幕。 */
@@ -2571,6 +2687,8 @@ export struct NativeMediaPlayerView {
     this.savedSpeedBeforeBoost = this.speedIndex;
     this.isLongPressBoosting = true;
     this.enhancedPlayer.setSpeed(2.0);
+    this.syncDanmakuClock(this.positionMs, this.isPlaying);
+    this.triggerSubtleHaptic();
   }
 
   private handleLongPressEnd(): void {
@@ -2579,6 +2697,8 @@ export struct NativeMediaPlayerView {
     }
     this.isLongPressBoosting = false;
     this.enhancedPlayer.setSpeed(HARMONY_SPEED_VALUES[this.savedSpeedBeforeBoost] ?? 1.0);
+    this.syncDanmakuClock(this.positionMs, this.isPlaying);
+    this.triggerSubtleHaptic();
   }
 
   /** 记录手势初始位置，等待判定拖动方向。 */
@@ -2868,12 +2988,27 @@ export struct NativeMediaPlayerView {
           Stack() {
             SymbolGlyph($r('sys.symbol.chevron_down'))
               .fontSize(22)
-              .fontColor([Color.White])
+              .fontColor([this.television && this.tvFocusedControl === 'music_back' ? '#0A0C12' : Color.White])
           }
-          .width(38)
-          .height(38)
-          .borderRadius(19)
-          .backgroundColor('#33FFFFFF')
+          .width(44)
+          .height(44)
+          .borderRadius(22)
+          .backgroundColor(this.television && this.tvFocusedControl === 'music_back' ? Color.White : '#33FFFFFF')
+          .border({
+            width: this.television && this.tvFocusedControl === 'music_back' ? 2.5 : 0,
+            color: Color.White
+          })
+          .scale({
+            x: this.television && this.tvFocusedControl === 'music_back' ? 1.06 : 1.0,
+            y: this.television && this.tvFocusedControl === 'music_back' ? 1.06 : 1.0
+          })
+          .animation({ duration: 150, curve: Curve.EaseOut })
+          .focusable(this.television)
+          .onFocus(() => { this.tvFocusedControl = 'music_back'; })
+          .onBlur(() => { if (this.tvFocusedControl === 'music_back') { this.tvFocusedControl = ''; } })
+          .onKeyEvent((e: KeyEvent) => {
+            if (this.television && this.isTvConfirmKey(e)) { e.stopPropagation(); this.onMinimizeToMiniBar(); }
+          })
           .accessibilityText('收起至迷你音乐条')
           .onClick(() => this.onMinimizeToMiniBar())
 
@@ -2899,12 +3034,43 @@ export struct NativeMediaPlayerView {
             Stack() {
               SymbolGlyph($r('sys.symbol.lyrics_square'))
                 .fontSize(20)
-                .fontColor([this.showLyricsStage ? this.accentHex : Color.White])
+                .fontColor([
+                  this.television && this.tvFocusedControl === 'music_lyrics'
+                    ? '#0A0C12'
+                    : (this.showLyricsStage ? this.accentHex : Color.White)
+                ])
             }
-            .width(38)
-            .height(38)
-            .borderRadius(19)
-            .backgroundColor(this.showLyricsStage ? '#33317AF7' : '#33FFFFFF')
+            .width(44)
+            .height(44)
+            .borderRadius(22)
+            .backgroundColor(
+              this.television && this.tvFocusedControl === 'music_lyrics'
+                ? Color.White
+                : (this.showLyricsStage ? '#33317AF7' : '#33FFFFFF')
+            )
+            .border({
+              width: this.television && this.tvFocusedControl === 'music_lyrics' ? 2.5 : 0,
+              color: Color.White
+            })
+            .scale({
+              x: this.television && this.tvFocusedControl === 'music_lyrics' ? 1.06 : 1.0,
+              y: this.television && this.tvFocusedControl === 'music_lyrics' ? 1.06 : 1.0
+            })
+            .animation({ duration: 150, curve: Curve.EaseOut })
+            .focusable(this.television)
+            .onFocus(() => { this.tvFocusedControl = 'music_lyrics'; })
+            .onBlur(() => { if (this.tvFocusedControl === 'music_lyrics') { this.tvFocusedControl = ''; } })
+            .onKeyEvent((e: KeyEvent) => {
+              if (this.television && this.isTvConfirmKey(e)) {
+                e.stopPropagation();
+                this.showLyricsStage = !this.showLyricsStage;
+                if (this.showLyricsStage && this.activeLyricIdx >= 0) {
+                  setTimeout(() => {
+                    try { this.lyricsScroller.scrollToIndex(Math.max(0, this.activeLyricIdx - 2), false); } catch { /* ignore */ }
+                  }, 60);
+                }
+              }
+            })
             .accessibilityText(this.showLyricsStage ? '切换至专辑封面视图' : '切换至同步歌词视图')
             .onClick(() => {
               this.showLyricsStage = !this.showLyricsStage;
@@ -2920,37 +3086,77 @@ export struct NativeMediaPlayerView {
             })
 
             Stack() {
-              SymbolGlyph($r('sys.symbol.TV_tv'))
-                .fontSize(18)
-                .fontColor([Color.White])
+              Stack() {
+                SymbolGlyph($r('sys.symbol.TV_tv'))
+                  .fontSize(18)
+                  .fontColor([this.television && this.tvFocusedControl === 'music_cast' ? '#0A0C12' : Color.White])
+              }
+              .width('100%')
+              .height('100%')
+              .backgroundColor(this.television && this.tvFocusedControl === 'music_cast' ? Color.White : Color.Transparent)
             }
-            .width(38)
-            .height(38)
-            .borderRadius(19)
+            .width(44)
+            .height(44)
+            .borderRadius(22)
             .clip(true)
-            .attributeModifier(new HarmonySurfaceModifier(true, 'pill', 19, this.accentHex, true, this.dynamicLight))
+            .border({
+              width: this.television && this.tvFocusedControl === 'music_cast' ? 2.5 : 0,
+              color: Color.White
+            })
+            .scale({
+              x: this.television && this.tvFocusedControl === 'music_cast' ? 1.06 : 1.0,
+              y: this.television && this.tvFocusedControl === 'music_cast' ? 1.06 : 1.0
+            })
+            .animation({ duration: 150, curve: Curve.EaseOut })
+            .attributeModifier(new HarmonySurfaceModifier(true, 'pill', 22, this.accentHex, true, this.dynamicLight))
+            .focusable(this.television)
+            .onFocus(() => { this.tvFocusedControl = 'music_cast'; })
+            .onBlur(() => { if (this.tvFocusedControl === 'music_cast') { this.tvFocusedControl = ''; } })
+            .onKeyEvent((e: KeyEvent) => {
+              if (this.television && this.isTvConfirmKey(e)) { e.stopPropagation(); this.openSheet('cast'); }
+            })
             .accessibilityText('投屏与音频流转')
             .onClick(() => this.openSheet('cast'))
 
             Stack() {
-              SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
-                .fontSize(20)
-                .fontColor([Color.White])
+              Stack() {
+                SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
+                  .fontSize(20)
+                  .fontColor([this.television && this.tvFocusedControl === 'music_more' ? '#0A0C12' : Color.White])
+              }
+              .width('100%')
+              .height('100%')
+              .backgroundColor(this.television && this.tvFocusedControl === 'music_more' ? Color.White : Color.Transparent)
             }
-            .width(38)
-            .height(38)
-            .borderRadius(19)
+            .width(44)
+            .height(44)
+            .borderRadius(22)
             .clip(true)
-            .attributeModifier(new HarmonySurfaceModifier(true, 'pill', 19, this.accentHex, true, this.dynamicLight))
+            .border({
+              width: this.television && this.tvFocusedControl === 'music_more' ? 2.5 : 0,
+              color: Color.White
+            })
+            .scale({
+              x: this.television && this.tvFocusedControl === 'music_more' ? 1.06 : 1.0,
+              y: this.television && this.tvFocusedControl === 'music_more' ? 1.06 : 1.0
+            })
+            .animation({ duration: 150, curve: Curve.EaseOut })
+            .attributeModifier(new HarmonySurfaceModifier(true, 'pill', 22, this.accentHex, true, this.dynamicLight))
+            .focusable(this.television)
+            .onFocus(() => { this.tvFocusedControl = 'music_more'; })
+            .onBlur(() => { if (this.tvFocusedControl === 'music_more') { this.tvFocusedControl = ''; } })
+            .onKeyEvent((e: KeyEvent) => {
+              if (this.television && this.isTvConfirmKey(e)) { e.stopPropagation(); this.openSheet('speed'); }
+            })
             .accessibilityText('更多音乐选项')
             .bindMenu(this.musicOptionsMenuBuilder())
           }
         }
         .width('100%')
         .padding({
-          left: 16 + this.safeLeftVp,
-          right: 16 + this.safeRightVp,
-          top: Math.max(12, this.safeTopVp + 6),
+          left: (this.television ? 48 : 16) + this.safeLeftVp,
+          right: (this.television ? 48 : 16) + this.safeRightVp,
+          top: this.television ? Math.max(28, this.safeTopVp + 20) : Math.max(12, this.safeTopVp + 6),
           bottom: 8
         })
 
@@ -3138,11 +3344,34 @@ export struct NativeMediaPlayerView {
             Stack() {
               SymbolGlyph(this.repeatModeSymbol())
                 .fontSize(21)
-                .fontColor([this.audioRepeatMode === 'sequence' ? '#CCFFFFFF' : this.accentHex])
+                .fontColor([
+                  this.television && this.tvFocusedControl === 'music_repeat'
+                    ? '#0A0C12'
+                    : (this.audioRepeatMode === 'sequence' ? '#CCFFFFFF' : this.accentHex)
+                ])
             }
-            .width(42)
-            .height(42)
-            .borderRadius(21)
+            .width(44)
+            .height(44)
+            .borderRadius(22)
+            .backgroundColor(this.television && this.tvFocusedControl === 'music_repeat' ? Color.White : '#18FFFFFF')
+            .border({
+              width: this.television && this.tvFocusedControl === 'music_repeat' ? 2.5 : 0,
+              color: Color.White
+            })
+            .scale({
+              x: this.television && this.tvFocusedControl === 'music_repeat' ? 1.06 : 1.0,
+              y: this.television && this.tvFocusedControl === 'music_repeat' ? 1.06 : 1.0
+            })
+            .animation({ duration: 150, curve: Curve.EaseOut })
+            .focusable(this.television)
+            .onFocus(() => { this.tvFocusedControl = 'music_repeat'; })
+            .onBlur(() => { if (this.tvFocusedControl === 'music_repeat') { this.tvFocusedControl = ''; } })
+            .onKeyEvent((e: KeyEvent) => {
+              if (this.television && this.isTvConfirmKey(e)) {
+                e.stopPropagation();
+                this.audioRepeatMode = HarmonyAudioSession.shared().cycleRepeatMode();
+              }
+            })
             .accessibilityText(`切换循环模式，当前${this.repeatModeLabel()}`)
             .onClick(() => {
               const nextMode = HarmonyAudioSession.shared().cycleRepeatMode();
@@ -3155,11 +3384,30 @@ export struct NativeMediaPlayerView {
             Stack() {
               SymbolGlyph($r('sys.symbol.backward_end_fill'))
                 .fontSize(25)
-                .fontColor([Color.White])
+                .fontColor([this.television && this.tvFocusedControl === 'music_prev' ? '#0A0C12' : Color.White])
             }
             .width(48)
             .height(48)
             .borderRadius(24)
+            .backgroundColor(this.television && this.tvFocusedControl === 'music_prev' ? Color.White : Color.Transparent)
+            .border({
+              width: this.television && this.tvFocusedControl === 'music_prev' ? 2.5 : 0,
+              color: Color.White
+            })
+            .scale({
+              x: this.television && this.tvFocusedControl === 'music_prev' ? 1.06 : 1.0,
+              y: this.television && this.tvFocusedControl === 'music_prev' ? 1.06 : 1.0
+            })
+            .animation({ duration: 150, curve: Curve.EaseOut })
+            .focusable(this.television)
+            .onFocus(() => { this.tvFocusedControl = 'music_prev'; })
+            .onBlur(() => { if (this.tvFocusedControl === 'music_prev') { this.tvFocusedControl = ''; } })
+            .onKeyEvent((e: KeyEvent) => {
+              if (this.television && this.isTvConfirmKey(e)) {
+                e.stopPropagation();
+                HarmonyAudioSession.shared().playPrevious().catch(() => {});
+              }
+            })
             .accessibilityText('上一曲')
             .onClick(() => {
               HarmonyAudioSession.shared().playPrevious().catch(() => {});
@@ -3173,18 +3421,37 @@ export struct NativeMediaPlayerView {
                 LoadingProgress()
                   .width(30)
                   .height(30)
-                  .color(Color.White)
+                  .color(this.television && this.tvFocusedControl === 'music_play' ? '#0A0C12' : Color.White)
               } else {
                 SymbolGlyph($r(this.isPlaying ? 'sys.symbol.pause_fill' : 'sys.symbol.play_fill'))
                   .fontSize(32)
-                  .fontColor([Color.White])
+                  .fontColor([this.television && this.tvFocusedControl === 'music_play' ? '#0A0C12' : Color.White])
               }
             }
             .width(66)
             .height(66)
             .borderRadius(33)
-            .backgroundColor(this.accentHex)
+            .backgroundColor(this.television && this.tvFocusedControl === 'music_play' ? Color.White : this.accentHex)
+            .border({
+              width: this.television && this.tvFocusedControl === 'music_play' ? 2.5 : 0,
+              color: Color.White
+            })
+            .scale({
+              x: this.television && this.tvFocusedControl === 'music_play' ? 1.08 : 1.0,
+              y: this.television && this.tvFocusedControl === 'music_play' ? 1.08 : 1.0
+            })
+            .animation({ duration: 150, curve: Curve.EaseOut })
             .shadow({ radius: 18, color: '#66317AF7', offsetX: 0, offsetY: 6 })
+            .focusable(this.television)
+            .defaultFocus(this.television)
+            .onFocus(() => { this.tvFocusedControl = 'music_play'; })
+            .onBlur(() => { if (this.tvFocusedControl === 'music_play') { this.tvFocusedControl = ''; } })
+            .onKeyEvent((e: KeyEvent) => {
+              if (this.television && this.isTvConfirmKey(e)) {
+                e.stopPropagation();
+                this.handleTogglePlay();
+              }
+            })
             .accessibilityText(this.isPlaying ? '暂停' : '播放')
             .onClick(() => this.handleTogglePlay())
 
@@ -3194,11 +3461,34 @@ export struct NativeMediaPlayerView {
             Stack() {
               SymbolGlyph($r('sys.symbol.forward_end_fill'))
                 .fontSize(25)
-                .fontColor([this.audioQueue.length > 1 ? Color.White : '#66FFFFFF'])
+                .fontColor([
+                  this.television && this.tvFocusedControl === 'music_next'
+                    ? '#0A0C12'
+                    : (this.audioQueue.length > 1 ? Color.White : '#66FFFFFF')
+                ])
             }
             .width(48)
             .height(48)
             .borderRadius(24)
+            .backgroundColor(this.television && this.tvFocusedControl === 'music_next' ? Color.White : Color.Transparent)
+            .border({
+              width: this.television && this.tvFocusedControl === 'music_next' ? 2.5 : 0,
+              color: Color.White
+            })
+            .scale({
+              x: this.television && this.tvFocusedControl === 'music_next' ? 1.06 : 1.0,
+              y: this.television && this.tvFocusedControl === 'music_next' ? 1.06 : 1.0
+            })
+            .animation({ duration: 150, curve: Curve.EaseOut })
+            .focusable(this.television)
+            .onFocus(() => { this.tvFocusedControl = 'music_next'; })
+            .onBlur(() => { if (this.tvFocusedControl === 'music_next') { this.tvFocusedControl = ''; } })
+            .onKeyEvent((e: KeyEvent) => {
+              if (this.television && this.isTvConfirmKey(e)) {
+                e.stopPropagation();
+                HarmonyAudioSession.shared().playNext(false).catch(() => {});
+              }
+            })
             .accessibilityText('下一曲')
             .onClick(() => {
               HarmonyAudioSession.shared().playNext(false).catch(() => {});
@@ -3211,18 +3501,36 @@ export struct NativeMediaPlayerView {
               Stack() {
                 SymbolGlyph($r('sys.symbol.music_note_list'))
                   .fontSize(20)
-                  .fontColor([Color.White])
+                  .fontColor([this.television && this.tvFocusedControl === 'music_queue' ? '#0A0C12' : Color.White])
               }
-              .width(42)
-              .height(42)
-              .borderRadius(21)
-              .backgroundColor('#22FFFFFF')
+              .width(44)
+              .height(44)
+              .borderRadius(22)
+              .backgroundColor(this.television && this.tvFocusedControl === 'music_queue' ? Color.White : '#22FFFFFF')
+              .border({
+                width: this.television && this.tvFocusedControl === 'music_queue' ? 2.5 : 0,
+                color: Color.White
+              })
+              .scale({
+                x: this.television && this.tvFocusedControl === 'music_queue' ? 1.06 : 1.0,
+                y: this.television && this.tvFocusedControl === 'music_queue' ? 1.06 : 1.0
+              })
+              .animation({ duration: 150, curve: Curve.EaseOut })
+              .focusable(this.television)
+              .onFocus(() => { this.tvFocusedControl = 'music_queue'; })
+              .onBlur(() => { if (this.tvFocusedControl === 'music_queue') { this.tvFocusedControl = ''; } })
+              .onKeyEvent((e: KeyEvent) => {
+                if (this.television && this.isTvConfirmKey(e)) {
+                  e.stopPropagation();
+                  this.openSheet('queue');
+                }
+              })
               .accessibilityText('播放列表')
               .onClick(() => this.openSheet('queue'))
             } else {
               Row()
-                .width(42)
-                .height(42)
+                .width(44)
+                .height(44)
             }
           }
           .width('100%')
@@ -3230,9 +3538,9 @@ export struct NativeMediaPlayerView {
         }
         .width('100%')
         .padding({
-          left: 22 + this.safeLeftVp,
-          right: 22 + this.safeRightVp,
-          bottom: Math.max(18, this.safeBottomVp + (this.isShortLandscape() ? 6 : 14))
+          left: (this.television ? 48 : 22) + this.safeLeftVp,
+          right: (this.television ? 48 : 22) + this.safeRightVp,
+          bottom: this.television ? Math.max(28, this.safeBottomVp + 20) : Math.max(18, this.safeBottomVp + (this.isShortLandscape() ? 6 : 14))
         })
       }
       .width('100%')
@@ -3337,9 +3645,16 @@ export struct NativeMediaPlayerView {
     } else if (this.skipTarget() && !this.showUpNextCard && !this.isLocked && !this.showPlayerSheet && !this.isPipActive) {
       Button('跳过' + (chapterAt(this.videoChapters(), this.positionMs)?.title ?? '当前片段'))
         .fontColor(Color.White).fontSize(15).backgroundColor('#CB151923')
-        .position({ right: 20, bottom: this.controlsVisible ? 118 : 56 })
+        .position({ right: (this.television ? 48 : 20) + this.safeRightVp, bottom: this.controlsVisible ? (this.television ? 132 : 118) : (this.television ? 68 : 56) })
         .focusable(this.television)
-        .stateStyles({ focused: { .border({ width: 2, color: Color.White }) }, normal: { .border({ width: 0 }) } })
+        .stateStyles({ focused: { .border({ width: 2.5, color: Color.White }) }, normal: { .border({ width: 0 }) } })
+        .onKeyEvent((e: KeyEvent) => {
+          if (this.television && this.isTvConfirmKey(e)) {
+            e.stopPropagation();
+            const target = this.skipTarget();
+            if (target) { this.jumpToChapter(target); }
+          }
+        })
         .onClick(() => {
           const target = this.skipTarget();
           if (target) { this.jumpToChapter(target); }
@@ -3526,14 +3841,24 @@ export struct NativeMediaPlayerView {
         Stack() {
           SymbolGlyph($r('sys.symbol.xmark'))
             .fontSize(16)
-            .fontColor(['#CCFFFFFF'])
+            .fontColor([this.television && this.tvFocusedControl === 'sheet_close' ? '#0A0C12' : '#CCFFFFFF'])
         }
-        .width(30)
-        .height(30)
-        .borderRadius(15)
-        .backgroundColor('#24FFFFFF')
+        .width(44)
+        .height(44)
+        .borderRadius(22)
+        .backgroundColor(this.television && this.tvFocusedControl === 'sheet_close' ? Color.White : '#24FFFFFF')
+        .border({ width: this.television && this.tvFocusedControl === 'sheet_close' ? 2.5 : 0, color: Color.White })
+        .accessibilityText('关闭面板')
         .focusable(this.television)
-        .stateStyles({ focused: { .border({ width: 2, color: Color.White }) }, normal: { .border({ width: 0 }) } })
+        .onFocus(() => { this.tvFocusedControl = 'sheet_close'; })
+        .onBlur(() => { if (this.tvFocusedControl === 'sheet_close') { this.tvFocusedControl = ''; } })
+        .onKeyEvent((e: KeyEvent) => {
+          if (this.television && this.isTvConfirmKey(e)) {
+            e.stopPropagation();
+            this.showPlayerSheet = false;
+            this.resetControlsAutoHideTimer();
+          }
+        })
         .onClick(() => {
           this.showPlayerSheet = false;
           this.resetControlsAutoHideTimer();
@@ -3691,15 +4016,53 @@ export struct NativeMediaPlayerView {
         }.width('100%').layoutWeight(1).padding({ left: 16, right: 16, bottom: 20 })
       } else if (this.activeSheetKind === 'subtitles') {
         List({ space: 8 }) {
-          if (this.activeSubIsExternal || this.secondSubId) {
+          if (this.selectedSubId !== 'off' || this.secondSubId) {
             ListItem() {
-              Row({ space: 6 }) {
-                SymbolGlyph($r('sys.symbol.AI_subtitles')).fontSize(16).fontColor([Color.White])
-                Text('字幕延迟 · ' + Math.round(this.subtitleOffsetMs) + ' ms').fontSize(13).fontColor(Color.White).layoutWeight(1)
-                Button('−0.5').fontSize(13).onClick(() => this.adjustSubtitleOffset(-500))
-                Button('重置').fontSize(13).onClick(() => this.adjustSubtitleOffset(0))
-                Button('+0.5').fontSize(13).onClick(() => this.adjustSubtitleOffset(500))
-              }.width('100%').alignItems(VerticalAlign.Center)
+              Column({ space: 8 }) {
+                Row({ space: 6 }) {
+                  SymbolGlyph($r('sys.symbol.AI_subtitles')).fontSize(16).fontColor([Color.White])
+                  Text(`字幕延迟 · ${this.subtitleOffsetMs > 0 ? '+' : ''}${(this.subtitleOffsetMs / 1000).toFixed(1)}s`)
+                    .fontSize(13).fontWeight(FontWeight.Medium).fontColor(Color.White).layoutWeight(1)
+                }.width('100%').alignItems(VerticalAlign.Center)
+
+                Row({ space: 6 }) {
+                  ForEach([-500, -100, 0, 100, 500], (delta: number) => {
+                    Text(delta === 0 ? '重置' : (delta > 0 ? `+${(delta / 1000).toFixed(1)}s` : `${(delta / 1000).toFixed(1)}s`))
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.television && this.tvFocusedControl === `sub_off_${delta}` ? '#0A0C12' : Color.White)
+                      .textAlign(TextAlign.Center)
+                      .layoutWeight(1)
+                      .height(36)
+                      .borderRadius(18)
+                      .backgroundColor(
+                        this.television && this.tvFocusedControl === `sub_off_${delta}`
+                          ? Color.White
+                          : (delta === 0 && this.subtitleOffsetMs !== 0 ? this.accentHex : '#24FFFFFF')
+                      )
+                      .border({
+                        width: this.television && this.tvFocusedControl === `sub_off_${delta}` ? 2.5 : 0,
+                        color: Color.White
+                      })
+                      .scale({
+                        x: this.television && this.tvFocusedControl === `sub_off_${delta}` ? 1.05 : 1.0,
+                        y: this.television && this.tvFocusedControl === `sub_off_${delta}` ? 1.05 : 1.0
+                      })
+                      .accessibilityText(delta === 0 ? '重置字幕延迟' : `字幕延迟调整 ${delta > 0 ? '+' : ''}${(delta / 1000).toFixed(1)} 秒`)
+                      .focusable(this.television)
+                      .onFocus(() => { this.tvFocusedControl = `sub_off_${delta}`; })
+                      .onBlur(() => { if (this.tvFocusedControl === `sub_off_${delta}`) { this.tvFocusedControl = ''; } })
+                      .onKeyEvent((e: KeyEvent) => {
+                        if (this.television && this.isTvConfirmKey(e)) { e.stopPropagation(); this.adjustSubtitleOffset(delta); }
+                      })
+                      .onClick(() => this.adjustSubtitleOffset(delta))
+                  }, (delta: number) => `sub_delay_${delta}`)
+                }.width('100%')
+              }
+              .width('100%')
+              .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+              .borderRadius(14)
+              .backgroundColor('#18FFFFFF')
             }
           }
           if (this.hasSecondSubtitles()) {
@@ -3724,8 +4087,17 @@ export struct NativeMediaPlayerView {
             .padding({ left: 16, right: 16, top: 13, bottom: 13 })
             .borderRadius(14)
             .backgroundColor(this.selectedSubId === 'off' ? '#26317AF7' : '#18FFFFFF')
+            .accessibilityText('关闭字幕')
             .focusable(this.television)
-            .stateStyles({ focused: { .border({ width: 2, color: Color.White }) }, normal: { .border({ width: 0 }) } })
+            .stateStyles({ focused: { .border({ width: 2.5, color: Color.White }) }, normal: { .border({ width: 0 }) } })
+            .onKeyEvent((e: KeyEvent) => {
+              if (this.television && this.isTvConfirmKey(e)) {
+                e.stopPropagation();
+                this.selectSubtitleOption(null, true).catch(() => {});
+                this.showPlayerSheet = false;
+                this.resetControlsAutoHideTimer();
+              }
+            })
             .onClick(() => {
               this.selectSubtitleOption(null, true).catch(() => {});
               this.showPlayerSheet = false;
@@ -3770,8 +4142,17 @@ export struct NativeMediaPlayerView {
               .padding({ left: 16, right: 16, top: 11, bottom: 11 })
               .borderRadius(14)
               .backgroundColor(this.selectedSubId === opt.id ? '#26317AF7' : '#18FFFFFF')
+              .accessibilityText(opt.label)
               .focusable(this.television)
-              .stateStyles({ focused: { .border({ width: 2, color: Color.White }) }, normal: { .border({ width: 0 }) } })
+              .stateStyles({ focused: { .border({ width: 2.5, color: Color.White }) }, normal: { .border({ width: 0 }) } })
+              .onKeyEvent((e: KeyEvent) => {
+                if (this.television && this.isTvConfirmKey(e)) {
+                  e.stopPropagation();
+                  this.selectSubtitleOption(opt, true).catch(() => {});
+                  this.showPlayerSheet = false;
+                  this.resetControlsAutoHideTimer();
+                }
+              })
               .onClick(() => {
                 this.selectSubtitleOption(opt, true).catch(() => {});
                 this.showPlayerSheet = false;
@@ -3818,8 +4199,17 @@ export struct NativeMediaPlayerView {
                 .padding({ left: 16, right: 16, top: 13, bottom: 13 })
                 .borderRadius(14)
                 .backgroundColor(this.selectedAudioTrackIndex === opt.trackIndex ? '#26317AF7' : '#18FFFFFF')
+                .accessibilityText(opt.label)
                 .focusable(this.television)
-                .stateStyles({ focused: { .border({ width: 2, color: Color.White }) }, normal: { .border({ width: 0 }) } })
+                .stateStyles({ focused: { .border({ width: 2.5, color: Color.White }) }, normal: { .border({ width: 0 }) } })
+                .onKeyEvent((e: KeyEvent) => {
+                  if (this.television && this.isTvConfirmKey(e)) {
+                    e.stopPropagation();
+                    this.selectAudioTrack(opt).catch(() => {});
+                    this.showPlayerSheet = false;
+                    this.resetControlsAutoHideTimer();
+                  }
+                })
                 .onClick(() => {
                   this.selectAudioTrack(opt).catch(() => {});
                   this.showPlayerSheet = false;
@@ -3852,8 +4242,16 @@ export struct NativeMediaPlayerView {
               .padding({ left: 16, right: 16, top: 13, bottom: 13 })
               .borderRadius(14)
               .backgroundColor(this.speedIndex === idx ? '#26317AF7' : '#18FFFFFF')
+              .accessibilityText(lbl === '1.0x' ? '1.0x 标准倍速' : `播放倍速 ${lbl}`)
               .focusable(this.television)
-              .stateStyles({ focused: { .border({ width: 2, color: Color.White }) }, normal: { .border({ width: 0 }) } })
+              .stateStyles({ focused: { .border({ width: 2.5, color: Color.White }) }, normal: { .border({ width: 0 }) } })
+              .onKeyEvent((e: KeyEvent) => {
+                if (this.television && this.isTvConfirmKey(e)) {
+                  e.stopPropagation();
+                  this.applySpeedIndex(idx);
+                  this.showPlayerSheet = false;
+                }
+              })
               .onClick(() => {
                 this.applySpeedIndex(idx);
                 this.showPlayerSheet = false;
@@ -3921,8 +4319,20 @@ export struct NativeMediaPlayerView {
                     ? '#26317AF7'
                     : '#18FFFFFF'
                 )
+                .accessibilityText(item.title)
                 .focusable(this.television)
-                .stateStyles({ focused: { .border({ width: 2, color: Color.White }) }, normal: { .border({ width: 0 }) } })
+                .stateStyles({ focused: { .border({ width: 2.5, color: Color.White }) }, normal: { .border({ width: 0 }) } })
+                .onKeyEvent((e: KeyEvent) => {
+                  if (this.television && this.isTvConfirmKey(e)) {
+                    e.stopPropagation();
+                    this.showPlayerSheet = false;
+                    if (this.request.isAudio) {
+                      HarmonyAudioSession.shared().playQueueIndex(idx).catch(() => {});
+                    } else {
+                      this.playVideoEpisodeAtIndex(idx).catch(() => {});
+                    }
+                  }
+                })
                 .onClick(() => {
                   this.showPlayerSheet = false;
                   if (this.request.isAudio) {
@@ -4018,18 +4428,44 @@ export struct NativeMediaPlayerView {
                 Text('搜索 / 换集')
                   .fontSize(12)
                   .fontWeight(FontWeight.Bold)
-                  .fontColor(Color.White)
+                  .fontColor(this.television && this.tvFocusedControl === 'dm_match' ? '#0A0C12' : Color.White)
                   .padding({ left: 12, right: 12, top: 7, bottom: 7 })
                   .borderRadius(14)
-                  .backgroundColor(this.accentHex)
+                  .backgroundColor(this.television && this.tvFocusedControl === 'dm_match' ? Color.White : this.accentHex)
+                  .border({ width: this.television && this.tvFocusedControl === 'dm_match' ? 2.5 : 0, color: Color.White })
+                  .accessibilityText('搜索或切换弹幕剧集')
+                  .focusable(this.television)
+                  .onFocus(() => { this.tvFocusedControl = 'dm_match'; })
+                  .onBlur(() => { if (this.tvFocusedControl === 'dm_match') { this.tvFocusedControl = ''; } })
+                  .onKeyEvent((e: KeyEvent) => {
+                    if (this.television && this.isTvConfirmKey(e)) { e.stopPropagation(); this.openDanmakuManualMatch(); }
+                  })
                   .onClick(() => this.openDanmakuManualMatch())
                 if (this.danmakuEpisodeId > 0) {
                   Text('强制刷新')
                     .fontSize(12)
-                    .fontColor('#D9FFFFFF')
+                    .fontColor(this.television && this.tvFocusedControl === 'dm_refresh' ? '#0A0C12' : '#D9FFFFFF')
                     .padding({ left: 12, right: 12, top: 7, bottom: 7 })
                     .borderRadius(14)
-                    .backgroundColor('#24FFFFFF')
+                    .backgroundColor(this.television && this.tvFocusedControl === 'dm_refresh' ? Color.White : '#24FFFFFF')
+                    .border({ width: this.television && this.tvFocusedControl === 'dm_refresh' ? 2.5 : 0, color: Color.White })
+                    .accessibilityText('强制刷新弹幕')
+                    .focusable(this.television)
+                    .onFocus(() => { this.tvFocusedControl = 'dm_refresh'; })
+                    .onBlur(() => { if (this.tvFocusedControl === 'dm_refresh') { this.tvFocusedControl = ''; } })
+                    .onKeyEvent((e: KeyEvent) => {
+                      if (this.television && this.isTvConfirmKey(e)) {
+                        e.stopPropagation();
+                        if (this.danmakuSheetBusy) { return; }
+                        this.danmakuSheetBusy = true;
+                        this.loadDanmakuCommentsByEpisode(this.danmakuEpisodeId, this.videoLoadGeneration, true).then(() => {
+                          this.danmakuSheetBusy = false;
+                          this.danmakuSheetFeedback = '已重新拉取最新弹幕';
+                        }).catch(() => {
+                          this.danmakuSheetBusy = false;
+                        });
+                      }
+                    })
                     .onClick(() => {
                       if (this.danmakuSheetBusy) { return; }
                       this.danmakuSheetBusy = true;
@@ -4052,12 +4488,29 @@ export struct NativeMediaPlayerView {
             Row() {
               Text('显示弹幕').fontSize(15).fontColor(Color.White).layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.danmakuVisible }).selectedColor(this.accentHex)
+                .focusable(this.television)
                 .onChange((v: boolean) => {
                   DanmakuPreferencesStore.setEnabled(v);
                   this.danmakuVisible = v;
                   this.danmakuConfigVersion += 1;
                 })
-            }.width('100%')
+            }
+            .width('100%')
+            .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+            .borderRadius(12)
+            .border({ width: this.television && this.tvFocusedControl === 'dm_toggle' ? 2.5 : 0, color: Color.White })
+            .focusable(this.television)
+            .onFocus(() => { this.tvFocusedControl = 'dm_toggle'; })
+            .onBlur(() => { if (this.tvFocusedControl === 'dm_toggle') { this.tvFocusedControl = ''; } })
+            .onKeyEvent((e: KeyEvent) => {
+              if (this.television && this.isTvConfirmKey(e)) {
+                e.stopPropagation();
+                const nextVal = !this.danmakuVisible;
+                DanmakuPreferencesStore.setEnabled(nextVal);
+                this.danmakuVisible = nextVal;
+                this.danmakuConfigVersion += 1;
+              }
+            })
 
             Column({ space: 2 }) {
               Row() {
@@ -4108,10 +4561,31 @@ export struct NativeMediaPlayerView {
               ForEach([0.25, 0.5, 0.75, 1.0], (ratio: number) => {
                 Text(ratio === 0.25 ? '1/4屏' : (ratio === 0.5 ? '半屏' : (ratio === 0.75 ? '3/4屏' : '全屏')))
                   .fontSize(12)
-                  .fontColor(Math.abs(this.danmakuAreaRatio - ratio) < 0.05 ? Color.White : '#B3FFFFFF')
+                  .fontColor(
+                    this.television && this.tvFocusedControl === `dm_area_${ratio}`
+                      ? '#0A0C12'
+                      : (Math.abs(this.danmakuAreaRatio - ratio) < 0.05 ? Color.White : '#B3FFFFFF')
+                  )
                   .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                   .borderRadius(12)
-                  .backgroundColor(Math.abs(this.danmakuAreaRatio - ratio) < 0.05 ? this.accentHex : '#22FFFFFF')
+                  .backgroundColor(
+                    this.television && this.tvFocusedControl === `dm_area_${ratio}`
+                      ? Color.White
+                      : (Math.abs(this.danmakuAreaRatio - ratio) < 0.05 ? this.accentHex : '#22FFFFFF')
+                  )
+                  .border({ width: this.television && this.tvFocusedControl === `dm_area_${ratio}` ? 2.5 : 0, color: Color.White })
+                  .accessibilityText(`弹幕显示区域 ${ratio === 0.25 ? '四分之一屏' : (ratio === 0.5 ? '半屏' : (ratio === 0.75 ? '四分之三屏' : '全屏'))}`)
+                  .focusable(this.television)
+                  .onFocus(() => { this.tvFocusedControl = `dm_area_${ratio}`; })
+                  .onBlur(() => { if (this.tvFocusedControl === `dm_area_${ratio}`) { this.tvFocusedControl = ''; } })
+                  .onKeyEvent((e: KeyEvent) => {
+                    if (this.television && this.isTvConfirmKey(e)) {
+                      e.stopPropagation();
+                      DanmakuPreferencesStore.setAreaRatio(ratio);
+                      this.danmakuAreaRatio = ratio;
+                      this.danmakuConfigVersion += 1;
+                    }
+                  })
                   .onClick(() => {
                     DanmakuPreferencesStore.setAreaRatio(ratio);
                     this.danmakuAreaRatio = ratio;
@@ -4125,10 +4599,31 @@ export struct NativeMediaPlayerView {
               ForEach([20, 40, 60, 100], (cap: number) => {
                 Text(`${cap} 条`)
                   .fontSize(12)
-                  .fontColor(this.danmakuMaxOnScreen === cap ? Color.White : '#B3FFFFFF')
+                  .fontColor(
+                    this.television && this.tvFocusedControl === `dm_cap_${cap}`
+                      ? '#0A0C12'
+                      : (this.danmakuMaxOnScreen === cap ? Color.White : '#B3FFFFFF')
+                  )
                   .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                   .borderRadius(12)
-                  .backgroundColor(this.danmakuMaxOnScreen === cap ? this.accentHex : '#22FFFFFF')
+                  .backgroundColor(
+                    this.television && this.tvFocusedControl === `dm_cap_${cap}`
+                      ? Color.White
+                      : (this.danmakuMaxOnScreen === cap ? this.accentHex : '#22FFFFFF')
+                  )
+                  .border({ width: this.television && this.tvFocusedControl === `dm_cap_${cap}` ? 2.5 : 0, color: Color.White })
+                  .accessibilityText(`同屏弹幕上限 ${cap} 条`)
+                  .focusable(this.television)
+                  .onFocus(() => { this.tvFocusedControl = `dm_cap_${cap}`; })
+                  .onBlur(() => { if (this.tvFocusedControl === `dm_cap_${cap}`) { this.tvFocusedControl = ''; } })
+                  .onKeyEvent((e: KeyEvent) => {
+                    if (this.television && this.isTvConfirmKey(e)) {
+                      e.stopPropagation();
+                      DanmakuPreferencesStore.setMaxOnScreen(cap);
+                      this.danmakuMaxOnScreen = cap;
+                      this.danmakuConfigVersion += 1;
+                    }
+                  })
                   .onClick(() => {
                     DanmakuPreferencesStore.setMaxOnScreen(cap);
                     this.danmakuMaxOnScreen = cap;
@@ -4139,41 +4634,116 @@ export struct NativeMediaPlayerView {
 
             // 类型过滤与去重
             Row({ space: 8 }) {
-              Text('滚动').fontSize(12).fontColor(this.danmakuAllowScroll ? Color.White : '#88FFFFFF')
+              Text('滚动')
+                .fontSize(12)
+                .fontColor(this.television && this.tvFocusedControl === 'dm_scroll' ? '#0A0C12' : (this.danmakuAllowScroll ? Color.White : '#88FFFFFF'))
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 }).borderRadius(12)
-                .backgroundColor(this.danmakuAllowScroll ? this.accentHex : '#22FFFFFF')
+                .backgroundColor(this.television && this.tvFocusedControl === 'dm_scroll' ? Color.White : (this.danmakuAllowScroll ? this.accentHex : '#22FFFFFF'))
+                .border({ width: this.television && this.tvFocusedControl === 'dm_scroll' ? 2.5 : 0, color: Color.White })
+                .accessibilityText('切换滚动弹幕')
+                .focusable(this.television)
+                .onFocus(() => { this.tvFocusedControl = 'dm_scroll'; })
+                .onBlur(() => { if (this.tvFocusedControl === 'dm_scroll') { this.tvFocusedControl = ''; } })
+                .onKeyEvent((e: KeyEvent) => {
+                  if (this.television && this.isTvConfirmKey(e)) {
+                    e.stopPropagation();
+                    this.danmakuAllowScroll = !this.danmakuAllowScroll;
+                    DanmakuPreferencesStore.setAllowScroll(this.danmakuAllowScroll);
+                    this.rebuildDanmakuTimeline();
+                  }
+                })
                 .onClick(() => {
                   this.danmakuAllowScroll = !this.danmakuAllowScroll;
                   DanmakuPreferencesStore.setAllowScroll(this.danmakuAllowScroll);
                   this.rebuildDanmakuTimeline();
                 })
-              Text('顶部').fontSize(12).fontColor(this.danmakuAllowTop ? Color.White : '#88FFFFFF')
+              Text('顶部')
+                .fontSize(12)
+                .fontColor(this.television && this.tvFocusedControl === 'dm_top' ? '#0A0C12' : (this.danmakuAllowTop ? Color.White : '#88FFFFFF'))
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 }).borderRadius(12)
-                .backgroundColor(this.danmakuAllowTop ? this.accentHex : '#22FFFFFF')
+                .backgroundColor(this.television && this.tvFocusedControl === 'dm_top' ? Color.White : (this.danmakuAllowTop ? this.accentHex : '#22FFFFFF'))
+                .border({ width: this.television && this.tvFocusedControl === 'dm_top' ? 2.5 : 0, color: Color.White })
+                .accessibilityText('切换顶部弹幕')
+                .focusable(this.television)
+                .onFocus(() => { this.tvFocusedControl = 'dm_top'; })
+                .onBlur(() => { if (this.tvFocusedControl === 'dm_top') { this.tvFocusedControl = ''; } })
+                .onKeyEvent((e: KeyEvent) => {
+                  if (this.television && this.isTvConfirmKey(e)) {
+                    e.stopPropagation();
+                    this.danmakuAllowTop = !this.danmakuAllowTop;
+                    DanmakuPreferencesStore.setAllowTop(this.danmakuAllowTop);
+                    this.rebuildDanmakuTimeline();
+                  }
+                })
                 .onClick(() => {
                   this.danmakuAllowTop = !this.danmakuAllowTop;
                   DanmakuPreferencesStore.setAllowTop(this.danmakuAllowTop);
                   this.rebuildDanmakuTimeline();
                 })
-              Text('底部').fontSize(12).fontColor(this.danmakuAllowBottom ? Color.White : '#88FFFFFF')
+              Text('底部')
+                .fontSize(12)
+                .fontColor(this.television && this.tvFocusedControl === 'dm_bottom' ? '#0A0C12' : (this.danmakuAllowBottom ? Color.White : '#88FFFFFF'))
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 }).borderRadius(12)
-                .backgroundColor(this.danmakuAllowBottom ? this.accentHex : '#22FFFFFF')
+                .backgroundColor(this.television && this.tvFocusedControl === 'dm_bottom' ? Color.White : (this.danmakuAllowBottom ? this.accentHex : '#22FFFFFF'))
+                .border({ width: this.television && this.tvFocusedControl === 'dm_bottom' ? 2.5 : 0, color: Color.White })
+                .accessibilityText('切换底部弹幕')
+                .focusable(this.television)
+                .onFocus(() => { this.tvFocusedControl = 'dm_bottom'; })
+                .onBlur(() => { if (this.tvFocusedControl === 'dm_bottom') { this.tvFocusedControl = ''; } })
+                .onKeyEvent((e: KeyEvent) => {
+                  if (this.television && this.isTvConfirmKey(e)) {
+                    e.stopPropagation();
+                    this.danmakuAllowBottom = !this.danmakuAllowBottom;
+                    DanmakuPreferencesStore.setAllowBottom(this.danmakuAllowBottom);
+                    this.rebuildDanmakuTimeline();
+                  }
+                })
                 .onClick(() => {
                   this.danmakuAllowBottom = !this.danmakuAllowBottom;
                   DanmakuPreferencesStore.setAllowBottom(this.danmakuAllowBottom);
                   this.rebuildDanmakuTimeline();
                 })
-              Text('彩色').fontSize(12).fontColor(this.danmakuAllowColor ? Color.White : '#88FFFFFF')
+              Text('彩色')
+                .fontSize(12)
+                .fontColor(this.television && this.tvFocusedControl === 'dm_color' ? '#0A0C12' : (this.danmakuAllowColor ? Color.White : '#88FFFFFF'))
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 }).borderRadius(12)
-                .backgroundColor(this.danmakuAllowColor ? this.accentHex : '#22FFFFFF')
+                .backgroundColor(this.television && this.tvFocusedControl === 'dm_color' ? Color.White : (this.danmakuAllowColor ? this.accentHex : '#22FFFFFF'))
+                .border({ width: this.television && this.tvFocusedControl === 'dm_color' ? 2.5 : 0, color: Color.White })
+                .accessibilityText('切换彩色弹幕')
+                .focusable(this.television)
+                .onFocus(() => { this.tvFocusedControl = 'dm_color'; })
+                .onBlur(() => { if (this.tvFocusedControl === 'dm_color') { this.tvFocusedControl = ''; } })
+                .onKeyEvent((e: KeyEvent) => {
+                  if (this.television && this.isTvConfirmKey(e)) {
+                    e.stopPropagation();
+                    this.danmakuAllowColor = !this.danmakuAllowColor;
+                    DanmakuPreferencesStore.setAllowColor(this.danmakuAllowColor);
+                    this.rebuildDanmakuTimeline();
+                  }
+                })
                 .onClick(() => {
                   this.danmakuAllowColor = !this.danmakuAllowColor;
                   DanmakuPreferencesStore.setAllowColor(this.danmakuAllowColor);
                   this.rebuildDanmakuTimeline();
                 })
-              Text('去重').fontSize(12).fontColor(this.danmakuMergeDup ? Color.White : '#88FFFFFF')
+              Text('去重')
+                .fontSize(12)
+                .fontColor(this.television && this.tvFocusedControl === 'dm_dup' ? '#0A0C12' : (this.danmakuMergeDup ? Color.White : '#88FFFFFF'))
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 }).borderRadius(12)
-                .backgroundColor(this.danmakuMergeDup ? this.accentHex : '#22FFFFFF')
+                .backgroundColor(this.television && this.tvFocusedControl === 'dm_dup' ? Color.White : (this.danmakuMergeDup ? this.accentHex : '#22FFFFFF'))
+                .border({ width: this.television && this.tvFocusedControl === 'dm_dup' ? 2.5 : 0, color: Color.White })
+                .accessibilityText('切换弹幕去重')
+                .focusable(this.television)
+                .onFocus(() => { this.tvFocusedControl = 'dm_dup'; })
+                .onBlur(() => { if (this.tvFocusedControl === 'dm_dup') { this.tvFocusedControl = ''; } })
+                .onKeyEvent((e: KeyEvent) => {
+                  if (this.television && this.isTvConfirmKey(e)) {
+                    e.stopPropagation();
+                    this.danmakuMergeDup = !this.danmakuMergeDup;
+                    DanmakuPreferencesStore.setMergeDuplicates(this.danmakuMergeDup);
+                    this.rebuildDanmakuTimeline();
+                  }
+                })
                 .onClick(() => {
                   this.danmakuMergeDup = !this.danmakuMergeDup;
                   DanmakuPreferencesStore.setMergeDuplicates(this.danmakuMergeDup);
@@ -4187,7 +4757,36 @@ export struct NativeMediaPlayerView {
                 .fontSize(13).fontColor('#CCFFFFFF').layoutWeight(1)
               if (this.danmakuEpisodeId > 0) {
                 Text('保存偏移到服务端')
-                  .fontSize(12).fontColor(this.accentHex).fontWeight(FontWeight.Bold)
+                  .fontSize(12)
+                  .fontColor(this.television && this.tvFocusedControl === 'dm_save_shift' ? '#0A0C12' : this.accentHex)
+                  .fontWeight(FontWeight.Bold)
+                  .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                  .borderRadius(10)
+                  .backgroundColor(this.television && this.tvFocusedControl === 'dm_save_shift' ? Color.White : Color.Transparent)
+                  .accessibilityText('保存弹幕时间偏移到服务端')
+                  .focusable(this.television)
+                  .onFocus(() => { this.tvFocusedControl = 'dm_save_shift'; })
+                  .onBlur(() => { if (this.tvFocusedControl === 'dm_save_shift') { this.tvFocusedControl = ''; } })
+                  .onKeyEvent((e: KeyEvent) => {
+                    if (this.television && this.isTvConfirmKey(e)) {
+                      e.stopPropagation();
+                      MoviePilotRepository.shared().saveDanmakuBinding({
+                        server: this.activeVideoReq.server,
+                        itemId: this.activeVideoReq.itemId,
+                        tmdbId: this.activeVideoReq.tmdbId,
+                        seasonNumber: this.activeVideoReq.seasonNumber,
+                        episodeNumber: this.activeVideoReq.episodeNumber,
+                        episodeId: this.danmakuEpisodeId,
+                        animeId: this.danmakuAnimeId,
+                        animeTitle: this.danmakuAnimeTitle,
+                        episodeTitle: this.danmakuEpisodeTitle,
+                        shiftMs: this.danmakuShiftMs
+                      }).then(() => {
+                        this.danmakuFromBinding = true;
+                        this.danmakuSheetFeedback = '已将时间偏移保存到服务端';
+                      }).catch(() => {});
+                    }
+                  })
                   .onClick(() => {
                     MoviePilotRepository.shared().saveDanmakuBinding({
                       server: this.activeVideoReq.server,
@@ -4212,10 +4811,22 @@ export struct NativeMediaPlayerView {
               ForEach([-5000, -1000, -500, 500, 1000, 5000], (delta: number) => {
                 Text(`${delta > 0 ? '+' : ''}${delta / 1000}s`)
                   .fontSize(12)
-                  .fontColor(Color.White)
+                  .fontColor(this.television && this.tvFocusedControl === `dm_sh_${delta}` ? '#0A0C12' : Color.White)
                   .padding({ left: 8, right: 8, top: 6, bottom: 6 })
                   .borderRadius(10)
-                  .backgroundColor('#24FFFFFF')
+                  .backgroundColor(this.television && this.tvFocusedControl === `dm_sh_${delta}` ? Color.White : '#24FFFFFF')
+                  .border({ width: this.television && this.tvFocusedControl === `dm_sh_${delta}` ? 2.5 : 0, color: Color.White })
+                  .accessibilityText(`弹幕时间偏移 ${delta > 0 ? '+' : ''}${delta / 1000} 秒`)
+                  .focusable(this.television)
+                  .onFocus(() => { this.tvFocusedControl = `dm_sh_${delta}`; })
+                  .onBlur(() => { if (this.tvFocusedControl === `dm_sh_${delta}`) { this.tvFocusedControl = ''; } })
+                  .onKeyEvent((e: KeyEvent) => {
+                    if (this.television && this.isTvConfirmKey(e)) {
+                      e.stopPropagation();
+                      this.danmakuShiftMs += delta;
+                      this.rebuildDanmakuTimeline();
+                    }
+                  })
                   .onClick(() => {
                     this.danmakuShiftMs += delta;
                     this.rebuildDanmakuTimeline();
@@ -4625,7 +5236,28 @@ export struct NativeMediaPlayerView {
             Text('从头开始')
               .fontSize(12)
               .fontWeight(FontWeight.Bold)
-              .fontColor(this.accentHex)
+              .fontColor(this.television && this.tvFocusedControl === 'resume_restart' ? '#0A0C12' : this.accentHex)
+              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+              .borderRadius(12)
+              .backgroundColor(this.television && this.tvFocusedControl === 'resume_restart' ? Color.White : '#1FFFFFFF')
+              .border({
+                width: this.television && this.tvFocusedControl === 'resume_restart' ? 2.5 : 0,
+                color: Color.White
+              })
+              .scale({
+                x: this.television && this.tvFocusedControl === 'resume_restart' ? 1.05 : 1.0,
+                y: this.television && this.tvFocusedControl === 'resume_restart' ? 1.05 : 1.0
+              })
+              .accessibilityText('从头开始播放')
+              .focusable(this.television)
+              .onFocus(() => { this.tvFocusedControl = 'resume_restart'; })
+              .onBlur(() => { if (this.tvFocusedControl === 'resume_restart') { this.tvFocusedControl = ''; } })
+              .onKeyEvent((e: KeyEvent) => {
+                if (this.television && this.isTvConfirmKey(e)) {
+                  e.stopPropagation();
+                  this.handleRestartFromBeginning();
+                }
+              })
               .onClick(() => this.handleRestartFromBeginning())
           }
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
@@ -4633,8 +5265,8 @@ export struct NativeMediaPlayerView {
           .backgroundColor('#D9161A26')
           .border({ width: 0.6, color: '#30FFFFFF', radius: 18 })
           .position({
-            left: 18 + this.safeLeftVp,
-            top: Math.max(60, this.safeTopVp + 52)
+            left: (this.television ? 48 : 18) + this.safeLeftVp,
+            top: this.television ? Math.max(82, this.safeTopVp + 74) : Math.max(60, this.safeTopVp + 52)
           })
         }
 
@@ -4671,45 +5303,85 @@ export struct NativeMediaPlayerView {
             Row({ space: 10 }) {
               Text('取消')
                 .fontSize(12)
-                .fontColor('#CCFFFFFF')
-                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                .fontWeight(this.television && this.tvFocusedControl === 'upnext_cancel' ? FontWeight.Bold : FontWeight.Medium)
+                .fontColor(this.television && this.tvFocusedControl === 'upnext_cancel' ? '#0A0C12' : '#CCFFFFFF')
+                .padding({ left: 14, right: 14, top: 7, bottom: 7 })
                 .borderRadius(12)
-                .backgroundColor('#26FFFFFF')
+                .backgroundColor(this.television && this.tvFocusedControl === 'upnext_cancel' ? Color.White : '#26FFFFFF')
+                .border({
+                  width: this.television && this.tvFocusedControl === 'upnext_cancel' ? 2.5 : 0,
+                  color: Color.White
+                })
+                .scale({
+                  x: this.television && this.tvFocusedControl === 'upnext_cancel' ? 1.05 : 1.0,
+                  y: this.television && this.tvFocusedControl === 'upnext_cancel' ? 1.05 : 1.0
+                })
+                .accessibilityText('取消连播下一集')
+                .focusable(this.television)
+                .onFocus(() => { this.tvFocusedControl = 'upnext_cancel'; })
+                .onBlur(() => { if (this.tvFocusedControl === 'upnext_cancel') { this.tvFocusedControl = ''; } })
+                .onKeyEvent((e: KeyEvent) => {
+                  if (this.television && this.isTvConfirmKey(e)) { e.stopPropagation(); this.dismissUpNextCard(); }
+                })
                 .onClick(() => this.dismissUpNextCard())
 
               Text('立即播放')
+                .id('mp_tv_upnext_play')
                 .fontSize(12)
                 .fontWeight(FontWeight.Bold)
-                .fontColor(Color.White)
-                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                .fontColor(this.television && this.tvFocusedControl === 'upnext_play' ? '#0A0C12' : Color.White)
+                .padding({ left: 14, right: 14, top: 7, bottom: 7 })
                 .borderRadius(12)
-                .backgroundColor(this.accentHex)
+                .backgroundColor(this.television && this.tvFocusedControl === 'upnext_play' ? Color.White : this.accentHex)
+                .border({
+                  width: this.television && this.tvFocusedControl === 'upnext_play' ? 2.5 : 0,
+                  color: Color.White
+                })
+                .scale({
+                  x: this.television && this.tvFocusedControl === 'upnext_play' ? 1.05 : 1.0,
+                  y: this.television && this.tvFocusedControl === 'upnext_play' ? 1.05 : 1.0
+                })
+                .accessibilityText('立即播放下一集')
+                .focusable(this.television)
+                .defaultFocus(this.television)
+                .onFocus(() => { this.tvFocusedControl = 'upnext_play'; })
+                .onBlur(() => { if (this.tvFocusedControl === 'upnext_play') { this.tvFocusedControl = ''; } })
+                .onKeyEvent((e: KeyEvent) => {
+                  if (this.television && this.isTvConfirmKey(e)) {
+                    e.stopPropagation();
+                    this.showUpNextCard = false;
+                    this.playNextVideoEpisode();
+                  }
+                })
                 .onClick(() => {
                   this.showUpNextCard = false;
                   this.playNextVideoEpisode();
                 })
             }
           }
-          .width(236)
+          .width(248)
           .alignItems(HorizontalAlign.Start)
           .padding({ left: 14, right: 14, top: 12, bottom: 12 })
           .borderRadius(18)
           .backgroundColor('#E6161B28')
           .border({ width: 0.7, color: '#33FFFFFF', radius: 18 })
           .position({
-            right: 18 + this.safeRightVp,
-            bottom: Math.max(96, this.safeBottomVp + 88)
+            right: (this.television ? 48 : 18) + this.safeRightVp,
+            bottom: this.television ? Math.max(114, this.safeBottomVp + 104) : Math.max(96, this.safeBottomVp + 88)
           })
         }
 
-        // 锁定键位于底部左侧，隐藏其它控制后仍可单击唤出（悬停模式下让位给下半屏控台）。
+        // 锁定键位于底部左侧，隐藏其它控制后仍可单击唤出；悬停模式下若已锁定也始终保留解锁入口。
         if (!this.isHoverSplit() && this.videoReadyForControls && this.controlsVisible) {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r(this.isLocked ? 'sys.symbol.lock_fill' : 'sys.symbol.lock_open_fill'))
               .fontSize(22).fontColor([Color.White])
           }
           .width(44).height(44).padding(0).backgroundColor(Color.Transparent)
-          .position({ left: 16 + this.safeLeftVp, bottom: 10 + this.safeBottomVp })
+          .position({
+            left: (this.television ? 48 : 16) + this.safeLeftVp,
+            bottom: (this.television ? 28 : 10) + this.safeBottomVp
+          })
           .accessibilityText(this.isLocked ? '解锁屏幕控制' : '锁定屏幕控制')
           .onClick(() => this.handleToggleScreenLock())
         }
@@ -4771,7 +5443,9 @@ export struct NativeMediaPlayerView {
         if (this.isHoverSplit()) {
           Column({ space: 10 }) {
             Row({ space: 8 }) {
-              this.videoControlIcon($r('sys.symbol.chevron_backward'), '返回', false, () => this.onClose())
+              if (!this.isLocked) {
+                this.videoControlIcon($r('sys.symbol.chevron_backward'), '返回', false, () => this.onClose())
+              }
               Text(this.displayTitle).fontSize(15).fontWeight(FontWeight.Medium).fontColor(Color.White)
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
               Text('悬停观影')
@@ -4782,6 +5456,14 @@ export struct NativeMediaPlayerView {
                 .borderRadius(9)
                 .backgroundColor('#33317AF7')
               if (this.videoReadyForControls) {
+                this.videoControlIcon(
+                  $r(this.isLocked ? 'sys.symbol.lock_fill' : 'sys.symbol.lock_open_fill'),
+                  this.isLocked ? '解锁屏幕控制' : '锁定屏幕控制',
+                  this.isLocked,
+                  () => this.handleToggleScreenLock()
+                )
+              }
+              if (this.videoReadyForControls && !this.isLocked) {
                 this.videoControlIcon($r('sys.symbol.dual_view_PIP'), '小窗播放', false, () => this.handleStartManualPip(), this.pipSupported)
                 this.videoControlIcon($r('sys.symbol.AI_subtitles'), '字幕', false, () => this.openSheet('subtitles'))
                 this.videoControlIcon($r('sys.symbol.waveform'), '音轨', false, () => this.openSheet('audioTracks'))
@@ -4790,7 +5472,26 @@ export struct NativeMediaPlayerView {
             }
             .width('100%')
 
-            if (this.videoReadyForControls) {
+            if (this.videoReadyForControls && this.isLocked) {
+              Column({ space: 12 }) {
+                Button() {
+                  Row({ space: 8 }) {
+                    SymbolGlyph($r('sys.symbol.lock_fill')).fontSize(18).fontColor([Color.White])
+                    Text('屏幕控制已锁定 · 点按解锁').fontSize(14).fontWeight(FontWeight.Medium).fontColor(Color.White)
+                  }
+                }
+                .height(44)
+                .padding({ left: 20, right: 20 })
+                .borderRadius(22)
+                .backgroundColor(this.accentHex)
+                .accessibilityText('解锁屏幕控制')
+                .onClick(() => this.handleToggleScreenLock())
+              }
+              .width('100%')
+              .layoutWeight(1)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(HorizontalAlign.Center)
+            } else if (this.videoReadyForControls) {
               this.videoTimelineBuilder()
 
               Row({ space: 28 }) {
@@ -4858,7 +5559,12 @@ export struct NativeMediaPlayerView {
               }
             }
             .width('100%')
-            .padding({ left: 16 + this.safeLeftVp, right: 16 + this.safeRightVp, top: Math.max(10, this.safeTopVp + 4), bottom: 10 })
+            .padding({
+              left: (this.television ? 48 : 16) + this.safeLeftVp,
+              right: (this.television ? 48 : 16) + this.safeRightVp,
+              top: this.television ? Math.max(28, this.safeTopVp + 20) : Math.max(10, this.safeTopVp + 4),
+              bottom: 10
+            })
             .linearGradient({ angle: 180, colors: [['#99000000', 0], ['#00000000', 1]] })
 
             if (this.videoReadyForControls) {
@@ -4881,7 +5587,12 @@ export struct NativeMediaPlayerView {
                 }
               }
               .width('100%')
-              .padding({ left: 16 + this.safeLeftVp, right: 16 + this.safeRightVp, top: 10, bottom: 10 + this.safeBottomVp })
+              .padding({
+                left: (this.television ? 48 : 16) + this.safeLeftVp,
+                right: (this.television ? 48 : 16) + this.safeRightVp,
+                top: 10,
+                bottom: (this.television ? 28 : 10) + this.safeBottomVp
+              })
               .linearGradient({ angle: 0, colors: [['#A6000000', 0], ['#00000000', 1]] })
             }
           }
@@ -4936,9 +5647,9 @@ export struct NativeMediaPlayerView {
                 : Math.min(440, Math.max(260, Math.round(this.effectiveAreaHeight() * 0.56)))
             )
             .margin({
-              right: 10 + this.safeRightVp,
-              top: 10 + this.safeTopVp,
-              bottom: 10 + this.safeBottomVp
+              right: (this.television ? 48 : 10) + this.safeRightVp,
+              top: (this.television ? 28 : 10) + this.safeTopVp,
+              bottom: (this.television ? 28 : 10) + this.safeBottomVp
             })
             .borderRadius(18)
             .clip(true)

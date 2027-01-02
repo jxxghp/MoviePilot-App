@@ -3,6 +3,8 @@ import {
   MoviePilotRepository,
   MpStorageFile,
   MpTransferHistoryItem,
+  MpTransferQueueItem,
+  MpOperationOutcome,
   MpStorageConfig,
   MpStorageRecognizeResult,
   storageReference,
@@ -43,6 +45,7 @@ import {
   mpPrimaryText,
   mpSecondaryText,
   mpMutedText,
+  mpOnAccentText,
   harmonyText,
   HarmonyDynamicLight,
   HarmonyBottomNavScrollBridge
@@ -226,6 +229,13 @@ export struct HarmonyLibraryPage {
   @State private showDeleteHistorySheet: boolean = false;
   @State private deletingHistoryItem: MpTransferHistoryItem | null = null;
   @State private deletingHistoryBusy: boolean = false;
+
+  // 整理队列抽屉状态
+  @State private showTransferQueueSheet: boolean = false;
+  @State private transferQueueItems: MpTransferQueueItem[] = [];
+  @State private loadingTransferQueue: boolean = false;
+  @State private transferQueueBusyPath: string = '';
+  @State private transferQueueNotice: string = '';
 
   // 手动识别整理全量弹窗状态
   @State private showTransferSheet: boolean = false;
@@ -486,7 +496,6 @@ export struct HarmonyLibraryPage {
   onInitialModeChanged(): void {
     if (!this.pageActive) { return; }
     this.activeTabIdx = this.initialMode === 'history' ? 1 : 0;
-    this.loadData();
     this.loadData();
   }
 
@@ -1227,6 +1236,12 @@ export struct HarmonyLibraryPage {
       if (!this.matchesDirectoryName(f.name, query)) { return false; }
       if (this.fileFilterId === 'dirs') { return f.type === 'dir'; }
       if (this.fileFilterId === 'files') { return f.type !== 'dir'; }
+      if (this.fileFilterId === 'video') {
+        return f.type !== 'dir' && RustCoreBridge.detectPlayableMediaKind(f.name) === 'video';
+      }
+      if (this.fileFilterId === 'audio') {
+        return f.type !== 'dir' && RustCoreBridge.detectPlayableMediaKind(f.name) === 'audio';
+      }
       return true;
     });
     const mode = this.fileSortId;
@@ -2694,7 +2709,7 @@ export struct HarmonyLibraryPage {
               SymbolGlyph($r('sys.symbol.folder')).fontSize(15).fontColor([Color.White])
             }
             Text(this.t(this.mtSubmitting ? '提交中…' : (this.mtBackground ? '添加到整理队列' : '开始整理')))
-              .fontSize(14).fontWeight(FontWeight.Bold).fontColor(Color.White)
+              .fontSize(14).fontWeight(FontWeight.Bold).fontColor(mpOnAccentText(this.accentHex))
           }
         }
         .layoutWeight(1).height(46).borderRadius(23)
@@ -2703,6 +2718,192 @@ export struct HarmonyLibraryPage {
         .onClick(() => this.runManualTransfer(false))
       }.width('100%')
     }.padding(20).width('100%').height('100%')
+  }
+
+  /** 判断当前顶部提示文案是否属于错误反馈。 */
+  private isNoticeErrorText(text: string): boolean {
+    const s = text.trim();
+    return s.includes('失败') || s.includes('无效') || s.includes('错误') || s.includes('无读取权限') || s.includes('未识别');
+  }
+
+  /** 提取失败整理记录的具体错误原因（优先结构化字段，兼容 rawJson）。 */
+  private historyErrorMessage(h: MpTransferHistoryItem): string {
+    if (h.errmsg && h.errmsg.trim().length > 0) { return h.errmsg.trim(); }
+    if (h.rawJson && h.rawJson.length > 0) {
+      try {
+        const parsed = JSON.parse(h.rawJson) as Record<string, Object>;
+        const msg = parsed['errmsg'];
+        if (typeof msg === 'string' && msg.trim().length > 0) {
+          return msg.trim();
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return '';
+  }
+
+  /** 将当前路径拆分为可逐级跳转的面包屑段。 */
+  private pathBreadcrumbs(): string[][] {
+    const clean = (this.currentPath || '/').replace(/\/+$/, '');
+    const crumbs: string[][] = [[this.t('根目录'), '/']];
+    if (!clean || clean === '/') { return crumbs; }
+    const parts = clean.split('/').filter((p: string) => p.length > 0);
+    let acc = '';
+    for (let i = 0; i < parts.length; i++) {
+      acc = `${acc}/${parts[i]}`;
+      crumbs.push([parts[i], acc]);
+    }
+    return crumbs;
+  }
+
+  /** 跳转到指定祖先目录并刷新列表。 */
+  private navigateToBreadcrumb(targetPath: string): void {
+    const normalized = targetPath.length > 0 ? targetPath : '/';
+    if (normalized === this.currentPath) { return; }
+    this.currentPath = normalized;
+    this.exitSelectionMode();
+    this.syncBackInterceptFlag();
+    this.loadData();
+  }
+
+  /** 打开整理队列抽屉并拉取待整理/运行中任务。 */
+  private async openTransferQueueSheet(): Promise<void> {
+    this.showTransferQueueSheet = true;
+    this.transferQueueNotice = '';
+    await this.refreshTransferQueue();
+  }
+
+  private async refreshTransferQueue(): Promise<void> {
+    this.loadingTransferQueue = true;
+    try {
+      this.transferQueueItems = await MoviePilotRepository.shared().fetchTransferQueue();
+    } catch {
+      this.transferQueueNotice = this.t('拉取整理队列失败');
+    } finally {
+      this.loadingTransferQueue = false;
+    }
+  }
+
+  private async removeQueuedTransfer(item: MpTransferQueueItem): Promise<void> {
+    if (this.transferQueueBusyPath.length > 0) { return; }
+    this.transferQueueBusyPath = item.filePath || item.fileName;
+    const outcome = await MoviePilotRepository.shared().removeTransferQueueItem(item);
+    this.transferQueueBusyPath = '';
+    this.transferQueueNotice = outcome.message;
+    await this.refreshTransferQueue();
+  }
+
+  private confirmClearTransferQueue(): void {
+    this.getUIContext().showAlertDialog({
+      title: this.t('清空整理队列'),
+      message: this.t('确定要取消所有排队中的整理任务并停止正在执行的传输吗？'),
+      autoCancel: true,
+      primaryButton: { value: this.t('取消'), action: () => {} },
+      secondaryButton: {
+        value: this.t('确认清空'),
+        fontColor: '#E84855',
+        action: () => {
+          MoviePilotRepository.shared().clearTransferQueue().then((outcome: MpOperationOutcome) => {
+            this.transferQueueNotice = outcome.message;
+            this.refreshTransferQueue();
+          });
+        }
+      }
+    });
+  }
+
+  @Builder
+  private historyActionMenuBuilder(h: MpTransferHistoryItem) {
+    Menu() {
+      MenuItem({ content: this.t('重新整理') })
+        .onClick(() => { this.openManualTransfer(null, h.id, h.srcStorage, h.title, h.src); })
+      MenuItem({ content: this.t('删除记录') })
+        .contentFontColor('#E84855')
+        .onClick(() => {
+          this.deletingHistoryItem = h;
+          this.showDeleteHistorySheet = true;
+        })
+    }
+  }
+
+  @Builder
+  private transferQueueSheetBuilder() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({
+        title: this.t('整理队列 (%d)', this.transferQueueItems.length),
+        cancelText: this.t('关闭'),
+        actionText: this.transferQueueItems.length > 0 ? this.t('清空') : this.t('刷新'),
+        onCancel: () => { this.showTransferQueueSheet = false; },
+        onAction: () => {
+          if (this.transferQueueItems.length > 0) {
+            this.confirmClearTransferQueue();
+          } else {
+            this.refreshTransferQueue();
+          }
+        }
+      })
+
+      if (this.transferQueueNotice.length > 0) {
+        Text(this.transferQueueNotice)
+          .fontSize(12)
+          .fontColor(this.isNoticeErrorText(this.transferQueueNotice) ? '#FF453A' : '#34C759')
+          .width('100%')
+      }
+
+      if (this.loadingTransferQueue && this.transferQueueItems.length === 0) {
+        Column() { LoadingProgress().width(28).height(28).color(this.accentHex) }
+          .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+      } else if (this.transferQueueItems.length === 0) {
+        Column({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.checkmark_circle')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
+          Text(this.t('当前整理队列为空')).fontSize(14).fontColor(mpSecondaryText(this.isDark))
+        }
+        .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+      } else {
+        Scroll() {
+          Column({ space: 10 }) {
+            ForEach(this.transferQueueItems, (item: MpTransferQueueItem, idx: number) => {
+              CinematicPanel({ panelPadding: 13, cornerRadius: 16 }) {
+                Row({ space: 10 }) {
+                  Column({ space: 4 }) {
+                    Row({ space: 6 }) {
+                      Text(item.mediaTitle)
+                        .fontSize(14).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+                        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                      NativeAdaptiveBadge({
+                        text: item.state === 'running' ? this.t('整理中') : this.t('排队中'),
+                        tintHex: item.state === 'running' ? '#34C759' : this.accentHex
+                      })
+                    }.width('100%')
+                    Text(item.filePath || item.fileName)
+                      .fontSize(11).fontColor(mpSecondaryText(this.isDark))
+                      .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+                    if (item.fileSize > 0) {
+                      Text(`${this.storageTitle(item.storage)} · ${formatByteSize(item.fileSize)}`)
+                        .fontSize(11).fontColor(mpMutedText(this.isDark))
+                    }
+                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+
+                  Button(this.transferQueueBusyPath === (item.filePath || item.fileName) ? '…' : this.t('取消'))
+                    .height(34)
+                    .padding({ left: 12, right: 12 })
+                    .borderRadius(17)
+                    .fontSize(12)
+                    .fontColor('#FF453A')
+                    .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                    .enabled(this.transferQueueBusyPath.length === 0)
+                    .onClick(() => { this.removeQueuedTransfer(item); })
+                }.width('100%').alignItems(VerticalAlign.Center)
+              }
+            }, (item: MpTransferQueueItem, idx: number) => `tq_${idx}_${item.filePath}`)
+          }.padding({ bottom: 24 })
+        }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
+      }
+    }
+    .padding(20)
+    .width('100%')
+    .height('100%')
   }
 
   /** 文件管理和历史标签共用顶栏，目录内容保持现有浏览布局。 */
@@ -2720,8 +2921,9 @@ export struct HarmonyLibraryPage {
         secondaryAccessibility: this.t(this.selectMode ? '全选' : '添加文件夹'),
         trailingSymbol: this.activeTabIdx === 0
           ? (this.selectMode ? 'sys.symbol.xmark' : 'sys.symbol.checkmark_circle_fill')
-          : '',
-        trailingAccessibility: this.t(this.activeTabIdx === 0 ? (this.selectMode ? '退出多选' : '多选') : ''),
+          : 'sys.symbol.list_bullet',
+        trailingAccessibility: this.t(this.activeTabIdx === 0 ? (this.selectMode ? '退出多选' : '多选') : '整理队列'),
+        trailingText: this.activeTabIdx === 1 ? this.t('整理队列') : '',
         onBack: () => {
           if (this.selectMode) {
             this.exitSelectionMode();
@@ -2745,7 +2947,10 @@ export struct HarmonyLibraryPage {
             ? [] : all.map((f: MpStorageFile) => this.fileSelectionKey(f));
         },
         onTrailingClick: () => {
-          if (this.activeTabIdx !== 0) { return; }
+          if (this.activeTabIdx === 1) {
+            this.openTransferQueueSheet();
+            return;
+          }
           if (this.selectMode) {
             this.exitSelectionMode();
           } else {
@@ -2767,7 +2972,11 @@ export struct HarmonyLibraryPage {
       })
 
       if (this.notice.length > 0) {
-        Text(this.notice).fontSize(12).fontColor('#34C759').padding({ left: 16, right: 16 }).width('100%')
+        Text(this.notice)
+          .fontSize(12)
+          .fontColor(this.isNoticeErrorText(this.notice) ? '#FF453A' : '#34C759')
+          .padding({ left: 16, right: 16 })
+          .width('100%')
       }
 
       if (this.activeTabIdx === 0) {
@@ -2792,12 +3001,26 @@ export struct HarmonyLibraryPage {
           .constraintSize({ maxWidth: 150 })
           .bindMenu(this.storageMenuBuilder())
 
-          Text(this.currentPath === '/' ? this.t('根目录') : this.currentPath)
-            .fontSize(12).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .onClick(() => {
-              if (this.currentPath !== '/') { this.navigateUpDirectory(); }
-            })
+          Scroll() {
+            Row({ space: 4 }) {
+              ForEach(this.pathBreadcrumbs(), (crumb: string[], cIdx: number) => {
+                if (cIdx > 0) {
+                  SymbolGlyph($r('sys.symbol.chevron_forward'))
+                    .fontSize(12)
+                    .fontColor([mpMutedText(this.isDark)])
+                }
+                Text(crumb[0])
+                  .fontSize(12)
+                  .fontWeight(cIdx === this.pathBreadcrumbs().length - 1 ? FontWeight.Medium : FontWeight.Regular)
+                  .fontColor(cIdx === this.pathBreadcrumbs().length - 1 ? mpPrimaryText(this.isDark) : this.accentHex)
+                  .padding({ left: 4, right: 4, top: 4, bottom: 4 })
+                  .onClick(() => { this.navigateToBreadcrumb(crumb[1]); })
+              }, (crumb: string[], cIdx: number) => `bc_${cIdx}_${crumb[1]}`)
+            }
+          }
+          .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
+          .scrollBar(BarState.Off)
+          .layoutWeight(1)
 
           Row({ space: 4 }) {
             Text(this.currentFileSortShortLabel())
@@ -2816,6 +3039,20 @@ export struct HarmonyLibraryPage {
           Text(this.t('%d 项', this.sortedFiles().length))
             .fontSize(11).fontColor(mpSecondaryText(this.isDark)).maxLines(1)
         }.width('100%').padding({ left: 16, right: 16 })
+
+        Scroll() {
+          Row({ space: 8 }) {
+            NativeAdaptivePill({ title: this.t('全部'), selected: this.fileFilterId === 'all', onTap: () => { this.fileFilterId = 'all'; } })
+            NativeAdaptivePill({ title: this.t('文件夹'), selected: this.fileFilterId === 'dirs', onTap: () => { this.fileFilterId = 'dirs'; } })
+            NativeAdaptivePill({ title: this.t('文件'), selected: this.fileFilterId === 'files', onTap: () => { this.fileFilterId = 'files'; } })
+            NativeAdaptivePill({ title: this.t('视频'), selected: this.fileFilterId === 'video', onTap: () => { this.fileFilterId = 'video'; } })
+            NativeAdaptivePill({ title: this.t('音频'), selected: this.fileFilterId === 'audio', onTap: () => { this.fileFilterId = 'audio'; } })
+          }
+          .padding({ left: 16, right: 16 })
+        }
+        .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
+        .scrollBar(BarState.Off)
+        .width('100%')
         Row() {
           HarmonyFormSearchBar({
             value: this.fileQuery,
@@ -3090,14 +3327,27 @@ export struct HarmonyLibraryPage {
                           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
                       }.width('100%')
 
+                      if (!h.status && this.historyErrorMessage(h).length > 0) {
+                        Text(this.historyErrorMessage(h))
+                          .fontSize(11)
+                          .fontColor('#FF453A')
+                          .lineHeight(16)
+                          .maxLines(3)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .width('100%')
+                          .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                          .borderRadius(8)
+                          .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                      }
+
                       Row({ space: 8 }) {
                         if (MoviePilotRepository.shared().permissionState.permissions?.library === true && h.status && h.dest.length > 0 && RustCoreBridge.detectPlayableMediaKind(h.dest).length > 0) {
                           Row({ space: 4 }) {
-                            SymbolGlyph($r('sys.symbol.play_fill')).fontSize(12).fontColor([Color.White])
+                            SymbolGlyph($r('sys.symbol.play_fill')).fontSize(12).fontColor([mpOnAccentText(this.accentHex)])
                             Text(this.t(this.playingStoragePath === h.dest ? '缓冲中…' : '播放'))
                               .fontSize(12)
                               .fontWeight(FontWeight.Bold)
-                              .fontColor(Color.White)
+                              .fontColor(mpOnAccentText(this.accentHex))
                           }
                           .padding({ left: 10, right: 11, top: 5, bottom: 5 })
                           .borderRadius(12)
@@ -3117,10 +3367,19 @@ export struct HarmonyLibraryPage {
                         Blank()
 
                         Button({ type: ButtonType.Circle }) {
+                          SymbolGlyph($r('sys.symbol.dot_grid_2x2')).fontSize(16).fontColor([mpPrimaryText(this.isDark)])
+                        }
+                        .width(44)
+                        .height(44)
+                        .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                        .accessibilityText(this.t('更多记录操作'))
+                        .bindMenu(this.historyActionMenuBuilder(h))
+
+                        Button({ type: ButtonType.Circle }) {
                           SymbolGlyph($r('sys.symbol.trash')).fontSize(14).fontColor(['#E84855'])
                         }
-                        .width(32)
-                        .height(32)
+                        .width(44)
+                        .height(44)
                         .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
                         .accessibilityText(this.t('删除整理记录'))
                         .onClick(() => {
@@ -3179,6 +3438,54 @@ export struct HarmonyLibraryPage {
         })
         .layoutWeight(1)
       }
+
+      if (this.activeTabIdx === 0 && this.selectMode && this.selectedFiles().length > 0) {
+        Row({ space: 8 }) {
+          Button(this.t('整理 (%d)', this.selectedFiles().length))
+            .layoutWeight(1)
+            .height(42)
+            .borderRadius(21)
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(mpOnAccentText(this.accentHex))
+            .backgroundColor(this.accentHex)
+            .onClick(() => { this.openBatchManualTransfer(this.selectedFiles()).catch(() => {}); })
+
+          if (this.canBatchRenameFiles(this.selectedFiles())) {
+            Button(this.t('重命名'))
+              .height(42)
+              .padding({ left: 14, right: 14 })
+              .borderRadius(21)
+              .fontSize(13)
+              .fontColor(mpPrimaryText(this.isDark))
+              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+              .onClick(() => { this.openBatchRename(this.selectedFiles()); })
+          }
+
+          Button(this.t('删除'))
+            .height(42)
+            .padding({ left: 14, right: 14 })
+            .borderRadius(21)
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#FF453A')
+            .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+            .onClick(() => { this.beginDelete(this.selectedFiles()); })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: 16 })
+        .backgroundColor(HarmonyThemeColors.overlayFallback(this.isDark))
+        .border({ width: { top: 0.6 }, color: HarmonyThemeColors.borderSubtle(this.isDark) })
+      }
+
+      Blank().width(0).height(0).bindSheet($$this.showTransferQueueSheet, this.transferQueueSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
+        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      }))
 
       Blank().width(0).height(0).bindSheet($$this.showTransferSheet, this.manualTransferSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],

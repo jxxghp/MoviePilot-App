@@ -367,6 +367,7 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
     out['subtitle'] = '打开 MoviePilot 自动同步已启用插件卡片';
     out['kind'] = 'metrics';
     out['accentHex'] = '#317AF7';
+    out['posterUrl'] = '';
     out['updatedAt'] = '';
     out['metricsJson'] = '[]';
     out['itemsJson'] = '[]';
@@ -408,6 +409,7 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
             out['subtitle'] = strField(chosen, 'subtitle', '');
             out['kind'] = strField(chosen, 'kind', 'metrics');
             out['accentHex'] = strField(chosen, 'accentHex', '#317AF7');
+            out['posterUrl'] = strField(chosen, 'posterUrl', strField(chosen, 'imageUrl', ''));
             out['updatedAt'] = strField(chosen, 'updatedAt', '');
             out['metricsJson'] = strField(chosen, 'metricsJson', '[]');
             out['itemsJson'] = strField(chosen, 'itemsJson', '[]');

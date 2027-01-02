@@ -155,9 +155,9 @@ struct TVLibraryView: View {
           } else if let errorMessage {
             TVEmptyStateView(
               icon: "externaldrive.badge.xmark",
-              title: "未能加载片库",
+              title: L10n.text("未能加载片库"),
               message: errorMessage,
-              actionTitle: "重试"
+              actionTitle: L10n.text("重试")
             ) {
               Task { await bootstrap() }
             }
@@ -169,7 +169,7 @@ struct TVLibraryView: View {
           // 1. 继续观看（16:9 宽卡，支持遥控器直达续播）
           if !continueWatching.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
-              TVSectionHeader(title: "继续观看", trailingText: "按播放进度同步")
+              TVSectionHeader(title: L10n.text("继续观看"), trailingText: L10n.text("按播放进度同步"))
               ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 28) {
                   ForEach(continueWatching) { card in
@@ -204,7 +204,7 @@ struct TVLibraryView: View {
           if !favorites.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
               TVSectionHeader(
-                title: "我的收藏",
+                title: L10n.text("我的收藏"),
                 trailingText: "\(TVFormatters.count(favorites.count)) 项"
               )
               ScrollView(.horizontal, showsIndicators: false) {
@@ -228,8 +228,8 @@ struct TVLibraryView: View {
                     }
                   }
                   TVMoreActionCard(
-                    title: "全部收藏",
-                    subtitle: "按类型筛选",
+                    title: L10n.text("全部收藏"),
+                    subtitle: L10n.text("按类型筛选"),
                     icon: "heart.circle",
                     width: 220,
                     height: 196
@@ -247,7 +247,7 @@ struct TVLibraryView: View {
           if !libraries.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
               TVSectionHeader(
-                title: "我的媒体库",
+                title: L10n.text("我的媒体库"),
                 trailingText: TVMediaAPI.displayServer(activeServer)
               )
               ScrollView(.horizontal, showsIndicators: false) {
@@ -276,7 +276,7 @@ struct TVLibraryView: View {
           if !collections.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
               TVSectionHeader(
-                title: "系列合集",
+                title: L10n.text("系列合集"),
                 trailingText: "\(TVFormatters.count(collections.count)) 个合集"
               )
               ScrollView(.horizontal, showsIndicators: false) {
@@ -298,7 +298,7 @@ struct TVLibraryView: View {
                     }
                   }
                   TVMoreActionCard(
-                    title: "全部合集",
+                    title: L10n.text("全部合集"),
                     subtitle: "\(TVFormatters.count(collections.count)) 个",
                     icon: "square.stack.3d.up",
                     width: 220,
@@ -321,7 +321,7 @@ struct TVLibraryView: View {
           } else if !fallbackLatest.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
               TVSectionHeader(
-                title: "最近入库",
+                title: L10n.text("最近入库"),
                 trailingText: "\(TVFormatters.count(fallbackLatest.count)) 项"
               )
               ScrollView(.horizontal, showsIndicators: false) {
@@ -467,7 +467,9 @@ struct TVLibraryView: View {
             }
           } label: {
             Label(
-              isContinueItem ? "继续播放" : (canDirectPlay ? "立即播放" : "查看详情"),
+              isContinueItem
+                ? L10n.text("继续播放")
+                : (canDirectPlay ? L10n.text("立即播放") : L10n.text("查看详情")),
               systemImage: canDirectPlay ? "play.fill" : "info.circle"
             )
           }
@@ -478,7 +480,7 @@ struct TVLibraryView: View {
             Button {
               onOpenDetail(card)
             } label: {
-              Text("详情")
+              Text(L10n.text("详情"))
             }
             .buttonStyle(
               TVPillButtonStyle(variant: .glass, horizontalPadding: 26, verticalPadding: 15))
@@ -488,7 +490,7 @@ struct TVLibraryView: View {
             Button {
               openSubRoute(.browser(libraries.first))
             } label: {
-              Label("浏览片库", systemImage: "square.grid.2x2")
+              Label(L10n.text("浏览片库"), systemImage: "square.grid.2x2")
             }
             .buttonStyle(
               TVPillButtonStyle(variant: .glass, horizontalPadding: 24, verticalPadding: 15))
@@ -498,7 +500,7 @@ struct TVLibraryView: View {
             Button {
               openSubRoute(.collections)
             } label: {
-              Label("合集", systemImage: "square.stack.3d.up")
+              Label(L10n.text("合集"), systemImage: "square.stack.3d.up")
             }
             .buttonStyle(
               TVPillButtonStyle(variant: .glass, horizontalPadding: 22, verticalPadding: 15))
@@ -508,7 +510,7 @@ struct TVLibraryView: View {
             Button {
               openSubRoute(.favorites)
             } label: {
-              Label("收藏", systemImage: "heart")
+              Label(L10n.text("收藏"), systemImage: "heart")
             }
             .buttonStyle(
               TVPillButtonStyle(variant: .glass, horizontalPadding: 22, verticalPadding: 15))
@@ -529,9 +531,9 @@ struct TVLibraryView: View {
         .padding(.top, 178)
       TVEmptyStateView(
         icon: "film.stack",
-        title: "当前媒体库暂无可展示内容",
-        message: "可以切换上方媒体服务器，或在发现页添加订阅等待入库。",
-        actionTitle: "刷新片库"
+        title: L10n.text("当前媒体库暂无可展示内容"),
+        message: L10n.text("可以切换上方媒体服务器，或在发现页添加订阅等待入库。"),
+        actionTitle: L10n.text("刷新片库")
       ) {
         Task { await loadServerContent(activeServer) }
       }
@@ -543,7 +545,7 @@ struct TVLibraryView: View {
       Spacer(minLength: 360)
       HStack(spacing: 14) {
         ProgressView().tint(.white)
-        Text("正在连接媒体库…")
+        Text(L10n.text("正在连接媒体库…"))
           .font(.system(size: 26, weight: .semibold))
           .foregroundStyle(Color.white.opacity(0.76))
       }
@@ -814,7 +816,7 @@ struct TVLibraryBrowserView: View {
           // 顶部一体化 Liquid Glass 遥控器筛选条
           HStack(spacing: 14) {
             Button(action: onBack) {
-              Label("片库", systemImage: "chevron.left")
+              Label(L10n.text("片库"), systemImage: "chevron.left")
             }
             .buttonStyle(
               TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 10))

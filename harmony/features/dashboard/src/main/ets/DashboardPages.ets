@@ -1,8 +1,11 @@
+import { pasteboard } from '@kit.BasicServicesKit';
 import { DownloaderMonitor, DownloaderReadings } from './DownloaderMonitor';
 import {
   MoviePilotRepository,
   NativeHuksStore,
   MpDashboardStats,
+  MpEpisodeFormatRule,
+  MpSystemMonitorMetrics,
   MpPluginDashboardMeta,
   MpCommunityState,
   MpCommunityMedal,
@@ -50,10 +53,12 @@ import {
   HarmonyFormSectionHeader,
   HarmonyFormInputRow,
   HarmonyFormMultilineRow,
+  HarmonyFormToggleRow,
   HarmonyFormSearchBar,
   mpPrimaryText,
   mpSecondaryText,
   mpMutedText,
+  mpOnAccentText,
   HarmonyDynamicLight,
   HarmonyBottomNavScrollBridge
 } from '@moviepilot/design_system';
@@ -156,14 +161,14 @@ const WORD_CATEGORIES: WordCategoryDef[] = [
   {
     id: 'episode_rules',
     label: '剧集规则',
-    settingKey: 'CustomEpisodeRules',
-    title: '自定义剧集识别规则',
-    description: '针对非标准命名的剧集补充季集提取规则，提升连载动画与综艺识别准确率。',
-    placeholder: '每行输入一条剧集识别正则（含命名分组）',
-    inlineHint: '支持正则表达式，可通过分组捕获季数与集数编号',
-    exampleTitle: '配置示例：',
+    settingKey: 'EpisodeFormatRuleTable',
+    title: '集数定位规则表',
+    description: '针对非标准命名的剧集配置结构化集数定位规则（支持启用开关与最小文件体积过滤）。',
+    placeholder: '例如：第(?P<ep>\\d{1,3})话',
+    inlineHint: '支持正则表达式与最小文件体积（MiB）门槛，按顺序依次匹配',
+    exampleTitle: '常用表达式示例：',
     examples: '第(?P<ep>\\d{1,3})话\n\\[(?P<ep>\\d{2,3})\\]\nVol\\.(?P<season>\\d+)\\s*#(?P<ep>\\d+)',
-    guideNote: '仅在内置解析无法提取集数时按顺序补充匹配，不影响常规 S01E01 命名。'
+    guideNote: '对应后端系统设置 EpisodeFormatRuleTable，仅在常规 S01E01 解析无法定位集数时按顺序生效。'
   }
 ];
 
@@ -243,6 +248,13 @@ export struct HarmonyDashboardPage {
   @Prop userLevel: number = 1;
   @Prop serverUrl: string = '';
   @State private stats: MpDashboardStats = EMPTY_DASHBOARD_STATS;
+  @State private sysMetrics: MpSystemMonitorMetrics = {
+    cpuPercent: 0, memoryUsedBytes: 0, memoryTotalBytes: 0, memoryPercent: 0,
+    networkUpBytesPerSec: 0, networkDownBytesPerSec: 0
+  };
+  @State private sysVersion: string = '';
+  @State private sysTimezone: string = '';
+  private monitorPollTimer: number = -1;
   @State private community: MpCommunityState = EMPTY_DASHBOARD_COMMUNITY;
   @State private messages: MpMessageItem[] = [];
   @State private recentItems: MpMediaItem[] = [];
@@ -329,6 +341,7 @@ export struct HarmonyDashboardPage {
     this.dashboardRequest += 1;
     this.pluginRequest += 1;
     this.messageGeneration += 1;
+    this.stopMonitorPolling();
     this.syncRates();
   }
 
@@ -337,6 +350,64 @@ export struct HarmonyDashboardPage {
     const enabled = this.modules.some((m: CustomModulePref): boolean => m.id === 'downloader' && m.enabled);
     this.rateMonitor.update(this.dashboardVisible && this.appForeground, this.resourceSearchEnable && this.canDownload && enabled,
       (value: DownloaderReadings): void => { this.rates = value; });
+    if (this.presentationMode === 'system_monitor' && this.dashboardVisible && this.appForeground && this.isSuperuser) {
+      this.startMonitorPolling();
+    } else {
+      this.stopMonitorPolling();
+    }
+  }
+
+  /** 系统监控页可见时定期轮询 CPU / 内存 / 网络实时遥测。 */
+  private startMonitorPolling(): void {
+    if (this.monitorPollTimer >= 0) { return; }
+    this.pollSystemMonitorMetrics();
+    this.monitorPollTimer = setInterval(() => {
+      if (!this.dashboardMounted || !this.dashboardVisible || !this.appForeground || !this.isSuperuser) {
+        this.stopMonitorPolling();
+        return;
+      }
+      this.pollSystemMonitorMetrics();
+    }, 5000);
+  }
+
+  private stopMonitorPolling(): void {
+    if (this.monitorPollTimer >= 0) {
+      clearInterval(this.monitorPollTimer);
+      this.monitorPollTimer = -1;
+    }
+  }
+
+  private async pollSystemMonitorMetrics(): Promise<void> {
+    try {
+      const m = await MoviePilotRepository.shared().fetchSystemMonitorMetrics();
+      if (!this.dashboardMounted) { return; }
+      this.sysMetrics = m;
+      if (m.memoryUsedBytes > 0 || m.memoryPercent > 0) {
+        this.stats = {
+          movieCount: this.stats.movieCount,
+          tvCount: this.stats.tvCount,
+          episodeCount: this.stats.episodeCount,
+          userCount: this.stats.userCount,
+          musicCount: this.stats.musicCount,
+          movieMonthly: this.stats.movieMonthly,
+          tvMonthly: this.stats.tvMonthly,
+          episodeMonthly: this.stats.episodeMonthly,
+          musicMonthly: this.stats.musicMonthly,
+          storageUsedBytes: this.stats.storageUsedBytes,
+          storageTotalBytes: this.stats.storageTotalBytes,
+          downloadSpeed: this.stats.downloadSpeed,
+          uploadSpeed: this.stats.uploadSpeed,
+          downloadSize: this.stats.downloadSize,
+          uploadSize: this.stats.uploadSize,
+          memoryPercent: m.memoryPercent,
+          memoryUsedBytes: m.memoryUsedBytes,
+          transferCounts: this.stats.transferCounts,
+          scheduleCount: this.stats.scheduleCount
+        };
+      }
+    } catch {
+      // ignore transient telemetry failure
+    }
   }
 
   /** 仅处理新产生的系统消息入口。 */
@@ -595,6 +666,14 @@ export struct HarmonyDashboardPage {
         this.community = res[1];
         this.recentImports = res[2].slice(0, 6);
         this.schedulers = res[3];
+      }
+      if (this.presentationMode === 'system_monitor' && this.isSuperuser) {
+        this.pollSystemMonitorMetrics();
+        repo.fetchSystemEnv().then((envRec: Record<string, Object>) => {
+          if (operation !== this.dashboardRequest || !this.dashboardMounted) { return; }
+          this.sysVersion = typeof envRec['VERSION'] === 'string' ? (envRec['VERSION'] as string) : '';
+          this.sysTimezone = typeof envRec['TZ'] === 'string' ? (envRec['TZ'] as string) : '';
+        }).catch(() => {});
       }
     } catch {
       // 保留当前仪表盘汇总数据。
@@ -1948,6 +2027,14 @@ export struct HarmonyDashboardPage {
         ? this.t('%d 待审批', this.pendingAuthCount)
         : (this.usersCount > 0 ? this.t('%d 位成员', this.usersCount) : this.t('账号与渠道授权'));
       items.push({ id: 'members', routeId: 'members_auth', title: this.t('成员与授权'), subtitle: sub, symbolName: 'sys.symbol.person_2' });
+    } else {
+      items.push({
+        id: 'members',
+        routeId: 'members_auth',
+        title: this.t('渠道授权'),
+        subtitle: this.t('通知与互动通道'),
+        symbolName: 'sys.symbol.person_2'
+      });
     }
     return items;
   }
@@ -2286,6 +2373,65 @@ export struct HarmonyDashboardPage {
     }.width('100%')
   }
 
+  @Builder
+  private systemHostTelemetryCardsBuilder() {
+    Column({ space: 10 }) {
+      Text(this.t('主机实时遥测'))
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(mpPrimaryText(this.isDark))
+        .width('100%')
+
+      Row({ space: 10 }) {
+        Column() {
+          CinematicPanel({ panelPadding: 14, cornerRadius: 18 }) {
+            Column({ space: 8 }) {
+              Row() {
+                Text('CPU').fontSize(12).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
+                Text(`${this.sysMetrics.cpuPercent.toFixed(1)}%`)
+                  .fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+              }.width('100%')
+              Progress({ value: Math.min(100, Math.max(0, this.sysMetrics.cpuPercent)), total: 100, type: ProgressType.Linear })
+                .color(this.sysMetrics.cpuPercent >= 85 ? '#FF453A' : this.accentHex)
+                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+            }.width('100%')
+          }
+        }
+        .layoutWeight(1)
+
+        Column() {
+          CinematicPanel({ panelPadding: 14, cornerRadius: 18 }) {
+            Column({ space: 6 }) {
+              Text(this.t('实时网络')).fontSize(12).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark)).width('100%')
+              Row({ space: 8 }) {
+                Text(`↓ ${formatSpeed(this.sysMetrics.networkDownBytesPerSec)}`)
+                  .fontSize(12).fontWeight(FontWeight.Bold).fontColor('#34C759').maxLines(1)
+                Text(`↑ ${formatSpeed(this.sysMetrics.networkUpBytesPerSec)}`)
+                  .fontSize(12).fontWeight(FontWeight.Bold).fontColor(this.accentHex).maxLines(1)
+              }.width('100%')
+            }.width('100%')
+          }
+        }
+        .layoutWeight(1)
+      }.width('100%')
+
+      CinematicPanel({ panelPadding: 14, cornerRadius: 18 }) {
+        Row({ space: 12 }) {
+          Column({ space: 3 }) {
+            Text(this.t('系统信息')).fontSize(12).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark))
+            Text(this.sysVersion.length > 0 ? `MoviePilot ${this.sysVersion}` : 'MoviePilot Server')
+              .fontSize(14).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+
+          if (this.sysTimezone.length > 0) {
+            NativeAdaptiveBadge({ text: this.sysTimezone, tintHex: this.accentHex })
+          }
+        }.width('100%').alignItems(VerticalAlign.Center)
+      }
+    }.width('100%')
+  }
+
   /** 组合「我的」精简枢纽或独立「系统监控与诊断」页面。 */
   build() {
     Column() {
@@ -2379,6 +2525,9 @@ export struct HarmonyDashboardPage {
                 HarmonyBentoDashboardSkeleton()
               } else {
                 // 系统监控与诊断模式：可编排「系统诊断」与主机监控模块（排除社区勋章/片库统计/最近入库/整理趋势/插件卡片）
+                if (this.isSuperuser) {
+                  this.systemHostTelemetryCardsBuilder()
+                }
                 ForEach(
                   this.visibleDashboardModules().filter((m: CustomModulePref) =>
                     m.id !== 'medals' && m.id !== 'media_stats' && m.id !== 'recent' &&
@@ -2486,6 +2635,40 @@ interface HarmonyNetTestRow {
 const LOG_LEVEL_FILTERS: string[] = ['全部', 'ERROR', 'WARNING', 'INFO', 'DEBUG'];
 const HEALTH_STATUS_FILTERS: string[] = ['全部', '异常', '正常', '未启用'];
 
+/** 实时日志虚拟列表数据源，避免 400 条日志在 3.5s 轮询时整树重建。 */
+class HarmonyLiveLogDataSource implements IDataSource {
+  private items: HarmonyStructuredLogEntry[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number {
+    return this.items.length;
+  }
+
+  getData(index: number): HarmonyStructuredLogEntry {
+    return this.items[index];
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (!this.listeners.includes(listener)) {
+      this.listeners.push(listener);
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const idx = this.listeners.indexOf(listener);
+    if (idx >= 0) {
+      this.listeners.splice(idx, 1);
+    }
+  }
+
+  replaceAll(next: HarmonyStructuredLogEntry[]): void {
+    this.items = next;
+    for (let i = 0; i < this.listeners.length; i++) {
+      this.listeners[i].onDataReloaded();
+    }
+  }
+}
+
 /**
  * 独立单用途系统诊断与捷径页（全面对齐 iOS `NativeDiagnosticsToolsPage`）：
  * - `check`：系统模块逐项自检（进度条 + 4 宫格统计 + 状态筛选 + 单模块重测）
@@ -2511,6 +2694,7 @@ export struct HarmonyDiagnosticsPage {
 
   // 1. 定时服务
   @State private schedulers: MpSchedulerItem[] = [];
+  @State private runningSchedulerIds: string[] = [];
 
   // 2. 系统检查（逐模块自检）
   @State private healthModules: HarmonyHealthModuleRow[] = [];
@@ -2518,12 +2702,15 @@ export struct HarmonyDiagnosticsPage {
   @State private healthProgress: number = 0;
   @State private healthFilterIdx: number = 0; // 0:全部 1:异常 2:正常 3:未启用
 
-  // 3. 实时日志（结构化解析 + 级别筛选 + 跟随轮询）
+  // 3. 实时日志（结构化解析 + 级别筛选 + 跟随轮询 + LazyForEach）
   @State private logEntries: HarmonyStructuredLogEntry[] = [];
+  @State private logFilteredCount: number = 0;
   @State private logFilter: string = '';
   @State private logLevelIdx: number = 0; // 0:全部 1:ERROR 2:WARNING 3:INFO 4:DEBUG
   @State private logFollowing: boolean = true;
   private logPollTimer: number = -1;
+  private logDataSource: HarmonyLiveLogDataSource = new HarmonyLiveLogDataSource();
+  private logListScroller: Scroller = new Scroller();
 
   // 4. 词表管理与识别规则一体化工作台
   @State private activeSection: string = '';
@@ -2531,6 +2718,13 @@ export struct HarmonyDiagnosticsPage {
   @State private wordContent: string = '';
   @State private wordGuideExpanded: boolean = false;
   @State private savingWords: boolean = false;
+  @State private episodeRules: MpEpisodeFormatRule[] = [];
+  @State private showEpisodeRuleSheet: boolean = false;
+  @State private editingEpisodeRuleIdx: number = -1;
+  @State private ruleDraftName: string = '';
+  @State private ruleDraftPattern: string = '';
+  @State private ruleDraftMinSizeMb: string = '0';
+  @State private ruleDraftEnabled: boolean = true;
   private wordDrafts: Map<string, string> = new Map<string, string>();
   private originalIdentifiers: string = '';
 
@@ -2654,6 +2848,9 @@ export struct HarmonyDiagnosticsPage {
   }
 
   private wordLineCount(): number {
+    if (this.activeWordCategory().settingKey === 'EpisodeFormatRuleTable') {
+      return this.episodeRules.length;
+    }
     return this.wordContent.split('\n').filter((s: string) => s.trim().length > 0).length;
   }
 
@@ -2683,11 +2880,15 @@ export struct HarmonyDiagnosticsPage {
     try {
       if (sec === 'words') {
         const category = this.activeWordCategory();
-        const text = await repo.fetchSystemSettingText(category.settingKey);
-        this.wordContent = text;
-        this.wordDrafts.set(category.settingKey, text);
-        if (category.id === 'identifiers') {
-          this.originalIdentifiers = text.split('\n').map((s: string) => s.trim()).filter((s: string) => s.length > 0).join('\n');
+        if (category.settingKey === 'EpisodeFormatRuleTable') {
+          this.episodeRules = await repo.fetchEpisodeFormatRules();
+        } else {
+          const text = await repo.fetchSystemSettingText(category.settingKey);
+          this.wordContent = text;
+          this.wordDrafts.set(category.settingKey, text);
+          if (category.id === 'identifiers') {
+            this.originalIdentifiers = text.split('\n').map((s: string) => s.trim()).filter((s: string) => s.length > 0).join('\n');
+          }
         }
       } else if (sec === 'schedulers') {
         this.schedulers = await repo.fetchSchedulers();
@@ -2930,6 +3131,7 @@ export struct HarmonyDiagnosticsPage {
       const chronologicalLines = await MoviePilotRepository.shared().fetchLiveLogs(400, 'moviepilot.log');
       if (this.disposed) { return; }
       this.logEntries = parseHarmonyStructuredLogs(chronologicalLines).reverse();
+      this.syncFilteredLogs();
     } catch {
       if (!silent) {
         this.notice = '无法读取实时日志，请确认管理员权限与日志文件状态';
@@ -2938,6 +3140,36 @@ export struct HarmonyDiagnosticsPage {
     }
     if (!silent) {
       this.loading = false;
+    }
+  }
+
+  private syncFilteredLogs(): void {
+    const filtered = this.filteredLogEntries();
+    this.logFilteredCount = filtered.length;
+    this.logDataSource.replaceAll(filtered);
+  }
+
+  private async copyFilteredLogsToClipboard(): Promise<void> {
+    const entries = this.filteredLogEntries();
+    if (entries.length === 0) {
+      this.noticeIsError = true;
+      this.notice = '当前没有可复制的日志';
+      return;
+    }
+    const text = entries
+      .map((e: HarmonyStructuredLogEntry) => {
+        const prefix = [e.timestamp, e.level, e.source].filter((p: string) => p.length > 0).join(' ');
+        return prefix.length > 0 ? `[${prefix}] ${e.message}` : e.message;
+      })
+      .join('\n');
+    try {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
+      await pasteboard.getSystemPasteboard().setData(data);
+      this.noticeIsError = false;
+      this.notice = `已复制 ${entries.length} 条筛选日志到剪贴板`;
+    } catch {
+      this.noticeIsError = true;
+      this.notice = '复制到剪贴板失败';
     }
   }
 
@@ -3032,24 +3264,149 @@ export struct HarmonyDiagnosticsPage {
     });
   }
 
+  private openEpisodeRuleEditor(index: number): void {
+    this.editingEpisodeRuleIdx = index;
+    if (index >= 0 && index < this.episodeRules.length) {
+      const r = this.episodeRules[index];
+      this.ruleDraftName = r.name;
+      this.ruleDraftPattern = r.pattern;
+      this.ruleDraftMinSizeMb = String(r.minFileSizeMb);
+      this.ruleDraftEnabled = r.enabled;
+    } else {
+      this.ruleDraftName = '';
+      this.ruleDraftPattern = '';
+      this.ruleDraftMinSizeMb = '0';
+      this.ruleDraftEnabled = true;
+    }
+    this.showEpisodeRuleSheet = true;
+  }
+
+  private commitEpisodeRuleDraft(): void {
+    const name = this.ruleDraftName.trim();
+    const pattern = this.ruleDraftPattern.trim();
+    if (pattern.length === 0) {
+      this.noticeIsError = true;
+      this.notice = '请输入剧集匹配表达式';
+      return;
+    }
+    const parsedMin = Math.max(0, Math.trunc(Number(this.ruleDraftMinSizeMb) || 0));
+    const copy: MpEpisodeFormatRule[] = this.episodeRules.map((r: MpEpisodeFormatRule): MpEpisodeFormatRule => ({
+      name: r.name, enabled: r.enabled, order: r.order, pattern: r.pattern, minFileSizeMb: r.minFileSizeMb
+    }));
+    const nextRule: MpEpisodeFormatRule = {
+      name: name || `规则 ${copy.length + 1}`,
+      enabled: this.ruleDraftEnabled,
+      order: this.editingEpisodeRuleIdx >= 0 ? this.editingEpisodeRuleIdx : copy.length,
+      pattern: pattern,
+      minFileSizeMb: parsedMin
+    };
+    if (this.editingEpisodeRuleIdx >= 0 && this.editingEpisodeRuleIdx < copy.length) {
+      copy[this.editingEpisodeRuleIdx] = nextRule;
+    } else {
+      copy.push(nextRule);
+    }
+    this.episodeRules = copy;
+    this.showEpisodeRuleSheet = false;
+    this.noticeIsError = false;
+    this.notice = '已更新规则草稿，请点击右上角「保存」同步至服务端';
+  }
+
+  private toggleEpisodeRuleEnabled(index: number, enabled: boolean): void {
+    if (index < 0 || index >= this.episodeRules.length) { return; }
+    this.episodeRules = this.episodeRules.map((r: MpEpisodeFormatRule, idx: number): MpEpisodeFormatRule => ({
+      name: r.name,
+      enabled: idx === index ? enabled : r.enabled,
+      order: idx,
+      pattern: r.pattern,
+      minFileSizeMb: r.minFileSizeMb
+    }));
+  }
+
+  private removeEpisodeRule(index: number): void {
+    if (index < 0 || index >= this.episodeRules.length) { return; }
+    this.episodeRules = this.episodeRules
+      .filter((_r: MpEpisodeFormatRule, idx: number) => idx !== index)
+      .map((r: MpEpisodeFormatRule, idx: number): MpEpisodeFormatRule => ({
+        name: r.name, enabled: r.enabled, order: idx, pattern: r.pattern, minFileSizeMb: r.minFileSizeMb
+      }));
+  }
+
   private async saveWords(): Promise<void> {
     if (this.savingWords) { return; }
     this.savingWords = true;
     const cat = this.activeWordCategory();
-    const ok = await MoviePilotRepository.shared().saveSystemSettingText(cat.settingKey, this.wordContent, true);
-    this.savingWords = false;
-    if (ok) {
-      this.wordDrafts.set(cat.settingKey, this.wordContent);
-      if (cat.id === 'identifiers') {
-        this.originalIdentifiers = this.wordContent
-          .split('\n')
-          .map((s: string) => s.trim())
-          .filter((s: string) => s.length > 0)
-          .join('\n');
+    let ok = false;
+    if (cat.settingKey === 'EpisodeFormatRuleTable') {
+      ok = await MoviePilotRepository.shared().saveEpisodeFormatRules(this.episodeRules);
+    } else {
+      ok = await MoviePilotRepository.shared().saveSystemSettingText(cat.settingKey, this.wordContent, true);
+      if (ok) {
+        this.wordDrafts.set(cat.settingKey, this.wordContent);
+        if (cat.id === 'identifiers') {
+          this.originalIdentifiers = this.wordContent
+            .split('\n')
+            .map((s: string) => s.trim())
+            .filter((s: string) => s.length > 0)
+            .join('\n');
+        }
       }
     }
+    this.savingWords = false;
     this.noticeIsError = !ok;
     this.notice = ok ? `已保存「${cat.label}」（共 ${this.wordLineCount()} 条）` : '保存失败，请检查后端状态';
+  }
+
+  @Builder
+  private episodeRuleEditorSheetBuilder() {
+    Column({ space: 14 }) {
+      HarmonySheetHeader({
+        title: this.editingEpisodeRuleIdx >= 0 ? '编辑集数定位规则' : '新增集数定位规则',
+        cancelText: '取消',
+        actionText: '确定',
+        onCancel: () => { this.showEpisodeRuleSheet = false; },
+        onAction: () => { this.commitEpisodeRuleDraft(); }
+      })
+      Scroll() {
+        Column({ space: 12 }) {
+          CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+            Column() {
+              HarmonyFormInputRow({
+                label: '规则名称',
+                value: this.ruleDraftName,
+                placeholder: '例如：动漫中括号集数',
+                onChange: (v: string) => { this.ruleDraftName = v; }
+              })
+              HarmonyFormDivider()
+              HarmonyFormInputRow({
+                label: '匹配表达式',
+                value: this.ruleDraftPattern,
+                placeholder: '例如：\\[(?P<ep>\\d{2,3})\\]',
+                onChange: (v: string) => { this.ruleDraftPattern = v; }
+              })
+              HarmonyFormDivider()
+              HarmonyFormInputRow({
+                label: '最小文件 (MiB)',
+                value: this.ruleDraftMinSizeMb,
+                placeholder: '0 表示不限制',
+                onChange: (v: string) => { this.ruleDraftMinSizeMb = v; }
+              })
+              HarmonyFormDivider()
+              HarmonyFormToggleRow({
+                label: '启用此规则',
+                checked: this.ruleDraftEnabled,
+                onChange: (checked: boolean) => { this.ruleDraftEnabled = checked; }
+              })
+            }.width('100%')
+          }
+        }
+        .padding({ left: 16, right: 16, bottom: 28 })
+      }
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+    }
+    .padding({ top: 14 })
+    .width('100%')
+    .height('100%')
   }
 
   @Builder
@@ -3359,7 +3716,10 @@ export struct HarmonyDiagnosticsPage {
             HarmonyFormSearchBar({
               value: this.logFilter,
               placeholder: '搜索模块、关键词或错误栈…',
-              onChange: (v: string) => { this.logFilter = v; }
+              onChange: (v: string) => {
+                this.logFilter = v;
+                this.syncFilteredLogs();
+              }
             })
           }.layoutWeight(1)
 
@@ -3392,6 +3752,7 @@ export struct HarmonyDiagnosticsPage {
           .onClick(() => {
             this.logFollowing = !this.logFollowing;
             if (this.logFollowing) {
+              try { this.logListScroller.scrollToIndex(0, true); } catch { /* ignore */ }
               this.fetchStructuredLogs(true);
             }
           })
@@ -3407,7 +3768,7 @@ export struct HarmonyDiagnosticsPage {
                   .fontWeight(this.logLevelIdx === idx ? FontWeight.Bold : FontWeight.Medium)
                   .fontColor(
                     this.logLevelIdx === idx
-                      ? Color.White
+                      ? (idx === 0 ? mpOnAccentText(this.accentHex) : Color.White)
                       : (idx === 0 ? mpPrimaryText(this.isDark) : harmonyLogLevelColor(lvl))
                   )
                   .padding({ left: 11, right: 11, top: 6, bottom: 6 })
@@ -3417,7 +3778,10 @@ export struct HarmonyDiagnosticsPage {
                       ? (idx === 0 ? this.accentHex : harmonyLogLevelColor(lvl))
                       : HarmonyThemeColors.chipFill(this.isDark)
                   )
-                  .onClick(() => { this.logLevelIdx = idx; })
+                  .onClick(() => {
+                    this.logLevelIdx = idx;
+                    this.syncFilteredLogs();
+                  })
               }, (lvl: string, idx: number) => `lvl_${idx}_${lvl}`)
             }
           }
@@ -3425,7 +3789,7 @@ export struct HarmonyDiagnosticsPage {
           .scrollBar(BarState.Off)
           .layoutWeight(1)
 
-          Text(`${this.filteredLogEntries().length} 条`)
+          Text(`${this.logFilteredCount} 条`)
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
             .fontColor(mpSecondaryText(this.isDark))
@@ -3435,92 +3799,115 @@ export struct HarmonyDiagnosticsPage {
       .padding({ left: 16, right: 16 })
 
       Refresh({ refreshing: $$this.refreshingSection }) {
-      Scroll() {
-        Column({ space: 8 }) {
-          if (this.loading && this.logEntries.length === 0) {
-            CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-              HarmonySkeletonHost({ loadingLabel: '正在读取实时运行日志' }) {
-                Column({ space: 9 }) {
-                  ForEach([92, 76, 88, 64, 94, 72, 84, 58], (pct: number, idx: number) => {
-                    HarmonySkeletonBlock({
-                      blockWidth: `${pct}%`,
-                      blockHeight: 11.5,
-                      cornerRadius: 4,
-                      tone: idx % 3 === 0 ? 'block' : 'subtle'
-                    })
-                  }, (_pct: number, idx: number) => `log_sk_${idx}`)
-                }
-                .width('100%')
-                .alignItems(HorizontalAlign.Start)
-              }
-            }
-          } else if (this.filteredLogEntries().length === 0) {
-            CinematicPanel({ panelPadding: 22, cornerRadius: 16 }) {
-              Text('暂无匹配的实时日志输出')
-                .fontSize(13)
-                .fontColor(mpSecondaryText(this.isDark))
-                .textAlign(TextAlign.Center)
-                .width('100%')
-            }
-          } else {
-            ForEach(this.filteredLogEntries(), (entry: HarmonyStructuredLogEntry) => {
-              CinematicPanel({ panelPadding: 11, cornerRadius: 14 }) {
-                Column({ space: 5 }) {
-                  Row({ space: 6 }) {
-                    Text(entry.level)
-                      .fontSize(10)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(harmonyLogLevelColor(entry.level))
-                      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                      .borderRadius(6)
-                      .backgroundColor(HarmonyAppearanceStore.withAlpha(
-                        harmonyLogLevelColor(entry.level),
-                        this.isDark ? '28' : '18'
-                      ))
-
-                    if (entry.source.length > 0) {
-                      Text(entry.source)
-                        .fontSize(11)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(mpSecondaryText(this.isDark))
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .layoutWeight(1)
-                    } else {
-                      Blank().layoutWeight(1)
-                    }
-
-                    if (entry.timestamp.length > 0) {
-                      Text(entry.timestamp)
-                        .fontSize(10)
-                        .fontColor(mpSecondaryText(this.isDark))
-                    }
+        if (this.loading && this.logEntries.length === 0) {
+          Scroll() {
+            Column({ space: 8 }) {
+              CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+                HarmonySkeletonHost({ loadingLabel: '正在读取实时运行日志' }) {
+                  Column({ space: 9 }) {
+                    ForEach([92, 76, 88, 64, 94, 72, 84, 58], (pct: number, idx: number) => {
+                      HarmonySkeletonBlock({
+                        blockWidth: `${pct}%`,
+                        blockHeight: 11.5,
+                        cornerRadius: 4,
+                        tone: idx % 3 === 0 ? 'block' : 'subtle'
+                      })
+                    }, (_pct: number, idx: number) => `log_sk_${idx}`)
                   }
                   .width('100%')
-
-                  Text(entry.message)
-                    .fontSize(12)
-                    .fontColor(
-                      entry.level === 'ERROR' || entry.level === 'CRITICAL'
-                        ? '#E84855'
-                        : mpPrimaryText(this.isDark)
-                    )
-                    .lineHeight(18)
-                    .width('100%')
-                    .copyOption(CopyOptions.LocalDevice)
+                  .alignItems(HorizontalAlign.Start)
                 }
-                .alignItems(HorizontalAlign.Start)
-                .width('100%')
+              }
+            }
+            .padding({ left: 16, right: 16, bottom: 44 })
+          }
+          .align(Alignment.Top)
+          .scrollBar(BarState.Off)
+          .width('100%')
+          .height('100%')
+        } else if (this.logFilteredCount === 0) {
+          Scroll() {
+            Column({ space: 8 }) {
+              CinematicPanel({ panelPadding: 22, cornerRadius: 16 }) {
+                Text('暂无匹配的实时日志输出')
+                  .fontSize(13)
+                  .fontColor(mpSecondaryText(this.isDark))
+                  .textAlign(TextAlign.Center)
+                  .width('100%')
+              }
+            }
+            .padding({ left: 16, right: 16, bottom: 44 })
+          }
+          .align(Alignment.Top)
+          .scrollBar(BarState.Off)
+          .width('100%')
+          .height('100%')
+        } else {
+          List({ space: 8, scroller: this.logListScroller }) {
+            LazyForEach(this.logDataSource, (entry: HarmonyStructuredLogEntry) => {
+              ListItem() {
+                CinematicPanel({ panelPadding: 11, cornerRadius: 14 }) {
+                  Column({ space: 5 }) {
+                    Row({ space: 6 }) {
+                      Text(entry.level)
+                        .fontSize(10)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(harmonyLogLevelColor(entry.level))
+                        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                        .borderRadius(6)
+                        .backgroundColor(HarmonyAppearanceStore.withAlpha(
+                          harmonyLogLevelColor(entry.level),
+                          this.isDark ? '28' : '18'
+                        ))
+
+                      if (entry.source.length > 0) {
+                        Text(entry.source)
+                          .fontSize(11)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(mpSecondaryText(this.isDark))
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .layoutWeight(1)
+                      } else {
+                        Blank().layoutWeight(1)
+                      }
+
+                      if (entry.timestamp.length > 0) {
+                        Text(entry.timestamp)
+                          .fontSize(10)
+                          .fontColor(mpSecondaryText(this.isDark))
+                      }
+                    }
+                    .width('100%')
+
+                    Text(entry.message)
+                      .fontSize(12)
+                      .fontColor(
+                        entry.level === 'ERROR' || entry.level === 'CRITICAL'
+                          ? '#E84855'
+                          : mpPrimaryText(this.isDark)
+                      )
+                      .lineHeight(18)
+                      .width('100%')
+                      .copyOption(CopyOptions.LocalDevice)
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .width('100%')
+                }
               }
             }, (entry: HarmonyStructuredLogEntry) => `slog_${entry.id}_${entry.level}`)
           }
+          .cachedCount(12)
+          .padding({ left: 16, right: 16, bottom: 44 })
+          .scrollBar(BarState.Off)
+          .width('100%')
+          .height('100%')
+          .onScrollIndex((start: number) => {
+            if (start > 0 && this.logFollowing) {
+              this.logFollowing = false;
+            }
+          })
         }
-        .padding({ left: 16, right: 16, bottom: 44 })
-      }
-      .align(Alignment.Top)
-      .scrollBar(BarState.Off)
-      .width('100%')
-      .height('100%')
       }
       .onRefreshing(() => {
         this.loadCurrentSection().finally(() => {
@@ -3974,6 +4361,15 @@ export struct HarmonyDiagnosticsPage {
           onBack: () => this.onBack(),
           onTrailingClick: () => this.saveWords()
         })
+      } else if (this.currentSection() === 'logs') {
+        NativeBackHeader({
+          contentMaxWidth: 820,
+          title: this.pageTitle(),
+          trailingText: '复制',
+          trailingPrimary: false,
+          onBack: () => this.onBack(),
+          onTrailingClick: () => { this.copyFilteredLogsToClipboard(); }
+        })
       } else if (this.currentSection() === 'recognize' &&
         (this.recTitle.length > 0 || this.recSubtitle.length > 0 || this.recResult !== null || this.ruleTestResult !== null)) {
         NativeBackHeader({
@@ -4098,6 +4494,78 @@ export struct HarmonyDiagnosticsPage {
                       .padding(16)
                       .alignItems(HorizontalAlign.Start)
                     }
+                  } else if (this.activeWordCategory().settingKey === 'EpisodeFormatRuleTable') {
+                    Column({ space: 10 }) {
+                      if (this.episodeRules.length === 0) {
+                        Text('暂无集数定位规则，点击下方按钮新增。')
+                          .fontSize(13)
+                          .fontColor(mpSecondaryText(this.isDark))
+                          .width('100%')
+                          .textAlign(TextAlign.Center)
+                          .padding({ top: 18, bottom: 10 })
+                      } else {
+                        ForEach(this.episodeRules, (rule: MpEpisodeFormatRule, idx: number) => {
+                          if (idx > 0) {
+                            HarmonyFormDivider()
+                          }
+                          Row({ space: 10 }) {
+                            Column({ space: 4 }) {
+                              Row({ space: 6 }) {
+                                Text(rule.name || `规则 ${idx + 1}`)
+                                  .fontSize(14)
+                                  .fontWeight(FontWeight.Medium)
+                                  .fontColor(mpPrimaryText(this.isDark))
+                                  .maxLines(1)
+                                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                                if (rule.minFileSizeMb > 0) {
+                                  NativeAdaptiveBadge({ text: `>= ${rule.minFileSizeMb} MiB`, tintHex: this.accentHex })
+                                }
+                              }
+                              Text(rule.pattern)
+                                .fontSize(12)
+                                .fontColor(mpSecondaryText(this.isDark))
+                                .maxLines(2)
+                                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                            }
+                            .alignItems(HorizontalAlign.Start)
+                            .layoutWeight(1)
+                            .onClick(() => { this.openEpisodeRuleEditor(idx); })
+
+                            Toggle({ type: ToggleType.Switch, isOn: rule.enabled })
+                              .selectedColor(this.accentHex)
+                              .onChange((checked: boolean) => { this.toggleEpisodeRuleEnabled(idx, checked); })
+
+                            Button() {
+                              SymbolGlyph($r('sys.symbol.trash')).fontSize(16).fontColor(['#FF453A'])
+                            }
+                            .width(40)
+                            .height(40)
+                            .borderRadius(12)
+                            .backgroundColor(HarmonyAppearanceStore.withAlpha('#FF453A', this.isDark ? '22' : '14'))
+                            .accessibilityText(`删除规则 ${rule.name}`)
+                            .onClick(() => { this.removeEpisodeRule(idx); })
+                          }
+                          .width('100%')
+                          .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+                          .alignItems(VerticalAlign.Center)
+                        }, (rule: MpEpisodeFormatRule, idx: number) => `eprule_${idx}_${rule.name}_${rule.pattern}_${rule.enabled}_${rule.minFileSizeMb}`)
+                      }
+
+                      Row() {
+                        Button('+ 新增集数定位规则')
+                          .width('100%')
+                          .height(42)
+                          .borderRadius(14)
+                          .fontSize(14)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(mpOnAccentText(this.accentHex))
+                          .backgroundColor(this.accentHex)
+                          .onClick(() => { this.openEpisodeRuleEditor(-1); })
+                      }
+                      .width('100%')
+                      .padding({ left: 16, right: 16, top: 4, bottom: 14 })
+                    }
+                    .width('100%')
                   } else {
                     HarmonyFormMultilineRow({
                       label: '词表内容',
@@ -4329,15 +4797,30 @@ export struct HarmonyDiagnosticsPage {
                       Text(s.name).fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
                       Text(`${s.provider} · 下次 ${s.nextRun || '等待调度'}`).fontSize(12).fontColor(mpSecondaryText(this.isDark))
                     }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                    Button('运行')
-                      .height(32).padding({ left: 12, right: 12 }).borderRadius(16)
+                    Button(this.runningSchedulerIds.includes(s.id) ? '运行中…' : '运行')
+                      .height(34).padding({ left: 12, right: 12 }).borderRadius(17)
                       .fontSize(12).fontWeight(FontWeight.Medium)
                       .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '2C' : '1A'))
                       .fontColor(this.accentHex)
+                      .enabled(!this.runningSchedulerIds.includes(s.id))
+                      .opacity(this.runningSchedulerIds.includes(s.id) ? 0.6 : 1.0)
                       .onClick(async () => {
-                        const ok = await MoviePilotRepository.shared().runScheduler(s.id);
-                        this.noticeIsError = !ok;
-                        this.notice = ok ? `已触发定时任务「${s.name}」` : '触发失败';
+                        if (this.runningSchedulerIds.includes(s.id)) { return; }
+                        this.runningSchedulerIds = this.runningSchedulerIds.concat([s.id]);
+                        try {
+                          const ok = await MoviePilotRepository.shared().runScheduler(s.id);
+                          if (!this.disposed) {
+                            this.noticeIsError = !ok;
+                            this.notice = ok ? `已触发定时任务「${s.name}」` : '触发失败';
+                          }
+                        } catch {
+                          if (!this.disposed) {
+                            this.noticeIsError = true;
+                            this.notice = '触发失败';
+                          }
+                        } finally {
+                          this.runningSchedulerIds = this.runningSchedulerIds.filter((id: string) => id !== s.id);
+                        }
                       })
                   }.width('100%')
                 }
@@ -4374,6 +4857,15 @@ export struct HarmonyDiagnosticsPage {
           .layoutWeight(1)
         }
       }
+
+      Blank().width(0).height(0).bindSheet($$this.showEpisodeRuleSheet, this.episodeRuleEditorSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
+        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      }))
     }
     .width('100%')
     .height('100%')

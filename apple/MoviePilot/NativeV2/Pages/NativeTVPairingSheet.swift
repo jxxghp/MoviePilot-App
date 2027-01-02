@@ -4,7 +4,7 @@ import MoviePilotSession
 import SwiftUI
 import UIKit
 
-/// 手机端「扫一扫配对 Apple TV」免密授权半模态：
+/// 手机端「扫一扫配对电视端」免密授权半模态：
 /// 复用 `PluginScanCameraDriver` 扫描电视端局域网配对二维码，核对地址与 6 位配对码后，
 /// 经用户明确确认通过 `NativeSession.authorizeTVPairing` 一键免密授权。
 @MainActor
@@ -46,7 +46,7 @@ struct NativeTVPairingSheet: View {
             case .requestingPermission:
               VStack(spacing: 14) {
                 ProgressView()
-                Text("正在准备相机…")
+                Text(L10n.text("正在准备相机…"))
                   .font(.subheadline)
                   .foregroundStyle(.secondary)
               }
@@ -58,14 +58,14 @@ struct NativeTVPairingSheet: View {
             case .permissionDenied:
               cameraFallbackCard(
                 icon: "camera.fill",
-                title: "未获得相机权限",
-                message: "请在系统设置中允许 MoviePilot 访问相机，或粘贴电视配对链接完成授权。"
+                title: L10n.text("未获得相机权限"),
+                message: L10n.text("请在系统设置中允许 MoviePilot 访问相机，或粘贴电视配对链接完成授权。")
               )
 
             case .cameraUnavailable(let reason):
               cameraFallbackCard(
-                icon: "appletv.fill",
-                title: "当前设备无可用相机",
+                icon: "tv.fill",
+                title: L10n.text("当前设备无可用相机"),
                 message: reason
               )
 
@@ -83,11 +83,11 @@ struct NativeTVPairingSheet: View {
           .padding(.vertical, 18)
         }
       }
-      .navigationTitle("连接电视端")
+      .navigationTitle(L10n.text("连接电视端"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("关闭") { dismiss() }
+          Button(L10n.text("关闭")) { dismiss() }
         }
       }
     }
@@ -121,9 +121,9 @@ struct NativeTVPairingSheet: View {
       }
 
       VStack(spacing: 6) {
-        Text("对准 Apple TV 屏幕上的配对二维码")
+        Text(L10n.text("对准电视端屏幕上的配对二维码"))
           .font(.headline)
-        Text("扫码后将弹窗确认，不会在未确认前发送任何登录信息。")
+        Text(L10n.text("扫码后将弹窗确认，不会在未确认前发送任何登录信息。"))
           .font(.footnote)
           .foregroundStyle(.secondary)
           .multilineTextAlignment(.center)
@@ -136,7 +136,9 @@ struct NativeTVPairingSheet: View {
           .padding(.horizontal, 14)
           .padding(.vertical, 10)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .background(NativeTheme.danger.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+          .background(
+            NativeTheme.danger.opacity(0.14),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
       }
 
       manualEntryDisclosure
@@ -161,7 +163,7 @@ struct NativeTVPairingSheet: View {
       .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
 
       if case .permissionDenied = stage {
-        Button("前往系统设置开启相机") {
+        Button(L10n.text("前往系统设置开启相机")) {
           if let url = URL(string: UIApplication.openSettingsURLString) {
             UIApplication.shared.open(url)
           }
@@ -179,9 +181,12 @@ struct NativeTVPairingSheet: View {
       Button {
         withAnimation(.easeInOut(duration: 0.2)) { showManualInput.toggle() }
       } label: {
-        Label(showManualInput ? "收起手动粘贴链接" : "无法扫码？手动粘贴配对链接", systemImage: "link")
-          .font(.subheadline.weight(.medium))
-          .foregroundStyle(appearance.accentColor)
+        Label(
+          showManualInput ? L10n.text("收起手动粘贴链接") : L10n.text("无法扫码？手动粘贴配对链接"),
+          systemImage: "link"
+        )
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(appearance.accentColor)
       }
       if showManualInput {
         manualEntrySection
@@ -202,7 +207,7 @@ struct NativeTVPairingSheet: View {
       Button {
         handleScannedPayload(manualLinkInput)
       } label: {
-        Text("识别配对链接")
+        Text(L10n.text("识别配对链接"))
           .font(.subheadline.weight(.semibold))
           .frame(maxWidth: .infinity)
           .padding(.vertical, 12)
@@ -222,28 +227,28 @@ struct NativeTVPairingSheet: View {
           Circle()
             .fill(appearance.accentColor.opacity(0.18))
             .frame(width: 72, height: 72)
-          Image(systemName: "appletv.fill")
+          Image(systemName: "tv.fill")
             .font(.system(size: 32, weight: .semibold))
             .foregroundStyle(appearance.accentColor)
         }
-        Text("授权登录 Apple TV")
+        Text(L10n.text("授权登录电视端"))
           .font(.title3.weight(.bold))
-        Text("请核对以下信息与电视屏幕一致，确认后将使用当前登录凭据为 Apple TV 免密登录。")
+        Text(L10n.text("请核对以下信息与电视屏幕一致，确认后将使用当前登录凭据为电视端免密登录。"))
           .font(.footnote)
           .foregroundStyle(.secondary)
           .multilineTextAlignment(.center)
       }
 
       VStack(spacing: 0) {
-        infoRow(title: "Apple TV 地址", value: target.displayEndpoint, monospaced: true)
+        infoRow(title: L10n.text("电视端地址"), value: target.displayEndpoint, monospaced: true)
         if let code = target.displayCode {
           Divider().padding(.leading, 16)
-          infoRow(title: "屏幕配对码", value: code, monospaced: true, highlighted: true)
+          infoRow(title: L10n.text("屏幕配对码"), value: code, monospaced: true, highlighted: true)
         }
         Divider().padding(.leading, 16)
-        infoRow(title: "授权服务", value: serverDisplayHost)
+        infoRow(title: L10n.text("授权服务"), value: serverDisplayHost)
         Divider().padding(.leading, 16)
-        infoRow(title: "登录账号", value: snapshot.user.name)
+        infoRow(title: L10n.text("登录账号"), value: snapshot.user.name)
       }
       .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
 
@@ -254,7 +259,9 @@ struct NativeTVPairingSheet: View {
           .padding(.horizontal, 14)
           .padding(.vertical, 10)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .background(NativeTheme.danger.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+          .background(
+            NativeTheme.danger.opacity(0.14),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
       }
 
       VStack(spacing: 12) {
@@ -265,7 +272,7 @@ struct NativeTVPairingSheet: View {
             if isSubmitting {
               ProgressView().tint(.white)
             }
-            Text(isSubmitting ? "正在授权 Apple TV…" : "确认免密授权")
+            Text(isSubmitting ? L10n.text("正在授权电视端…") : L10n.text("确认免密授权"))
               .font(.headline)
           }
           .frame(maxWidth: .infinity)
@@ -275,7 +282,7 @@ struct NativeTVPairingSheet: View {
         .tint(appearance.accentColor)
         .disabled(isSubmitting)
 
-        Button("重新扫描") {
+        Button(L10n.text("重新扫描")) {
           submitErrorMessage = nil
           scanErrorMessage = nil
           Task { await prepareCameraPermission() }
@@ -302,18 +309,23 @@ struct NativeTVPairingSheet: View {
       .padding(.top, 20)
 
       VStack(spacing: 8) {
-        Text("已授权 Apple TV 登录")
+        Text(L10n.text("已授权电视端登录"))
           .font(.title3.weight(.bold))
-        Text("Apple TV（\(target.displayEndpoint)）将在数秒内自动进入影院首页。")
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
-          .multilineTextAlignment(.center)
+        Text(
+          String(
+            format: L10n.text("电视端（%@）将在数秒内自动进入影院首页。"),
+            target.displayEndpoint
+          )
+        )
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
       }
 
       Button {
         dismiss()
       } label: {
-        Text("完成")
+        Text(L10n.text("完成"))
           .font(.headline)
           .frame(maxWidth: .infinity)
           .padding(.vertical, 14)
@@ -337,7 +349,8 @@ struct NativeTVPairingSheet: View {
         .font(
           highlighted
             ? .headline.monospaced()
-            : (monospaced ? .subheadline.monospaced().weight(.semibold) : .subheadline.weight(.semibold))
+            : (monospaced
+              ? .subheadline.monospaced().weight(.semibold) : .subheadline.weight(.semibold))
         )
         .foregroundStyle(highlighted ? appearance.accentColor : .primary)
         .lineLimit(1)
@@ -351,7 +364,7 @@ struct NativeTVPairingSheet: View {
 
   private func prepareCameraPermission() async {
     #if targetEnvironment(simulator)
-      stage = .cameraUnavailable("模拟器不含物理摄像头，请粘贴 Apple TV 配对链接进行测试。")
+      stage = .cameraUnavailable(L10n.text("模拟器不含物理摄像头，请粘贴电视端配对链接进行测试。"))
       return
     #else
       switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -370,7 +383,7 @@ struct NativeTVPairingSheet: View {
 
   private func handleScannedPayload(_ raw: String) {
     guard let target = TVPairingTarget.parse(raw) else {
-      scanErrorMessage = "未识别为有效的局域网 Apple TV 配对二维码，请对准电视端二维码重试。"
+      scanErrorMessage = L10n.text("未识别为有效的局域网电视端配对二维码，请对准电视端二维码重试。")
       return
     }
     scanErrorMessage = nil

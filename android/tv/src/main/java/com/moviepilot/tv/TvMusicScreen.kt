@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -42,6 +44,9 @@ fun TvMusicScreen(
     cache: TvSessionTabCache? = null,
     onBackdropChanged: (String?) -> Unit,
     onPlayAudioTrack: (MediaPlaybackRequest) -> Unit,
+    minimizedAudio: MediaPlaybackRequest? = null,
+    onResumeMinimizedAudio: (() -> Unit)? = null,
+    onStopMinimizedAudio: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val cached = remember(cache) { cache?.music }
@@ -102,7 +107,9 @@ fun TvMusicScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier.padding(horizontal = 48.dp, vertical = 6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 48.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -114,6 +121,14 @@ fun TvMusicScreen(
             )
             if (!statusTip.isNullOrBlank()) {
                 TvMetaPill(statusTip!!, highlight = true)
+            }
+            Spacer(Modifier.weight(1f))
+            if (minimizedAudio != null && onResumeMinimizedAudio != null) {
+                TvMiniAudioCapsule(
+                    request = minimizedAudio,
+                    onResume = onResumeMinimizedAudio,
+                    onStop = onStopMinimizedAudio,
+                )
             }
         }
 

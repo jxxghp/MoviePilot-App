@@ -63,11 +63,13 @@ class RoutePermissionTest {
         assertNull(checkRoutePermission(AppRoute.Users, PermissionsFfi(false, false, false, false, true, true, true, emptyMap())))
     }
 
-    /** 非超级管理员即使无任何业务子权限，也可进入设置与个人媒体服务器账号绑定，而实例级媒体服务器配置仍受保护。 */
+    /** 非超级管理员即使无任何业务子权限，也可进入设置、个人媒体服务器账号绑定及个人渠道授权页，而实例级媒体服务器与成员管理仍受保护。 */
     @Test fun nonAdminCanAccessSettingsAndPersonalMediaServerAccountBindings() {
         val memberPermissions = PermissionsFfi(false, false, false, false, false, false, false, emptyMap())
         assertNull(checkRoutePermission(AppRoute.SettingsHub, memberPermissions))
         assertNull(checkRoutePermission(AppRoute.MediaServerAccountBindings, memberPermissions))
+        assertNull(checkRoutePermission(AppRoute.MembersAndAuth(initialTab = 1), memberPermissions))
+        assertNotNull(checkRoutePermission(AppRoute.Users, memberPermissions))
         assertNotNull(checkRoutePermission(AppRoute.MediaServersSettings, memberPermissions))
     }
 

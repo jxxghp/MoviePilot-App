@@ -118,6 +118,10 @@ struct NativeV2MainShell: View {
   @State private var isLegacyTabBarCollapsed = false
   @State private var legacyTabScrollResetToken = 0
   @State private var legacyTabManualExpandToken = 0
+  @State private var discoverScrollToTopToken = 0
+  @State private var libraryScrollToTopToken = 0
+  @State private var subscriptionsScrollToTopToken = 0
+  @State private var mineScrollToTopToken = 0
 
   /// 首次进入发现页前保持与系统 LaunchScreen 一致的居中 Logo 启动屏，彻底消除首屏加载空窗与浮动控件闪烁。
   private var showsLaunchSplash: Bool {
@@ -177,7 +181,7 @@ struct NativeV2MainShell: View {
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .zIndex(40)
         }
-        if canLibrary, policyStore.isMusicEnabled, let miniMusic = playbackLauncher.miniMusicState {
+        if isMiniMusicBarVisible, let miniMusic = playbackLauncher.miniMusicState {
           floatingMiniMusicBar(miniMusic)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .zIndex(45)
@@ -198,9 +202,10 @@ struct NativeV2MainShell: View {
             petStore: petStore,
             isVisible: !showsMessagesSheet && !showsPetPickerSheet && !showsModuleSheet
               && restoredCapsuleSheetTarget == nil && deepLinkPluginTarget == nil
-              && quickSubscribeEditorTarget == nil,
+              && quickSubscribeEditorTarget == nil && !isMascotHiddenForCurrentRoute,
             panelOpen: showsAgentSheet,
-            dockVisible: !NativeDeviceLayout.isIPad && !usesDuoSideOperationBar,
+            dockVisible: isMascotDockVisible,
+            miniMusicVisible: isMiniMusicBarVisible,
             thinking: NativeAgentChatStore.shared(for: session).isSending,
             onOpenAgent: { draft in
               guard snapshot.user.allows(.init(category: .agent)), petStore.isAgentEnabled else {
@@ -899,7 +904,91 @@ struct NativeV2MainShell: View {
     )
   }
 
-  /// 主标签选择绑定：切换主标签时重置跨栈动态主按钮，二次点击当前标签退回栈根。
+  /// 当前是否显示悬浮迷你音乐控制条。
+  private var isMiniMusicBarVisible: Bool {
+    canLibrary && policyStore.isMusicEnabled && playbackLauncher.miniMusicState != nil
+  }
+
+  /// 当前悬浮智能助手是否需要避让底部标签栏。
+  private var isMascotDockVisible: Bool {
+    !NativeDeviceLayout.isIPad && !usesDuoSideOperationBar && !currentTabHidesBottomBar
+  }
+
+  /// 当前顶层工作台路由是否属于智能对话、消息或全屏交互页（自动隐藏悬浮助手以免遮挡输入与画布）。
+  private var isMascotHiddenForCurrentRoute: Bool {
+    let topWorkspace: NativeWorkspaceDestination? = {
+      switch selectedTab {
+      case .discover:
+        if case .workspace(let dest) = discoverPath.last { return dest }
+        return nil
+      case .library:
+        if case .workspace(let dest) = libraryPath.last { return dest }
+        return nil
+      case .subscriptions:
+        return subscriptionsPath.last
+      case .mine:
+        return minePath.last
+      case .search:
+        return nil
+      case .sidebarWorkspace(let dest):
+        return dest
+      }
+    }()
+    switch topWorkspace {
+    case .agent, .messages:
+      return true
+    default:
+      return false
+    }
+  }
+
+  /// 悬浮迷你音乐条可见时为列表与详情底部注入安全区避让高度，防止末行内容被遮挡。
+  @ViewBuilder
+  private var miniMusicSafeAreaSpacer: some View {
+    if isMiniMusicBarVisible {
+      Color.clear
+        .frame(height: 68)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+  }
+
+  /// 响应重复点击当前激活根标签：存在二级栈时退回栈根，已在栈根时平滑滚回顶部。
+  private func handleRootTabReselect(_ tab: Page) {
+    dynamicActionCenter.reset()
+    switch tab {
+    case .discover:
+      if !discoverPath.isEmpty {
+        discoverPath = []
+      } else {
+        discoverScrollToTopToken &+= 1
+      }
+    case .library:
+      if !libraryPath.isEmpty {
+        libraryPath = []
+      } else {
+        libraryScrollToTopToken &+= 1
+      }
+    case .subscriptions:
+      if !subscriptionsPath.isEmpty {
+        subscriptionsPath = []
+      } else {
+        subscriptionsScrollToTopToken &+= 1
+      }
+    case .mine:
+      if !minePath.isEmpty {
+        minePath = []
+      } else {
+        mineScrollToTopToken &+= 1
+      }
+    case .search:
+      searchPath = []
+    case .sidebarWorkspace:
+      break
+    }
+  }
+
+  /// 主标签选择绑定：切换主标签时重置跨栈动态主按钮，二次点击当前标签退回栈根或平滑滚回顶部。
   private var tabSelection: Binding<Page> {
     Binding(
       get: { selectedTab },
@@ -909,21 +998,7 @@ struct NativeV2MainShell: View {
           return
         }
         if next == selectedTab {
-          dynamicActionCenter.reset()
-          switch next {
-          case .discover:
-            discoverPath = []
-          case .library:
-            libraryPath = []
-          case .subscriptions:
-            subscriptionsPath = []
-          case .mine:
-            minePath = []
-          case .search:
-            searchPath = []
-          case .sidebarWorkspace:
-            break
-          }
+          handleRootTabReselect(next)
         } else {
           dynamicActionCenter.reset()
           selectedTab = next
@@ -931,14 +1006,14 @@ struct NativeV2MainShell: View {
       })
   }
 
-  /// 拦截 iPhone 上右下角动态自定义按钮的点击；不再拦截重复点击主标签，iOS 26 以下同步隐藏系统灰底标签栏。
+  /// 拦截 iPhone 上重复点击当前主标签（回栈根/滚回顶部）与右下角动态自定义按钮的点击；iOS 26 以下同步隐藏系统灰底标签栏。
   @ViewBuilder
   private var tabReselectInterceptor: some View {
     if !usesDuoSideOperationBar && !NativeDeviceLayout.isIPad {
       NativeTabBarReselectInterceptor(
         hidesSystemTabBar: usesLegacyFloatingTabBar,
-        shouldInterceptReselect: { false },
-        onReselect: {},
+        shouldInterceptReselect: { true },
+        onReselect: { handleRootTabReselect(selectedTab) },
         shouldInterceptTrailingTab: { hasTrailingCustomAction },
         onSelectTrailingTab: { triggerTrailingCustomAction() }
       )
@@ -1120,26 +1195,13 @@ struct NativeV2MainShell: View {
     .accessibilityIdentifier(id)
   }
 
-  /// iPhone Duo 侧边操作区切换根入口：再次点击当前已激活入口时重置其导航栈，不弹出任何溢出菜单。
+  /// iPhone Duo 侧边操作区切换根入口：再次点击当前已激活入口时重置其导航栈或滚回顶部，不弹出任何溢出菜单。
   private func selectDuoRootTab(_ target: Page) {
-    dynamicActionCenter.reset()
     if target == selectedTab {
-      switch target {
-      case .discover:
-        discoverPath = []
-      case .library:
-        libraryPath = []
-      case .subscriptions:
-        subscriptionsPath = []
-      case .mine:
-        minePath = []
-      case .search:
-        searchPath = []
-      case .sidebarWorkspace:
-        break
-      }
+      handleRootTabReselect(target)
       return
     }
+    dynamicActionCenter.reset()
     selectedTab = target
   }
 
@@ -1583,9 +1645,11 @@ struct NativeV2MainShell: View {
         },
         loadingRailIDs: loadingRailIDs,
         zoomNamespace: libraryZoomNamespace,
+        scrollToTopToken: libraryScrollToTopToken,
         onRefresh: { await loadLibraryHome(forceRefresh: true) },
         onRetry: { libraryAttempt += 1 }
       )
+      .safeAreaInset(edge: .bottom, spacing: 0) { miniMusicSafeAreaSpacer }
       .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
       .nativeDuoPrefersToolbarItems()
       .toolbar {
@@ -1595,6 +1659,7 @@ struct NativeV2MainShell: View {
       }
       .navigationDestination(for: NativeMediaDestination.self) { destination in
         mediaDestinationView(destination, preferMusicSeeds: false)
+          .safeAreaInset(edge: .bottom, spacing: 0) { miniMusicSafeAreaSpacer }
           .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
           .nativeMediaZoomDestination(sourceID: destination.zoomSourceID, in: libraryZoomNamespace)
       }
@@ -1618,8 +1683,10 @@ struct NativeV2MainShell: View {
         session: session,
         isRootTab: true,
         requestedFilter: $pendingSubscriptionFilter,
+        scrollToTopToken: subscriptionsScrollToTopToken,
         onOpenGlobalSearch: canSearchTab ? { selectedTab = .search } : nil
       )
+      .safeAreaInset(edge: .bottom, spacing: 0) { miniMusicSafeAreaSpacer }
       .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
       .nativeDuoPrefersToolbarItems()
       .toolbar {
@@ -1629,6 +1696,7 @@ struct NativeV2MainShell: View {
       }
       .navigationDestination(for: NativeWorkspaceDestination.self) { destination in
         workspaceDestinationView(destination)
+          .safeAreaInset(edge: .bottom, spacing: 0) { miniMusicSafeAreaSpacer }
           .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
           .toolbar {
             if usesDuoSideOperationBar {
@@ -1669,8 +1737,10 @@ struct NativeV2MainShell: View {
           if minePath.last != destination {
             minePath.append(destination)
           }
-        }
+        },
+        scrollToTopToken: mineScrollToTopToken
       )
+      .safeAreaInset(edge: .bottom, spacing: 0) { miniMusicSafeAreaSpacer }
       .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
       .nativeDuoPrefersToolbarItems()
       .toolbar {
@@ -1680,6 +1750,7 @@ struct NativeV2MainShell: View {
       }
       .navigationDestination(for: NativeWorkspaceDestination.self) { destination in
         workspaceDestinationView(destination)
+          .safeAreaInset(edge: .bottom, spacing: 0) { miniMusicSafeAreaSpacer }
           .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
           .toolbar {
             if usesDuoSideOperationBar {
@@ -1730,6 +1801,7 @@ struct NativeV2MainShell: View {
             minePath = [trimmed.isEmpty ? .resources : .resourcesQuery(keyword: trimmed)]
           } : nil
       )
+      .safeAreaInset(edge: .bottom, spacing: 0) { miniMusicSafeAreaSpacer }
       .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
       .nativeDuoPrefersToolbarItems()
       .toolbar {
@@ -1739,6 +1811,7 @@ struct NativeV2MainShell: View {
       }
       .navigationDestination(for: NativeSearchMediaRoute.self) { route in
         NativeMediaDetailPage(session: session, identity: route.identity)
+          .safeAreaInset(edge: .bottom, spacing: 0) { miniMusicSafeAreaSpacer }
           .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
           .nativeMediaZoomDestination(sourceID: route.zoomSourceID, in: searchZoomNamespace)
       }
@@ -1879,9 +1952,11 @@ struct NativeV2MainShell: View {
             await enrichFeaturedHero(at: index, generation: generation)
           }
         },
+        scrollToTopToken: discoverScrollToTopToken,
         onRefresh: { await loadDiscovery(forceRefresh: true) },
         onRetry: { discoveryAttempt += 1 }
       )
+      .safeAreaInset(edge: .bottom, spacing: 0) { miniMusicSafeAreaSpacer }
       .toolbarBackground(.hidden, for: .navigationBar)
       .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
       .nativeDuoPrefersToolbarItems()
@@ -1892,6 +1967,7 @@ struct NativeV2MainShell: View {
       }
       .navigationDestination(for: NativeMediaDestination.self) { destination in
         mediaDestinationView(destination, preferMusicSeeds: true)
+          .safeAreaInset(edge: .bottom, spacing: 0) { miniMusicSafeAreaSpacer }
           .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
           .nativeMediaZoomDestination(sourceID: destination.zoomSourceID, in: discoverZoomNamespace)
       }
@@ -2746,16 +2822,20 @@ struct NativeV2MainShell: View {
       .modifier(NativeLiquidGlassPopoverSurface(cornerRadius: 18))
       .frame(maxWidth: 520)
       .padding(.horizontal, 14)
-      .padding(
-        .bottom,
-        usesDuoSideOperationBar
-          ? 16
-          : (NativeDeviceLayout.isIPad
-            ? 24
-            : ((verticalSizeClass == .compact && !NativeDeviceLayout.isIPad) ? 56 : 86)))
+      .padding(.bottom, floatingMiniMusicBottomPadding)
+      .animation(.spring(response: 0.30, dampingFraction: 0.86), value: currentTabHidesBottomBar)
     }
     .frame(maxWidth: .infinity)
     .accessibilityIdentifier("native-mini-music-bar")
+  }
+
+  /// 悬浮迷你音乐条距底边偏移：iPhone 隐藏底栏（如推入详情页）时回落至安全区上方 12pt，避免悬浮于半空。
+  private var floatingMiniMusicBottomPadding: CGFloat {
+    if usesDuoSideOperationBar { return 16 }
+    if NativeDeviceLayout.isIPad { return 24 }
+    if currentTabHidesBottomBar { return 12 }
+    if verticalSizeClass == .compact { return 56 }
+    return 86
   }
 
   /// 跨账号或失效小组件触发时展示顶部安全提示条（不自动切换实例或账号）。

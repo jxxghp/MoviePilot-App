@@ -1,9 +1,653 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://moviepilot.local/design-tokens/schema.json",
   "title": "MoviePilot Design Tokens Schema",
+  "description": "校验 shared/design-tokens 下 palette、surfaces、layout、typography、icons 五类单一事实源文档。",
   "type": "object",
-  "required": ["version"],
-  "properties": {
-    "version": { "type": "string" }
+  "oneOf": [
+    { "$ref": "#/$defs/PaletteDocument" },
+    { "$ref": "#/$defs/SurfacesDocument" },
+    { "$ref": "#/$defs/LayoutDocument" },
+    { "$ref": "#/$defs/TypographyDocument" },
+    { "$ref": "#/$defs/IconsDocument" }
+  ],
+  "$defs": {
+    "Version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "HexColor": {
+      "type": "string",
+      "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"
+    },
+    "PositiveNumber": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "NonNegativeNumber": {
+      "type": "number",
+      "minimum": 0
+    },
+    "PositiveInteger": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "UnitInterval": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "PositiveUnitRatio": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1
+    },
+    "AdaptiveColorPair": {
+      "type": "object",
+      "required": ["light", "dark"],
+      "additionalProperties": false,
+      "properties": {
+        "light": { "$ref": "#/$defs/HexColor" },
+        "dark": { "$ref": "#/$defs/HexColor" }
+      }
+    },
+    "ColumnBreakpointRule": {
+      "type": "object",
+      "required": ["minWidth", "columns"],
+      "additionalProperties": false,
+      "properties": {
+        "minWidth": { "$ref": "#/$defs/NonNegativeNumber" },
+        "columns": { "$ref": "#/$defs/PositiveInteger" }
+      }
+    },
+    "ResponsiveCardWidth": {
+      "type": "object",
+      "required": ["compact", "wide", "expanded"],
+      "additionalProperties": false,
+      "properties": {
+        "compact": { "$ref": "#/$defs/PositiveNumber" },
+        "wide": { "$ref": "#/$defs/PositiveNumber" },
+        "expanded": { "$ref": "#/$defs/PositiveNumber" }
+      }
+    },
+    "AccessibleCardWidth": {
+      "type": "object",
+      "required": [
+        "compact",
+        "wide",
+        "expanded",
+        "accessibilityCompact",
+        "accessibilityWide"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "compact": { "$ref": "#/$defs/PositiveNumber" },
+        "wide": { "$ref": "#/$defs/PositiveNumber" },
+        "expanded": { "$ref": "#/$defs/PositiveNumber" },
+        "accessibilityCompact": { "$ref": "#/$defs/PositiveNumber" },
+        "accessibilityWide": { "$ref": "#/$defs/PositiveNumber" }
+      }
+    },
+    "HeroHeightSpec": {
+      "type": "object",
+      "required": [
+        "phoneRatio",
+        "phoneMin",
+        "phoneMax",
+        "tabletPortraitRatio",
+        "tabletPortraitMin",
+        "tabletPortraitMax",
+        "tabletLandscapeRatio",
+        "tabletLandscapeMin",
+        "tabletLandscapeMax"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "phoneRatio": { "$ref": "#/$defs/PositiveUnitRatio" },
+        "phoneMin": { "$ref": "#/$defs/PositiveNumber" },
+        "phoneMax": { "$ref": "#/$defs/PositiveNumber" },
+        "tabletPortraitRatio": { "$ref": "#/$defs/PositiveUnitRatio" },
+        "tabletPortraitMin": { "$ref": "#/$defs/PositiveNumber" },
+        "tabletPortraitMax": { "$ref": "#/$defs/PositiveNumber" },
+        "tabletLandscapeRatio": { "$ref": "#/$defs/PositiveUnitRatio" },
+        "tabletLandscapeMin": { "$ref": "#/$defs/PositiveNumber" },
+        "tabletLandscapeMax": { "$ref": "#/$defs/PositiveNumber" }
+      }
+    },
+    "PaletteDocument": {
+      "type": "object",
+      "required": [
+        "version",
+        "defaults",
+        "backgroundPresets",
+        "accentPresets",
+        "semantic"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/Version" },
+        "defaults": {
+          "type": "object",
+          "required": [
+            "mode",
+            "backgroundPreset",
+            "accentPreset",
+            "customBackgroundStartHex",
+            "customBackgroundMidHex",
+            "customBackgroundEndHex",
+            "customAccentHex",
+            "customTextHex",
+            "customLightTextHex",
+            "animateBackground"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "mode": { "type": "string", "enum": ["dark", "light", "system"] },
+            "backgroundPreset": { "$ref": "#/$defs/NonEmptyString" },
+            "accentPreset": { "$ref": "#/$defs/NonEmptyString" },
+            "customBackgroundStartHex": { "$ref": "#/$defs/HexColor" },
+            "customBackgroundMidHex": { "$ref": "#/$defs/HexColor" },
+            "customBackgroundEndHex": { "$ref": "#/$defs/HexColor" },
+            "customAccentHex": { "$ref": "#/$defs/HexColor" },
+            "customTextHex": { "$ref": "#/$defs/HexColor" },
+            "customLightTextHex": { "$ref": "#/$defs/HexColor" },
+            "animateBackground": { "type": "boolean" }
+          }
+        },
+        "backgroundPresets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "titleZh",
+              "titleEn",
+              "darkStops",
+              "lightStops",
+              "stopLocations"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/NonEmptyString" },
+              "titleZh": { "$ref": "#/$defs/NonEmptyString" },
+              "titleEn": { "$ref": "#/$defs/NonEmptyString" },
+              "darkStops": {
+                "type": "array",
+                "minItems": 2,
+                "items": { "$ref": "#/$defs/HexColor" }
+              },
+              "lightStops": {
+                "type": "array",
+                "minItems": 2,
+                "items": { "$ref": "#/$defs/HexColor" }
+              },
+              "stopLocations": {
+                "type": "array",
+                "minItems": 2,
+                "items": { "$ref": "#/$defs/UnitInterval" }
+              }
+            }
+          }
+        },
+        "accentPresets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "titleZh", "titleEn", "hex", "lightHex"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/NonEmptyString" },
+              "titleZh": { "$ref": "#/$defs/NonEmptyString" },
+              "titleEn": { "$ref": "#/$defs/NonEmptyString" },
+              "hex": { "$ref": "#/$defs/HexColor" },
+              "lightHex": { "$ref": "#/$defs/HexColor" }
+            }
+          }
+        },
+        "semantic": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "$ref": "#/$defs/AdaptiveColorPair" }
+        }
+      }
+    },
+    "SurfacesDocument": {
+      "type": "object",
+      "required": [
+        "version",
+        "panel",
+        "sheet",
+        "navigation",
+        "ambientGradient",
+        "harmonyPointLight"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/Version" },
+        "panel": {
+          "type": "object",
+          "required": [
+            "cornerRadius",
+            "defaultPadding",
+            "borderWidth",
+            "highContrastBorderWidth",
+            "darkGlassMaterialOpacity",
+            "darkGlassHighContrastOpacity",
+            "darkAccentTintStartOpacity",
+            "darkAccentTintMidOpacity",
+            "darkRoseTintEndOpacity",
+            "lightGlassMaterialOpacity",
+            "lightGlassWhiteFillOpacity",
+            "lightAccentTintStartOpacity",
+            "darkShadowOpacity",
+            "darkShadowRadius",
+            "darkShadowOffsetY",
+            "lightShadowOpacity",
+            "lightShadowRadius",
+            "lightShadowOffsetY"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "cornerRadius": { "$ref": "#/$defs/PositiveNumber" },
+            "defaultPadding": { "$ref": "#/$defs/PositiveNumber" },
+            "borderWidth": { "$ref": "#/$defs/PositiveNumber" },
+            "highContrastBorderWidth": { "$ref": "#/$defs/PositiveNumber" },
+            "darkGlassMaterialOpacity": { "$ref": "#/$defs/UnitInterval" },
+            "darkGlassHighContrastOpacity": { "$ref": "#/$defs/UnitInterval" },
+            "darkAccentTintStartOpacity": { "$ref": "#/$defs/UnitInterval" },
+            "darkAccentTintMidOpacity": { "$ref": "#/$defs/UnitInterval" },
+            "darkRoseTintEndOpacity": { "$ref": "#/$defs/UnitInterval" },
+            "lightGlassMaterialOpacity": { "$ref": "#/$defs/UnitInterval" },
+            "lightGlassWhiteFillOpacity": { "$ref": "#/$defs/UnitInterval" },
+            "lightAccentTintStartOpacity": { "$ref": "#/$defs/UnitInterval" },
+            "darkShadowOpacity": { "$ref": "#/$defs/UnitInterval" },
+            "darkShadowRadius": { "$ref": "#/$defs/PositiveNumber" },
+            "darkShadowOffsetY": { "type": "number" },
+            "lightShadowOpacity": { "$ref": "#/$defs/UnitInterval" },
+            "lightShadowRadius": { "$ref": "#/$defs/PositiveNumber" },
+            "lightShadowOffsetY": { "type": "number" }
+          }
+        },
+        "sheet": {
+          "type": "object",
+          "required": [
+            "cornerRadius",
+            "darkBackdropOpacity",
+            "lightBackdropOpacity",
+            "androidWindowBlurRadiusPx",
+            "harmonyBlurStyle"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "cornerRadius": { "$ref": "#/$defs/PositiveNumber" },
+            "darkBackdropOpacity": { "$ref": "#/$defs/UnitInterval" },
+            "lightBackdropOpacity": { "$ref": "#/$defs/UnitInterval" },
+            "androidWindowBlurRadiusPx": { "$ref": "#/$defs/PositiveInteger" },
+            "harmonyBlurStyle": { "$ref": "#/$defs/NonEmptyString" }
+          }
+        },
+        "navigation": {
+          "type": "object",
+          "required": [
+            "floatingBarCornerRadius",
+            "floatingBarHeight",
+            "plusOneButtonSize",
+            "overflowMenuCornerRadius",
+            "androidRenderEffectBlurDp",
+            "harmonyBackgroundEffectRadius",
+            "harmonyBackgroundEffectSaturation",
+            "harmonyBackgroundEffectBrightness"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "floatingBarCornerRadius": { "$ref": "#/$defs/PositiveNumber" },
+            "floatingBarHeight": { "$ref": "#/$defs/PositiveNumber" },
+            "plusOneButtonSize": { "$ref": "#/$defs/PositiveNumber" },
+            "overflowMenuCornerRadius": { "$ref": "#/$defs/PositiveNumber" },
+            "androidRenderEffectBlurDp": { "$ref": "#/$defs/PositiveNumber" },
+            "harmonyBackgroundEffectRadius": { "$ref": "#/$defs/PositiveNumber" },
+            "harmonyBackgroundEffectSaturation": { "$ref": "#/$defs/PositiveNumber" },
+            "harmonyBackgroundEffectBrightness": { "$ref": "#/$defs/PositiveNumber" }
+          }
+        },
+        "ambientGradient": {
+          "type": "object",
+          "required": [
+            "fps",
+            "pauseOnLowPower",
+            "pauseOnReduceMotion",
+            "pauseOnBackground"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "fps": { "$ref": "#/$defs/PositiveInteger" },
+            "pauseOnLowPower": { "type": "boolean" },
+            "pauseOnReduceMotion": { "type": "boolean" },
+            "pauseOnBackground": { "type": "boolean" }
+          }
+        },
+        "harmonyPointLight": {
+          "type": "object",
+          "required": [
+            "cardIntensity",
+            "cardRadiusVp",
+            "navBarIntensity",
+            "navBarRadiusVp",
+            "lightUpActive",
+            "lightUpPressed"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "cardIntensity": { "$ref": "#/$defs/PositiveNumber" },
+            "cardRadiusVp": { "$ref": "#/$defs/PositiveNumber" },
+            "navBarIntensity": { "$ref": "#/$defs/PositiveNumber" },
+            "navBarRadiusVp": { "$ref": "#/$defs/PositiveNumber" },
+            "lightUpActive": { "$ref": "#/$defs/UnitInterval" },
+            "lightUpPressed": { "$ref": "#/$defs/UnitInterval" }
+          }
+        }
+      }
+    },
+    "LayoutDocument": {
+      "type": "object",
+      "required": [
+        "version",
+        "margins",
+        "breakpoints",
+        "grid",
+        "cards",
+        "hero"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/Version" },
+        "margins": { "$ref": "#/$defs/ResponsiveCardWidth" },
+        "breakpoints": {
+          "type": "object",
+          "required": [
+            "compactMax",
+            "wideCanvas",
+            "cardTwoColumn",
+            "tabletSplit",
+            "expandedCanvas"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "compactMax": { "$ref": "#/$defs/PositiveNumber" },
+            "wideCanvas": { "$ref": "#/$defs/PositiveNumber" },
+            "cardTwoColumn": { "$ref": "#/$defs/PositiveNumber" },
+            "tabletSplit": { "$ref": "#/$defs/PositiveNumber" },
+            "expandedCanvas": { "$ref": "#/$defs/PositiveNumber" }
+          }
+        },
+        "grid": {
+          "type": "object",
+          "required": [
+            "posterColumns",
+            "squareColumns",
+            "discoverCategoryColumns",
+            "posterAspectRatio",
+            "bannerAspectRatio",
+            "squareAspectRatio"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "posterColumns": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/ColumnBreakpointRule" }
+            },
+            "squareColumns": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/ColumnBreakpointRule" }
+            },
+            "discoverCategoryColumns": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/ColumnBreakpointRule" }
+            },
+            "posterAspectRatio": { "$ref": "#/$defs/PositiveNumber" },
+            "bannerAspectRatio": { "$ref": "#/$defs/PositiveNumber" },
+            "squareAspectRatio": { "$ref": "#/$defs/PositiveNumber" }
+          }
+        },
+        "cards": {
+          "type": "object",
+          "required": [
+            "posterCornerRadius",
+            "bannerCornerRadius",
+            "compactCollectionWidth",
+            "discoverPosterWidth",
+            "discoverCardWidth"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "posterCornerRadius": { "$ref": "#/$defs/PositiveNumber" },
+            "bannerCornerRadius": { "$ref": "#/$defs/PositiveNumber" },
+            "compactCollectionWidth": { "$ref": "#/$defs/ResponsiveCardWidth" },
+            "discoverPosterWidth": { "$ref": "#/$defs/AccessibleCardWidth" },
+            "discoverCardWidth": { "$ref": "#/$defs/AccessibleCardWidth" }
+          }
+        },
+        "hero": {
+          "type": "object",
+          "required": ["discover", "detail"],
+          "additionalProperties": false,
+          "properties": {
+            "discover": { "$ref": "#/$defs/HeroHeightSpec" },
+            "detail": { "$ref": "#/$defs/HeroHeightSpec" }
+          }
+        }
+      }
+    },
+    "TypographyDocument": {
+      "type": "object",
+      "required": ["version", "scale", "controls"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/Version" },
+        "scale": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "required": ["size", "lineHeight", "weight"],
+            "additionalProperties": false,
+            "properties": {
+              "size": { "$ref": "#/$defs/PositiveNumber" },
+              "compactSize": { "$ref": "#/$defs/PositiveNumber" },
+              "lineHeight": { "$ref": "#/$defs/PositiveNumber" },
+              "weight": {
+                "type": "string",
+                "enum": ["regular", "medium", "semibold", "bold", "extrabold"]
+              }
+            }
+          }
+        },
+        "controls": {
+          "type": "object",
+          "required": [
+            "badge",
+            "filterChip",
+            "pillTab",
+            "segmentedControl",
+            "searchBar",
+            "navBar",
+            "header",
+            "form"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "badge": {
+              "type": "object",
+              "required": [
+                "fontSize",
+                "lineHeight",
+                "paddingHorizontal",
+                "paddingVertical",
+                "cornerRadius",
+                "iconSize"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "fontSize": { "$ref": "#/$defs/PositiveNumber" },
+                "lineHeight": { "$ref": "#/$defs/PositiveNumber" },
+                "paddingHorizontal": { "$ref": "#/$defs/PositiveNumber" },
+                "paddingVertical": { "$ref": "#/$defs/PositiveNumber" },
+                "cornerRadius": { "$ref": "#/$defs/PositiveNumber" },
+                "iconSize": { "$ref": "#/$defs/PositiveNumber" }
+              }
+            },
+            "filterChip": {
+              "type": "object",
+              "required": [
+                "fontSize",
+                "lineHeight",
+                "minHeight",
+                "paddingHorizontal",
+                "paddingVertical",
+                "cornerRadius",
+                "iconSize"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "fontSize": { "$ref": "#/$defs/PositiveNumber" },
+                "lineHeight": { "$ref": "#/$defs/PositiveNumber" },
+                "minHeight": { "$ref": "#/$defs/PositiveNumber" },
+                "paddingHorizontal": { "$ref": "#/$defs/PositiveNumber" },
+                "paddingVertical": { "$ref": "#/$defs/PositiveNumber" },
+                "cornerRadius": { "$ref": "#/$defs/PositiveNumber" },
+                "iconSize": { "$ref": "#/$defs/PositiveNumber" }
+              }
+            },
+            "pillTab": {
+              "type": "object",
+              "required": [
+                "fontSize",
+                "lineHeight",
+                "minHeight",
+                "compactMinHeight",
+                "paddingHorizontal",
+                "paddingVertical",
+                "cornerRadius"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "fontSize": { "$ref": "#/$defs/PositiveNumber" },
+                "lineHeight": { "$ref": "#/$defs/PositiveNumber" },
+                "minHeight": { "$ref": "#/$defs/PositiveNumber" },
+                "compactMinHeight": { "$ref": "#/$defs/PositiveNumber" },
+                "paddingHorizontal": { "$ref": "#/$defs/PositiveNumber" },
+                "paddingVertical": { "$ref": "#/$defs/PositiveNumber" },
+                "cornerRadius": { "$ref": "#/$defs/PositiveNumber" }
+              }
+            },
+            "segmentedControl": {
+              "type": "object",
+              "required": ["fontSize", "minHeight"],
+              "additionalProperties": false,
+              "properties": {
+                "fontSize": { "$ref": "#/$defs/PositiveNumber" },
+                "minHeight": { "$ref": "#/$defs/PositiveNumber" }
+              }
+            },
+            "searchBar": {
+              "type": "object",
+              "required": [
+                "inputFontSize",
+                "actionFontSize",
+                "scopeFontSize",
+                "actionMinHeight",
+                "iconSize"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "inputFontSize": { "$ref": "#/$defs/PositiveNumber" },
+                "actionFontSize": { "$ref": "#/$defs/PositiveNumber" },
+                "scopeFontSize": { "$ref": "#/$defs/PositiveNumber" },
+                "actionMinHeight": { "$ref": "#/$defs/PositiveNumber" },
+                "iconSize": { "$ref": "#/$defs/PositiveNumber" }
+              }
+            },
+            "navBar": {
+              "type": "object",
+              "required": ["labelFontSize", "compactLabelFontSize", "iconSize"],
+              "additionalProperties": false,
+              "properties": {
+                "labelFontSize": { "$ref": "#/$defs/PositiveNumber" },
+                "compactLabelFontSize": { "$ref": "#/$defs/PositiveNumber" },
+                "iconSize": { "$ref": "#/$defs/PositiveNumber" }
+              }
+            },
+            "header": {
+              "type": "object",
+              "required": [
+                "actionButtonSize",
+                "compactActionButtonSize",
+                "actionIconSize",
+                "compactActionIconSize"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "actionButtonSize": { "$ref": "#/$defs/PositiveNumber" },
+                "compactActionButtonSize": { "$ref": "#/$defs/PositiveNumber" },
+                "actionIconSize": { "$ref": "#/$defs/PositiveNumber" },
+                "compactActionIconSize": { "$ref": "#/$defs/PositiveNumber" }
+              }
+            },
+            "form": {
+              "type": "object",
+              "required": [
+                "sectionTitleFontSize",
+                "labelFontSize",
+                "valueFontSize",
+                "subtitleFontSize",
+                "footerFontSize"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "sectionTitleFontSize": { "$ref": "#/$defs/PositiveNumber" },
+                "labelFontSize": { "$ref": "#/$defs/PositiveNumber" },
+                "valueFontSize": { "$ref": "#/$defs/PositiveNumber" },
+                "subtitleFontSize": { "$ref": "#/$defs/PositiveNumber" },
+                "footerFontSize": { "$ref": "#/$defs/PositiveNumber" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "IconsDocument": {
+      "type": "object",
+      "required": ["version", "icons"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/Version" },
+        "icons": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "required": ["sf_symbol", "material", "ohos_symbol"],
+            "additionalProperties": false,
+            "properties": {
+              "sf_symbol": { "$ref": "#/$defs/NonEmptyString" },
+              "material": { "$ref": "#/$defs/NonEmptyString" },
+              "ohos_symbol": {
+                "type": "string",
+                "pattern": "^sys\\.symbol\\.[a-z0-9_]+$"
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

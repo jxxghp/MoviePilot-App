@@ -100,8 +100,13 @@ struct NativeSubscribeFilesSheet: View {
   let seedMediaSource: String?
   /// 点击顶部摘要区进入影片详情页的回调；为 `nil` 时不展示跳转入口（如弹窗本身从影片详情页打开）。
   let onOpenMediaDetail: (() -> Void)?
+  /// 点击顶栏快捷入口「编辑规则」的外部回调；为 `nil` 时在弹窗内直接打开规则编辑器。
+  let onEditRule: (() -> Void)?
+  /// 点击顶栏快捷入口「立即搜索」的外部回调；为 `nil` 时直接调用订阅搜索接口。
+  let onSearchNow: (() -> Void)?
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @ObservedObject private var policyStore: NativeGlobalUserPolicyStore
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -117,6 +122,8 @@ struct NativeSubscribeFilesSheet: View {
   @State private var isLoading = true
   @State private var loadFailed = false
   @State private var isLaunchingPlayback = false
+  @State private var isTriggeringSearch = false
+  @State private var showsInlineEditor = false
   @State private var bannerFeedback: (message: String, isError: Bool)?
   @State private var heroFadeColor: Color?
   @State private var scrollOffset: CGFloat = 0
@@ -130,7 +137,9 @@ struct NativeSubscribeFilesSheet: View {
     seedPoster: String? = nil,
     seedBackdrop: String? = nil,
     seedMediaSource: String? = nil,
-    onOpenMediaDetail: (() -> Void)? = nil
+    onOpenMediaDetail: (() -> Void)? = nil,
+    onEditRule: (() -> Void)? = nil,
+    onSearchNow: (() -> Void)? = nil
   ) {
     self.session = session
     self.initialSubscribeID = subscribeID
@@ -140,11 +149,20 @@ struct NativeSubscribeFilesSheet: View {
     self.seedBackdrop = seedBackdrop
     self.seedMediaSource = seedMediaSource
     self.onOpenMediaDetail = onOpenMediaDetail
+    self.onEditRule = onEditRule
+    self.onSearchNow = onSearchNow
+    _policyStore = ObservedObject(wrappedValue: NativeGlobalUserPolicyStore.shared(for: session))
     _resolvedSubscribeID = State(initialValue: subscribeID > 0 ? subscribeID : nil)
   }
 
   /// 使用订阅目标（已知编号或媒体源身份回退）初始化文件详情弹窗。
-  init(session: NativeSession, target: NativeSubscribeFilesTarget) {
+  init(
+    session: NativeSession,
+    target: NativeSubscribeFilesTarget,
+    onOpenMediaDetail: (() -> Void)? = nil,
+    onEditRule: (() -> Void)? = nil,
+    onSearchNow: (() -> Void)? = nil
+  ) {
     self.session = session
     self.initialSubscribeID = target.subscribeID
     self.mediaLookup = target.mediaLookup
@@ -152,7 +170,10 @@ struct NativeSubscribeFilesSheet: View {
     self.seedPoster = target.seedPoster
     self.seedBackdrop = target.seedBackdrop
     self.seedMediaSource = target.mediaLookup?.mediaSource
-    self.onOpenMediaDetail = nil
+    self.onOpenMediaDetail = onOpenMediaDetail
+    self.onEditRule = onEditRule
+    self.onSearchNow = onSearchNow
+    _policyStore = ObservedObject(wrappedValue: NativeGlobalUserPolicyStore.shared(for: session))
     _resolvedSubscribeID = State(
       initialValue: (target.subscribeID ?? 0) > 0 ? target.subscribeID : nil)
   }
@@ -233,6 +254,23 @@ struct NativeSubscribeFilesSheet: View {
       }
     }
     .nativeGlassSheet()
+    .sheet(isPresented: $showsInlineEditor) {
+      if let subID = resolvedSubscribeID {
+        NativeSubscribeEditorSheet(
+          session: session,
+          subscribeID: subID,
+          title: resolvedDisplayTitle,
+          onSaved: {
+            bannerFeedback = (L10n.text("订阅规则已更新。"), false)
+            Task { await load(force: true) }
+          },
+          onDeleted: {
+            dismiss()
+          }
+        )
+        .nativeAdaptiveSheetSizing()
+      }
+    }
     .task { await load(force: false) }
     .task { await loadStorageOptions() }
   }
@@ -621,10 +659,135 @@ struct NativeSubscribeFilesSheet: View {
         }
         Spacer(minLength: 0)
       }
+
+      headerQuickActionsBar
     }
     .contentShape(Rectangle())
     .onTapGesture {
       onOpenMediaDetail?()
+    }
+  }
+
+  /// 弹窗头部快捷操作条：直达「编辑规则」、「立即搜索」与「媒体详情」，无需退回列表再长按触发。
+  @ViewBuilder
+  private var headerQuickActionsBar: some View {
+    let canEdit = resolvedSubscribeID != nil && session.user.allows(.init(category: .subscribe))
+    let canSearch =
+      resolvedSubscribeID != nil && policyStore.isResourceSearchEnabled
+      && session.user.allows(.init(category: .subscribe))
+    if canEdit || canSearch || onOpenMediaDetail != nil {
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          if canEdit {
+            quickHeaderActionButton(
+              title: L10n.text("编辑规则"),
+              symbol: "slider.horizontal.3",
+              id: "native-subscribe-files-quick-edit"
+            ) {
+              if let onEditRule {
+                onEditRule()
+              } else {
+                showsInlineEditor = true
+              }
+            }
+          }
+          if canSearch {
+            quickHeaderActionButton(
+              title: isTriggeringSearch ? L10n.text("搜索中…") : L10n.text("立即搜索"),
+              symbol: "magnifyingglass",
+              isLoading: isTriggeringSearch,
+              id: "native-subscribe-files-quick-search"
+            ) {
+              if let onSearchNow {
+                onSearchNow()
+                bannerFeedback = (L10n.text("已触发订阅搜索，请稍候查看结果。"), false)
+              } else {
+                Task { await triggerInlineSearch() }
+              }
+            }
+            .disabled(isTriggeringSearch)
+          }
+          if let onOpenMediaDetail {
+            quickHeaderActionButton(
+              title: L10n.text("媒体详情"),
+              symbol: "film",
+              id: "native-subscribe-files-quick-detail",
+              action: onOpenMediaDetail
+            )
+          }
+        }
+      }
+      .padding(.top, 2)
+    }
+  }
+
+  /// 弹窗头部单枚毛玻璃快捷按钮（满足 >=44pt 最小点击热区）。
+  private func quickHeaderActionButton(
+    title: String,
+    symbol: String,
+    isLoading: Bool = false,
+    id: String,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      HStack(spacing: 5) {
+        if isLoading {
+          ProgressView().controlSize(.mini).tint(heroPrimaryTextColor)
+        } else {
+          Image(systemName: symbol)
+            .font(.caption.weight(.semibold))
+        }
+        Text(title)
+          .font(.caption.weight(.semibold))
+          .lineLimit(1)
+      }
+      .foregroundStyle(heroPrimaryTextColor.opacity(0.94))
+      .padding(.horizontal, 12)
+      .padding(.vertical, 8)
+      .background {
+        Capsule()
+          .fill(
+            colorScheme == .light
+              ? Color.white.opacity(0.76)
+              : Color.white.opacity(0.14)
+          )
+          .overlay {
+            Capsule()
+              .strokeBorder(
+                colorScheme == .light
+                  ? Color.black.opacity(0.09)
+                  : Color.white.opacity(0.20),
+                lineWidth: 0.65
+              )
+          }
+      }
+      .frame(minHeight: 44)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier(id)
+  }
+
+  /// 在弹窗内直接触发 `POST /api/v1/subscribe/search/{id}` 订阅搜索。
+  private func triggerInlineSearch() async {
+    guard let subID = resolvedSubscribeID, !isTriggeringSearch else { return }
+    isTriggeringSearch = true
+    defer { isTriggeringSearch = false }
+    do {
+      let endpoint = try APIEndpoint(
+        path: ["subscribe", "search", String(subID)],
+        method: .post,
+        responseContract: .payload
+      )
+      _ = try await session.requestPayload(
+        endpoint, requiring: .init(category: .subscribe)
+      ).value
+      guard !Task.isCancelled else { return }
+      bannerFeedback = (L10n.text("已触发订阅搜索，请稍候查看结果。"), false)
+    } catch is CancellationError {
+      return
+    } catch {
+      bannerFeedback = (L10n.text("触发订阅搜索失败，请稍后重试。"), true)
     }
   }
 
@@ -1228,15 +1391,17 @@ struct NativeSubscribeFilesSheet: View {
               }
             }
           } label: {
+            let playForeground = NativeTheme.onAccentForeground(
+              for: appearance.accentColor, colorScheme: colorScheme)
             HStack(spacing: 4) {
               if isLaunchingPlayback {
-                ProgressView().controlSize(.mini).tint(.white)
+                ProgressView().controlSize(.mini).tint(playForeground)
               } else {
                 Image(systemName: "play.fill").font(.caption2.weight(.bold))
               }
-              Text("立即播放").font(.caption.weight(.semibold))
+              Text(L10n.text("立即播放")).font(.caption.weight(.semibold))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(playForeground)
             .padding(.horizontal, 12)
             .padding(.vertical, 6.5)
             .background(appearance.accentColor, in: Capsule())

@@ -844,6 +844,7 @@ export interface MpTransferHistoryItem {
   destStorage: string;
   mode: string;
   status: boolean;
+  errmsg?: string;
   date: string;
   posterUrl: string;
   mediaSource?: string;
@@ -1149,6 +1150,82 @@ export interface MpMediaServerBrowseIndexEntry {
   letter: string;
   offset: number;
   itemId: string;
+}
+
+/** 媒体服务器媒体库支持的风格与年份筛选项。 */
+export interface MpMediaServerFilterOptions {
+  genres: string[];
+  years: string[];
+}
+
+/** 集数定位规则表项（对应后端系统配置 `EpisodeFormatRuleTable`）。 */
+export interface MpEpisodeFormatRule {
+  name: string;
+  enabled: boolean;
+  order: number;
+  pattern: string;
+  minFileSizeMb: number;
+}
+
+/** 系统实时监控指标（CPU / 内存 / 网络上下行）。 */
+export interface MpSystemMonitorMetrics {
+  cpuPercent: number;
+  memoryUsedBytes: number;
+  memoryTotalBytes: number;
+  memoryPercent: number;
+  networkUpBytesPerSec: number;
+  networkDownBytesPerSec: number;
+}
+
+/** 整理队列任务条目（对应 `GET /api/v1/transfer/queue`）。 */
+export interface MpTransferQueueItem {
+  mediaTitle: string;
+  season: number;
+  fileName: string;
+  filePath: string;
+  storage: string;
+  fileType: string;
+  fileSize: number;
+  state: string;
+  downloader: string;
+  downloadHash: string;
+  rawFileItemJson: string;
+}
+
+/** 插件版本更新历史条目。 */
+export interface MpPluginVersionHistoryItem {
+  version: string;
+  description: string;
+  date: string;
+  prerelease: boolean;
+}
+
+/** 插件运行能力条目（命令 / 动作 / 定时服务）。 */
+export interface MpPluginCapabilityEntry {
+  kind: string;
+  id: string;
+  name: string;
+  detail: string;
+}
+
+/** 插件持久化数据单键诊断摘要。 */
+export interface MpPluginDataKeySummary {
+  key: string;
+  valueType: string;
+  serializedChars: number;
+  sensitive: boolean;
+}
+
+/** 插件持久化数据诊断摘要。 */
+export interface MpPluginDataSummary {
+  pluginId: string;
+  pluginName: string;
+  pluginVersion: string;
+  state: boolean;
+  count: number;
+  totalChars: number;
+  keys: MpPluginDataKeySummary[];
+  keysTruncated: boolean;
 }
 
 /** 海报分页与名称索引共用的分库范围和筛选条件。 */
@@ -2072,6 +2149,7 @@ export interface MpAgentPetDeclaration {
 /** 描述后端 `/api/v1/system/global/user` 返回的 Agent 与 App 资源搜索策略。 */
 export interface MpAgentGlobalPolicy {
   enabled: boolean;
+  appAgentEnabled?: boolean;
   hideEntry: boolean;
   defaultPetId: string;
   resourceSearchEnable: boolean;
@@ -7335,6 +7413,7 @@ export class MoviePilotRepository {
         destStorage: strVal(r, 'dest_storage', 'local'),
         mode: strVal(r, 'mode', 'link'),
         status: boolVal(r, 'status', true),
+        errmsg: strVal(r, 'errmsg'),
         date: strVal(r, 'date'),
         posterUrl: this.resolveImageUrl(strVal(r, 'image')),
         mediaSource: resolvedSource,
@@ -9381,7 +9460,7 @@ export class MoviePilotRepository {
     return [];
   }
 
-  /** 完整分页浏览媒体库，首屏与续页均显式传递库类型、排序、搜索和风格。 */
+  /** 完整分页浏览媒体库，首屏与续页均显式传递库类型、排序、搜索、风格、观看状态、年份与排序方向。 */
   async fetchMediaServerLibraryPage(
     serverName: string,
     libraryId: string,
@@ -9391,22 +9470,45 @@ export class MoviePilotRepository {
     genre: string = '',
     startIndex: number = 0,
     limit: number = 48,
-    parentId: string = '',
-    unplayedOnly: boolean = false
+    playedStateOrParentId: string = '',
+    yearOrUnplayedOnly: string | boolean = '',
+    sortOrder: string = ''
   ): Promise<MpMediaServerBrowsePage> {
     const start = Math.max(0, Math.floor(startIndex));
     const pageSize = Math.max(1, Math.min(100, Math.floor(limit)));
     const q = mediaServerLibraryParams(serverName, libraryId, libraryType, keyword, genre);
-    // 合集 ID 属于父条目，和媒体库 ID 分开传递。
-    if (parentId) { q['parent_id'] = parentId; }
-    if (unplayedOnly) { q['played_filter'] = 'unplayed'; }
+    const cleanNinth = playedStateOrParentId.trim();
+    const lowerNinth = cleanNinth.toLowerCase();
+    if (lowerNinth === 'played' || lowerNinth === 'watched') {
+      q['played_filter'] = 'played';
+    } else if (lowerNinth === 'unplayed' || lowerNinth === 'unwatched') {
+      q['played_filter'] = 'unplayed';
+    } else if (cleanNinth.length > 0 && lowerNinth !== 'all') {
+      // 合集 ID 属于父条目，和媒体库 ID 分开传递。
+      q['parent_id'] = cleanNinth;
+    }
+    if (typeof yearOrUnplayedOnly === 'boolean') {
+      if (yearOrUnplayedOnly) { q['played_filter'] = 'unplayed'; }
+    } else {
+      const cleanYear = yearOrUnplayedOnly.trim();
+      if (cleanYear.length > 0 && cleanYear.toLowerCase() !== 'all') {
+        q['year'] = cleanYear;
+      }
+    }
     const sortAliases: Record<string, string> = {
       'datecreated': 'date_created', 'premieredate': 'premiere_date',
       'communityrating': 'rating', 'sortname': 'name'
     };
     const normalizedSort = sortBy.trim().toLowerCase();
     q['sort_by'] = sortAliases[normalizedSort] || normalizedSort || 'date_created';
-    q['sort_order'] = q['sort_by'] === 'name' ? 'asc' : 'desc';
+    const normalizedOrder = sortOrder.trim().toLowerCase();
+    if (normalizedOrder === 'asc' || normalizedOrder === 'ascending') {
+      q['sort_order'] = 'asc';
+    } else if (normalizedOrder === 'desc' || normalizedOrder === 'descending') {
+      q['sort_order'] = 'desc';
+    } else {
+      q['sort_order'] = q['sort_by'] === 'name' ? 'asc' : 'desc';
+    }
     q['start_index'] = String(start);
     q['limit'] = String(pageSize);
     const resp = await this.get(['mediaserver', 'browse'], q);
@@ -9460,6 +9562,39 @@ export class MoviePilotRepository {
       }
     }
     return result;
+  }
+
+  /** 拉取媒体服务器指定媒体库支持的风格与年份筛选项（`GET /api/v1/mediaserver/filters`）。 */
+  async fetchMediaServerFilterOptions(serverName: string, libraryId: string): Promise<MpMediaServerFilterOptions> {
+    const empty: MpMediaServerFilterOptions = { genres: [], years: [] };
+    if (!serverName.trim()) { return empty; }
+    try {
+      const q: Record<string, string> = {};
+      q['server'] = serverName.trim();
+      if (libraryId.trim().length > 0) {
+        q['library_id'] = libraryId.trim();
+      }
+      const resp = await this.get(['mediaserver', 'filters'], q);
+      if (resp.status !== 200) { return empty; }
+      const root = asRec(parseJsonSafe(resp.body));
+      const data = (root ? asRec(root['data']) : null) ?? root;
+      if (!data) { return empty; }
+      const rawGenres = asArr(data['genres']);
+      const rawYears = asArr(data['years']);
+      const genres: string[] = [];
+      for (let i = 0; i < rawGenres.length; i++) {
+        const g = typeof rawGenres[i] === 'string' ? (rawGenres[i] as string).trim() : String(rawGenres[i] ?? '').trim();
+        if (g.length > 0 && !genres.includes(g)) { genres.push(g); }
+      }
+      const years: string[] = [];
+      for (let i = 0; i < rawYears.length; i++) {
+        const y = typeof rawYears[i] === 'string' ? (rawYears[i] as string).trim() : String(rawYears[i] ?? '').trim();
+        if (y.length > 0 && !years.includes(y)) { years.push(y); }
+      }
+      return { genres: genres, years: years };
+    } catch {
+      return empty;
+    }
   }
 
   /** 将相对路径或反代协议失配的 `/api/v1/...` 绝对地址安全对齐至当前实例根地址，并执行严格同源守卫。 */
@@ -12781,6 +12916,7 @@ export class MoviePilotRepository {
       MoviePilotRepository.setMusicEnabled(parseMusicEnable(root));
       this.appliedGlobalPolicy = {
         enabled: appAgentEnabled && boolVal(root, 'AI_AGENT_ENABLE', false),
+        appAgentEnabled: appAgentEnabled,
         hideEntry: boolVal(root, 'AI_AGENT_HIDE_ENTRY', false),
         defaultPetId: strVal(root, 'AI_AGENT_PET').trim(),
         resourceSearchEnable: resourceSearchEnable
@@ -14542,6 +14678,383 @@ export class MoviePilotRepository {
   /** 读取当前登录用户名（只读）。 */
   currentUserName(): string {
     return this.userName;
+  }
+
+  /** 读取当前登录用户数值 ID（来源 JWT `sub`，缺失返回 0）。 */
+  currentUserId(): number {
+    const raw = this.agentAccountID();
+    if (!raw) { return 0; }
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 0;
+  }
+
+  /** 读取当前登录用户等级（只读）。 */
+  currentUserLevel(): number {
+    return this.userLevel;
+  }
+
+  /** 读取当前登录用户是否为管理员（只读）。 */
+  currentIsSuperuser(): boolean {
+    return this.isSuperuser;
+  }
+
+  /** 读取当前登录用户权限状态快照（只读）。 */
+  currentPermissionState(): HarmonyPermissionState {
+    return this.permissionState;
+  }
+
+  /** 读取结构化集数定位规则表（系统配置 `EpisodeFormatRuleTable`）。 */
+  async fetchEpisodeFormatRules(): Promise<MpEpisodeFormatRule[]> {
+    try {
+      const rows = await this.fetchRawSettingArray('EpisodeFormatRuleTable');
+      const out: MpEpisodeFormatRule[] = [];
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const name = strVal(r, 'name').trim();
+        const pattern = strVal(r, 'pattern').trim();
+        if (name.length === 0 && pattern.length === 0) { continue; }
+        const minMb = numVal(r, 'min_file_size_mb', numVal(r, 'minFileSizeMb', 0));
+        out.push({
+          name: name || `规则 ${i + 1}`,
+          enabled: boolVal(r, 'enabled', true),
+          order: numVal(r, 'order', i),
+          pattern: pattern,
+          minFileSizeMb: Math.max(0, Math.trunc(minMb))
+        });
+      }
+      out.sort((a: MpEpisodeFormatRule, b: MpEpisodeFormatRule) => a.order - b.order);
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  /** 保存结构化集数定位规则表（系统配置 `EpisodeFormatRuleTable`）。 */
+  async saveEpisodeFormatRules(rules: MpEpisodeFormatRule[]): Promise<boolean> {
+    const payload: Record<string, Object>[] = [];
+    for (let i = 0; i < rules.length; i++) {
+      const rule = rules[i];
+      const item: Record<string, Object> = {};
+      item['name'] = rule.name.trim();
+      item['enabled'] = rule.enabled;
+      item['order'] = i;
+      item['pattern'] = rule.pattern.trim();
+      item['min_file_size_mb'] = Math.max(0, Math.trunc(rule.minFileSizeMb));
+      payload.push(item);
+    }
+    return this.saveRawSettingArray('EpisodeFormatRuleTable', payload);
+  }
+
+  /** 拉取实时系统运行监控指标（CPU / 内存 / 网络上下行）。 */
+  async fetchSystemMonitorMetrics(): Promise<MpSystemMonitorMetrics> {
+    const out: MpSystemMonitorMetrics = {
+      cpuPercent: 0,
+      memoryUsedBytes: 0,
+      memoryTotalBytes: 0,
+      memoryPercent: 0,
+      networkUpBytesPerSec: 0,
+      networkDownBytesPerSec: 0
+    };
+    const results = await Promise.all([
+      this.get(['dashboard', 'cpu']),
+      this.get(['dashboard', 'memory']),
+      this.get(['dashboard', 'network'])
+    ]);
+    if (results[0].status === 200) {
+      const cpuVal = parseJsonSafe(results[0].body);
+      if (typeof cpuVal === 'number' && Number.isFinite(cpuVal)) {
+        out.cpuPercent = Math.max(0, Math.min(100, cpuVal));
+      } else {
+        const cpuRec = unwrapObject(cpuVal);
+        if (cpuRec) {
+          out.cpuPercent = Math.max(0, Math.min(100, numVal(cpuRec, 'usage', numVal(cpuRec, 'cpu', 0))));
+        } else {
+          const parsedCpu = Number((results[0].body ?? '').trim());
+          if (Number.isFinite(parsedCpu)) {
+            out.cpuPercent = Math.max(0, Math.min(100, parsedCpu));
+          }
+        }
+      }
+    }
+    if (results[1].status === 200) {
+      const memParsed = parseJsonSafe(results[1].body);
+      if (Array.isArray(memParsed) && (memParsed as Object[]).length >= 2) {
+        const mArr = memParsed as Object[];
+        out.memoryUsedBytes = Number(mArr[0]) || 0;
+        out.memoryPercent = Number(mArr[1]) || 0;
+      } else {
+        const memObj = unwrapObject(memParsed);
+        if (memObj) {
+          out.memoryUsedBytes = numVal(memObj, 'used', numVal(memObj, 'memory_used', 0));
+          out.memoryTotalBytes = numVal(memObj, 'total', numVal(memObj, 'memory_total', 0));
+          out.memoryPercent = numVal(
+            memObj,
+            'usage',
+            out.memoryTotalBytes > 0 ? (out.memoryUsedBytes / out.memoryTotalBytes) * 100 : 0
+          );
+        }
+      }
+    }
+    if (results[2].status === 200) {
+      const netParsed = parseJsonSafe(results[2].body);
+      const netArr = Array.isArray(netParsed) ? (netParsed as Object[]) : unwrapArray(netParsed);
+      if (netArr.length >= 2) {
+        out.networkUpBytesPerSec = Math.max(0, Number(netArr[0]) || 0);
+        out.networkDownBytesPerSec = Math.max(0, Number(netArr[1]) || 0);
+      }
+    }
+    return out;
+  }
+
+  /** 拉取待执行与运行中的整理队列任务列表（`GET /api/v1/transfer/queue`）。 */
+  async fetchTransferQueue(): Promise<MpTransferQueueItem[]> {
+    const resp = await this.get(['transfer', 'queue']);
+    if (resp.status !== 200) { return []; }
+    const jobs = unwrapArray(parseJsonSafe(resp.body));
+    const out: MpTransferQueueItem[] = [];
+    for (let i = 0; i < jobs.length; i++) {
+      const job = asRec(jobs[i]);
+      if (!job) { continue; }
+      const media = asRec(job['media']);
+      const mediaTitle = media ? (strVal(media, 'title') || strVal(media, 'cn_name') || strVal(media, 'en_name')) : '';
+      const season = numVal(job, 'season', -1);
+      const tasks = asArr(job['tasks']);
+      for (let j = 0; j < tasks.length; j++) {
+        const task = asRec(tasks[j]);
+        if (!task) { continue; }
+        const fileItem = asRec(task['fileitem']);
+        const filePath = fileItem ? strVal(fileItem, 'path') : '';
+        const fileName = fileItem ? (strVal(fileItem, 'name') || filePath.split('/').pop() || '') : '';
+        const storage = fileItem ? (strVal(fileItem, 'storage') || 'local') : 'local';
+        const fileType = fileItem ? (strVal(fileItem, 'type') || 'file') : 'file';
+        const fileSize = fileItem ? numVal(fileItem, 'size', 0) : 0;
+        let rawJson = '';
+        if (fileItem) {
+          try { rawJson = JSON.stringify(fileItem); } catch { rawJson = ''; }
+        }
+        out.push({
+          mediaTitle: mediaTitle || fileName || '待整理任务',
+          season: season,
+          fileName: fileName || filePath,
+          filePath: filePath,
+          storage: storage,
+          fileType: fileType,
+          fileSize: fileSize,
+          state: strVal(task, 'state') || 'waiting',
+          downloader: strVal(task, 'downloader'),
+          downloadHash: strVal(task, 'download_hash'),
+          rawFileItemJson: rawJson
+        });
+      }
+    }
+    return out;
+  }
+
+  /** 从整理队列移除指定任务（`DELETE /api/v1/transfer/queue`）。 */
+  async removeTransferQueueItem(item: MpTransferQueueItem): Promise<MpOperationOutcome> {
+    let body = item.rawFileItemJson;
+    if (!body) {
+      const payload: Record<string, Object> = {};
+      payload['storage'] = item.storage || 'local';
+      payload['type'] = item.fileType || 'file';
+      payload['name'] = item.fileName;
+      payload['path'] = item.filePath;
+      if (item.fileSize > 0) { payload['size'] = item.fileSize; }
+      body = JSON.stringify(payload);
+    }
+    const resp = await this.deleteReq(['transfer', 'queue'], {}, false, body);
+    const rec = asRec(parseJsonSafe(resp.body));
+    const ok = rec && rec['success'] !== undefined
+      ? boolVal(rec, 'success', false)
+      : (resp.status >= 200 && resp.status < 300);
+    return {
+      ok: ok,
+      message: strVal(rec, 'message') || (ok ? '已从整理队列移除' : '移除队列任务失败')
+    };
+  }
+
+  /** 清空全部待执行整理队列任务（`DELETE /api/v1/transfer/queue/all`）。 */
+  async clearTransferQueue(): Promise<MpOperationOutcome> {
+    const resp = await this.deleteReq(['transfer', 'queue', 'all']);
+    const rec = asRec(parseJsonSafe(resp.body));
+    const ok = rec && rec['success'] !== undefined
+      ? boolVal(rec, 'success', false)
+      : (resp.status >= 200 && resp.status < 300);
+    return {
+      ok: ok,
+      message: strVal(rec, 'message') || (ok ? '已清空整理队列' : '清空整理队列失败')
+    };
+  }
+
+  /** 创建插件分身（`POST /api/v1/plugin/clone/{pluginId}`）。 */
+  async clonePlugin(
+    pluginId: string,
+    suffix: string = '',
+    name: string = '',
+    description: string = ''
+  ): Promise<MpOperationOutcome> {
+    const cleanId = pluginId.trim();
+    if (!cleanId) { return { ok: false, message: '插件标识为空' }; }
+    const payload: Record<string, Object> = {};
+    if (suffix.trim().length > 0) { payload['suffix'] = suffix.trim(); }
+    if (name.trim().length > 0) { payload['name'] = name.trim(); }
+    if (description.trim().length > 0) { payload['description'] = description.trim(); }
+    const resp = await this.postJson(['plugin', 'clone', cleanId], JSON.stringify(payload));
+    const rec = asRec(parseJsonSafe(resp.body));
+    const ok = rec && rec['success'] !== undefined
+      ? boolVal(rec, 'success', false)
+      : (resp.status >= 200 && resp.status < 300);
+    const dataRec = rec ? asRec(rec['data']) : null;
+    const instanceId = dataRec ? strVal(dataRec, 'instance_id') : '';
+    const msg = strVal(rec, 'message') || (ok ? (instanceId ? `已创建分身 ${instanceId}` : '插件分身创建成功') : '创建插件分身失败');
+    return { ok: ok, message: msg };
+  }
+
+  /** 拉取插件更新说明与历史版本（`GET /api/v1/plugin/history/{pluginId}` 与 `releases/{pluginId}`）。 */
+  async fetchPluginVersionHistory(pluginId: string, repoUrl: string = ''): Promise<MpPluginVersionHistoryItem[]> {
+    const cleanId = pluginId.trim();
+    if (!cleanId) { return []; }
+    const out: MpPluginVersionHistoryItem[] = [];
+    const seen = new Set<string>();
+    try {
+      const q: Record<string, string> = {};
+      if (repoUrl.trim().length > 0) { q['repo_url'] = repoUrl.trim(); }
+      const pair = await Promise.all([
+        this.get(['plugin', 'history', cleanId], { 'force': 'false' }),
+        this.get(['plugin', 'releases', cleanId], q)
+      ]);
+      const histResp = pair[0];
+      const relResp = pair[1];
+      if (relResp.status === 200) {
+        const relRoot = unwrapObject(parseJsonSafe(relResp.body));
+        const items = relRoot ? asArr(relRoot['items']) : [];
+        for (let i = 0; i < items.length; i++) {
+          const r = asRec(items[i]);
+          if (!r) { continue; }
+          const ver = strVal(r, 'version') || strVal(r, 'tag_name');
+          if (!ver || seen.has(ver)) { continue; }
+          seen.add(ver);
+          out.push({
+            version: ver,
+            description: strVal(r, 'body') || strVal(r, 'description') || strVal(r, 'name'),
+            date: strVal(r, 'published_at') || strVal(r, 'created_at'),
+            prerelease: boolVal(r, 'prerelease', false)
+          });
+        }
+      }
+      if (histResp.status === 200) {
+        const histRoot = unwrapObject(parseJsonSafe(histResp.body));
+        const histMap = histRoot ? asRec(histRoot['history']) : null;
+        if (histMap) {
+          const versions = Object.keys(histMap);
+          for (let i = 0; i < versions.length; i++) {
+            const ver = versions[i];
+            if (!ver || seen.has(ver)) { continue; }
+            seen.add(ver);
+            out.push({
+              version: ver,
+              description: String(histMap[ver] ?? ''),
+              date: '',
+              prerelease: false
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore network failure
+    }
+    return out;
+  }
+
+  /** 拉取插件注册的运行能力（命令 / 动作 / 定时服务，对应 `GET /api/v1/plugin/runtime/capabilities`）。 */
+  async fetchPluginCapabilities(pluginId: string): Promise<MpPluginCapabilityEntry[]> {
+    const cleanId = pluginId.trim();
+    if (!cleanId) { return []; }
+    const out: MpPluginCapabilityEntry[] = [];
+    try {
+      const resp = await this.get(['plugin', 'runtime', 'capabilities'], { 'plugin_id': cleanId });
+      if (resp.status !== 200) { return []; }
+      const root = asRec(parseJsonSafe(resp.body));
+      const data = (root ? asRec(root['data']) : null) ?? root;
+      if (!data) { return []; }
+      const commands = asArr(data['commands']);
+      for (let i = 0; i < commands.length; i++) {
+        const c = asRec(commands[i]);
+        if (!c) { continue; }
+        out.push({
+          kind: 'command',
+          id: strVal(c, 'cmd'),
+          name: strVal(c, 'cmd'),
+          detail: strVal(c, 'desc')
+        });
+      }
+      const actionGroups = asArr(data['actions']);
+      for (let i = 0; i < actionGroups.length; i++) {
+        const g = asRec(actionGroups[i]);
+        const acts = g ? asArr(g['actions']) : [];
+        for (let j = 0; j < acts.length; j++) {
+          const a = asRec(acts[j]);
+          if (!a) { continue; }
+          out.push({
+            kind: 'action',
+            id: strVal(a, 'id'),
+            name: strVal(a, 'name') || strVal(a, 'id'),
+            detail: strVal(a, 'id')
+          });
+        }
+      }
+      const services = asArr(data['services']);
+      for (let i = 0; i < services.length; i++) {
+        const s = asRec(services[i]);
+        if (!s) { continue; }
+        out.push({
+          kind: 'service',
+          id: strVal(s, 'id'),
+          name: strVal(s, 'name') || strVal(s, 'id'),
+          detail: strVal(s, 'trigger')
+        });
+      }
+    } catch {
+      // ignore
+    }
+    return out;
+  }
+
+  /** 拉取插件持久化数据诊断摘要（`GET /api/v1/plugin/runtime/{pluginId}/data/summary`）。 */
+  async fetchPluginDataSummary(pluginId: string): Promise<MpPluginDataSummary | null> {
+    const cleanId = pluginId.trim();
+    if (!cleanId) { return null; }
+    try {
+      const resp = await this.get(['plugin', 'runtime', cleanId, 'data', 'summary']);
+      if (resp.status !== 200) { return null; }
+      const root = asRec(parseJsonSafe(resp.body));
+      const data = (root ? asRec(root['data']) : null) ?? root;
+      if (!data) { return null; }
+      const rawKeys = asArr(data['keys']);
+      const keys: MpPluginDataKeySummary[] = [];
+      for (let i = 0; i < rawKeys.length; i++) {
+        const k = asRec(rawKeys[i]);
+        if (!k) { continue; }
+        keys.push({
+          key: strVal(k, 'key'),
+          valueType: strVal(k, 'value_type') || 'unknown',
+          serializedChars: numVal(k, 'serialized_chars', 0),
+          sensitive: boolVal(k, 'sensitive', false)
+        });
+      }
+      return {
+        pluginId: strVal(data, 'plugin_id') || cleanId,
+        pluginName: strVal(data, 'plugin_name'),
+        pluginVersion: strVal(data, 'plugin_version'),
+        state: boolVal(data, 'state', false),
+        count: numVal(data, 'count', keys.length),
+        totalChars: numVal(data, 'total_chars', 0),
+        keys: keys,
+        keysTruncated: boolVal(data, 'keys_truncated', false)
+      };
+    } catch {
+      return null;
+    }
   }
 
   /** 当前是否存在有效的内存登录态。 */

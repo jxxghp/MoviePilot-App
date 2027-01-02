@@ -45,6 +45,7 @@ export struct HarmonyServerConnectionPage {
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_LEFT_VP) safeLeftVp: number = 0;
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_RIGHT_VP) safeRightVp: number = 0;
   @Prop savedServers: SavedServerEntry[] = [];
+  @Prop currentServerUrl: string = '';
   @Prop canGoBack: boolean = false;
   @State private address: string = '';
   @State private candidates: string[] = [];
@@ -116,6 +117,38 @@ export struct HarmonyServerConnectionPage {
   /** 在短横屏中压缩表单留白。 */
   private isShortLandscape(): boolean {
     return HarmonyAdaptiveLayout.isShortLandscape(this.windowWidthVp, this.windowHeightVp);
+  }
+
+  /** 规范化服务器地址用于判断是否为当前活跃实例。 */
+  private isCurrentServer(url: string): boolean {
+    const cur = this.currentServerUrl.trim().replace(/\/+$/, '').toLowerCase();
+    const cand = url.trim().replace(/\/+$/, '').toLowerCase();
+    return cur.length > 0 && cur === cand;
+  }
+
+  /** 删除已保存服务前弹出系统原生确认框，避免误触清空配置。 */
+  private confirmDeleteSavedServer(entry: SavedServerEntry): void {
+    const lang = this.pendingLocale || this.locale;
+    try {
+      this.getUIContext().showAlertDialog({
+        title: harmonyText(lang, this.getUIContext(), '删除已保存服务'),
+        message: harmonyText(lang, this.getUIContext(), '确定移除「%@」（%@）吗？仅清除本地快捷记录，不会影响远程服务器。', entry.name, entry.url),
+        autoCancel: true,
+        primaryButton: {
+          value: harmonyText(lang, this.getUIContext(), '取消'),
+          action: () => {}
+        },
+        secondaryButton: {
+          value: harmonyText(lang, this.getUIContext(), '删除'),
+          fontColor: '#E84855',
+          action: () => {
+            this.onDeleteSaved(entry);
+          }
+        }
+      });
+    } catch {
+      this.onDeleteSaved(entry);
+    }
   }
 
   /** 沿用原生弹窗，选择后更新地址页的语言。 */
@@ -421,12 +454,24 @@ export struct HarmonyServerConnectionPage {
                 .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '2E' : '1E'))
 
                 Column({ space: 2 }) {
-                  Text(entry.name)
-                    .fontSize(15)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Row({ space: 6 }) {
+                    Text(entry.name)
+                      .fontSize(15)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(mpPrimaryText(this.isDark))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .constraintSize({ maxWidth: '72%' })
+                    if (this.isCurrentServer(entry.url)) {
+                      Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '当前'))
+                        .fontSize(10)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(this.accentHex)
+                        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                        .borderRadius(8)
+                        .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '2E' : '1C'))
+                    }
+                  }
                   Text(entry.url)
                     .fontSize(12)
                     .fontColor(mpSecondaryText(this.isDark))
@@ -444,14 +489,14 @@ export struct HarmonyServerConnectionPage {
 
                 Button({ type: ButtonType.Circle }) {
                   SymbolGlyph($r('sys.symbol.trash'))
-                    .fontSize(15)
+                    .fontSize(16)
                     .fontColor(['#E84855'])
                 }
-                .width(34)
-                .height(34)
+                .width(44)
+                .height(44)
                 .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
                 .accessibilityText(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '删除服务 %@', entry.name))
-                .onClick(() => this.onDeleteSaved(entry))
+                .onClick(() => this.confirmDeleteSavedServer(entry))
 
                 SymbolGlyph($r('sys.symbol.chevron_forward'))
                   .fontSize(14)

@@ -1627,3 +1627,96 @@ extension String {
     isEmpty ? nil : self
   }
 }
+
+/// 详情页播放按钮与元数据行共用的时间码、续播进度及精简规格格式化工具。
+public enum CinemaPlaybackFormatting {
+  /// 将毫秒播放断点格式化为固定等宽 `HH:MM:SS` 时间码（例如 `00:15:15`）。
+  public static func formatTimecode(ms: Int) -> String {
+    let totalSeconds = max(0, ms / 1000)
+    let hours = totalSeconds / 3600
+    let minutes = (totalSeconds % 3600) / 60
+    let seconds = totalSeconds % 60
+    return String(format: "%02d:%02d:%02d", hours, minutes, seconds)
+  }
+
+  /// 计算播放胶囊内嵌续播填充比例（`0...1`）；存在未看完断点时限制在 `0.08...0.95` 以保证胶囊左侧进度可见。
+  public static func progressFraction(
+    resumeMs: Int?,
+    durationMs: Int?,
+    playedPercentage: Double?,
+    isPlayed: Bool
+  ) -> Double {
+    guard !isPlayed, let resumeMs, resumeMs > 0 else { return 0 }
+    let raw: Double
+    if let durationMs, durationMs > 0 {
+      raw = Double(resumeMs) / Double(durationMs)
+    } else if let playedPercentage, playedPercentage > 0 {
+      raw = playedPercentage / 100.0
+    } else {
+      return 0.12
+    }
+    guard raw.isFinite, raw > 0 else { return 0 }
+    return min(max(raw, 0.08), 0.95)
+  }
+
+  /// 将 `YYYY-MM-DD` 首播/上映日期格式化为 `YYYY年M月D日`，无法解析时回退年份或原文本。
+  public static func formatPremiereDate(_ raw: String?, fallbackYear: String?) -> String? {
+    if let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+      let datePart = String(trimmed.prefix(10))
+      let components = datePart.split(separator: "-")
+      if components.count == 3,
+        let year = Int(components[0]),
+        let month = Int(components[1]),
+        let day = Int(components[2]),
+        (1...12).contains(month),
+        (1...31).contains(day)
+      {
+        return "\(year)年\(month)月\(day)日"
+      }
+    }
+    if let year = fallbackYear?.trimmingCharacters(in: .whitespacesAndNewlines), !year.isEmpty {
+      return year
+    }
+    return nil
+  }
+
+  /// 将视频轨道帧率文本规范化为简洁大写标识（如 `24.0` / `23.976` -> `24FPS`）。
+  public static func formatFrameRate(_ raw: String?) -> String? {
+    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty
+    else { return nil }
+    let upper = trimmed.uppercased()
+    if upper.hasSuffix("FPS") { return upper }
+    let numericText = upper.replacingOccurrences(of: " ", with: "")
+    if let value = Double(numericText), value.isFinite, value > 0 {
+      let rounded = Int(value.rounded())
+      if rounded > 0 {
+        return "\(rounded)FPS"
+      }
+    }
+    return nil
+  }
+
+  /// 将视频动态范围规范化为简短规格标记（`SDR` / `HDR` / `HDR10` / `DV`）。
+  public static func formatVideoRange(_ raw: String?) -> String? {
+    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty
+    else { return nil }
+    let lower = trimmed.lowercased()
+    if lower == "unknown" || lower == "none" { return nil }
+    if lower.contains("dolby") || lower == "dovi" || lower == "dv" { return "DV" }
+    return trimmed.uppercased()
+  }
+
+  /// 将字节数格式化为紧凑单行文件体积（如 `30.26G` 或 `845M`）。
+  public static func formatCompactFileSize(_ bytes: Int64?) -> String? {
+    guard let bytes, bytes > 0 else { return nil }
+    let gb = Double(bytes) / 1_073_741_824.0
+    if gb >= 1.0 {
+      return String(format: "%.2fG", gb)
+    }
+    let mb = Double(bytes) / 1_048_576.0
+    if mb >= 1.0 {
+      return String(format: "%.0fM", mb)
+    }
+    return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+  }
+}

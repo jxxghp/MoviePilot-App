@@ -12,7 +12,9 @@ import android.opengl.GLES20
 import android.opengl.GLUtils
 import android.opengl.Matrix
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.TextureView
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -30,6 +32,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
@@ -62,11 +67,22 @@ fun NativeMedal3DStageView(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val physics = remember { Medal3DPhysicsState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isReducedMotion = remember(context) {
+        runCatching {
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        }.getOrDefault(false)
+    }
+    val physics = remember(isReducedMotion) { Medal3DPhysicsState(reducedMotion = isReducedMotion) }
     var activeBundle by remember { mutableStateOf<CommunityMedalRenderBundle?>(null) }
+
+    val glHost = remember(physics, isReducedMotion) {
+        Medal3DTextureHost(context, physics, reducedMotion = isReducedMotion)
+    }
 
     LaunchedEffect(record.key, record.normalizedTier, login, record.at) {
         physics.resetForNewMedal()
+        glHost.notifyInteraction()
         val built = withContext(Dispatchers.Default) {
             CommunityMedalAssetEngine.buildRenderBundle(context, record, login)
         }
@@ -74,12 +90,23 @@ fun NativeMedal3DStageView(
         physics.spinConfig = built?.spinConfig
     }
 
-    val glHost = remember { Medal3DTextureHost(context, physics) }
     LaunchedEffect(activeBundle) {
         glHost.setBundle(activeBundle)
     }
-    DisposableEffect(glHost) {
-        onDispose { glHost.release() }
+    DisposableEffect(glHost, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> glHost.setLifecycleActive(true)
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> glHost.setLifecycleActive(false)
+                else -> Unit
+            }
+        }
+        glHost.setLifecycleActive(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            glHost.release()
+        }
     }
 
     Box(
@@ -88,18 +115,29 @@ fun NativeMedal3DStageView(
                 detectTapGestures(
                     onTap = {
                         physics.flip()
+                        glHost.notifyInteraction()
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     },
                 )
             }
             .pointerInput(record.key) {
                 detectDragGestures(
-                    onDragStart = { physics.onDragBegan() },
-                    onDragEnd = { physics.onDragEnded() },
-                    onDragCancel = { physics.onDragEnded() },
+                    onDragStart = {
+                        physics.onDragBegan()
+                        glHost.notifyInteraction()
+                    },
+                    onDragEnd = {
+                        physics.onDragEnded()
+                        glHost.notifyInteraction()
+                    },
+                    onDragCancel = {
+                        physics.onDragEnded()
+                        glHost.notifyInteraction()
+                    },
                 ) { change, drag ->
                     change.consume()
                     physics.onDragMoved(drag.x / density, drag.y / density)
+                    glHost.notifyInteraction()
                 }
             },
     ) {
@@ -111,7 +149,9 @@ fun NativeMedal3DStageView(
 }
 
 /** 线程安全 3D 勋章物理状态机（常量与公式 1:1 复刻 `NativeCommunityMedal3D.PhysicsBox`）。 */
-private class Medal3DPhysicsState {
+private class Medal3DPhysicsState(
+    private val reducedMotion: Boolean = false,
+) {
     private val lock = Any()
     private val yawLimit = 0.65
     private val pitchLimit = 0.45
@@ -146,10 +186,21 @@ private class Medal3DPhysicsState {
         dragPitch = 0.0
         targetFaceAngle = 0.0
         faceAngle = 0.0
-        entranceElapsed = 0.0
+        entranceElapsed = if (reducedMotion) entranceDuration else 0.0
         idleStrength = 0.0
         spinElapsed = 0.0
         lastInputSec = nowSec()
+    }
+
+    /** 是否仍处于主动拖拽或翻面/入场过渡中，用于判定 GL 渲染线程何时可安全休眠。 */
+    fun isActivelyAnimating(): Boolean = synchronized(lock) {
+        if (isDragging) return true
+        val faceDelta = kotlin.math.abs(targetFaceAngle - faceAngle)
+        val dragResidual = kotlin.math.abs(dragYaw) + kotlin.math.abs(dragPitch)
+        if (reducedMotion) {
+            return faceDelta > 0.005 || dragResidual > 0.005
+        }
+        entranceElapsed < entranceDuration || faceDelta > 0.005 || dragResidual > 0.005
     }
 
     fun onDragBegan() = synchronized(lock) {
@@ -197,16 +248,16 @@ private class Medal3DPhysicsState {
             entranceYaw = -0.7 * (1.0 - ease)
         }
 
-        val allowIdle = !isDragging && (now - lastInputSec > 2.5)
+        val allowIdle = !reducedMotion && !isDragging && (now - lastInputSec > 2.5)
         idleStrength = if (allowIdle) min(1.0, idleStrength + dt * 1.5) else max(0.0, idleStrength - dt * 3.0)
 
         val clampedYaw = yawLimit * tanh(dragYaw / yawLimit)
         val clampedPitch = pitchLimit * tanh(dragPitch / pitchLimit)
-        val idleYaw = idleStrength * sin(now * 0.45) * 0.15
-        val idlePitch = idleStrength * sin(now * 0.30) * 0.06
+        val idleYaw = if (reducedMotion) 0.0 else idleStrength * sin(now * 0.45) * 0.15
+        val idlePitch = if (reducedMotion) 0.0 else idleStrength * sin(now * 0.30) * 0.06
 
         val spin = spinConfig
-        val spinAngle = if (spin != null) {
+        val spinAngle = if (spin != null && !reducedMotion) {
             spinElapsed += dt
             computeSpinAngle(spinElapsed, spin)
         } else {
@@ -250,14 +301,29 @@ private class Medal3DPhysicsState {
     }
 }
 
-/** 透明 TextureView + EGL14/OpenGL ES 2.0 渲染宿主（兼容所有真机与模拟器 Vulkan/Metal 驱动）。 */
+/** 透明 TextureView + EGL14/OpenGL ES 2.0 渲染宿主（支持生命周期暂停、4 秒无交互自动休眠与减弱动效）。 */
 private class Medal3DTextureHost(
     context: Context,
     private val physics: Medal3DPhysicsState,
+    private val reducedMotion: Boolean = false,
 ) : TextureView.SurfaceTextureListener {
+    private val wakeLock = Object()
+    @Volatile
+    private var lifecycleActive = true
+    @Volatile
+    private var lastInteractionMs = SystemClock.uptimeMillis()
+    @Volatile
+    private var needsRenderFrame = true
+
     val textureView = TextureView(context).apply {
         isOpaque = false
         surfaceTextureListener = this@Medal3DTextureHost
+        setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_MOVE) {
+                notifyInteraction()
+            }
+            false
+        }
     }
 
     private val bundleLock = Any()
@@ -267,11 +333,27 @@ private class Medal3DTextureHost(
     private var bundleDirty = false
     private var renderThread: RenderThread? = null
 
+    fun notifyInteraction() {
+        lastInteractionMs = SystemClock.uptimeMillis()
+        needsRenderFrame = true
+        synchronized(wakeLock) { wakeLock.notifyAll() }
+    }
+
+    fun setLifecycleActive(active: Boolean) {
+        lifecycleActive = active
+        if (active) {
+            lastInteractionMs = SystemClock.uptimeMillis()
+            needsRenderFrame = true
+        }
+        synchronized(wakeLock) { wakeLock.notifyAll() }
+    }
+
     fun setBundle(bundle: CommunityMedalRenderBundle?) {
         synchronized(bundleLock) {
             pendingBundle = bundle
             bundleDirty = true
         }
+        notifyInteraction()
     }
 
     fun release() {
@@ -281,11 +363,14 @@ private class Medal3DTextureHost(
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         release()
+        lastInteractionMs = SystemClock.uptimeMillis()
+        needsRenderFrame = true
         renderThread = RenderThread(surface, width, height).also { it.start() }
     }
 
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
         renderThread?.resize(width, height)
+        notifyInteraction()
     }
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
@@ -333,10 +418,13 @@ private class Medal3DTextureHost(
             viewportW = w
             viewportH = h
             sizeChanged = true
+            needsRenderFrame = true
+            synchronized(wakeLock) { wakeLock.notifyAll() }
         }
 
         fun stopAndJoin() {
             running = false
+            synchronized(wakeLock) { wakeLock.notifyAll() }
             runCatching { join(800) }
         }
 
@@ -353,7 +441,23 @@ private class Medal3DTextureHost(
                 Matrix.setLookAtM(view, 0, 0f, 0f, 5.65f, 0f, 0f, 0f, 0f, 1f, 0f)
 
                 while (running) {
+                    // 页面退后台、无交互超过 4 秒或减弱动效静止后立即挂起渲染线程，彻底释放 GPU/CPU 功耗。
+                    synchronized(wakeLock) {
+                        while (running) {
+                            val now = SystemClock.uptimeMillis()
+                            val idleExpired = (now - lastInteractionMs) >= IDLE_SLEEP_TIMEOUT_MS
+                            val animating = physics.isActivelyAnimating()
+                            val shouldSleep = !lifecycleActive || (
+                                !bundleDirty && !sizeChanged && !needsRenderFrame && !animating && (reducedMotion || idleExpired)
+                            )
+                            if (!shouldSleep) break
+                            wakeLock.wait()
+                        }
+                    }
+                    if (!running) break
+
                     val frameStart = SystemClock.uptimeMillis()
+                    needsRenderFrame = false
                     if (sizeChanged && viewportW > 0 && viewportH > 0) {
                         GLES20.glViewport(0, 0, viewportW, viewportH)
                         val aspect = viewportW.toFloat() / viewportH.toFloat()
@@ -763,6 +867,8 @@ private class Medal3DTextureHost(
     }
 
     companion object {
+        private const val IDLE_SLEEP_TIMEOUT_MS = 4_000L
+
         private const val RELIEF_VS = """
             uniform mat4 uMVP;
             uniform mat4 uModel;

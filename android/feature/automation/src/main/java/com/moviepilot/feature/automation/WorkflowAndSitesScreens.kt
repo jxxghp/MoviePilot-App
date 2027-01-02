@@ -1,5 +1,6 @@
 package com.moviepilot.feature.automation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -28,6 +29,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -47,6 +53,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
@@ -71,6 +78,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -107,6 +116,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -116,6 +127,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviepilot.designsystem.AdaptiveDeviceLayout
@@ -937,11 +949,48 @@ fun WorkflowCanvasScreen(
     var catalogLoaded by remember(workflow.id) { mutableStateOf(false) }
     var isLoadingCatalog by remember(workflow.id) { mutableStateOf(false) }
     var hasUnsavedChanges by remember(workflow.id) { mutableStateOf(false) }
+    var showDiscardChangesDialog by remember(workflow.id) { mutableStateOf(false) }
+    var canvasSizePx by remember { mutableStateOf(IntSize.Zero) }
 
     var scale by remember { mutableFloatStateOf(0.86f) }
     var panX by remember { mutableFloatStateOf(with(density) { 18.dp.toPx() }) }
     var panY by remember { mutableFloatStateOf(with(density) { (if (compactHeight) 18.dp else 42.dp).toPx() }) }
     var selectedNodeId by remember(workflow.id) { mutableStateOf<String?>(null) }
+
+    fun requestNavigateBack() {
+        if (hasUnsavedChanges) {
+            showDiscardChangesDialog = true
+        } else {
+            onBack()
+        }
+    }
+
+    /** 将画布所有节点居中并自动缩放以完整适配当前视口。 */
+    fun fitNodesToViewport() {
+        if (nodes.isEmpty() || canvasSizePx.width <= 0 || canvasSizePx.height <= 0) {
+            scale = 0.86f
+            panX = with(density) { 18.dp.toPx() }
+            panY = with(density) { (if (compactHeight) 18.dp else 42.dp).toPx() }
+            return
+        }
+        val minX = nodes.minOf { with(density) { it.x.dp.toPx() } }
+        val minY = nodes.minOf { with(density) { it.y.dp.toPx() } }
+        val maxX = nodes.maxOf { with(density) { it.x.dp.toPx() } + nodeWidthPx }
+        val maxY = nodes.maxOf { with(density) { it.y.dp.toPx() } + nodeHeightPx }
+        val contentW = (maxX - minX).coerceAtLeast(nodeWidthPx)
+        val contentH = (maxY - minY).coerceAtLeast(nodeHeightPx)
+        val pad = with(density) { 36.dp.toPx() }
+        val availW = (canvasSizePx.width - pad * 2f).coerceAtLeast(1f)
+        val availH = (canvasSizePx.height - pad * 2f).coerceAtLeast(1f)
+        val fitScale = minOf(availW / contentW, availH / contentH).coerceIn(0.45f, 1.35f)
+        scale = fitScale
+        panX = (canvasSizePx.width - contentW * fitScale) * 0.5f - minX * fitScale
+        panY = (canvasSizePx.height - contentH * fitScale) * 0.5f - minY * fitScale
+    }
+
+    BackHandler(enabled = hasUnsavedChanges) {
+        showDiscardChangesDialog = true
+    }
 
     var showAddNodeSheet by remember { mutableStateOf(false) }
     var showNodeEditorSheet by remember { mutableStateOf(false) }
@@ -1024,7 +1073,7 @@ fun WorkflowCanvasScreen(
         ExpressiveTintedScaffold(
             title = activeWorkflow.name,
             subtitle = "${nodes.size} 节点 · ${edges.size} 连线",
-            onBack = onBack,
+            onBack = { requestNavigateBack() },
             actions = {
                 if (repository != null && activeWorkflow.id > 0) {
                     if (canEdit && catalogLoaded) ExpressiveHeaderActionButton(
@@ -1104,6 +1153,12 @@ fun WorkflowCanvasScreen(
                         IconButton(onClick = { scale = (scale + 0.12f).coerceAtMost(1.8f) }) {
                             Icon(Icons.Rounded.ZoomIn, contentDescription = "放大", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
                         }
+                        NativeAdaptivePill(
+                            title = "居中适配",
+                            selected = false,
+                            icon = Icons.Rounded.FitScreen,
+                            onClick = { fitNodesToViewport() },
+                        )
                     }
                 }
 
@@ -1111,6 +1166,7 @@ fun WorkflowCanvasScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .onSizeChanged { canvasSizePx = it }
                         .pointerInput(Unit) {
                             detectTapGestures(onTap = { selectedNodeId = null })
                         }
@@ -1351,11 +1407,36 @@ fun WorkflowCanvasScreen(
                             selected = false,
                             icon = Icons.Rounded.Delete,
                             onClick = {
-                                val removingId = selectedNode.id
+                                val removedNode = selectedNode
+                                val prevNodes = nodes
+                                val prevEdges = edges
+                                val prevDirty = hasUnsavedChanges
+                                val removingId = removedNode.id
                                 nodes = nodes.filterNot { it.id == removingId }
                                 edges = edges.filterNot { it.source == removingId || it.target == removingId }
                                 selectedNodeId = null
                                 hasUnsavedChanges = true
+                                val host = snackbar
+                                if (host != null) {
+                                    scope.launch {
+                                        val autoDismiss = launch {
+                                            kotlinx.coroutines.delay(5_000L)
+                                            host.currentSnackbarData?.dismiss()
+                                        }
+                                        val result = host.showSnackbar(
+                                            message = "已删除节点「${removedNode.name}」",
+                                            actionLabel = "撤销",
+                                            duration = SnackbarDuration.Indefinite,
+                                        )
+                                        autoDismiss.cancel()
+                                        if (result == SnackbarResult.ActionPerformed) {
+                                            nodes = prevNodes
+                                            edges = prevEdges
+                                            selectedNodeId = removedNode.id
+                                            hasUnsavedChanges = prevDirty
+                                        }
+                                    }
+                                }
                             },
                         )
                     }
@@ -1380,6 +1461,25 @@ fun WorkflowCanvasScreen(
                 }
             }
         }
+    }
+
+    if (showDiscardChangesDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardChangesDialog = false },
+            title = { Text("放弃未保存修改") },
+            text = { Text("当前有未保存的修改，确定放弃并返回吗？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardChangesDialog = false
+                        onBack()
+                    },
+                ) { Text("放弃并返回", color = colors.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardChangesDialog = false }) { Text("继续编辑") }
+            },
+        )
     }
 
     if (showAddNodeSheet && canEdit && catalogLoaded) {
@@ -1855,20 +1955,28 @@ private fun SiteManagement(repository: MoviePilotRepository, owner: Any, onBack:
                         contentPadding = PaddingValues(start = margin, end = margin, top = 14.dp, bottom = 96.dp + bottomOverlayInset),
                     )
                 } else {
-                    LazyColumn(
-                        state = listState,
+                    val isTabletSites = LocalConfiguration.current.screenWidthDp >= 600
+                    val siteGridState = rememberLazyGridState()
+                    LazyVerticalGrid(
+                        state = siteGridState,
+                        columns = GridCells.Fixed(if (isTabletSites) 2 else 1),
                         contentPadding = PaddingValues(start = margin, end = margin, top = 14.dp, bottom = 96.dp + bottomOverlayInset),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         if (sites.isNotEmpty()) {
-                            item { NativeFormSearchBar(value = query, onValueChange = { query = it }, placeholder = "搜索站点名称或域名") }
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                NativeFormSearchBar(value = query, onValueChange = { query = it }, placeholder = "搜索站点名称或域名")
+                            }
                         }
                         if (listFailed) {
-                            item { TextButton(onClick = { scope.launch { loadSites() } }) { Text("读取站点列表失败，点击重试") } }
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                TextButton(onClick = { scope.launch { loadSites() } }) { Text("读取站点列表失败，点击重试") }
+                            }
                         }
                         if (sites.isEmpty() && !listFailed) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 CinematicPanel(padding = 28.dp, showsShadow = false) {
                                     Column(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1883,9 +1991,9 @@ private fun SiteManagement(repository: MoviePilotRepository, owner: Any, onBack:
                             }
                         }
                         if (sites.isNotEmpty() && visibleSites.isEmpty()) {
-                            item { Text("未找到匹配的站点", color = colors.textSecondary) }
+                            item(span = { GridItemSpan(maxLineSpan) }) { Text("未找到匹配的站点", color = colors.textSecondary) }
                         }
-                        items(visibleSites, key = { it.id }) { site ->
+                        gridItems(visibleSites, key = { it.id }) { site ->
                         val iconData = loadedIcons[site.id] ?: repository.resolveImageUrl(site.iconUrl)
                         val totalTraffic = (site.uploadBytes + site.downloadBytes).coerceAtLeast(1.0)
                         val hasTraffic = site.uploadBytes > 0.0 || site.downloadBytes > 0.0
@@ -2008,6 +2116,10 @@ private fun SiteManagement(repository: MoviePilotRepository, owner: Any, onBack:
             repository = repository,
             owner = owner,
             onRefreshed = { scope.launch { loadSites() } },
+            onEdit = {
+                selectedSiteForData = null
+                editingSite = site
+            },
             onDismiss = { selectedSiteForData = null },
         )
     }
@@ -2283,6 +2395,7 @@ private fun SiteDataDetailSheet(
     repository: MoviePilotRepository,
     owner: Any,
     onRefreshed: () -> Unit,
+    onEdit: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -2347,18 +2460,38 @@ private fun SiteDataDetailSheet(
             }
 
             CinematicPanel(padding = 14.dp) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    NativeNetworkEntityLogo(
-                        imageUrl = iconData,
-                        kind = "site",
-                        value = site.name,
-                        size = 46.dp,
-                        cornerRadius = 12.dp,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(site.name, color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text(site.url.ifBlank { "https://${site.domain}/" }, color = colors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        NativeNetworkEntityLogo(
+                            imageUrl = iconData,
+                            kind = "site",
+                            value = site.name,
+                            size = 46.dp,
+                            cornerRadius = 12.dp,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(site.name, color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text(site.url.ifBlank { "https://${site.domain}/" }, color = colors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        NativeAdaptivePill(
+                            title = if (refreshing) "刷新中…" else "刷新数据",
+                            selected = false,
+                            icon = Icons.Rounded.Refresh,
+                            enabled = !refreshing,
+                            onClick = { scope.launch { loadHistory(refresh = true) } },
+                        )
+                        NativeAdaptivePill(
+                            title = "编辑",
+                            selected = false,
+                            icon = Icons.Rounded.Edit,
+                            onClick = onEdit,
+                        )
                     }
                 }
             }

@@ -56,6 +56,8 @@ import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.designsystem.NativeSettingsDivider
+import com.moviepilot.designsystem.moviePilotText
+import com.moviepilot.designsystem.rememberMoviePilotStrings
 import com.moviepilot.pluginhost.runtime.AndroidPluginScanOptions
 import com.moviepilot.pluginhost.runtime.AndroidPluginScanOutcome
 import com.moviepilot.pluginhost.runtime.AndroidPluginScannerLauncher
@@ -70,7 +72,7 @@ private sealed interface AndroidTVPairingStage {
     data class Succeeded(val target: TVPairingTarget) : AndroidTVPairingStage
 }
 
-/** Android 端「扫一扫配对 Apple TV」免密授权半模态，复用原生 CameraX + ZXing 扫码器。 */
+/** Android 端「扫一扫配对电视端」免密授权半模态，复用原生 CameraX + ZXing 扫码器。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TVPairingSheet(
@@ -80,6 +82,7 @@ internal fun TVPairingSheet(
     onDismiss: () -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
+    val strings = rememberMoviePilotStrings()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val scanOwner = remember { Any() }
@@ -99,7 +102,7 @@ internal fun TVPairingSheet(
     fun parseAndConfirm(raw: String) {
         val parsed = TVPairingTarget.parse(raw)
         if (parsed == null) {
-            errorMessage = "未识别为有效的局域网 Apple TV 配对二维码，请对准电视端二维码重试。"
+            errorMessage = strings.text("未识别为有效的局域网电视端配对二维码，请对准电视端二维码重试。")
             return
         }
         errorMessage = null
@@ -110,7 +113,7 @@ internal fun TVPairingSheet(
         errorMessage = null
         scannerLauncher.start(
             owner = scanOwner,
-            options = AndroidPluginScanOptions(prompt = "对准 Apple TV 屏幕上的配对二维码"),
+            options = AndroidPluginScanOptions(prompt = strings.text("对准电视端屏幕上的配对二维码")),
         ) { outcome ->
             when (outcome) {
                 is AndroidPluginScanOutcome.Decoded -> parseAndConfirm(outcome.value)
@@ -181,7 +184,7 @@ internal fun TVPairingSheet(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "打开 Apple TV / Android TV / 鸿蒙智慧屏连接页，扫描屏幕二维码并确认后，即可将当前账号免密同步至电视端。",
+                        text = moviePilotText("打开电视端连接页，扫描屏幕二维码并确认后，即可将当前账号免密同步至电视端。"),
                         color = colors.textSecondary,
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center,
@@ -242,13 +245,13 @@ internal fun TVPairingSheet(
                     }
 
                     Text(
-                        text = "确认授权登录 Apple TV",
+                        text = moviePilotText("确认授权登录电视端"),
                         color = colors.textPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "请核对以下信息与电视屏幕一致，确认后将使用当前登录凭据为 Apple TV 免密登录。",
+                        text = moviePilotText("请核对以下信息与电视屏幕一致，确认后将使用当前登录凭据为电视端免密登录。"),
                         color = colors.textSecondary,
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center,
@@ -256,7 +259,7 @@ internal fun TVPairingSheet(
 
                     CinematicPanel(padding = 0.dp, cornerRadius = 18.dp, showsShadow = false) {
                         Column(Modifier.fillMaxWidth()) {
-                            PairingInfoRow("Apple TV 地址", target.displayEndpoint, monospaced = true)
+                            PairingInfoRow(moviePilotText("电视端地址"), target.displayEndpoint, monospaced = true)
                             target.displayCode?.let { code ->
                                 NativeSettingsDivider()
                                 PairingInfoRow("屏幕配对码", code, monospaced = true, accent = true)
@@ -298,7 +301,7 @@ internal fun TVPairingSheet(
                                 color = Color.White,
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("正在授权 Apple TV…", fontWeight = FontWeight.SemiBold)
+                            Text(moviePilotText("正在授权电视端…"), fontWeight = FontWeight.SemiBold)
                         } else {
                             Text("确认免密授权", fontWeight = FontWeight.SemiBold)
                         }
@@ -332,13 +335,13 @@ internal fun TVPairingSheet(
                         )
                     }
                     Text(
-                        text = "已授权 Apple TV 登录",
+                        text = moviePilotText("已授权电视端登录"),
                         color = colors.textPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Apple TV（${current.target.displayEndpoint}）将在数秒内自动进入影院首页。",
+                        text = moviePilotText("电视端（%@）将在数秒内自动进入影院首页。", current.target.displayEndpoint),
                         color = colors.textSecondary,
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center,

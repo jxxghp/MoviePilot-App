@@ -37,6 +37,7 @@ struct TVPairingSubmission: Sendable {
   let username: String?
   let password: String?
   let accessToken: String?
+  var cfAccessToken: String? = nil
 }
 
 // MARK: - 媒体服务器与浏览 DTO
@@ -828,9 +829,9 @@ struct TVSubtitleOptionDTO: Decodable, Identifiable, Sendable {
   }
 }
 
-/// 保存本次播放请求及跨集的画质选择。
+/// 保存本次播放请求、跨集的画质选择与分卷媒体源标识。
 struct TVPlaybackRequest: Identifiable, Sendable {
-  let id = UUID()
+  let id: UUID
   let itemID: String
   let server: String?
   let title: String
@@ -839,10 +840,41 @@ struct TVPlaybackRequest: Identifiable, Sendable {
   let queue: [TVPlaybackQueueItem]
   let currentIndex: Int
   let startPositionMs: Int
+  var startFromBeginning: Bool = false
   var edition: PlaybackEdition? = nil
+  var mediaSourceID: String? = nil
+
+  /// 构造新的播放请求（支持在展开分卷队列时复用既有请求 ID，避免影响异步弹幕归属校验）。
+  init(
+    id: UUID = UUID(),
+    itemID: String,
+    server: String?,
+    title: String,
+    subtitle: String?,
+    artworkURL: String?,
+    queue: [TVPlaybackQueueItem],
+    currentIndex: Int,
+    startPositionMs: Int,
+    startFromBeginning: Bool = false,
+    edition: PlaybackEdition? = nil,
+    mediaSourceID: String? = nil
+  ) {
+    self.id = id
+    self.itemID = itemID
+    self.server = server
+    self.title = title
+    self.subtitle = subtitle
+    self.artworkURL = artworkURL
+    self.queue = queue
+    self.currentIndex = currentIndex
+    self.startPositionMs = startPositionMs
+    self.startFromBeginning = startFromBeginning
+    self.edition = edition
+    self.mediaSourceID = mediaSourceID
+  }
 }
 
-/// 续播时间属于单个条目，换集时不能沿用上一集的断点。
+/// 续播时间属于单个条目，换集或切换分卷时保留各自独立的媒体源与断点。
 struct TVPlaybackQueueItem: Identifiable, Hashable, Sendable {
   let id: String
   let itemID: String
@@ -851,6 +883,67 @@ struct TVPlaybackQueueItem: Identifiable, Hashable, Sendable {
   let subtitle: String?
   let artworkURL: String?
   var startPositionMs: Int = 0
+  var mediaSourceID: String? = nil
+  var partGroupID: String? = nil
+  var durationMs: Int? = nil
+
+  /// 展开分卷作品的顺序播放队列；旧版后端或单段文件返回空数组以保持单文件播放行为。
+  static func multipartQueue(
+    from detail: MediaServerItemDetailDTO,
+    title: String,
+    fallbackServer: String?,
+    artworkURL: String?
+  ) -> [TVPlaybackQueueItem] {
+    let parts = MediaServerMultipart.playableParts(detail.parts)
+    guard !parts.isEmpty else { return [] }
+    let resolvedServer = detail.server ?? fallbackServer
+    return parts.enumerated().map { offset, part in
+      let cleanName = part.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let label: String
+      if let cleanName, !cleanName.isEmpty {
+        label = "第 \(offset + 1) 段 · \(cleanName)"
+      } else {
+        label = "第 \(offset + 1) 段"
+      }
+      return TVPlaybackQueueItem(
+        id: "\(detail.id):part:\(part.itemId)",
+        itemID: part.itemId,
+        server: resolvedServer,
+        title: title,
+        subtitle: label,
+        artworkURL: artworkURL,
+        startPositionMs: offset == 0 ? (detail.resumePositionMs ?? 0) : 0,
+        mediaSourceID: part.mediaSourceId,
+        partGroupID: detail.id,
+        durationMs: part.durationMs
+      )
+    }
+  }
+}
+
+/// 音乐专辑曲目转音乐播放器队列的纯转换工具（便于详情页与单测复用）。
+enum TVMusicTrackMapper {
+  /// 将媒体服务器专辑下属的 `Audio` 条目映射为可播放的 `TVMusicTrack` 队列。
+  static func mapAlbumTracks(
+    _ items: [MediaServerBrowseItemDTO],
+    albumTitle: String,
+    fallbackArtist: String,
+    fallbackCoverURL: String?,
+    fallbackServer: String?
+  ) -> [TVMusicTrack] {
+    items.map { item in
+      TVMusicTrack(
+        id: item.itemId,
+        title: item.title,
+        artist: item.resolvedArtist ?? fallbackArtist,
+        album: item.album ?? albumTitle,
+        coverURL: item.poster ?? item.thumb ?? fallbackCoverURL,
+        durationSec: item.durationMs.map { $0 / 1000 },
+        streamServer: item.server ?? fallbackServer,
+        isPlayable: true
+      )
+    }
+  }
 }
 
 // MARK: - Top Shelf 共享快照模型

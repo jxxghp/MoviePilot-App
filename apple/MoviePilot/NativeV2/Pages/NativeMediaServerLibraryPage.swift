@@ -441,7 +441,7 @@ struct NativeMediaServerLibraryPage: View {
           available: Set(indexEntries.map(\.letter)), selected: selectedLetter,
           onSelect: jumpToLetter
         )
-        .frame(width: 18)
+        .frame(width: 40)
         .padding(.trailing, 1)
         .onAppear {
           NativeAgentPetWindowCoordinator.shared.windowState.isLibraryIndexVisible = true
@@ -545,9 +545,9 @@ struct NativeMediaServerLibraryPage: View {
               applyPreferences()
             } label: {
               if preferences.genre.isEmpty {
-                Label("全部风格", systemImage: "checkmark")
+                Label(L10n.text("全部风格"), systemImage: "checkmark")
               } else {
-                Text("全部风格")
+                Text(L10n.text("全部风格"))
               }
             }
             ForEach(filterOptions.genres, id: \.self) { genre in
@@ -579,9 +579,9 @@ struct NativeMediaServerLibraryPage: View {
               applyPreferences()
             } label: {
               if preferences.year == nil {
-                Label("全部年份", systemImage: "checkmark")
+                Label(L10n.text("全部年份"), systemImage: "checkmark")
               } else {
-                Text("全部年份")
+                Text(L10n.text("全部年份"))
               }
             }
             ForEach(filterOptions.years.prefix(40), id: \.self) { year in
@@ -667,12 +667,12 @@ struct NativeMediaServerLibraryPage: View {
           Image(systemName: "wifi.exclamationmark")
             .font(.title2)
             .foregroundStyle(.secondary)
-          Text("无法读取媒体库内容")
+          Text(L10n.text("无法读取媒体库内容"))
             .font(.headline)
-          Text("请确认媒体服务器在线并检查连接设置。")
+          Text(L10n.text("请确认媒体服务器在线并检查连接设置。"))
             .font(.caption)
             .foregroundStyle(.secondary)
-          Button("重试") {
+          Button(L10n.text("重试")) {
             applyPreferences()
           }
           .buttonStyle(.borderedProminent)
@@ -688,10 +688,10 @@ struct NativeMediaServerLibraryPage: View {
           Image(systemName: isMusicLibrary ? "music.note.list" : "film.stack")
             .font(.title2)
             .foregroundStyle(.secondary)
-          Text(hasActiveFilter ? "当前筛选条件下没有匹配内容" : "媒体库暂无内容")
+          Text(hasActiveFilter ? L10n.text("当前筛选条件下没有匹配内容") : L10n.text("媒体库暂无内容"))
             .font(.headline)
           if hasActiveFilter {
-            Button("清除筛选") {
+            Button(L10n.text("清除筛选")) {
               preferences.genre = ""
               preferences.year = nil
               preferences.played = .all
@@ -747,7 +747,7 @@ struct NativeMediaServerLibraryPage: View {
           .frame(maxWidth: .infinity)
           .padding(.vertical, 16)
       } else if loadMoreFailed && hasMore {
-        Button("加载失败，点击重试") {
+        Button(L10n.text("加载失败，点击重试")) {
           Task { await loadNextPage() }
         }
         .buttonStyle(.bordered)
@@ -822,9 +822,12 @@ struct NativeMediaServerLibraryPage: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(alignment: .topLeading) {
           if item.kind == .boxSet {
-            Text("合集")
+            Text(L10n.text("合集"))
               .font(.caption2.weight(.bold))
-              .foregroundStyle(.white)
+              .foregroundStyle(
+                NativeTheme.onAccentForeground(
+                  for: appearance.accentColor, colorScheme: colorScheme)
+              )
               .padding(.horizontal, 6)
               .padding(.vertical, 2.5)
               .background(appearance.accentColor.opacity(0.88), in: Capsule())
@@ -1612,7 +1615,7 @@ struct NativeMediaServerLibraryPage: View {
   }
 }
 
-/// 媒体库名称排序时的右侧字母索引，支持点击、连续划动和辅助功能。
+/// 媒体库名称排序时的右侧字母索引，保持 18pt 视觉纤细胶囊并向内扩展至 40pt 触摸热区，合并为单个无障碍可调控件。
 private struct NativeMediaLibraryAlphabet: View {
   let available: Set<String>
   let selected: String?
@@ -1623,38 +1626,68 @@ private struct NativeMediaLibraryAlphabet: View {
 
   private let letters = ["#"] + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map(String.init)
 
+  /// 按索引顺序排列的可用字母列表，供无障碍上下步进快速跳转。
+  private var availableOrderedLetters: [String] {
+    letters.filter { available.contains($0) }
+  }
+
   var body: some View {
+    let selectedForeground = NativeTheme.onAccentForeground(
+      for: appearance.accentColor, colorScheme: colorScheme)
     GeometryReader { geometry in
       let rowHeight = min(13, max(0, geometry.size.height) / CGFloat(letters.count))
-      VStack(spacing: 0) {
-        ForEach(letters, id: \.self) { letter in
-          Button {
-            onSelect(letter, false)
-          } label: {
-            Text(letter)
-              .font(.system(size: min(10, max(6, rowHeight - 2)), weight: .semibold))
-              .foregroundStyle(letter == selected ? Color.white : Color.primary)
-              .shadow(color: colorScheme == .dark ? .black : .white, radius: 1)
-              .frame(width: 14, height: rowHeight)
-              .background(letter == selected ? appearance.accentColor : Color.clear, in: Capsule())
-              .frame(maxWidth: .infinity, minHeight: rowHeight, maxHeight: rowHeight)
-              .contentShape(Rectangle())
+      HStack(spacing: 0) {
+        Spacer(minLength: 0)
+        VStack(spacing: 0) {
+          ForEach(letters, id: \.self) { letter in
+            Button {
+              onSelect(letter, false)
+            } label: {
+              Text(letter)
+                .font(.system(size: min(10, max(6, rowHeight - 2)), weight: .semibold))
+                .foregroundStyle(letter == selected ? selectedForeground : Color.primary)
+                .shadow(color: colorScheme == .dark ? .black : .white, radius: 1)
+                .frame(width: 14, height: rowHeight)
+                .background(
+                  letter == selected ? appearance.accentColor : Color.clear, in: Capsule()
+                )
+                .frame(width: 18, height: rowHeight)
+            }
+            .buttonStyle(.plain)
+            .disabled(!available.contains(letter))
+            .opacity(available.contains(letter) ? 1 : 0.32)
+            .accessibilityIdentifier("native-mediaserver-index-\(letter)")
           }
-          .buttonStyle(.plain)
-          .disabled(!available.contains(letter))
-          .opacity(available.contains(letter) ? 1 : 0.32)
-          .accessibilityHidden(!available.contains(letter))
-          .accessibilityIdentifier("native-mediaserver-index-\(letter)")
         }
+        .frame(width: 18)
       }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
       .contentShape(Rectangle())
       .simultaneousGesture(
-        DragGesture(minimumDistance: 4)
+        DragGesture(minimumDistance: 0)
           .onChanged { updateDrag($0.location.y, rowHeight: rowHeight) }
           .onEnded { _ in dragLetter = nil }
       )
-      .frame(maxHeight: .infinity)
     }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(L10n.text("字母索引"))
+    .accessibilityValue(selected ?? availableOrderedLetters.first ?? "")
+    .accessibilityAdjustableAction { direction in
+      let ordered = availableOrderedLetters
+      guard !ordered.isEmpty else { return }
+      let currentIdx = selected.flatMap { ordered.firstIndex(of: $0) }
+      switch direction {
+      case .increment:
+        let nextIdx = currentIdx.map { min($0 + 1, ordered.count - 1) } ?? 0
+        onSelect(ordered[nextIdx], false)
+      case .decrement:
+        let prevIdx = currentIdx.map { max($0 - 1, 0) } ?? 0
+        onSelect(ordered[prevIdx], false)
+      @unknown default:
+        break
+      }
+    }
+    .accessibilityIdentifier("native-mediaserver-alphabet-index")
   }
 
   /// 只有手指进入新的可用字母才提交跳转。

@@ -162,6 +162,7 @@ struct Index {
   @State private userLevel: number = 1;
   @State private savedServers: SavedServerEntry[] = [];
   @State private selectedTab: HarmonyMainTab = 'discover';
+  @State private scrollToTopNonce: number = 0;
   @State private bottomNavCollapsed: boolean = false;
   private bottomNavScrollTracker: HarmonyBottomNavScrollTracker = new HarmonyBottomNavScrollTracker();
   private readonly subpageScrollListener: HarmonyBottomNavScrollListener = {
@@ -805,9 +806,14 @@ struct Index {
         })
   }
 
-  /** 按路由所属 Tab 的内容源判断探索页是否需要音乐权限。 */
+  /** 按路由所属 Tab 的内容源判断探索页是否需要音乐或媒体库权限。 */
   private permissionRouteName(route: string, source: string = this.exploreSource): string {
-    return route === 'explore' && source.trim().toLowerCase() === 'music' ? 'music' : route;
+    if (route === 'explore') {
+      const lower = source.trim().toLowerCase();
+      if (lower === 'music') { return 'music'; }
+      if (lower === 'favorites') { return 'media_library'; }
+    }
+    return route;
   }
 
   /** 权限解析完成后将默认发现页回退到仍可用的安全主 Tab。 */
@@ -1104,7 +1110,7 @@ struct Index {
     HarmonyMediaZoomStore.clear();
   }
 
-  /** 切换时恢复目标 Tab 自己的二级栈，再点当前 Tab 保留返回一级页的入口。 */
+  /** 切换时恢复目标 Tab 自己的二级栈，再点当前 Tab 保留返回一级页或一键回顶的入口。 */
   private switchTab(tab: HarmonyMainTab, reset: boolean = false): void {
     const tabRoute = tab === 'discover'
       ? 'explore'
@@ -1121,8 +1127,22 @@ struct Index {
       this.bottomNavScrollTracker.reset();
     }
     if (tab === this.selectedTab) {
-      this.discardCurrentTabRoutes();
+      if (this.routeStack.length === 0) {
+        const nextNonce = (this.scrollToTopNonce || 0) + 1;
+        this.scrollToTopNonce = nextNonce;
+        try {
+          AppStorage.setOrCreate('mp_tab_scroll_top_target', tab);
+          AppStorage.setOrCreate('mp_tab_scroll_top_nonce', nextNonce);
+        } catch {
+          // ignore in headless route unit tests without AppStorage
+        }
+      } else {
+        this.discardCurrentTabRoutes();
+      }
     } else {
+      if (this.currentRoute() === 'search') {
+        this.popRoute();
+      }
       if (this.routeStack.length > 0) {
         this.tabRouteStates.set(this.selectedTab, this.snapshotTabRoutes());
       }
@@ -1507,6 +1527,11 @@ struct Index {
         this.popRoute();
         return true;
       }
+      const homeTab = this.firstAllowedMainTab();
+      if (this.selectedTab !== homeTab) {
+        this.switchTab(homeTab, false);
+        return true;
+      }
     }
     return false;
   }
@@ -1562,9 +1587,8 @@ struct Index {
               this.pushRoute('media_library');
             },
             onOpenFavoritesAll: () => {
-              this.activeLibraryId = '';
-              this.activeLibraryServer = '';
-              this.pushRoute('media_library');
+              this.exploreSource = 'favorites';
+              this.pushRoute('explore');
             },
             onOpenSettings: () => this.pushRoute('settings'),
             onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req),
@@ -1830,6 +1854,7 @@ struct Index {
               this.selectedPerson = person;
               this.pushRoute('person');
             },
+            onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
             onOpenSeasonDetail: (series: MpMediaItem, season: MpSeasonInfo, seriesItemId: string, srv: string) => {
               this.selectedSeasonSeries = series;
               this.selectedSeasonInfo = season;
@@ -2025,6 +2050,7 @@ struct Index {
       } else if (this.authStage === 'connect' || this.serverSwitchReturnStage === 'main') {
         HarmonyServerConnectionPage({
           savedServers: this.savedServers,
+          currentServerUrl: this.serverUrl,
           canGoBack: this.serverSwitchReturnStage.length > 0,
           onBack: () => this.restoreFromServerSwitch(),
           onConnectSuccess: (url: string, selfSigned: boolean) => {
@@ -2070,6 +2096,7 @@ struct Index {
           if (this.isWideLayout()) {
             HarmonySideNavRail({
               selectedTab: this.selectedTab,
+              searchSelected: this.currentRoute() === 'search',
               userInitial: this.userName.substring(0, 1).toUpperCase(),
               userAvatar: this.safeNavAvatarUrl(),
               canDiscover: this.canUsePermissionCategory('discovery'),
@@ -2077,7 +2104,11 @@ struct Index {
               canSubscribe: this.canUsePermissionCategory('subscribe'),
               canSearch: this.canUseSearchEntry(),
               onTabClick: (tab: HarmonyMainTab) => this.switchTab(tab),
-              onSearchClick: () => this.pushRoute('search')
+              onSearchClick: () => {
+                if (this.currentRoute() !== 'search') {
+                  this.pushRoute('search');
+                }
+              }
             })
               .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.START))
                 .animation({ duration: 220, curve: Curve.EaseOut }))
@@ -2106,6 +2137,7 @@ struct Index {
                 }
                 HarmonyBottomNavBar({
                   selectedTab: this.selectedTab,
+                  searchSelected: this.currentRoute() === 'search',
                   collapsed: this.bottomNavCollapsed && this.canCollapseBottomNav(),
                   userInitial: this.userName.substring(0, 1).toUpperCase(),
                   userAvatar: this.safeNavAvatarUrl(),
@@ -2183,7 +2215,7 @@ struct Index {
               this.currentRoute() !== 'workflows' &&
               this.currentRoute() !== 'plugins',
             panelOpen: this.currentRoute() === 'agent',
-            dockVisible: !this.isWideLayout() && this.routeStack.length === 0,
+            dockVisible: this.shouldShowBottomNav() && !this.bottomNavCollapsed,
             isWideLayout: this.isWideLayout(),
             miniMusicVisible: this.miniMusic !== null,
             onOpenAgent: (_draft: string) => {
@@ -2200,7 +2232,7 @@ struct Index {
         }
 
         HarmonyPluginFloatingCapsule({
-          bottomClearanceVp: (this.routeStack.length === 0 && !this.isWideLayout() ? 94 : 24) + (this.miniMusic ? 68 : 0)
+          bottomClearanceVp: (this.shouldShowBottomNav() && !this.bottomNavCollapsed ? 94 : 24) + (this.miniMusic ? 68 : 0)
         })
 
         HarmonyGlobalVuePluginOverlay({

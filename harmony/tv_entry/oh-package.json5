@@ -1,6 +1,6 @@
 {
   "name": "tv_entry",
-  "version": "2.2.3",
+  "version": "2.3.0",
   "description": "MoviePilot HarmonyOS NEXT 智慧屏（TV）独立入口 HAP",
   "main": "",
   "dependencies": {

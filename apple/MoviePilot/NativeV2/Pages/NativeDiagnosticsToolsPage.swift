@@ -238,6 +238,16 @@ struct NativeDiagnosticsToolsPage: View {
         .frame(maxWidth: .infinity)
       }
       .scrollIndicators(.hidden)
+      .coordinateSpace(name: "native-diag-scroll-space")
+      .onPreferenceChange(NativeLogTopAnchorOffsetKey.self) { minY in
+        guard tool == .liveLog, liveFollow, !isLoadingLog, !filteredLogEntries.isEmpty else {
+          return
+        }
+        // 日志按最新在顶部排列；用户向下滚动远离最新日志边缘超过 48pt 时自动暂停跟随。
+        if minY < -48 {
+          liveFollow = false
+        }
+      }
       .refreshable {
         await Task { @MainActor in
           await loadCurrentTool(forceReloadWords: true)
@@ -267,7 +277,17 @@ struct NativeDiagnosticsToolsPage: View {
         }
       }
       if tool == .liveLog {
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          Button {
+            copyVisibleLogs()
+          } label: {
+            Image(systemName: "doc.on.doc")
+          }
+          .tint(.primary)
+          .disabled(filteredLogEntries.isEmpty)
+          .accessibilityLabel(L10n.text("复制日志"))
+          .accessibilityIdentifier("native-diag-log-copy")
+
           Button {
             Task { await fetchLiveLog(silent: false) }
           } label: {
@@ -275,7 +295,7 @@ struct NativeDiagnosticsToolsPage: View {
           }
           .tint(.primary)
           .disabled(isLoadingLog)
-          .accessibilityLabel("刷新日志")
+          .accessibilityLabel(L10n.text("刷新日志"))
           .accessibilityIdentifier("native-diag-log-refresh")
         }
       }
@@ -1582,6 +1602,15 @@ struct NativeDiagnosticsToolsPage: View {
         emptyCard("暂无匹配的日志记录")
       } else {
         LazyVStack(alignment: .leading, spacing: 8) {
+          Color.clear
+            .frame(height: 0)
+            .background {
+              GeometryReader { geo in
+                Color.clear.preference(
+                  key: NativeLogTopAnchorOffsetKey.self,
+                  value: geo.frame(in: .named("native-diag-scroll-space")).minY)
+              }
+            }
           ForEach(Array(filteredLogEntries.suffix(150).reversed())) { entry in
             let tint = logLevelTint(entry.level)
             CinematicPanel(padding: 11) {
@@ -1703,24 +1732,33 @@ struct NativeDiagnosticsToolsPage: View {
                 }
                 Spacer(minLength: 4)
 
+                let isBusy = isTriggering || item.isRunningNow
+                let runForeground = NativeTheme.onAccentForeground(
+                  for: appearance.accentColor, colorScheme: colorScheme)
                 Button {
+                  guard runningJobID == nil, !item.isRunningNow else { return }
                   Task { await triggerSchedule(item) }
                 } label: {
                   HStack(spacing: 4) {
-                    if isTriggering {
-                      ProgressView().controlSize(.mini).tint(.white)
+                    if isBusy {
+                      ProgressView().controlSize(.mini).tint(runForeground)
                     } else {
                       Image(systemName: "play.fill").font(.caption2)
                     }
-                    Text("运行").font(.caption.weight(.semibold))
+                    Text(isBusy ? L10n.text("运行中") : L10n.text("运行"))
+                      .font(.caption.weight(.semibold))
                   }
-                  .foregroundStyle(.white)
+                  .foregroundStyle(runForeground)
                   .padding(.horizontal, 12)
                   .padding(.vertical, 7)
-                  .background(appearance.accentColor, in: Capsule())
+                  .background(
+                    appearance.accentColor.opacity(runningJobID != nil || item.isRunningNow ? 0.55 : 1),
+                    in: Capsule()
+                  )
+                  .frame(minHeight: 36)
                 }
                 .buttonStyle(.plain)
-                .disabled(runningJobID != nil)
+                .disabled(runningJobID != nil || item.isRunningNow)
                 .accessibilityIdentifier("native-diag-scheduler-\(item.id)")
               }
 
@@ -2157,7 +2195,23 @@ struct NativeDiagnosticsToolsPage: View {
     }
   }
 
+  /// 一键复制当前筛选后的最新日志内容到系统剪贴板。
+  private func copyVisibleLogs() {
+    let entries = Array(filteredLogEntries.suffix(150))
+    guard !entries.isEmpty else { return }
+    let joined = entries.map { entry in
+      var prefixParts: [String] = []
+      if !entry.timestamp.isEmpty { prefixParts.append(entry.timestamp) }
+      if !entry.level.isEmpty { prefixParts.append("[\(entry.level)]") }
+      if !entry.source.isEmpty { prefixParts.append(entry.source) }
+      return prefixParts.isEmpty ? entry.message : "\(prefixParts.joined(separator: " ")) \(entry.message)"
+    }.joined(separator: "\n")
+    UIPasteboard.general.string = joined
+    feedback = (false, L10n.format("已复制 %d 条日志。", entries.count))
+  }
+
   private func triggerSchedule(_ item: NativeDiagSchedule) async {
+    guard runningJobID == nil, !item.isRunningNow else { return }
     runningJobID = item.id
     defer { runningJobID = nil }
     do {
@@ -2170,6 +2224,16 @@ struct NativeDiagnosticsToolsPage: View {
     } catch {
       feedback = (true, "触发定时服务失败，请稍后重试。")
     }
+  }
+}
+
+/// 记录实时日志列表顶部锚点在滚动坐标系内的纵向偏移，用于检测手动滚动离开最新边缘。
+private struct NativeLogTopAnchorOffsetKey: PreferenceKey {
+  static let defaultValue: CGFloat = 0
+
+  /// 汇总滚动偏移量。
+  static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+    value = nextValue()
   }
 }
 

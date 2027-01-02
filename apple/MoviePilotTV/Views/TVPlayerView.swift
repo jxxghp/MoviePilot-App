@@ -115,6 +115,27 @@ final class TVVideoPlayerController: ObservableObject {
   private var lastReportedEvent: String = ""
   private var progressSequence = 0
   var onRequestNextEpisode: (() -> Void)?
+  /// 单条目直播发现多段分卷时回调，自动补全后续分段队列而不中断当前播放。
+  var onExpandMultipartQueue: (([TVPlaybackQueueItem], Int) -> Void)?
+
+  /// 同步外部更新后的分卷队列上下文，保证自动连播倒计时与结束衔接感知到扩展后的队列。
+  func updateCurrentRequest(_ updated: TVPlaybackRequest) {
+    currentRequest = updated
+    if let sub = updated.subtitle, !sub.isEmpty {
+      subtitle = sub
+    }
+  }
+
+  /// 当前播放项与队列下一项是否属于同一作品的分卷，用于自动无感衔接。
+  var isNextItemSameMultipartWork: Bool {
+    guard let req = currentRequest,
+      req.queue.indices.contains(req.currentIndex),
+      req.currentIndex + 1 < req.queue.count,
+      let groupID = req.queue[req.currentIndex].partGroupID,
+      !groupID.isEmpty
+    else { return false }
+    return req.queue[req.currentIndex + 1].partGroupID == groupID
+  }
 
   var skipWindow: PlaybackSkipWindow? {
     PlaybackSkipWindow.current(
@@ -493,12 +514,48 @@ final class TVVideoPlayerController: ObservableObject {
       }
     }
     do {
-      var source = request.edition?.explicitSourceID(for: request.itemID, server: request.server)
+      var source =
+        request.mediaSourceID
+        ?? request.edition?.explicitSourceID(for: request.itemID, server: request.server)
       if source == nil, let edition = request.edition,
         let detail = try? await api.fetchMediaServerDetail(
           server: request.server, itemID: request.itemID)
       {
         source = edition.match(detail.mediaSources)?.id
+      }
+      // 单条目直播（如「继续观看」或 Top Shelf）异步探测是否存在多段分卷，不阻塞首帧起播。
+      if request.queue.count <= 1 {
+        let reqID = request.id
+        let itemID = request.itemID
+        let server = request.server
+        let title = request.title
+        let artworkURL = request.artworkURL
+        let selectedSourceID = source
+        Task { [weak self] in
+          guard let detail = try? await api.fetchMediaServerDetail(server: server, itemID: itemID)
+          else { return }
+          let detailID = MediaServerMultipart.detailItemID(
+            itemID: detail.itemId, sourceID: selectedSourceID, serverType: detail.serverType)
+          let targetDetail: MediaServerItemDetailDTO
+          if detailID != detail.itemId,
+            let alt = try? await api.fetchMediaServerDetail(server: server, itemID: detailID)
+          {
+            targetDetail = alt
+          } else {
+            targetDetail = detail
+          }
+          let expanded = TVPlaybackQueueItem.multipartQueue(
+            from: targetDetail,
+            title: title,
+            fallbackServer: server,
+            artworkURL: artworkURL
+          )
+          guard expanded.count > 1,
+            let self, !Task.isCancelled, !self.didStop, self.currentRequest?.id == reqID
+          else { return }
+          let currentIdx = expanded.firstIndex(where: { $0.itemID == itemID }) ?? 0
+          self.onExpandMultipartQueue?(expanded, currentIdx)
+        }
       }
       try Task.checkCancellation()
       let info = try await api.fetchStreamInfo(
@@ -555,7 +612,8 @@ final class TVVideoPlayerController: ObservableObject {
         preferServerDirect: prefs.preferServerDirect
       )
       guard !Task.isCancelled else { return }
-      let startSec = info.resumeSeconds(fallbackMs: request.startPositionMs)
+      let startSec =
+        request.startFromBeginning ? 0 : info.resumeSeconds(fallbackMs: request.startPositionMs)
       currentTimeSec = startSec
 
       // 并行异步拉取弹幕，绝不阻塞视频首帧起播
@@ -606,6 +664,9 @@ final class TVVideoPlayerController: ObservableObject {
       if let cookie = TVSessionManager.shared.currentResourceCookieHeader(for: url) {
         headers["Cookie"] = cookie
       }
+      if let cfToken = TVSessionManager.shared.activeCloudflareAccessToken(for: url) {
+        headers["cf-access-token"] = cfToken
+      }
       let ext = (sub.id as NSString).pathExtension
       return ExternalSubtitleTrack(
         url: url, name: sub.label, language: sub.language,
@@ -650,6 +711,9 @@ final class TVVideoPlayerController: ObservableObject {
       if let cookie = TVSessionManager.shared.currentResourceCookieHeader(for: url), !cookie.isEmpty
       {
         headers["Cookie"] = cookie
+      }
+      if let cfToken = TVSessionManager.shared.activeCloudflareAccessToken(for: url) {
+        headers["cf-access-token"] = cfToken
       }
     }
 
@@ -799,7 +863,9 @@ final class TVVideoPlayerController: ObservableObject {
           if self.durationSec > 0 { self.currentTimeSec = self.durationSec }
           self.reportProgress(event: "stopped")
           self.hasReportedStart = false
-          if !self.playingExtra && TVPreferencesStore.shared.autoPlayNextEpisode {
+          if !self.playingExtra
+            && (self.isNextItemSameMultipartWork || TVPreferencesStore.shared.autoPlayNextEpisode)
+          {
             self.onRequestNextEpisode?()
           }
         case .error:
@@ -949,13 +1015,15 @@ final class TVVideoPlayerController: ObservableObject {
           isPlaying: self.isPlaying,
           playbackRate: Double(self.playbackSpeed)
         )
-        // 片尾 30 秒倒计时连播提示
+        // 片尾 30 秒倒计时连播提示（多段分卷始终衔接，剧集遵循自动连播偏好）
         if !self.playingExtra, let req = self.currentRequest,
           req.currentIndex + 1 < req.queue.count,
           self.durationSec > 60
         {
           let remain = Int((self.durationSec - self.currentTimeSec).rounded())
-          if remain > 0 && remain <= 30 && TVPreferencesStore.shared.autoPlayNextEpisode {
+          let shouldAutoNext =
+            self.isNextItemSameMultipartWork || TVPreferencesStore.shared.autoPlayNextEpisode
+          if remain > 0 && remain <= 30 && shouldAutoNext {
             self.upNextSecondsLeft = remain
           } else {
             self.upNextSecondsLeft = nil
@@ -1154,10 +1222,16 @@ struct TVPlayerView: View {
                 Image(systemName: "play.fill")
                   .font(.system(size: 20, weight: .bold))
                 VStack(alignment: .leading, spacing: 3) {
-                  Text("下一集 · \(left) 秒后")
+                  Text(
+                    controller.isNextItemSameMultipartWork
+                      ? "下一段 · \(left) 秒后" : "下一集 · \(left) 秒后"
+                  )
                     .font(.system(size: 15, weight: .medium))
                     .opacity(0.72)
-                  Text(nextItem.title)
+                  Text(
+                    controller.isNextItemSameMultipartWork
+                      ? (nextItem.subtitle ?? nextItem.title) : nextItem.title
+                  )
                     .font(.system(size: 20, weight: .semibold))
                     .lineLimit(1)
                 }
@@ -1178,6 +1252,26 @@ struct TVPlayerView: View {
           playQueueItem(at: request.currentIndex + 1)
         }
       }
+      controller.onExpandMultipartQueue = { expandedQueue, currentIdx in
+        guard expandedQueue.indices.contains(currentIdx) else { return }
+        let current = expandedQueue[currentIdx]
+        let updated = TVPlaybackRequest(
+          id: request.id,
+          itemID: request.itemID,
+          server: request.server,
+          title: request.title,
+          subtitle: current.subtitle ?? request.subtitle,
+          artworkURL: request.artworkURL,
+          queue: expandedQueue,
+          currentIndex: currentIdx,
+          startPositionMs: request.startPositionMs,
+          startFromBeginning: request.startFromBeginning,
+          edition: request.edition,
+          mediaSourceID: current.mediaSourceID ?? request.mediaSourceID
+        )
+        request = updated
+        controller.updateCurrentRequest(updated)
+      }
       controller.start(request: request)
       scheduleHUDHide()
     }
@@ -1188,6 +1282,7 @@ struct TVPlayerView: View {
     .onDisappear {
       hudHideTask?.cancel()
       controller.onRequestNextEpisode = nil
+      controller.onExpandMultipartQueue = nil
       controller.stop()
     }
     .onPlayPauseCommand {
@@ -1236,6 +1331,7 @@ struct TVPlayerView: View {
           }
           .buttonStyle(
             TVPillButtonStyle(variant: .glass, horizontalPadding: 18, verticalPadding: 12))
+          .accessibilityLabel(L10n.text("返回"))
 
           VStack(alignment: .leading, spacing: 6) {
             Text(controller.title)
@@ -1397,7 +1493,10 @@ struct TVPlayerView: View {
             } else if tab == .danmaku && !controller.danmakuAvailable {
               EmptyView()
             } else {
-              Button(tab.rawValue) {
+              let isMultipartQueue = request.queue.allSatisfy { $0.partGroupID != nil }
+              let tabTitle =
+                (tab == .episodes && isMultipartQueue) ? L10n.text("选段") : L10n.text(tab.rawValue)
+              Button(tabTitle) {
                 activeShelfTab = tab
                 if tab == .diagnostics { refreshDiagnostics() }
               }
@@ -1679,7 +1778,8 @@ struct TVPlayerView: View {
       queue: request.queue,
       currentIndex: idx,
       startPositionMs: next.startPositionMs,
-      edition: request.edition
+      edition: request.edition,
+      mediaSourceID: next.mediaSourceID
     )
     request = updated
     controller.start(request: updated)

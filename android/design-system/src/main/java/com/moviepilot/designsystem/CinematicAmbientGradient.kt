@@ -25,7 +25,8 @@ fun CinematicAmbientGradient(
     val colors = LocalMoviePilotColors.current
     val store = LocalAppearanceStore.current
     val bgColor = MaterialTheme.colorScheme.background
-    val showGlow = store.animateBackground
+    val reduceMotion = rememberReduceMotionEnabled()
+    val showGlow = store.animateBackground && !reduceMotion
     val glowColor = colors.accent.copy(alpha = if (colors.isDark) 0.10f else 0.07f)
 
     Box(

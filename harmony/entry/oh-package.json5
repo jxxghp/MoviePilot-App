@@ -1,6 +1,6 @@
 {
   "name": "entry",
-  "version": "2.2.3",
+  "version": "2.3.0",
   "description": "MoviePilot HarmonyOS NEXT Entry HAP",
   "main": "",
   "dependencies": {

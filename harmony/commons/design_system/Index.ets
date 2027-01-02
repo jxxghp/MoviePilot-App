@@ -77,6 +77,7 @@ export {
   mpPrimaryText,
   mpSecondaryText,
   mpMutedText,
+  mpOnAccentText,
   CinematicAmbientGradient,
   CinematicPanel,
   PetCardEdge,

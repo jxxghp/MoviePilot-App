@@ -121,6 +121,8 @@ export struct HarmonyFormInputRow {
           }
           .width(26)
           .height(26)
+          .responseRegion({ x: -11, y: -11, width: 48, height: 48 })
+          .accessibilityText(this.passwordVisible ? '隐藏密码' : '显示密码')
           .onClick(() => {
             this.passwordVisible = !this.passwordVisible;
           })
@@ -136,6 +138,8 @@ export struct HarmonyFormInputRow {
           .height(20)
           .borderRadius(10)
           .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+          .responseRegion({ x: -14, y: -14, width: 48, height: 48 })
+          .accessibilityText('清除输入')
           .onClick(() => this.onChange(''))
         }
       }
@@ -200,6 +204,8 @@ export struct HarmonyFormMultilineRow {
           .height(20)
           .borderRadius(10)
           .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+          .responseRegion({ x: -14, y: -14, width: 48, height: 48 })
+          .accessibilityText('清除输入')
           .onClick(() => this.onChange(''))
         }
       }
@@ -301,6 +307,8 @@ export struct HarmonyFormValueRow {
         .height(20)
         .borderRadius(10)
         .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+        .responseRegion({ x: -14, y: -14, width: 48, height: 48 })
+        .accessibilityText('清除选择')
         .onClick(() => this.onClear())
       }
 
@@ -357,6 +365,8 @@ export struct HarmonyFormSearchBar {
         .height(20)
         .borderRadius(10)
         .backgroundColor(HarmonyThemeColors.cardElevated(this.isDark))
+        .responseRegion({ x: -14, y: -14, width: 48, height: 48 })
+        .accessibilityText('清除搜索')
         .onClick(() => this.onChange(''))
       }
     }

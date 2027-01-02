@@ -180,7 +180,17 @@ export struct HarmonySubscribeCalendar {
     .onClick(() => { this.shiftWeek(offset); })
   }
 
-  /** 展示日期、星期、选中态与真实有排期的圆点。 */
+  /** 判断指定日期键是否为今天。 */
+  private isTodayKey(key: string): boolean {
+    return key === calendarDateKey(new Date());
+  }
+
+  /** 判断指定日期键是否为当前选中日期。 */
+  private isSelectedKey(key: string): boolean {
+    return key === calendarDateKey(this.selectedDate);
+  }
+
+  /** 展示日期、星期、选中态、今日轮廓与真实有排期的圆点。 */
   @Builder
   private dayButton(day: SubscribeCalendarDay) {
     Button({ type: ButtonType.Normal }) {
@@ -188,10 +198,10 @@ export struct HarmonySubscribeCalendar {
         Text(String(day.date.getDate()))
           .fontSize(15)
           .fontWeight(FontWeight.Bold)
-          .fontColor(mpPrimaryText(this.isDark))
+          .fontColor(this.isTodayKey(day.key) ? this.accentHex : mpPrimaryText(this.isDark))
         Text(day.weekday)
           .fontSize(11)
-          .fontColor(mpSecondaryText(this.isDark))
+          .fontColor(this.isTodayKey(day.key) ? this.accentHex : mpSecondaryText(this.isDark))
         Circle()
           .width(8)
           .height(8)
@@ -203,10 +213,17 @@ export struct HarmonySubscribeCalendar {
     .height(56)
     .padding(0)
     .borderRadius(11)
-    .backgroundColor(day.key === calendarDateKey(this.selectedDate)
-      ? HarmonyThemeColors.chipFill(this.isDark) : Color.Transparent)
-    .border({ width: day.key === calendarDateKey(this.selectedDate) ? 1 : 0, color: this.accentHex })
-    .accessibilityText(`${day.key}，星期${day.weekday}${this.hasEntries(day.key) ? '，有排期' : ''}${day.key === calendarDateKey(this.selectedDate) ? '，已选中' : ''}`)
+    .backgroundColor(this.isSelectedKey(day.key)
+      ? HarmonyThemeColors.chipFill(this.isDark)
+      : (this.isTodayKey(day.key)
+        ? HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '14' : '10')
+        : Color.Transparent))
+    .border(this.isSelectedKey(day.key)
+      ? { width: 1.5, color: this.accentHex }
+      : (this.isTodayKey(day.key)
+        ? { width: 1, color: HarmonyAppearanceStore.withAlpha(this.accentHex, 'CC') }
+        : { width: 0, color: Color.Transparent }))
+    .accessibilityText(`${day.key}，星期${day.weekday}${this.isTodayKey(day.key) ? '，今天' : ''}${this.hasEntries(day.key) ? '，有排期' : ''}${this.isSelectedKey(day.key) ? '，已选中' : ''}`)
     .onClick(() => { this.chooseDate(day.date); })
   }
 

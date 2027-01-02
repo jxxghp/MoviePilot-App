@@ -24,11 +24,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -56,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -64,8 +70,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.LocalAppearanceStore
 import com.moviepilot.designsystem.LocalMoviePilotColors
+import com.moviepilot.designsystem.LocalNativeAppLanguage
 import com.moviepilot.designsystem.NativeCardListSkeleton
 import com.moviepilot.designsystem.SkeletonCardStyle
+import com.moviepilot.designsystem.nativeSystemLanguage
 import com.moviepilot.pluginhost.VuePluginChromeController
 import com.moviepilot.pluginhost.VuePluginConfirmation
 import com.moviepilot.pluginhost.VuePluginSessionPayload
@@ -129,6 +137,14 @@ fun LocalPluginShellWebView(
     val colors = LocalMoviePilotColors.current
     val appearance = LocalAppearanceStore.current
     val fontScale = LocalDensity.current.fontScale
+    val layoutDir = LocalLayoutDirection.current
+    val safePadding = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+    val activeLocale = session.locale?.takeIf { it.isNotBlank() }
+        ?: (LocalNativeAppLanguage.current ?: nativeSystemLanguage()).tag
+    val safeTopDp = safePadding.calculateTopPadding().value
+    val safeBottomDp = safePadding.calculateBottomPadding().value
+    val safeLeftDp = safePadding.calculateLeftPadding(layoutDir).value
+    val safeRightDp = safePadding.calculateRightPadding(layoutDir).value
     val backHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val pendingBackFallback = remember { mutableStateOf<Runnable?>(null) }
 
@@ -419,7 +435,7 @@ fun LocalPluginShellWebView(
         }
 
         val remoteResult = withContext(Dispatchers.IO) {
-            fetchRemoteDescriptor(session, pluginId)
+            fetchRemoteDescriptor(session, pluginId, locale = activeLocale)
         }
         val descriptor = remoteResult.getOrElse { err ->
             errorMessage = err.message ?: "无法从后端获取联邦插件入口。"
@@ -448,6 +464,11 @@ fun LocalPluginShellWebView(
             session = session,
             visualTokens = visualTokens,
             mountProps = mountProps,
+            locale = activeLocale,
+            safeTopDp = safeTopDp,
+            safeBottomDp = safeBottomDp,
+            safeLeftDp = safeLeftDp,
+            safeRightDp = safeRightDp,
         )
         slot.whenShellReady {
             slot.bridge.sendToWeb("plugin.mount", payload = mountPayload)
@@ -769,6 +790,7 @@ private fun attachPooledWebView(container: FrameLayout, webView: android.webkit.
 private fun fetchRemoteDescriptor(
     session: VuePluginSessionPayload,
     pluginId: String,
+    locale: String = "zh-CN",
 ): Result<RemotePluginEntryMeta> = runCatching {
     val client = DirectHttp.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -778,7 +800,7 @@ private fun fetchRemoteDescriptor(
     val req = Request.Builder()
         .url(url)
         .header("Authorization", "Bearer ${session.authToken}")
-        .header("X-MoviePilot-Locale", "zh-CN")
+        .header("X-MoviePilot-Locale", locale.ifBlank { "zh-CN" })
         .build()
     client.newCall(req).execute().use { resp ->
         if (!resp.isSuccessful) {
@@ -819,6 +841,11 @@ private fun buildMountPayload(
     session: VuePluginSessionPayload,
     visualTokens: AndroidPluginVisualTokens,
     mountProps: JsonObject,
+    locale: String = "zh-CN",
+    safeTopDp: Float = 0f,
+    safeBottomDp: Float = 0f,
+    safeLeftDp: Float = 0f,
+    safeRightDp: Float = 0f,
 ): JsonObject {
     val surfaceName = when (surface) {
         VuePluginSurface.DataPage -> "dataPage"
@@ -826,6 +853,13 @@ private fun buildMountPayload(
         VuePluginSurface.Config -> "config"
         is VuePluginSurface.AppPage -> "appPage"
     }
+    val resolvedLevel = session.userLevel ?: if (session.isSuperuser) 2 else 1
+    val perms = session.permissions
+    val canDiscovery = session.isSuperuser || (perms?.get("discovery") ?: false)
+    val canSearch = session.isSuperuser || (perms?.get("search") ?: false)
+    val canSubscribe = session.isSuperuser || (perms?.get("subscribe") ?: false)
+    val canManage = session.isSuperuser || (perms?.get("manage") ?: false)
+    val canAdmin = session.isSuperuser || (perms?.get("admin") ?: false)
     return buildJsonObject {
         put("mountId", java.util.UUID.randomUUID().toString())
         put("pluginId", pluginId)
@@ -837,15 +871,15 @@ private fun buildMountPayload(
         if (mountProps.isNotEmpty()) put("props", mountProps)
         if (surface is VuePluginSurface.AppPage) put("navKey", surface.navKey)
         put("showSwitch", pluginHasPage)
-        put("locale", "zh-CN")
+        put("locale", locale.ifBlank { "zh-CN" })
         put("visualTokens", visualTokens.toJsonObject())
         put(
             "safeArea",
             buildJsonObject {
-                put("top", 0)
-                put("bottom", if (surface == VuePluginSurface.Dashboard) 0 else 16)
-                put("left", 0)
-                put("right", 0)
+                put("top", if (surface == VuePluginSurface.Dashboard) 0.0 else safeTopDp.toDouble())
+                put("bottom", if (surface == VuePluginSurface.Dashboard) 0.0 else safeBottomDp.toDouble())
+                put("left", if (surface == VuePluginSurface.Dashboard) 0.0 else safeLeftDp.toDouble())
+                put("right", if (surface == VuePluginSurface.Dashboard) 0.0 else safeRightDp.toDouble())
             },
         )
         put(
@@ -855,15 +889,15 @@ private fun buildMountPayload(
                 put("superUser", session.isSuperuser)
                 put("userName", session.userName)
                 put("avatar", session.avatar)
-                put("level", 2)
+                put("level", resolvedLevel)
                 put(
                     "permissions",
                     buildJsonObject {
-                        put("discovery", true)
-                        put("search", true)
-                        put("subscribe", true)
-                        put("manage", true)
-                        put("admin", session.isSuperuser)
+                        put("discovery", canDiscovery)
+                        put("search", canSearch)
+                        put("subscribe", canSubscribe)
+                        put("manage", canManage)
+                        put("admin", canAdmin)
                     },
                 )
             },

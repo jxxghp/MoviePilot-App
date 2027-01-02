@@ -39,6 +39,7 @@ struct NativeSubscribeEditorSheet: View {
   @State private var isSaving = false
   @State private var isDeleting = false
   @State private var showsDeleteConfirm = false
+  @State private var showsDiscardConfirm = false
   @State private var showsFilesSheet = false
   @State private var errorMessage: String?
 
@@ -194,6 +195,12 @@ struct NativeSubscribeEditorSheet: View {
     return draft != loaded
   }
 
+  /// 是否存在用户尚未保存的实际字段改动（用于拦截下滑关闭与取消确认）。
+  private var hasUnsavedEdits: Bool {
+    guard let loaded else { return false }
+    return draft != loaded
+  }
+
   var body: some View {
     NavigationStack {
       ZStack {
@@ -268,8 +275,12 @@ struct NativeSubscribeEditorSheet: View {
       .nativeTopNavigationBar()
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Button("取消") {
-            dismiss()
+          Button(L10n.text("取消")) {
+            if hasUnsavedEdits {
+              showsDiscardConfirm = true
+            } else {
+              dismiss()
+            }
           }
           .tint(.primary)
           .accessibilityIdentifier("native-subscribe-editor-cancel")
@@ -278,12 +289,18 @@ struct NativeSubscribeEditorSheet: View {
           Button {
             Task { await save() }
           } label: {
-            Text(isSaving ? "保存中…" : "保存").fontWeight(.semibold)
+            Text(isSaving ? L10n.text("保存中…") : L10n.text("保存")).fontWeight(.semibold)
           }
           .tint(.primary)
           .disabled(isSaving || loaded == nil || !hasChanges || !validNumbers)
           .accessibilityIdentifier("native-subscribe-editor-save")
         }
+      }
+      .alert(L10n.text("放弃修改"), isPresented: $showsDiscardConfirm) {
+        Button(L10n.text("放弃并返回"), role: .destructive) { dismiss() }
+        Button(L10n.text("继续编辑"), role: .cancel) {}
+      } message: {
+        Text(L10n.text("当前有未保存的修改，确定放弃并返回吗？"))
       }
       .alert("取消订阅", isPresented: $showsDeleteConfirm) {
         Button("确认取消订阅", role: .destructive) { Task { await deleteSubscribe() } }
@@ -327,6 +344,7 @@ struct NativeSubscribeEditorSheet: View {
         }
       }
     }
+    .interactiveDismissDisabled(hasUnsavedEdits)
     .nativeGlassSheet()
     .onChange(of: policyStore.isResourceSearchEnabled) { enabled in
       if !enabled, let loaded { draft.intervalText = loaded.intervalText }

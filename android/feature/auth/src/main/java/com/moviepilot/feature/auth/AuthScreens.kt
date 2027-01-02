@@ -54,6 +54,7 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,6 +62,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
@@ -155,6 +157,7 @@ fun ServerConnectionScreen(
         onDispose { discovery.stop() }
     }
     var address by remember { mutableStateOf("") }
+    var pendingDeleteServer by remember { mutableStateOf<SavedServerEntry?>(null) }
     var errorMessage by remember { mutableStateOf(repository?.secretStore?.authenticationRecoveryNotice) }
     var cfAuthBusy by remember { mutableStateOf(false) }
     var cfStatusNotice by remember { mutableStateOf<String?>(null) }
@@ -224,7 +227,7 @@ fun ServerConnectionScreen(
                         if (address.isNotEmpty()) {
                             IconButton(
                                 onClick = { address = ""; errorMessage = null; cfStatusNotice = null },
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.size(44.dp),
                             ) {
                                 Icon(
                                     Icons.Outlined.Close,
@@ -455,8 +458,8 @@ fun ServerConnectionScreen(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { onDeleteSaved(entry.url) },
-                                    modifier = Modifier.size(34.dp),
+                                    onClick = { pendingDeleteServer = entry },
+                                    modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         Icons.Outlined.DeleteOutline,
@@ -610,6 +613,38 @@ fun ServerConnectionScreen(
                 }
             }
         }
+    }
+
+    pendingDeleteServer?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteServer = null },
+            title = { Text(moviePilotText("删除已保存的服务")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(moviePilotText("确定移除该服务连接及本地保存的登录凭据吗？"))
+                    Text(
+                        text = "${target.name.ifBlank { target.url }}\n${target.url}",
+                        color = colors.textMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteServer = null }) {
+                    Text(moviePilotText("取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteServer = null
+                        onDeleteSaved(target.url)
+                    },
+                ) {
+                    Text(moviePilotText("删除"), color = colors.danger)
+                }
+            },
+        )
     }
 }
 

@@ -27,14 +27,39 @@ internal fun MediaServerBrowseItemDto.matchesTvAlbum(album: MusicAlbumDto): Bool
     type.equals("MusicAlbum", true) && title.trim().equals(album.title.trim(), true) &&
         album.artist.isNotBlank() && subtitle.substringBefore(" · ").trim().equals(album.artist.trim(), true)
 
-/** 队列只保存媒体身份，切换时再向后端申请该集或该曲的独立会话。 */
+/** 队列只保存媒体身份，切换时再向后端申请该集或该曲的独立会话；音频曲目自动标记为音频模式。 */
 internal fun MediaServerBrowseItemDto.tvQueueItem(defaultServer: String, audio: Boolean = false): MediaPlaybackRequest {
     val source = server.ifBlank { defaultServer }
+    val resolvedAudio = audio || isAudioTrack || type.equals("Audio", ignoreCase = true)
     return MediaPlaybackRequest(
-        url = "", title = title, subtitle = subtitle, isAudio = audio,
+        url = "", title = title, subtitle = subtitle, isAudio = resolvedAudio,
         artworkUrl = thumb ?: poster ?: imageUrl ?: backdrop, itemId = itemId, server = source,
         resumePositionMs = resumePositionMs, lazySpec = QueueTrackSpec.MediaServerItem(itemId, source),
     )
+}
+
+/** 按循环与随机模式计算电视端音频队列的下一曲索引，顺序播完时返回 null。 */
+internal fun nextTvAudioTrackIndex(
+    queueSize: Int,
+    currentIndex: Int,
+    repeatMode: Int,
+    shuffleEnabled: Boolean,
+    random: kotlin.random.Random = kotlin.random.Random.Default,
+): Int? {
+    if (queueSize <= 0) return null
+    val safeIndex = currentIndex.coerceIn(0, queueSize - 1)
+    if (repeatMode == Player.REPEAT_MODE_ONE) return safeIndex
+    if (queueSize == 1) return if (repeatMode == Player.REPEAT_MODE_ALL) 0 else null
+    if (shuffleEnabled) {
+        val offset = random.nextInt(queueSize - 1)
+        return if (offset >= safeIndex) offset + 1 else offset
+    }
+    val next = safeIndex + 1
+    return when {
+        next < queueSize -> next
+        repeatMode == Player.REPEAT_MODE_ALL -> 0
+        else -> null
+    }
 }
 
 /** 首播和切集共用清单映射，保留队列位置、手动起点与用户已选的音轨字幕偏好。 */

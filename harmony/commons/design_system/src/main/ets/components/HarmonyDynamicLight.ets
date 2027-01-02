@@ -153,13 +153,24 @@ export class HarmonyThemeColors {
     return isDark ? p.headerTintDark : p.headerTintLight;
   }
 
-  static card(isDark: boolean, paletteId: string = 'harmony_blue'): string {
+  static card(isDark: boolean, paletteId: string = 'harmony_blue', pureBlack: boolean = false): string {
+    if (isDark && pureBlack) {
+      return '#FF08090C';
+    }
     const p = HarmonyAppearanceStore.paletteById(paletteId);
     return isDark ? p.cardDark : p.cardLight;
   }
 
-  static cardElevated(isDark: boolean): string {
+  static cardElevated(isDark: boolean, pureBlack: boolean = false): string {
+    if (isDark && pureBlack) {
+      return '#FF101319';
+    }
     return isDark ? '#FF1F2633' : '#FFFFFFFF';
+  }
+
+  /** 兼容别名：返回抬升卡片背景色。 */
+  static elevated(isDark: boolean, pureBlack: boolean = false): string {
+    return HarmonyThemeColors.cardElevated(isDark, pureBlack);
   }
 
   static barFallback(isDark: boolean): string {
@@ -182,8 +193,16 @@ export class HarmonyThemeColors {
     return isDark ? '#2EE84855' : '#1CE84855';
   }
 
-  static borderSubtle(isDark: boolean): string {
+  static borderSubtle(isDark: boolean, pureBlack: boolean = false): string {
+    if (isDark && pureBlack) {
+      return '#10FFFFFF';
+    }
     return isDark ? '#1FFFFFFF' : '#14000000';
+  }
+
+  /** 兼容别名：返回细描边色。 */
+  static border(isDark: boolean, pureBlack: boolean = false): string {
+    return HarmonyThemeColors.borderSubtle(isDark, pureBlack);
   }
 
   static divider(isDark: boolean): string {
@@ -199,7 +218,7 @@ export class HarmonyThemeColors {
   }
 
   static mutedText(isDark: boolean): string {
-    return isDark ? '#66FFFFFF' : '#66000000';
+    return isDark ? '#A8FFFFFF' : '#9E000000';
   }
 
   /** 骨架屏容器表面底色（兼容深色色板、AMOLED 纯黑与浅色模式）。 */
@@ -412,6 +431,7 @@ export class HarmonySurfaceModifier implements AttributeModifier<CommonAttribute
   accentHex: string;
   interactive: boolean;
   dynamicLightEnabled: boolean;
+  pureBlack: boolean;
 
   constructor(
     isDark: boolean,
@@ -419,7 +439,8 @@ export class HarmonySurfaceModifier implements AttributeModifier<CommonAttribute
     cornerRadius: number = 16,
     accentHex: string = '#317AF7',
     interactive: boolean = false,
-    dynamicLightEnabled: boolean = true
+    dynamicLightEnabled: boolean = true,
+    pureBlack?: boolean
   ) {
     this.isDark = isDark;
     this.role = role;
@@ -427,6 +448,9 @@ export class HarmonySurfaceModifier implements AttributeModifier<CommonAttribute
     this.accentHex = accentHex;
     this.interactive = interactive;
     this.dynamicLightEnabled = dynamicLightEnabled;
+    this.pureBlack = pureBlack !== undefined
+      ? pureBlack
+      : (AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_PURE_BLACK) ?? false);
   }
 
   applyNormalAttribute(instance: CommonAttribute): void {
@@ -535,10 +559,10 @@ export class HarmonySurfaceModifier implements AttributeModifier<CommonAttribute
       return;
     }
     const paletteId = AppStorage.get<string>(HarmonyAppearanceStore.KEY_PALETTE_ID) ?? 'harmony_blue';
-    instance.backgroundColor(HarmonyThemeColors.card(this.isDark, paletteId));
+    instance.backgroundColor(HarmonyThemeColors.card(this.isDark, paletteId, this.pureBlack));
     instance.border({
       width: 0.65,
-      color: this.isDark ? '#24FFFFFF' : '#16000000',
+      color: this.isDark && this.pureBlack ? '#10FFFFFF' : (this.isDark ? '#24FFFFFF' : '#16000000'),
       radius: this.cornerRadius
     });
     instance.shadow({
@@ -599,10 +623,10 @@ export class HarmonySurfaceModifier implements AttributeModifier<CommonAttribute
       return;
     }
     const paletteId = AppStorage.get<string>(HarmonyAppearanceStore.KEY_PALETTE_ID) ?? 'harmony_blue';
-    instance.backgroundColor(HarmonyThemeColors.card(this.isDark, paletteId));
+    instance.backgroundColor(HarmonyThemeColors.card(this.isDark, paletteId, this.pureBlack));
     instance.border({
       width: 0.6,
-      color: HarmonyThemeColors.borderSubtle(this.isDark),
+      color: HarmonyThemeColors.borderSubtle(this.isDark, this.pureBlack),
       radius: this.cornerRadius
     });
     instance.shadow({

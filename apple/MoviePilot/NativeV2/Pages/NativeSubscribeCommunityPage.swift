@@ -666,24 +666,26 @@ struct NativeSubscribeCommunityPage: View {
             }
           }
           HStack(spacing: 10) {
+            let reuseForeground = NativeTheme.onAccentForeground(
+              for: appearance.accentColor, colorScheme: colorScheme)
             Button {
               pendingFork = item
             } label: {
               HStack(spacing: 5) {
                 if isForking {
-                  ProgressView().controlSize(.mini).tint(.primary)
+                  ProgressView().controlSize(.mini).tint(reuseForeground)
                 } else {
                   Image(systemName: "arrow.triangle.branch").font(.caption2.weight(.semibold))
                 }
                 Text(L10n.text("复用订阅")).font(.caption.weight(.semibold))
               }
-              .foregroundStyle(.primary)
+              .foregroundStyle(reuseForeground)
               .padding(.horizontal, 12)
               .padding(.vertical, 6)
               .background {
                 Capsule()
-                  .fill(Color(red: 0.56, green: 0.40, blue: 0.86).opacity(0.70))
-                  .overlay { Capsule().strokeBorder(.primary.opacity(0.24), lineWidth: 0.6) }
+                  .fill(appearance.accentColor)
+                  .overlay { Capsule().strokeBorder(reuseForeground.opacity(0.22), lineWidth: 0.6) }
               }
               .frame(minHeight: 32)
             }

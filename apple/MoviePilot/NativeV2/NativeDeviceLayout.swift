@@ -56,7 +56,7 @@ enum NativeDeviceLayout {
         scene.screen.bounds.width
       )
     if isIPhoneDuoHardware,
-      window.bounds.width >= 600,
+      window.bounds.width >= GeneratedDesignTokens.Metrics.breakpointCompactMax,
       window.safeAreaInsets.left + window.safeAreaInsets.right < 40
     {
       resolved = max(resolved - 76, 320)
@@ -114,22 +114,43 @@ enum NativeDeviceLayout {
       decoding: machine.map { UInt8(bitPattern: $0) }.prefix { $0 != 0 }, as: UTF8.self)
   }
 
+  /// 紧凑宽度上限断点（由设计令牌单一事实源驱动）。
+  static let compactMaxBreakpoint: CGFloat = GeneratedDesignTokens.Metrics.breakpointCompactMax
+
+  /// 平板分栏布局断点（由设计令牌单一事实源驱动）。
+  static let tabletSplitBreakpoint: CGFloat = GeneratedDesignTokens.Metrics.breakpointTabletSplit
+
+  /// 竖版海报统一圆角半径（由设计令牌单一事实源驱动）。
+  static let posterCornerRadius: CGFloat = GeneratedDesignTokens.Metrics.posterCornerRadius
+
+  /// 横幅与剧照卡片统一圆角半径（由设计令牌单一事实源驱动）。
+  static let bannerCornerRadius: CGFloat = GeneratedDesignTokens.Metrics.bannerCornerRadius
+
   /// 是否处于宽屏画布（全屏 iPad、iPad 2/3 分屏、iPad mini 横屏等；iPad Slide Over 与常规 iPhone 为 `false`）。
   static func isWideCanvas(_ width: CGFloat) -> Bool {
-    width >= 680
+    width >= GeneratedDesignTokens.Metrics.breakpointWideCanvas
+  }
+
+  /// 是否处于平板双栏分屏宽度（基于设计令牌 `breakpointTabletSplit`）。
+  static func isTabletSplitCanvas(_ width: CGFloat) -> Bool {
+    width >= GeneratedDesignTokens.Metrics.breakpointTabletSplit
   }
 
   /// 是否处于超宽画布（iPad Pro 11"/13" 横屏与 13" 竖屏全屏等）。
   static func isExpandedCanvas(_ width: CGFloat) -> Bool {
-    width >= 960
+    width >= GeneratedDesignTokens.Metrics.breakpointExpandedCanvas
   }
 
   /// 按当前容器宽度返回舒适水平外边距，避免 iPad 贴边或窄分屏挤压内容。
   @MainActor
   static func horizontalMargin(for width: CGFloat) -> CGFloat {
-    if width >= 960 { return 28 }
-    if width >= 680 { return 24 }
-    return CinematicStyle.margin
+    if width >= GeneratedDesignTokens.Metrics.breakpointExpandedCanvas {
+      return GeneratedDesignTokens.Metrics.marginExpanded
+    }
+    if width >= GeneratedDesignTokens.Metrics.breakpointWideCanvas {
+      return GeneratedDesignTokens.Metrics.marginWide
+    }
+    return GeneratedDesignTokens.Metrics.marginCompact
   }
 
   /// 2:3 竖版海报网格列数：随实际容器宽度在 3~6 列间平滑自适应，无障碍大字号自动减一列保障可读性。
@@ -165,23 +186,39 @@ enum NativeDeviceLayout {
   /// 业务信息卡片（订阅、下载、站点、工作流、整理历史、插件等）列数：宽屏双列排布，窄屏或无障碍大字号保持单列。
   static func cardGridCount(for width: CGFloat, isAccessibilitySize: Bool) -> Int {
     guard !isAccessibilitySize else { return 1 }
-    return width >= 740 ? 2 : 1
+    return width >= GeneratedDesignTokens.Metrics.breakpointCardTwoColumn ? 2 : 1
   }
 
   /// 发现页横向海报卡宽度：iPad 宽屏适度放大海报尺寸，兼顾清晰度与每屏露出张数。
   static func discoverPosterWidth(for width: CGFloat, isAccessibilitySize: Bool) -> CGFloat {
-    if isAccessibilitySize { return width >= 680 ? 168 : 146 }
-    if width >= 960 { return 148 }
-    if width >= 680 { return 136 }
-    return 112
+    if isAccessibilitySize {
+      return width >= GeneratedDesignTokens.Metrics.breakpointWideCanvas
+        ? GeneratedDesignTokens.Metrics.discoverPosterWidthAccessibilityWide
+        : GeneratedDesignTokens.Metrics.discoverPosterWidthAccessibilityCompact
+    }
+    if width >= GeneratedDesignTokens.Metrics.breakpointExpandedCanvas {
+      return GeneratedDesignTokens.Metrics.discoverPosterWidthExpanded
+    }
+    if width >= GeneratedDesignTokens.Metrics.breakpointWideCanvas {
+      return GeneratedDesignTokens.Metrics.discoverPosterWidthWide
+    }
+    return GeneratedDesignTokens.Metrics.discoverPosterWidthCompact
   }
 
   /// 发现页 16:9 横幅卡（继续观看、热门趋势、媒体库封面）宽度。
   static func discoverCardWidth(for width: CGFloat, isAccessibilitySize: Bool) -> CGFloat {
-    if isAccessibilitySize { return width >= 680 ? 320 : 260 }
-    if width >= 960 { return 316 }
-    if width >= 680 { return 288 }
-    return 238
+    if isAccessibilitySize {
+      return width >= GeneratedDesignTokens.Metrics.breakpointWideCanvas
+        ? GeneratedDesignTokens.Metrics.discoverCardWidthAccessibilityWide
+        : GeneratedDesignTokens.Metrics.discoverCardWidthAccessibilityCompact
+    }
+    if width >= GeneratedDesignTokens.Metrics.breakpointExpandedCanvas {
+      return GeneratedDesignTokens.Metrics.discoverCardWidthExpanded
+    }
+    if width >= GeneratedDesignTokens.Metrics.breakpointWideCanvas {
+      return GeneratedDesignTokens.Metrics.discoverCardWidthWide
+    }
+    return GeneratedDesignTokens.Metrics.discoverCardWidthCompact
   }
 
   /// 发现页横向 16:9 封面卡统一高度（继续观看、本周趋势、我的媒体库及骨架共用）。
@@ -191,10 +228,16 @@ enum NativeDeviceLayout {
 
   /// 片库「我的收藏」紧凑型 16:9 横向卡片宽度（较继续观看更轻巧，手机端一屏可露出两张余）。
   static func discoverCompactCardWidth(for width: CGFloat, isAccessibilitySize: Bool) -> CGFloat {
-    if isAccessibilitySize { return width >= 680 ? 228 : 192 }
-    if width >= 960 { return 220 }
-    if width >= 680 { return 200 }
-    return 164
+    if isAccessibilitySize {
+      return width >= GeneratedDesignTokens.Metrics.breakpointWideCanvas ? 228 : 192
+    }
+    if width >= GeneratedDesignTokens.Metrics.breakpointExpandedCanvas {
+      return GeneratedDesignTokens.Metrics.compactCollectionWidthExpanded
+    }
+    if width >= GeneratedDesignTokens.Metrics.breakpointWideCanvas {
+      return GeneratedDesignTokens.Metrics.compactCollectionWidthWide
+    }
+    return GeneratedDesignTokens.Metrics.compactCollectionWidthCompact
   }
 
   /// 片库「我的收藏」紧凑型 16:9 横向卡片高度。
@@ -206,7 +249,7 @@ enum NativeDeviceLayout {
   /// 发现页「分类浏览」每行列数。
   static func discoverCategoryColumns(for width: CGFloat, isAccessibilitySize: Bool) -> Int {
     if isAccessibilitySize { return 1 }
-    if width >= 960 { return 4 }
+    if width >= GeneratedDesignTokens.Metrics.breakpointExpandedCanvas { return 4 }
     if width >= 660 { return 3 }
     return 2
   }
@@ -222,13 +265,31 @@ enum NativeDeviceLayout {
     if isAccessibilitySize {
       return max(560, min(height * 0.76, 680))
     }
-    if width >= 740 && width > height {
-      return min(max(height * 0.60, 420), 560)
+    if width >= GeneratedDesignTokens.Metrics.breakpointCardTwoColumn && width > height {
+      return min(
+        max(
+          height * GeneratedDesignTokens.Metrics.heroDiscoverTabletLandscapeRatio,
+          GeneratedDesignTokens.Metrics.heroDiscoverTabletLandscapeMin
+        ),
+        GeneratedDesignTokens.Metrics.heroDiscoverTabletLandscapeMax
+      )
     }
-    if width >= 740 {
-      return min(max(height * 0.54, 480), 620)
+    if width >= GeneratedDesignTokens.Metrics.breakpointCardTwoColumn {
+      return min(
+        max(
+          height * GeneratedDesignTokens.Metrics.heroDiscoverTabletPortraitRatio,
+          GeneratedDesignTokens.Metrics.heroDiscoverTabletPortraitMin
+        ),
+        GeneratedDesignTokens.Metrics.heroDiscoverTabletPortraitMax
+      )
     }
-    return min(max(height * 0.67, 470), 640)
+    return min(
+      max(
+        height * GeneratedDesignTokens.Metrics.heroDiscoverPhoneRatio,
+        GeneratedDesignTokens.Metrics.heroDiscoverPhoneMin
+      ),
+      GeneratedDesignTokens.Metrics.heroDiscoverPhoneMax
+    )
   }
 
   /// 影视与媒体库详情页首屏头图高度：加大海报默认占据面积以呈现沉浸式无遮挡影院首屏，同时在紧凑横屏与 iPad 下确保主操作栏首屏完整露出。
@@ -242,13 +303,31 @@ enum NativeDeviceLayout {
     if isAccessibilitySize {
       return max(560, min(height * 0.74, 700))
     }
-    if width >= 740 && width > height {
-      return min(max(height * 0.62, 460), 600)
+    if width >= GeneratedDesignTokens.Metrics.breakpointCardTwoColumn && width > height {
+      return min(
+        max(
+          height * GeneratedDesignTokens.Metrics.heroDetailTabletLandscapeRatio,
+          GeneratedDesignTokens.Metrics.heroDetailTabletLandscapeMin
+        ),
+        GeneratedDesignTokens.Metrics.heroDetailTabletLandscapeMax
+      )
     }
-    if width >= 740 {
-      return min(max(height * 0.56, 540), 680)
+    if width >= GeneratedDesignTokens.Metrics.breakpointCardTwoColumn {
+      return min(
+        max(
+          height * GeneratedDesignTokens.Metrics.heroDetailTabletPortraitRatio,
+          GeneratedDesignTokens.Metrics.heroDetailTabletPortraitMin
+        ),
+        GeneratedDesignTokens.Metrics.heroDetailTabletPortraitMax
+      )
     }
-    return min(max(height * 0.68, 520), 660)
+    return min(
+      max(
+        height * GeneratedDesignTokens.Metrics.heroDetailPhoneRatio,
+        GeneratedDesignTokens.Metrics.heroDetailPhoneMin
+      ),
+      GeneratedDesignTokens.Metrics.heroDetailPhoneMax
+    )
   }
 }
 
