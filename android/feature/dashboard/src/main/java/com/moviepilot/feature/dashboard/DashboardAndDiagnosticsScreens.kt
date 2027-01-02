@@ -910,53 +910,92 @@ fun DashboardScreen(
                     }
                     "bg_services" -> {
                         var servicesExpanded by remember { mutableStateOf(false) }
-                        val shownServices = if (servicesExpanded) bgServices else bgServices.take(4)
+                        val orderedServices = remember(bgServices) {
+                            bgServices.filter { it.isRunning } + bgServices.filterNot { it.isRunning }
+                        }
+                        val shownServices = if (servicesExpanded) orderedServices else orderedServices.take(4)
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             NativeSectionHeader(
                                 title = strings.text("后台服务"),
-                                subtitle = strings.text("%d 项", bgServices.size),
+                                subtitle = strings.text("%d 项", orderedServices.size),
                             )
-                            CinematicPanel(padding = 14.dp, showsShadow = false) {
-                                if (bgServices.isEmpty()) {
+                            if (orderedServices.isEmpty()) {
+                                CinematicPanel(padding = 14.dp, showsShadow = false) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().clickable { onOpenDiagnosticTab("定时服务") },
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        Icon(Icons.Rounded.History, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
                                         Text(
-                                            strings.text("暂无运行中的后台服务"),
+                                            strings.text("暂时没有后台服务"),
                                             color = colors.textSecondary,
                                             fontSize = 13.sp,
                                             modifier = Modifier.weight(1f),
                                         )
                                         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
                                     }
-                                } else {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        shownServices.forEach { svc ->
+                                }
+                            } else {
+                                CinematicPanel(padding = 0.dp, showsShadow = false) {
+                                    Column {
+                                        shownServices.forEachIndexed { idx, svc ->
+                                            if (idx > 0) NativeFormDivider(startIndent = 14.dp, endIndent = 14.dp)
+                                            val cleanProvider = svc.provider.trim()
+                                                .removePrefix("[").removeSuffix("]").trim()
+                                                .ifBlank { strings.text("系统") }
+                                            val key = "${svc.id.lowercase()} ${svc.name.lowercase()}"
+                                            val (svcIcon, svcTint) = when {
+                                                svc.isRunning -> Icons.Rounded.Refresh to colors.success
+                                                key.contains("cookie") -> Icons.Rounded.CloudDownload to colors.info
+                                                key.contains("mediaserver") || key.contains("媒体") -> Icons.Rounded.Dns to colors.accent
+                                                key.contains("subscribe_search") || key.contains("订阅搜索") -> Icons.Rounded.Search to colors.info
+                                                key.contains("subscribe") || key.contains("订阅") -> Icons.Rounded.Book to colors.warning
+                                                key.contains("transfer") || key.contains("整理") -> Icons.Rounded.Folder to colors.success
+                                                key.contains("sitedata") || key.contains("站点") -> Icons.Rounded.Language to colors.info
+                                                key.contains("plugin") || key.contains("插件") -> Icons.Outlined.Extension to colors.accent
+                                                else -> Icons.Rounded.Schedule to colors.accent
+                                            }
                                             Row(
-                                                modifier = Modifier.fillMaxWidth().clickable { onOpenDiagnosticTab("定时服务") },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { onOpenDiagnosticTab("定时服务") }
+                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             ) {
-                                                Icon(Icons.Rounded.History, contentDescription = null, tint = colors.info, modifier = Modifier.size(20.dp))
-                                                Column(modifier = Modifier.weight(1f)) {
+                                                Icon(svcIcon, contentDescription = null, tint = svcTint, modifier = Modifier.size(20.dp))
+                                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                        Text(svc.name, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                                        NativeAdaptiveBadge(svc.provider.ifBlank { "系统" }, tint = colors.info)
+                                                        Text(svc.name.ifBlank { strings.text("后台服务") }, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                                        NativeAdaptiveBadge(cleanProvider, tint = svcTint)
                                                     }
-                                                    Text(svc.nextRun.ifBlank { svc.status }, color = colors.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(
+                                                        text = if (svc.isRunning) {
+                                                            svc.statusI18n.ifBlank { svc.status }.ifBlank { strings.text("正在运行") }
+                                                        } else {
+                                                            svc.nextRun.ifBlank { svc.statusI18n.ifBlank { svc.status } }
+                                                        },
+                                                        color = if (svc.isRunning) colors.success else colors.textSecondary,
+                                                        fontSize = 12.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
                                                 }
                                             }
                                         }
-                                        if (bgServices.size > 4) {
+                                        if (orderedServices.size > 4) {
+                                            NativeFormDivider(startIndent = 14.dp, endIndent = 14.dp)
                                             TextButton(
                                                 onClick = { servicesExpanded = !servicesExpanded },
-                                                modifier = Modifier.fillMaxWidth(),
+                                                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
                                             ) {
                                                 Text(
-                                                    text = if (servicesExpanded) strings.text("收起") else strings.text("展开全部 %d 项", bgServices.size),
+                                                    text = if (servicesExpanded) {
+                                                        strings.text("收起")
+                                                    } else {
+                                                        "${strings.text("展开全部")} ${strings.text("%d 项", orderedServices.size)}"
+                                                    },
                                                     color = colors.accent,
                                                     fontSize = 13.sp,
                                                     fontWeight = FontWeight.Medium,

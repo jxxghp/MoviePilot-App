@@ -1660,24 +1660,41 @@ export struct HarmonyDiscoverPage {
                     .clip(true)
                   }
                 } else {
-                  Stack() {
-                    Row({ space: 6 }) {
-                      HarmonyEntityLogo({
-                        kind: 'mediaserver',
-                        value: lib.serverType || lib.serverName,
-                        logoSize: 22,
-                        cornerRadius: 6
+                  Stack({ alignContent: Alignment.Center }) {
+                    Column()
+                      .width('100%')
+                      .height('100%')
+                      .linearGradient({
+                        angle: 135,
+                        colors: this.isDark
+                          ? [['#1E2434', 0.0], ['#121520', 0.52], ['#191F2E', 1.0]]
+                          : [['#E8EDF5', 0.0], ['#DCE3EE', 0.55], ['#E4E9F2', 1.0]]
                       })
+                    SymbolGlyph(libraryFallbackSymbol(lib))
+                      .fontSize(42)
+                      .fontColor([this.isDark ? '#42FFFFFF' : '#47182431'])
+                    Column() {
+                      Blank()
                       Text(lib.name)
-                        .fontSize(15)
+                        .fontSize(14)
                         .fontWeight(FontWeight.Bold)
-                        .fontColor(mpPrimaryText(this.isDark))
+                        .fontColor(Color.White)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .width('100%')
+                        .padding({ left: 12, right: 12, top: 16, bottom: 9 })
+                        .linearGradient({
+                          direction: GradientDirection.Bottom,
+                          colors: [['#00000000', 0.0], ['#B8000000', 1.0]]
+                        })
                     }
+                    .width('100%')
+                    .height('100%')
                   }
                   .width(this.landscapeCardWidth())
                   .height(this.landscapeCardHeight())
                   .borderRadius(16)
-                  .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId))
+                  .clip(true)
                 }
 
                 Stack() {
@@ -2329,6 +2346,49 @@ export struct HarmonyDiscoverPage {
 /** 统一显示本地名称，服务器字段继续用于请求和深度链接。 */
 function libraryServerLabel(server: string, local: string): string {
   return server === 'MoviePilot Local' ? local : server;
+}
+
+/** 按媒体库类型与名称语义返回大图标占位符号，与 iOS/Android 保持一致，避免用紫色服务器徽标充当封面。 */
+function libraryFallbackSymbol(lib: MpMediaServerLibrary): Resource {
+  const rawType = (lib.type || '').trim().toLowerCase();
+  const rawName = (lib.name || '').trim().toLowerCase();
+  const combined = `${rawType} ${rawName}`;
+  if (
+    rawType === 'music' || rawType === 'audio' || rawType === 'musicvideos' || rawType === 'songs' || rawType === 'albums' ||
+    combined.includes('music') || combined.includes('audio') ||
+    combined.includes('音乐') || combined.includes('音频') || combined.includes('歌曲') || combined.includes('专辑')
+  ) {
+    return $r('sys.symbol.music');
+  }
+  if (
+    rawType === 'movie' || rawType === 'movies' || rawType === 'film' ||
+    combined.includes('movie') || combined.includes('电影') || combined.includes('影片') || combined.includes('院线')
+  ) {
+    return $r('sys.symbol.film');
+  }
+  if (
+    rawType === 'tv' || rawType === 'tvshows' || rawType === 'series' || rawType === 'show' || rawType === 'shows' ||
+    rawType === 'episode' || rawType === 'anime' || rawType === 'animation' ||
+    combined.includes('tvshow') || combined.includes('series') ||
+    combined.includes('电视剧') || combined.includes('剧集') || combined.includes('动漫') ||
+    combined.includes('动画') || combined.includes('番剧') || combined.includes('综艺') ||
+    combined.includes('纪录片') || rawName.endsWith('剧')
+  ) {
+    return $r('sys.symbol.TV_tv');
+  }
+  if (
+    rawType === 'photo' || rawType === 'photos' || rawType === 'homevideos' || rawType === 'picture' ||
+    combined.includes('photo') || combined.includes('照片') || combined.includes('相册') || combined.includes('摄影')
+  ) {
+    return $r('sys.symbol.picture');
+  }
+  if (
+    rawType === 'book' || rawType === 'books' || rawType === 'audiobook' || rawType === 'audiobooks' ||
+    combined.includes('book') || combined.includes('电子书') || combined.includes('图书') || combined.includes('有声书')
+  ) {
+    return $r('sys.symbol.bookmark');
+  }
+  return $r('sys.symbol.play_round_rectangle');
 }
 
 /** 按首次出现顺序返回有可浏览库的服务器实例。 */
@@ -3125,13 +3185,31 @@ export struct HarmonyLibraryHomePage {
               Column({ space: 6 }) {
                 Stack({ alignContent: Alignment.TopEnd }) {
                   if (lib.imageUrl.length > 0) {
-                    MpRemoteImage({
-                      src: lib.imageUrl,
-                      imgWidth: this.landscapeCardWidth(),
-                      imgHeight: this.landscapeCardHeight(),
-                      imgRadius: 15,
-                      placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
-                    })
+                    Stack({ alignContent: Alignment.Center }) {
+                      Column()
+                        .width('100%')
+                        .height('100%')
+                        .linearGradient({
+                          angle: 135,
+                          colors: this.isDark
+                            ? [['#1E2434', 0.0], ['#121520', 0.52], ['#191F2E', 1.0]]
+                            : [['#E8EDF5', 0.0], ['#DCE3EE', 0.55], ['#E4E9F2', 1.0]]
+                        })
+                      SymbolGlyph(libraryFallbackSymbol(lib))
+                        .fontSize(42)
+                        .fontColor([this.isDark ? '#42FFFFFF' : '#47182431'])
+                      MpRemoteImage({
+                        src: lib.imageUrl,
+                        imgWidth: this.landscapeCardWidth(),
+                        imgHeight: this.landscapeCardHeight(),
+                        imgRadius: 15,
+                        placeholderColor: Color.Transparent
+                      })
+                    }
+                    .width(this.landscapeCardWidth())
+                    .height(this.landscapeCardHeight())
+                    .borderRadius(15)
+                    .clip(true)
                     if (lib.serverType === 'local' || lib.serverName === 'MoviePilot Local') {
                       Column() {
                         Blank()
@@ -3151,24 +3229,38 @@ export struct HarmonyLibraryHomePage {
                       .clip(true)
                     }
                   } else {
-                    Stack() {
-                      Row({ space: 6 }) {
-                        HarmonyEntityLogo({
-                          kind: 'mediaserver',
-                          value: lib.serverType || lib.serverName,
-                          logoSize: 22,
-                          cornerRadius: 6
+                    Stack({ alignContent: Alignment.Center }) {
+                      Column()
+                        .width('100%')
+                        .height('100%')
+                        .linearGradient({
+                          angle: 135,
+                          colors: this.isDark
+                            ? [['#1E2434', 0.0], ['#121520', 0.52], ['#191F2E', 1.0]]
+                            : [['#E8EDF5', 0.0], ['#DCE3EE', 0.55], ['#E4E9F2', 1.0]]
                         })
+                      SymbolGlyph(libraryFallbackSymbol(lib))
+                        .fontSize(42)
+                        .fontColor([this.isDark ? '#42FFFFFF' : '#47182431'])
+                      Column() {
+                        Blank()
                         Text(lib.name)
-                          .fontSize(15)
+                          .fontSize(14)
                           .fontWeight(FontWeight.Bold)
-                          .fontColor(mpPrimaryText(this.isDark))
+                          .fontColor(Color.White)
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .width('100%')
+                          .padding({ left: 12, right: 12, top: 16, bottom: 9 })
+                          .linearGradient({ direction: GradientDirection.Bottom, colors: [['#00000000', 0.0], ['#B8000000', 1.0]] })
                       }
+                      .width('100%')
+                      .height('100%')
                     }
                     .width(this.landscapeCardWidth())
                     .height(this.landscapeCardHeight())
                     .borderRadius(15)
-                    .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId))
+                    .clip(true)
                   }
 
                   if (lib.itemCount !== undefined && lib.itemCount >= 0) {

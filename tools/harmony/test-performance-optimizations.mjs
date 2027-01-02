@@ -414,7 +414,7 @@ test('MoviePilotRepository：并发水合、策略合并、媒体服务器缓存
         if (url.includes('/site/icon/')) return { status: 200, body: JSON.stringify({ icon: 'data:image/png;base64,AA==' }) }
         if (url.includes('/site/userdata/latest')) return { status: 200, body: '[]' }
         if (url.includes('/site')) return { status: 200, body: JSON.stringify([{ id: 1, name: 'Site1', domain: 's1.test', is_active: true }, { id: 2, name: 'Site2', domain: 's2.test', is_active: true }]) }
-        if (url.includes('/dashboard/schedule')) return { status: 200, body: JSON.stringify([{ id: 'sync', name: 'Sync', status: '等待' }]) }
+        if (url.includes('/dashboard/schedule')) return { status: 200, body: JSON.stringify({ success: true, data: [{ id: 'sync', name: 'Sync', provider: '[系统]', status: '等待', next_run: '9秒' }] }) }
         if (url.includes('/dashboard/transfer')) return { status: 200, body: '[]' }
         if (url.includes('/dashboard/memory')) return { status: 200, body: '[100, 20]' }
         return { status: 200, body: '{}' }
@@ -496,10 +496,12 @@ test('MoviePilotRepository：并发水合、策略合并、媒体服务器缓存
   assert.equal(i2, 'data:image/png;base64,AA==')
   assert.equal(calls.filter(u => u.includes('/site/icon/1')).length, 1)
 
-  // 6. fetchDashboardStats + fetchSchedulers 并发合并为单次 /dashboard/schedule
+  // 6. fetchDashboardStats + fetchSchedulers 并发合并为单次 /dashboard/schedule，并正确解包 { success, data }
   calls.length = 0
-  await Promise.all([repo.fetchDashboardStats(false), repo.fetchSchedulers()])
+  const [, dashSchedulers] = await Promise.all([repo.fetchDashboardStats(false), repo.fetchSchedulers()])
   assert.equal(calls.filter(u => u.includes('/dashboard/schedule')).length, 1)
+  assert.equal(dashSchedulers.length, 1)
+  assert.equal(dashSchedulers[0].id, 'sync')
 })
 
 test('TvIndex 懒加载非首页标签页 & Index 高频列表子页保活接线校验', () => {

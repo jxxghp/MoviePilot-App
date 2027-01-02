@@ -5647,14 +5647,22 @@ class MoviePilotRepository internal constructor(
         expectedSession: SessionState.Authenticated? = null,
     ): List<ScheduledServiceDto> = fetchScheduledServicesOrNull(expectedSession).orEmpty()
 
-    /** 获取可供管理的定时服务；网络错误、非 2xx 或非数组响应返回 `null`，供轮询调用方及时报错。 */
+    /** 获取可供管理的定时服务；兼容裸数组与 `{ success: true, data: [...] }` 包装，网络错误、非 2xx 或失败回执返回 `null`。 */
     suspend fun fetchScheduledServicesOrNull(
         expectedSession: SessionState.Authenticated? = null,
     ): List<ScheduledServiceDto>? {
         val resp = authedRequest(listOf("dashboard", "schedule"), expectedSession = expectedSession).getOrNull()
             ?: return null
         if (resp.status !in 200..299) return null
-        val rows = runCatching { json.parseToJsonElement(resp.body) as? JsonArray }.getOrNull() ?: return null
+        val parsed = runCatching { json.parseToJsonElement(resp.body) }.getOrNull() ?: return null
+        val rows = when (parsed) {
+            is JsonArray -> parsed
+            is JsonObject -> {
+                if (parsed.bool("success") == false) return null
+                parsed["data"] as? JsonArray ?: return null
+            }
+            else -> return null
+        }
         return rows.mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
             val progress = obj["progress_detail"].asObj()
@@ -5664,13 +5672,15 @@ class MoviePilotRepository internal constructor(
                 ?: progress?.str("error")?.trim().orEmpty()
             ScheduledServiceDto(
                 id = obj.str("id") ?: return@mapNotNull null,
-                name = obj.str("name") ?: "",
-                provider = obj.str("provider") ?: "",
+                name = obj.str("name_i18n")?.takeIf { it.isNotBlank() } ?: obj.str("name") ?: "",
+                provider = obj.str("provider_i18n")?.takeIf { it.isNotBlank() } ?: obj.str("provider") ?: "",
                 status = status,
-                nextRun = obj.str("next_run") ?: "",
+                nextRun = obj.str("next_run_i18n")?.takeIf { it.isNotBlank() } ?: obj.str("next_run") ?: "",
                 statusI18n = statusI18n,
                 isRunning = status.contains("运行") || statusI18n.contains("运行") ||
-                    status.lowercase().contains("running") || statusI18n.lowercase().contains("running"),
+                    status.lowercase().contains("running") || statusI18n.lowercase().contains("running") ||
+                    obj.bool("progress_enable") == true || progress?.bool("enable") == true ||
+                    progress?.str("status")?.equals("running", ignoreCase = true) == true,
                 progressEnabled = obj.bool("progress_enable") == true || progress?.bool("enable") == true ||
                     progress?.str("status")?.equals("running", ignoreCase = true) == true,
                 progressStatus = progress?.str("status").orEmpty(),

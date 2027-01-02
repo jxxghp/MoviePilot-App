@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -421,7 +422,16 @@ fun NativeSegmentedControl(
     if (options.isEmpty()) return
     val safeIndex = selectedIndex.coerceIn(0, options.lastIndex)
     val scheme = MaterialTheme.colorScheme
-    SingleChoiceSegmentedButtonRow(modifier = modifier.fillMaxWidth()) {
+    val compactMaxWidth = (options.size * 116).coerceIn(240, 480).dp
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier
+                .widthIn(max = compactMaxWidth)
+                .fillMaxWidth(),
+        ) {
         options.forEachIndexed { index, label ->
             val selected = index == safeIndex
             val customIcon = icons?.getOrNull(index)
@@ -460,6 +470,7 @@ fun NativeSegmentedControl(
                 },
             )
         }
+    }
     }
 }
 

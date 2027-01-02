@@ -8770,15 +8770,24 @@ export class MoviePilotRepository {
       'new_subscribe_search', 'subscribe_search_queue', 'subscribe_refresh', 'transfer'].includes(jobId);
   }
 
-  /** 获取可供管理的定时服务；非 200 或非数组响应返回 `null`，供轮询调用方及时报错。 */
+  /** 获取可供管理的定时服务；兼容裸数组与 `{ success: true, data: [...] }` 包装，非 200 或失败回执返回 `null`。 */
   async fetchSchedulersOrNull(): Promise<MpSchedulerItem[] | null> {
     const resp = await this.fetchDashboardScheduleRaw(false);
     if (resp.status !== 200) { return null; }
     const parsed = parseJsonSafe(resp.body);
-    if (!Array.isArray(parsed)) { return null; }
+    let rows: Object[] | null = null;
+    if (Array.isArray(parsed)) {
+      rows = parsed as Object[];
+    } else {
+      const rec = asRec(parsed);
+      if (rec && rec['success'] !== false && Array.isArray(rec['data'])) {
+        rows = rec['data'] as Object[];
+      }
+    }
+    if (!rows) { return null; }
     const out: MpSchedulerItem[] = [];
-    for (let i = 0; i < parsed.length; i++) {
-      const r = asRec(parsed[i]);
+    for (let i = 0; i < rows.length; i++) {
+      const r = asRec(rows[i]);
       if (!r) { continue; }
       if (!this.allowsScheduledJob(strVal(r, 'id'))) { continue; }
       const detail = asRec(r['progress_detail']);

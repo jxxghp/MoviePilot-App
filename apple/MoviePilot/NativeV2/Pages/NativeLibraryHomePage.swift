@@ -552,9 +552,10 @@ struct NativeLibraryHomePage: View {
     let serverLabel =
       provider.server.map { $0 == LocalPlaybackOutbox.server ? t("本地") : $0 } ?? ""
     let showBottomTitle = isLocal || provider.artworkReference == nil
+    let fallbackSymbol = Self.libraryFallbackSymbol(for: provider)
     return VStack(alignment: .leading, spacing: 7) {
       ZStack {
-        artwork(provider.artworkReference, .provider, provider.useCookies, nil)
+        artwork(provider.artworkReference, .provider, provider.useCookies, fallbackSymbol)
           .frame(width: cardWidth, height: cardHeight)
           .clipped()
 
@@ -792,6 +793,49 @@ struct NativeLibraryHomePage: View {
       "music", "音乐", "audio", "musicalbum", "music_album", "album", "track", "song",
       "musicartist", "artist", "musicvideo", "playlist", "音频", "音乐专辑",
     ].contains(raw)
+  }
+
+  /// 按媒体库类型与名称语义返回清晰的缺图占位图标，避免音乐/剧集/电影统一退回服务器机架图标。
+  private static func libraryFallbackSymbol(for provider: NativeDiscoverProvider) -> String {
+    let rawType = (provider.libraryType ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
+    let rawName = provider.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let combined = "\(rawType) \(rawName)"
+    if ["music", "audio", "musicvideos", "songs", "albums"].contains(rawType)
+      || combined.contains("music") || combined.contains("audio")
+      || combined.contains("音乐") || combined.contains("音频")
+      || combined.contains("歌曲") || combined.contains("专辑")
+    {
+      return "music.note"
+    }
+    if ["movie", "movies", "film"].contains(rawType)
+      || combined.contains("movie") || combined.contains("电影")
+      || combined.contains("影片") || combined.contains("院线")
+    {
+      return "film"
+    }
+    if ["tv", "tvshows", "series", "show", "shows", "episode", "anime", "animation"].contains(rawType)
+      || combined.contains("tvshow") || combined.contains("series")
+      || combined.contains("电视剧") || combined.contains("剧集")
+      || combined.contains("动漫") || combined.contains("动画")
+      || combined.contains("番剧") || combined.contains("综艺")
+      || combined.contains("纪录片") || rawName.hasSuffix("剧")
+    {
+      return "tv"
+    }
+    if ["photo", "photos", "homevideos", "picture"].contains(rawType)
+      || combined.contains("photo") || combined.contains("照片")
+      || combined.contains("相册") || combined.contains("摄影")
+    {
+      return "photo.on.rectangle.angled"
+    }
+    if ["book", "books", "audiobook", "audiobooks"].contains(rawType)
+      || combined.contains("book") || combined.contains("电子书")
+      || combined.contains("图书") || combined.contains("有声书")
+    {
+      return "book.closed"
+    }
+    return "play.rectangle.on.rectangle"
   }
 
   /// 按媒体类型提供精准缺图占位图标（音乐专辑用唱片、单曲用音符、剧集用电视），避免音乐显示电影胶片。

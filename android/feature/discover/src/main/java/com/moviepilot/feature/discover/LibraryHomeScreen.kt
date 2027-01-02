@@ -34,9 +34,14 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -1180,6 +1185,39 @@ fun LibraryHomeScreen(
                                     items(filteredLibraries, key = { "lib_${it.server}_${it.id}" }) { lib ->
                                         var coverLoaded by remember(lib.imageUrl) { mutableStateOf(false) }
                                         val isLocalLib = lib.serverType.equals("local", ignoreCase = true) || lib.server == LOCAL_LIBRARY
+                                        val placeholderIcon = remember(lib.type, lib.name) {
+                                            val rawType = lib.type.trim().lowercase()
+                                            val rawName = lib.name.trim().lowercase()
+                                            val combined = "$rawType $rawName"
+                                            when {
+                                                rawType in setOf("music", "audio", "musicvideos", "songs", "albums") ||
+                                                    combined.contains("music") || combined.contains("audio") ||
+                                                    combined.contains("音乐") || combined.contains("音频") ||
+                                                    combined.contains("歌曲") || combined.contains("专辑") -> Icons.Rounded.MusicNote
+                                                rawType in setOf("movie", "movies", "film") ||
+                                                    combined.contains("movie") || combined.contains("电影") ||
+                                                    combined.contains("影片") || combined.contains("院线") -> Icons.Rounded.Movie
+                                                rawType in setOf("tv", "tvshows", "series", "show", "shows", "episode", "anime", "animation") ||
+                                                    combined.contains("tvshow") || combined.contains("series") ||
+                                                    combined.contains("电视剧") || combined.contains("剧集") ||
+                                                    combined.contains("动漫") || combined.contains("动画") ||
+                                                    combined.contains("番剧") || combined.contains("综艺") ||
+                                                    combined.contains("纪录片") || rawName.endsWith("剧") -> Icons.Rounded.Tv
+                                                rawType in setOf("photo", "photos", "homevideos", "picture") ||
+                                                    combined.contains("photo") || combined.contains("照片") ||
+                                                    combined.contains("相册") || combined.contains("摄影") -> Icons.Rounded.PhotoLibrary
+                                                rawType in setOf("book", "books", "audiobook", "audiobooks") ||
+                                                    combined.contains("book") || combined.contains("电子书") ||
+                                                    combined.contains("图书") || combined.contains("有声书") -> Icons.Rounded.MenuBook
+                                                else -> Icons.Rounded.VideoLibrary
+                                            }
+                                        }
+                                        val placeholderGradient = if (colors.isDark) {
+                                            Brush.linearGradient(listOf(Color(0xFF1E2434), Color(0xFF121520), Color(0xFF191F2E)))
+                                        } else {
+                                            Brush.linearGradient(listOf(Color(0xFFE8EDF5), Color(0xFFDCE3EE), Color(0xFFE4E9F2)))
+                                        }
+                                        val showOverlayTitle = isLocalLib || !coverLoaded
                                         Column(
                                             modifier = Modifier
                                                 .width(landscapeCardWidth)
@@ -1192,30 +1230,17 @@ fun LibraryHomeScreen(
                                                     .aspectRatio(16f / 9f)
                                                     .petCardEdge()
                                                     .clip(RoundedCornerShape(15.dp))
-                                                    .background(colors.surfaceContainerHigh)
+                                                    .background(placeholderGradient)
                                                     .border(0.6.dp, colors.textPrimary.copy(alpha = 0.12f), RoundedCornerShape(15.dp)),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 if (!coverLoaded) {
-                                                    Column(
-                                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                                    ) {
-                                                        NativeEntityLogo(
-                                                            kind = "mediaserver",
-                                                            value = lib.serverType.ifBlank { lib.server },
-                                                            size = 30.dp,
-                                                            cornerRadius = 8.dp,
-                                                        )
-                                                        Text(
-                                                            lib.name,
-                                                            color = colors.textPrimary,
-                                                            fontSize = 13.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                    }
+                                                    Icon(
+                                                        imageVector = placeholderIcon,
+                                                        contentDescription = null,
+                                                        tint = if (colors.isDark) Color.White.copy(alpha = 0.26f) else colors.textPrimary.copy(alpha = 0.28f),
+                                                        modifier = Modifier.size(42.dp),
+                                                    )
                                                 }
                                                 if (!lib.imageUrl.isNullOrBlank()) {
                                                     AsyncImage(
@@ -1228,12 +1253,12 @@ fun LibraryHomeScreen(
                                                         onError = { coverLoaded = false },
                                                     )
                                                 }
-                                                if (isLocalLib && coverLoaded) {
+                                                if (showOverlayTitle) {
                                                     Box(
                                                         modifier = Modifier
                                                             .align(Alignment.BottomCenter)
                                                             .fillMaxWidth()
-                                                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
+                                                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))))
                                                             .padding(horizontal = 12.dp, vertical = 9.dp),
                                                     ) {
                                                         Text(lib.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1254,7 +1279,7 @@ fun LibraryHomeScreen(
                                                     }
                                                 }
                                             }
-                                            if (!isLocalLib && coverLoaded) {
+                                            if (!showOverlayTitle) {
                                                 Text(
                                                     text = lib.name,
                                                     color = colors.textPrimary,

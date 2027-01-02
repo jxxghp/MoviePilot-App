@@ -745,21 +745,54 @@ export struct HarmonyDashboardPage {
     return running.concat(idle);
   }
 
+  /** 剥离服务端 `[系统]` 等方括号包装，保持与 iOS `NativeSchedulerVisualResolver` 一致的徽标文案。 */
+  private schedulerProviderBadge(item: MpSchedulerItem): string {
+    const raw = (item.provider || '').trim();
+    if (raw.length === 0 || raw.includes('系统')) { return '系统'; }
+    const lower = raw.toLowerCase();
+    if (lower.includes('agent') || raw.includes('助手')) { return 'Agent'; }
+    if (raw.includes('工作流') || lower.includes('workflow')) { return '工作流'; }
+    return raw.replace(/\[/g, '').replace(/\]/g, '').trim();
+  }
+
   private schedulerCategoryTint(item: MpSchedulerItem): string {
     if (item.isRunning) { return '#34C759'; }
-    const p = item.provider.toLowerCase();
-    if (p.includes('agent') || p.includes('智能')) { return '#AF52DE'; }
+    const key = `${(item.id || '').toLowerCase()} ${(item.name || '').toLowerCase()}`;
+    if (key.includes('cookiecloud') || key.includes('cookie')) { return '#38BDF8'; }
+    if (key.includes('mediaserver') || key.includes('媒体服务器') || key.includes('媒体库')) { return this.accentHex; }
+    if (key.includes('subscribe_calendar') || key.includes('日历')) { return '#EC4899'; }
+    if (key.includes('subscribe_search') || key.includes('订阅搜索')) { return '#38BDF8'; }
+    if (key.includes('subscribe') || key.includes('订阅')) { return '#F59E0B'; }
+    if (key.includes('transfer') || key.includes('整理')) { return '#34C759'; }
+    if (key.includes('wallpager') || key.includes('wallpaper') || key.includes('壁纸')) { return '#EC4899'; }
+    if (key.includes('clear_cache') || key.includes('cleanup') || key.includes('清理') || key.includes('gc')) { return '#26B8A8'; }
+    if (key.includes('sitedata') || key.includes('站点')) { return '#38BDF8'; }
+    if (key.includes('recommend') || key.includes('推荐')) { return '#F59E0B'; }
+    if (key.includes('plugin') || key.includes('插件')) { return this.accentHex; }
+    const p = (item.provider || '').toLowerCase();
+    if (p.includes('agent') || p.includes('智能') || p.includes('助手')) { return '#AF52DE'; }
     if (p.includes('workflow') || p.includes('工作流')) { return '#FF9500'; }
-    if (p === '系统' || p === 'system' || p.length === 0) { return this.accentHex; }
+    if (p.includes('系统') || p === 'system' || p.length === 0) { return this.accentHex; }
     return '#32ADE6';
   }
 
   private schedulerCategorySymbol(item: MpSchedulerItem): Resource {
     if (item.isRunning) { return $r('sys.symbol.arrow_clockwise'); }
-    const p = item.provider.toLowerCase();
-    if (p.includes('agent') || p.includes('智能')) { return $r('sys.symbol.ai_edit'); }
+    const key = `${(item.id || '').toLowerCase()} ${(item.name || '').toLowerCase()}`;
+    if (key.includes('subscribe_calendar') || key.includes('日历')) { return $r('sys.symbol.calendar'); }
+    if (key.includes('subscribe_search') || key.includes('订阅搜索')) { return $r('sys.symbol.magnifyingglass'); }
+    if (key.includes('subscribe') || key.includes('订阅')) { return $r('sys.symbol.bookmark_fill'); }
+    if (key.includes('transfer') || key.includes('整理')) { return $r('sys.symbol.folder_fill'); }
+    if (key.includes('wallpager') || key.includes('wallpaper') || key.includes('壁纸')) { return $r('sys.symbol.picture'); }
+    if (key.includes('clear_cache') || key.includes('cleanup') || key.includes('清理') || key.includes('gc')) { return $r('sys.symbol.trash'); }
+    if (key.includes('sitedata') || key.includes('站点')) { return $r('sys.symbol.worldclock'); }
+    if (key.includes('recommend') || key.includes('推荐')) { return $r('sys.symbol.flame'); }
+    if (key.includes('plugin') || key.includes('插件')) { return $r('sys.symbol.puzzle'); }
+    if (key.includes('mediaserver') || key.includes('媒体服务器') || key.includes('媒体库')) { return $r('sys.symbol.play_round_rectangle'); }
+    const p = (item.provider || '').toLowerCase();
+    if (p.includes('agent') || p.includes('智能') || p.includes('助手')) { return $r('sys.symbol.ai_edit'); }
     if (p.includes('workflow') || p.includes('工作流')) { return $r('sys.symbol.bolt'); }
-    if (p === '系统' || p === 'system' || p.length === 0) { return $r('sys.symbol.clock'); }
+    if (p.includes('系统') || p === 'system' || p.length === 0) { return $r('sys.symbol.clock'); }
     return $r('sys.symbol.puzzle');
   }
 
@@ -1681,8 +1714,10 @@ export struct HarmonyDashboardPage {
           Column() {
             CinematicPanel({ panelPadding: 14, cornerRadius: 18, interactive: true }) {
               Row({ space: 10 }) {
-                SymbolGlyph($r('sys.symbol.clock')).fontSize(18).fontColor([this.accentHex])
-                Text(`当前共有 ${this.stats.scheduleCount} 项后台定时服务`)
+                SymbolGlyph(this.stats.scheduleCount > 0 ? $r('sys.symbol.clock') : $r('sys.symbol.checkmark_circle'))
+                  .fontSize(18)
+                  .fontColor([this.stats.scheduleCount > 0 ? this.accentHex : mpSecondaryText(this.isDark)])
+                Text(this.stats.scheduleCount > 0 ? `当前共有 ${this.stats.scheduleCount} 项后台定时服务` : '暂时没有后台服务')
                   .fontSize(14).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
                 SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([mpMutedText(this.isDark)])
               }.width('100%')
@@ -1697,15 +1732,13 @@ export struct HarmonyDashboardPage {
                 this.schedulersExpanded ? this.sortedSchedulers() : this.sortedSchedulers().slice(0, 4),
                 (svc: MpSchedulerItem, idx: number) => {
                   Row({ space: 12 }) {
-                    Stack() {
+                    Stack({ alignContent: Alignment.Center }) {
                       SymbolGlyph(this.schedulerCategorySymbol(svc))
-                        .fontSize(15)
+                        .fontSize(18)
                         .fontColor([this.schedulerCategoryTint(svc)])
                     }
-                    .width(30)
-                    .height(30)
-                    .borderRadius(15)
-                    .backgroundColor(HarmonyAppearanceStore.withAlpha(this.schedulerCategoryTint(svc), this.isDark ? '28' : '1A'))
+                    .width(26)
+                    .height(26)
 
                     Column({ space: 4 }) {
                       Row({ space: 6 }) {
@@ -1715,19 +1748,21 @@ export struct HarmonyDashboardPage {
                           .fontColor(mpPrimaryText(this.isDark))
                           .maxLines(1)
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          .layoutWeight(1)
-                        if (svc.provider.length > 0) {
+                          .constraintSize({ maxWidth: '72%' })
+                        if (this.schedulerProviderBadge(svc).length > 0) {
                           NativeAdaptiveBadge({
-                            text: svc.provider,
+                            text: this.schedulerProviderBadge(svc),
                             tintHex: this.schedulerCategoryTint(svc)
                           })
                         }
-                      }.width('100%')
+                      }
+                      .width('100%')
+                      .alignItems(VerticalAlign.Center)
 
                       Text(
-                        svc.isRunning && (svc.progressTextI18n || svc.progressText)
-                          ? (svc.progressTextI18n || svc.progressText || '运行中')
-                          : (svc.nextRunI18n || svc.nextRun || svc.statusI18n || svc.status || '等待执行')
+                        svc.isRunning
+                          ? (svc.progressTextI18n || svc.progressText || svc.statusI18n || svc.status || '正在运行')
+                          : (svc.nextRunI18n || svc.nextRun || svc.statusI18n || svc.status || '等待下次运行')
                       )
                         .fontSize(12)
                         .fontColor(svc.isRunning ? '#34C759' : mpSecondaryText(this.isDark))
@@ -1737,7 +1772,7 @@ export struct HarmonyDashboardPage {
                       if (svc.isRunning && svc.progressEnable && (svc.progress ?? 0) > 0) {
                         Stack({ alignContent: Alignment.Start }) {
                           Row().width('100%').height(3).borderRadius(1.5).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                          Row().width(`${Math.min(100, Math.max(0, svc.progress ?? 0))}%`).height(3).borderRadius(1.5).backgroundColor('#34C759')
+                          Row().width(`${Math.min(100, Math.max(0, svc.progress ?? 0))}%`).height(3).borderRadius(1.5).backgroundColor(this.accentHex)
                         }.width('100%').height(3).margin({ top: 2 })
                       }
                     }
@@ -1753,14 +1788,14 @@ export struct HarmonyDashboardPage {
                     HarmonyFormDivider({ indent: 14 })
                   }
                 },
-                (svc: MpSchedulerItem) => `dash_svc_${svc.id}_${svc.name}`
+                (svc: MpSchedulerItem) => `dash_svc_${svc.id}_${svc.name}_${svc.isRunning}_${svc.nextRun}`
               )
 
               if (this.schedulers.length > 4) {
                 HarmonyFormDivider({ indent: 14 })
                 Row({ space: 6 }) {
                   Text(this.schedulersExpanded ? '收起' : `展开全部 ${this.schedulers.length} 项`)
-                    .fontSize(13)
+                    .fontSize(14)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.accentHex)
                   SymbolGlyph(this.schedulersExpanded ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
@@ -1768,7 +1803,7 @@ export struct HarmonyDashboardPage {
                     .fontColor([this.accentHex])
                 }
                 .width('100%')
-                .height(42)
+                .height(44)
                 .justifyContent(FlexAlign.Center)
                 .onClick(() => {
                   this.schedulersExpanded = !this.schedulersExpanded;

@@ -669,6 +669,12 @@ export struct HarmonyPillTabBar {
     .alignItems(HorizontalAlign.Center)
   }
 
+  /** 约束非滚动一级胶囊栏合理最大宽度，避免手机/平板宽屏将 2-3 个页签横向整行拉满。 */
+  private compactBarMaxWidthVp(): number {
+    const count = Math.max(1, this.tabs.length);
+    return Math.min(520, Math.max(240, count * 124 + Math.max(0, count - 1) * 8));
+  }
+
   build() {
     if (this.scrollable) {
       Scroll(this.tabScroller) {
@@ -684,12 +690,17 @@ export struct HarmonyPillTabBar {
       .width('100%')
       .align(Alignment.Start)
     } else {
-      Row({ space: 10 }) {
-        ForEach(this.tabs, (label: string, idx: number) => {
-          this.pillButton(label, idx, true)
-        }, (label: string, idx: number) => `${idx}_${label}`)
+      Row() {
+        Row({ space: 8 }) {
+          ForEach(this.tabs, (label: string, idx: number) => {
+            this.pillButton(label, idx, true)
+          }, (label: string, idx: number) => `${idx}_${label}`)
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: this.compactBarMaxWidthVp() })
       }
       .width('100%')
+      .justifyContent(FlexAlign.Center)
       .padding({ left: 16, right: 16 })
     }
   }
@@ -707,44 +718,55 @@ export struct HarmonySegmentedSwitch {
   @Prop selectedIndex: number = 0;
   onSelect: (index: number) => void = () => {};
 
+  /** 分段控制器同样约束合理最大宽度，避免宽屏被整行拉满。 */
+  private compactSegmentMaxWidthVp(): number {
+    const count = Math.max(1, this.options.length);
+    return Math.min(480, Math.max(240, count * 116));
+  }
+
   build() {
-    Row({ space: 2 }) {
-      ForEach(this.options, (label: string, idx: number) => {
-        Row() {
-          Text(label)
-            .fontSize(GeneratedDesignTokens.SEGMENTED_FONT_FP)
-            .fontWeight(this.selectedIndex === idx ? FontWeight.Bold : FontWeight.Medium)
-            .fontColor(this.selectedIndex === idx ? Color.White : mpSecondaryText(this.isDark))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .layoutWeight(1)
-        .constraintSize({ minHeight: GeneratedDesignTokens.SEGMENTED_MIN_HEIGHT_VP })
-        .padding({ left: 6, right: 6, top: 5, bottom: 5 })
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(18)
-        .backgroundColor(this.selectedIndex === idx ? this.accentHex : Color.Transparent)
-        .animation({ duration: HarmonyMotionTokens.DURATION_SHORT, curve: HarmonyMotionTokens.CURVE_STANDARD })
-        .hoverEffect(HoverEffect.Highlight)
-        .focusable(true)
-        .stateStyles({
-          normal: {
-            .outline({ width: 0, color: Color.Transparent })
-          },
-          focused: {
-            .outline({ width: 2, color: this.accentHex, radius: 19 })
+    Row() {
+      Row({ space: 2 }) {
+        ForEach(this.options, (label: string, idx: number) => {
+          Row() {
+            Text(label)
+              .fontSize(GeneratedDesignTokens.SEGMENTED_FONT_FP)
+              .fontWeight(this.selectedIndex === idx ? FontWeight.Bold : FontWeight.Medium)
+              .fontColor(this.selectedIndex === idx ? Color.White : mpSecondaryText(this.isDark))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
+          .layoutWeight(1)
+          .constraintSize({ minHeight: GeneratedDesignTokens.SEGMENTED_MIN_HEIGHT_VP })
+          .padding({ left: 6, right: 6, top: 5, bottom: 5 })
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(18)
+          .backgroundColor(this.selectedIndex === idx ? this.accentHex : Color.Transparent)
+          .animation({ duration: HarmonyMotionTokens.DURATION_SHORT, curve: HarmonyMotionTokens.CURVE_STANDARD })
+          .hoverEffect(HoverEffect.Highlight)
+          .focusable(true)
+          .stateStyles({
+            normal: {
+              .outline({ width: 0, color: Color.Transparent })
+            },
+            focused: {
+              .outline({ width: 2, color: this.accentHex, radius: 19 })
+            }
+          })
+          .accessibilitySelected(this.selectedIndex === idx)
+          .accessibilityText(`${label}${this.selectedIndex === idx ? '，已选中' : ''}`)
+          .onClick(() => this.onSelect(idx))
         })
-        .accessibilitySelected(this.selectedIndex === idx)
-        .accessibilityText(`${label}${this.selectedIndex === idx ? '，已选中' : ''}`)
-        .onClick(() => this.onSelect(idx))
-      })
+      }
+      .width('100%')
+      .constraintSize({ maxWidth: this.compactSegmentMaxWidthVp() })
+      .padding(3)
+      .borderRadius(22)
+      .clip(true)
+      .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 22, this.accentHex, true, this.dynamicLight))
     }
     .width('100%')
-    .padding(3)
-    .borderRadius(22)
-    .clip(true)
-    .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 22, this.accentHex, true, this.dynamicLight))
+    .justifyContent(FlexAlign.Center)
   }
 }
 

@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -463,15 +464,25 @@ fun ExpressivePillTabRow(
             }
         }
     } else {
-        Row(
+        // 约束非滚动一级胶囊栏合理最大宽度，避免手机/平板宽屏将 2-3 个页签横向整行拉满。
+        val compactMaxWidth = (tabs.size * 124 + (tabs.size - 1).coerceAtLeast(0) * 8)
+            .coerceIn(240, 520).dp
+        Box(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.Top,
+            contentAlignment = Alignment.Center,
         ) {
-            tabs.forEachIndexed { idx, label ->
-                TabItem(idx, label, Modifier.weight(1f))
+            Row(
+                modifier = Modifier
+                    .widthIn(max = compactMaxWidth)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                tabs.forEachIndexed { idx, label ->
+                    TabItem(idx, label, Modifier.weight(1f))
+                }
             }
         }
     }

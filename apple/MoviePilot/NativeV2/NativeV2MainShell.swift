@@ -4788,7 +4788,9 @@ struct NativeMediaArtwork: View {
     if role == .logo {
       Color.clear
     } else {
-      let iconSize = min(max(min(size.width, size.height) * 0.28, 16), 30)
+      let iconSize: CGFloat = role == .provider
+        ? min(max(min(size.width, size.height) * 0.36, 28), 44)
+        : min(max(min(size.width, size.height) * 0.28, 16), 30)
       ZStack {
         placeholderSurface
         Image(systemName: missingSymbolName)
@@ -4808,7 +4810,7 @@ struct NativeMediaArtwork: View {
     case .poster: return "film"
     case .backdrop: return "photo"
     case .continueWatching: return "play.tv"
-    case .provider: return "server.rack"
+    case .provider: return "play.rectangle.on.rectangle"
     case .logo: return "sparkles"
     }
   }
