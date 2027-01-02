@@ -1,8 +1,10 @@
 package com.moviepilot.feature.settings
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,13 +37,23 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RssFeed
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -74,8 +88,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -132,6 +148,10 @@ import com.moviepilot.rustbridge.SubscribeSearchSettingsDto
 import com.moviepilot.rustbridge.ManagedUser
 import com.moviepilot.rustbridge.UserForm
 import com.moviepilot.rustbridge.UserFormOptions
+import com.moviepilot.rustbridge.UserPermissionCatalog
+import com.moviepilot.rustbridge.UserPermissionCategoryMeta
+import com.moviepilot.rustbridge.UserPermissionPreset
+import com.moviepilot.rustbridge.UserPermissionTintRole
 import com.moviepilot.designsystem.NativeFormSearchBar
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
@@ -167,6 +187,7 @@ fun UsersManagementScreen(
     var editing by remember(owner) { mutableStateOf<ManagedUser?>(null) }
     var showEditor by remember(owner) { mutableStateOf(false) }
     var confirmDeleteUser by remember(owner) { mutableStateOf<ManagedUser?>(null) }
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     var refresh by remember(owner) { mutableStateOf(0) }
 
     LaunchedEffect(owner, refresh) {
@@ -231,6 +252,7 @@ fun UsersManagementScreen(
                             users = admins,
                             currentUserName = currentUserName,
                             currentId = currentId,
+                            includeSearch = resourceSearchEnabled,
                             onEdit = openEditor,
                             onRequestDelete = { confirmDeleteUser = it },
                         )
@@ -243,6 +265,7 @@ fun UsersManagementScreen(
                             users = members,
                             currentUserName = currentUserName,
                             currentId = currentId,
+                            includeSearch = resourceSearchEnabled,
                             onEdit = openEditor,
                             onRequestDelete = { confirmDeleteUser = it },
                         )
@@ -310,8 +333,33 @@ fun UsersManagementScreen(
     }
 }
 
-/** 共用分组输入行和半屏容器，写入失败保留资料和权限，清除两次密码输入。 */
-@OptIn(ExperimentalMaterial3Api::class)
+/** 将权限分类的语义色角色映射到当前 Android 主题色板。 */
+@Composable
+private fun permissionCategoryTint(role: UserPermissionTintRole): Color {
+    val colors = LocalMoviePilotColors.current
+    return when (role) {
+        UserPermissionTintRole.INFO -> colors.info
+        UserPermissionTintRole.CYAN -> colors.cyan
+        UserPermissionTintRole.BRAND -> colors.brand
+        UserPermissionTintRole.WARNING -> colors.warning
+        UserPermissionTintRole.SUCCESS -> colors.success
+        UserPermissionTintRole.PINK -> colors.pink
+    }
+}
+
+/** 将权限分类键映射为对应的 Material Rounded 矢量图标。 */
+private fun permissionCategoryIcon(categoryKey: String): ImageVector = when (categoryKey) {
+    "discovery" -> Icons.Rounded.Explore
+    "search" -> Icons.Rounded.Search
+    "subscribe" -> Icons.Rounded.RssFeed
+    "manage" -> Icons.Rounded.Tune
+    "library" -> Icons.Rounded.VideoLibrary
+    "agent" -> Icons.Rounded.AutoAwesome
+    else -> Icons.Rounded.VerifiedUser
+}
+
+/** 共用分组输入行和半屏容器：突出角色概览、模块化权限矩阵与快捷预设，并将低频渠道标识收起为折叠面板。 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun UserEditorSheet(
     repository: MoviePilotRepository,
@@ -334,72 +382,535 @@ private fun UserEditorSheet(
     var superuser by remember { mutableStateOf(original?.identity?.isSuperuser ?: false) }
     val profile = remember { mutableStateMapOf<String, String>() }
     val permissions = remember { mutableStateMapOf<String, Boolean>() }
+    var channelsExpanded by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
     /** 未改动选项直接读取原始记录，缺省功能按 Web 默认勾选。 */
-    fun checked(key: String) = permissions[key] ?: original?.permission(key) ?: (key !in setOf("manage", "agent", "library"))
+    fun checked(key: String): Boolean =
+        permissions[key] ?: original?.permission(key) ?: (key !in setOf("manage", "agent", "library"))
+
+    fun currentProfile(key: String): String = profile[key] ?: original?.profile(key).orEmpty()
+
+    val visibleCategories = UserPermissionCatalog.visibleCategories(searchEnabled = search)
+    val permissionSummary = UserPermissionCatalog.summaryCounts(
+        categoryEnabled = ::checked,
+        featureEnabled = ::checked,
+        musicEnabled = music,
+        searchEnabled = search,
+    )
+    val activePreset = UserPermissionCatalog.matchingPreset(
+        categoryEnabled = ::checked,
+        featureEnabled = ::checked,
+        musicEnabled = music,
+        searchEnabled = search,
+    )
+    val boundChannelCount = UserFormOptions.channels.keys.count { currentProfile(it).isNotBlank() }
 
     NativeGlassSheet(onDismissRequest = { if (!saving) onDismiss() }) {
         Column(
-            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(if (creating) "新增用户" else "编辑用户", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = if (creating) "新增用户" else "编辑用户",
+                color = colors.textPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+            )
+
+            // 顶部紧凑身份与实时权限概览卡
+            if (!creating || name.isNotBlank()) {
+                val displayName = name.trim().ifBlank { "新用户" }
+                CinematicPanel(padding = 14.dp, showsShadow = false) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        NativeNetworkEntityLogo(
+                            imageUrl = original?.identity?.avatar.orEmpty(),
+                            kind = "avatar",
+                            value = displayName,
+                            size = 44.dp,
+                            cornerRadius = 22.dp,
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = displayName,
+                                    color = colors.textPrimary,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                NativeAdaptiveBadge(
+                                    text = if (superuser) "超级管理员" else "普通成员",
+                                    tint = if (superuser) colors.brand else colors.accent,
+                                )
+                                if (!isCurrent) {
+                                    NativeAdaptiveBadge(
+                                        text = if (active) "正常" else "已停用",
+                                        tint = if (active) colors.success else colors.warning,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (superuser) {
+                                    "拥有全部系统配置与管理权限"
+                                } else {
+                                    "已开放 ${permissionSummary.enabledCategories}/${permissionSummary.totalCategories} 个模块 · " +
+                                        "${permissionSummary.enabledFeatures}/${permissionSummary.totalFeatures} 项细分功能"
+                                },
+                                color = colors.textSecondary,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+                }
+            }
+
             NativeFormSection(title = "账号资料") {
                 NativeFormInputRow("用户名", name, { name = it }, placeholder = "必填", enabled = !saving)
                 NativeFormDivider()
-                NativeFormInputRow("昵称", profile["nickname"] ?: original?.profile("nickname").orEmpty(),
-                    { profile["nickname"] = it }, placeholder = "可选", enabled = !saving)
+                NativeFormInputRow(
+                    "昵称",
+                    currentProfile("nickname"),
+                    { profile["nickname"] = it },
+                    placeholder = "可选",
+                    enabled = !saving,
+                )
                 NativeFormDivider()
                 NativeFormInputRow("邮箱", email, { email = it }, placeholder = "可选", enabled = !saving)
                 NativeFormDivider()
-                NativeFormInputRow(if (creating) "密码" else "重置密码", password, { password = it },
-                    placeholder = if (creating) "输入初始密码" else "留空不修改", isPassword = true, enabled = !saving)
+                NativeFormInputRow(
+                    if (creating) "密码" else "重置密码",
+                    password,
+                    { password = it },
+                    placeholder = if (creating) "输入初始密码" else "留空不修改",
+                    isPassword = true,
+                    enabled = !saving,
+                )
                 if (creating || password.isNotEmpty() || confirmation.isNotEmpty()) {
                     NativeFormDivider()
-                    NativeFormInputRow("确认密码", confirmation, { confirmation = it }, isPassword = true, enabled = !saving,
-                        errorText = if (confirmation.isNotEmpty() && password != confirmation) "两次密码不一致" else null)
+                    NativeFormInputRow(
+                        "确认密码",
+                        confirmation,
+                        { confirmation = it },
+                        isPassword = true,
+                        enabled = !saving,
+                        errorText = if (confirmation.isNotEmpty() && password != confirmation) "两次密码不一致" else null,
+                    )
                 }
             }
+
             if (!isCurrent) {
                 NativeFormSection(title = "状态与角色") {
-                    NativeFormToggleRow("启用账号", active, { active = it }, enabled = !saving)
+                    NativeFormToggleRow(
+                        label = "启用账号",
+                        subtitle = "停用后该账号将无法登录与访问接口",
+                        checked = active,
+                        onCheckedChange = { active = it },
+                        enabled = !saving,
+                    )
                     NativeFormDivider()
-                    NativeFormToggleRow("超级管理员", superuser, { superuser = it }, enabled = !saving)
+                    NativeFormToggleRow(
+                        label = "超级管理员",
+                        subtitle = "拥有全部后台管理权限，覆盖下方分项配置",
+                        checked = superuser,
+                        onCheckedChange = { superuser = it },
+                        enabled = !saving,
+                    )
                 }
-            }
-            NativeFormSection(title = "渠道用户标识") {
-                UserFormOptions.channels.entries.forEachIndexed { index, (key, label) ->
-                    if (index > 0) NativeFormDivider()
-                    NativeFormInputRow(label, profile[key] ?: original?.profile(key).orEmpty(), { profile[key] = it },
-                        placeholder = "可选", enabled = !saving)
-                }
-            }
-            if (!isCurrent && !superuser) {
-                for ((category, label) in UserFormOptions.categories) {
-                    if (category == "search" && !search) continue
-                    val features = UserFormOptions.features.filterKeys {
-                        it.startsWith(category + ".") && (music || it != "subscribe.music")
-                    }
-                    val enabled = checked(category)
-                    NativeFormSection(title = label + "权限") {
-                        NativeFormToggleRow("启用" + label, enabled, { permissions[category] = it }, enabled = !saving)
-                        if (enabled) {
-                            for ((key, title) in features) {
-                                NativeFormDivider()
-                                NativeFormToggleRow(title, checked(key), { permissions[key] = it }, enabled = !saving)
+
+                if (superuser) {
+                    CinematicPanel(padding = 14.dp, showsShadow = false) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VerifiedUser,
+                                contentDescription = null,
+                                tint = colors.brand,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("已拥有全部权限", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "超级管理员默认可访问所有功能模块、接口与系统设置，无需逐项勾选。",
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                )
                             }
-                            if (features.size > 1) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    TextButton(enabled = !saving, onClick = { features.keys.forEach { permissions[it] = true } }) { Text("全选") }
-                                    TextButton(enabled = !saving, onClick = { features.keys.forEach { permissions[it] = false } }) { Text("清空") }
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("功能权限", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            NativeAdaptiveBadge(
+                                text = "已启用 ${permissionSummary.enabledCategories}/${permissionSummary.totalCategories} 类 · ${permissionSummary.enabledFeatures} 项",
+                                tint = if (permissionSummary.enabledCategories > 0) colors.accent else colors.textMuted,
+                            )
+                        }
+
+                        // 一键快捷权限方案行
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            UserPermissionPreset.entries.forEach { preset ->
+                                val selected = activePreset == preset
+                                val presetIcon = when (preset) {
+                                    UserPermissionPreset.LIBRARY_ONLY -> Icons.Rounded.VideoLibrary
+                                    UserPermissionPreset.STANDARD -> Icons.Rounded.VerifiedUser
+                                    UserPermissionPreset.FULL -> Icons.Rounded.AutoAwesome
+                                }
+                                NativeAdaptivePill(
+                                    title = preset.title,
+                                    selected = selected,
+                                    icon = presetIcon,
+                                    enabled = !saving,
+                                    onClick = {
+                                        UserPermissionCatalog.presetCategories(preset, searchEnabled = search)
+                                            .forEach { (key, value) -> permissions[key] = value }
+                                        UserPermissionCatalog.presetFeatureValues(
+                                            preset,
+                                            musicEnabled = music,
+                                            searchEnabled = search,
+                                        ).forEach { (key, value) -> permissions[key] = value }
+                                    },
+                                )
+                            }
+                        }
+
+                        // 模块化权限卡片列表
+                        visibleCategories.forEach { meta ->
+                            val features = UserPermissionCatalog.visibleFeatures(
+                                categoryKey = meta.key,
+                                musicEnabled = music,
+                                searchEnabled = search,
+                            )
+                            val categoryOn = checked(meta.key)
+                            val tint = permissionCategoryTint(meta.tintRole)
+                            val enabledCount = features.count { checked(it.key) }
+                            val cardShape = RoundedCornerShape(colors.cardRadiusDp.dp)
+
+                            CinematicPanel(
+                                padding = 0.dp,
+                                showsShadow = false,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (categoryOn) {
+                                            Modifier.border(
+                                                width = 1.dp,
+                                                color = tint.copy(alpha = if (colors.isDark) 0.40f else 0.30f),
+                                                shape = cardShape,
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    // 大类主控行
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 62.dp)
+                                            .toggleable(
+                                                value = categoryOn,
+                                                enabled = !saving,
+                                                role = Role.Switch,
+                                                onValueChange = { permissions[meta.key] = it },
+                                            )
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (categoryOn) tint.copy(alpha = 0.15f) else colors.chipFill),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = permissionCategoryIcon(meta.key),
+                                                contentDescription = null,
+                                                tint = if (categoryOn) tint else colors.textSecondary,
+                                                modifier = Modifier.size(19.dp),
+                                            )
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Text(
+                                                    text = meta.title,
+                                                    color = colors.textPrimary,
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                                if (categoryOn && features.isNotEmpty()) {
+                                                    val badgeTint = when {
+                                                        enabledCount == features.size -> tint
+                                                        enabledCount == 0 -> colors.danger
+                                                        else -> colors.warning
+                                                    }
+                                                    NativeAdaptiveBadge("$enabledCount/${features.size}", tint = badgeTint)
+                                                } else {
+                                                    NativeAdaptiveBadge(
+                                                        text = if (categoryOn) "已启用" else "未启用",
+                                                        tint = if (categoryOn) tint else colors.textMuted,
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = meta.summary,
+                                                color = colors.textSecondary,
+                                                fontSize = 12.sp,
+                                                lineHeight = 16.sp,
+                                            )
+                                        }
+                                        Switch(
+                                            checked = categoryOn,
+                                            onCheckedChange = null,
+                                            enabled = !saving,
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = colors.primaryButtonFg,
+                                                checkedTrackColor = tint,
+                                            ),
+                                        )
+                                    }
+
+                                    // 内嵌细分功能托盘
+                                    AnimatedVisibility(visible = categoryOn && features.isNotEmpty()) {
+                                        val trayShape = RoundedCornerShape(12.dp)
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
+                                                .clip(trayShape)
+                                                .background(
+                                                    if (colors.isDark) Color.White.copy(alpha = 0.045f)
+                                                    else Color.Black.copy(alpha = 0.032f),
+                                                )
+                                                .border(0.5.dp, colors.divider, trayShape),
+                                        ) {
+                                            if (features.size > 1) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 12.dp, end = 6.dp, top = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                ) {
+                                                    Text(
+                                                        text = "细分功能",
+                                                        color = colors.textSecondary,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        TextButton(
+                                                            enabled = !saving && enabledCount < features.size,
+                                                            onClick = { features.forEach { permissions[it.key] = true } },
+                                                        ) {
+                                                            Text("全选", fontSize = 12.sp, color = if (enabledCount < features.size) tint else colors.textMuted)
+                                                        }
+                                                        TextButton(
+                                                            enabled = !saving && enabledCount > 0,
+                                                            onClick = { features.forEach { permissions[it.key] = false } },
+                                                        ) {
+                                                            Text("清空", fontSize = 12.sp, color = if (enabledCount > 0) colors.textSecondary else colors.textMuted)
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            features.forEachIndexed { idx, feature ->
+                                                if (idx > 0 || features.size > 1) {
+                                                    HorizontalDivider(
+                                                        color = colors.divider,
+                                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                                    )
+                                                }
+                                                val featureOn = checked(feature.key)
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = 52.dp)
+                                                        .toggleable(
+                                                            value = featureOn,
+                                                            enabled = !saving,
+                                                            role = Role.Switch,
+                                                            onValueChange = { permissions[feature.key] = it },
+                                                        )
+                                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .clip(CircleShape)
+                                                            .background(if (featureOn) tint else colors.textMuted.copy(alpha = 0.4f)),
+                                                    )
+                                                    Column(
+                                                        modifier = Modifier.weight(1f),
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                    ) {
+                                                        Text(
+                                                            text = feature.title,
+                                                            color = if (featureOn) colors.textPrimary else colors.textSecondary,
+                                                            fontSize = 14.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                        )
+                                                        Text(
+                                                            text = feature.summary,
+                                                            color = colors.textSecondary,
+                                                            fontSize = 11.sp,
+                                                            lineHeight = 15.sp,
+                                                        )
+                                                    }
+                                                    Switch(
+                                                        checked = featureOn,
+                                                        onCheckedChange = null,
+                                                        enabled = !saving,
+                                                        colors = SwitchDefaults.colors(
+                                                            checkedThumbColor = colors.primaryButtonFg,
+                                                            checkedTrackColor = tint,
+                                                        ),
+                                                    )
+                                                }
+                                            }
+
+                                            if (enabledCount == 0) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Warning,
+                                                        contentDescription = null,
+                                                        tint = colors.warning,
+                                                        modifier = Modifier.size(14.dp),
+                                                    )
+                                                    Text(
+                                                        text = "已开启大类但未勾选任何细分项，该模块入口将不可见。",
+                                                        color = colors.warning,
+                                                        fontSize = 11.sp,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-            error?.let { Text(it, color = colors.danger) }
+
+            // 折叠式消息渠道用户标识
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(
+                    text = "消息渠道绑定",
+                    color = colors.textSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(start = 6.dp),
+                )
+                CinematicPanel(padding = 0.dp, showsShadow = false) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 56.dp)
+                                .clickable(enabled = !saving) { channelsExpanded = !channelsExpanded }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(
+                                        if (boundChannelCount > 0) colors.accent.copy(alpha = 0.14f)
+                                        else colors.chipFill,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Forum,
+                                    contentDescription = null,
+                                    tint = if (boundChannelCount > 0) colors.accent else colors.textSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("渠道用户标识", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = UserPermissionCatalog.boundChannelSummary(::currentProfile),
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (boundChannelCount > 0) {
+                                NativeAdaptiveBadge("$boundChannelCount", tint = colors.accent)
+                            }
+                            Icon(
+                                imageVector = if (channelsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (channelsExpanded) "收起渠道标识" else "展开渠道标识",
+                                tint = colors.textSecondary,
+                            )
+                        }
+                        AnimatedVisibility(visible = channelsExpanded) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                UserFormOptions.channels.entries.forEach { (key, label) ->
+                                    NativeFormDivider()
+                                    NativeFormInputRow(
+                                        label,
+                                        currentProfile(key),
+                                        { profile[key] = it },
+                                        placeholder = "可选",
+                                        enabled = !saving,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            error?.let { Text(it, color = colors.danger, fontSize = 13.sp) }
             Button(
                 enabled = !saving && name.isNotBlank() && (!creating || password.isNotBlank()) && password == confirmation,
                 onClick = {
@@ -430,17 +941,20 @@ private fun UserEditorSheet(
     }
 }
 
-/** 整行进入编辑页，仅其他普通成员显示删除操作。 */
+/** 整行进入编辑页并直出成员权限标签，仅其他普通成员显示删除操作。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UserGroupSection(
     header: String,
     users: List<ManagedUser>,
     currentUserName: String,
     currentId: Int,
+    includeSearch: Boolean,
     onEdit: (ManagedUser) -> Unit,
     onRequestDelete: (ManagedUser) -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
+    val visibleCategories = UserPermissionCatalog.visibleCategories(searchEnabled = includeSearch)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(header, color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
         CinematicPanel(padding = 0.dp, showsShadow = false) {
@@ -448,11 +962,20 @@ private fun UserGroupSection(
                 users.forEachIndexed { idx, record ->
                     val user = record.identity
                     val isCurrent = record.isCurrent(currentId, currentUserName)
+                    val grantedCategories = if (user.isSuperuser) {
+                        emptyList()
+                    } else {
+                        visibleCategories.filter { record.permission(it.key) }
+                    }
+                    val subtitle = listOf(record.profile("nickname"), user.email)
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .joinToString(" · ")
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(onClickLabel = "编辑用户") { onEdit(record) }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         NativeNetworkEntityLogo(
@@ -463,7 +986,7 @@ private fun UserGroupSection(
                             cornerRadius = 22.dp,
                         )
                         Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(user.name, color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                                 if (isCurrent) {
@@ -473,11 +996,43 @@ private fun UserGroupSection(
                                     NativeAdaptiveBadge("2FA", tint = colors.brand)
                                 }
                             }
-                            if (record.profile("nickname").isNotBlank()) {
-                                Text(record.profile("nickname"), color = colors.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (subtitle.isNotEmpty()) {
+                                Text(subtitle, color = colors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            if (user.email.isNotBlank()) {
-                                Text(user.email, color = colors.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (user.isSuperuser) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VerifiedUser,
+                                        contentDescription = null,
+                                        tint = colors.brand,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text("全部管理权限", color = colors.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                }
+                            } else if (grantedCategories.isEmpty()) {
+                                Text("未开放功能权限", color = colors.warning, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            } else {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    grantedCategories.forEach { cat ->
+                                        val tint = permissionCategoryTint(cat.tintRole)
+                                        Text(
+                                            text = cat.title,
+                                            color = tint,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(tint.copy(alpha = 0.13f))
+                                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                         NativeAdaptiveBadge(
