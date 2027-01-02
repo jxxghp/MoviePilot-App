@@ -166,214 +166,285 @@ struct NativeMediaServerDetailPage: View {
   }
 
   var body: some View {
-    GeometryReader { viewport in
-      let viewportWidth = viewport.size.width
-      let hasHorizontalInset =
-        viewport.safeAreaInsets.leading > 0 || viewport.safeAreaInsets.trailing > 0
-      let backdropWidth =
-        hasHorizontalInset
-        ? viewportWidth + viewport.safeAreaInsets.leading + viewport.safeAreaInsets.trailing
-        : viewportWidth
-      let margin = NativeDeviceLayout.horizontalMargin(for: viewportWidth)
-      let isPortraitPhone = viewportWidth < viewport.size.height && viewportWidth < 680
-      let isCompactLandscape = viewportWidth > viewport.size.height && viewport.size.height < 500
-      let isWide = viewportWidth >= 680
-      let heroHeight = NativeDeviceLayout.detailHeroHeight(
-        width: viewportWidth,
-        height: viewport.size.height,
-        isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
-      )
-      let progress = min(max(-scrollOffset / max(heroHeight * 0.62, 1), 0), 1)
-      let eased = progress * progress * (3 - 2 * progress)
+    presentedDetailView
+  }
 
-      ZStack(alignment: .top) {
-        ambientSurface(progress: eased).ignoresSafeArea()
-        if let detail {
-          if hasHorizontalInset {
-            Color.clear
-              .frame(width: viewportWidth, height: 1)
-              .overlay(alignment: .topLeading) {
-                heroBackdrop(
-                  detail,
-                  width: backdropWidth,
-                  height: heroHeight,
-                  topSafeInset: viewport.safeAreaInsets.top,
-                  isPortraitPhone: isPortraitPhone,
-                  progress: progress,
-                  eased: eased
-                )
-                .ignoresSafeArea(edges: [.top, .horizontal])
-              }
-              .allowsHitTesting(false)
-              .accessibilityHidden(true)
-          } else {
+  private var baseViewportView: some View {
+    GeometryReader { viewport in
+      viewportContent(viewport)
+    }
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar { topBarOverflowToolbar }
+    .nativeImmersiveHiddenTabBar()
+  }
+
+  @ToolbarContentBuilder
+  private var topBarOverflowToolbar: some ToolbarContent {
+    if let detail {
+      let subscribeTarget = effectiveExternalIdentity
+      let externalURL = detail.playUrl.flatMap(URL.init(string:))
+      let canTogglePlayed =
+        !detail.kind.isMusic && detail.kind != .boxSet && !(resolvedServer ?? "").isEmpty
+      if subscribeTarget != nil || externalURL != nil || canTogglePlayed {
+        ToolbarItem(placement: .topBarTrailing) {
+          overflowActionMenu(
+            detail: detail,
+            external: subscribeTarget,
+            externalURL: externalURL
+          )
+          .tint(.primary)
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func viewportBackdropLayer(
+    viewportWidth: CGFloat,
+    backdropWidth: CGFloat,
+    heroHeight: CGFloat,
+    topSafeInset: CGFloat,
+    hasHorizontalInset: Bool,
+    isPortraitPhone: Bool,
+    progress: CGFloat,
+    eased: CGFloat
+  ) -> some View {
+    if let detail {
+      if hasHorizontalInset {
+        Color.clear
+          .frame(width: viewportWidth, height: 1)
+          .overlay(alignment: .topLeading) {
             heroBackdrop(
               detail,
-              width: viewportWidth,
+              width: backdropWidth,
               height: heroHeight,
-              topSafeInset: viewport.safeAreaInsets.top,
+              topSafeInset: topSafeInset,
               isPortraitPhone: isPortraitPhone,
               progress: progress,
               eased: eased
             )
-            .ignoresSafeArea(edges: .top)
+            .ignoresSafeArea(edges: [.top, .horizontal])
           }
-        } else if !loadFailed {
-          if hasHorizontalInset {
-            Color.clear
-              .frame(width: viewportWidth, height: 1)
-              .overlay(alignment: .topLeading) {
-                loadingHeroBackdrop(
-                  width: backdropWidth,
-                  height: heroHeight,
-                  progress: progress,
-                  eased: eased
-                )
-                .ignoresSafeArea(edges: [.top, .horizontal])
-              }
-              .allowsHitTesting(false)
-              .accessibilityHidden(true)
-          } else {
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      } else {
+        heroBackdrop(
+          detail,
+          width: viewportWidth,
+          height: heroHeight,
+          topSafeInset: topSafeInset,
+          isPortraitPhone: isPortraitPhone,
+          progress: progress,
+          eased: eased
+        )
+        .ignoresSafeArea(edges: .top)
+      }
+    } else if !loadFailed {
+      if hasHorizontalInset {
+        Color.clear
+          .frame(width: viewportWidth, height: 1)
+          .overlay(alignment: .topLeading) {
             loadingHeroBackdrop(
-              width: viewportWidth,
+              width: backdropWidth,
               height: heroHeight,
               progress: progress,
               eased: eased
             )
-            .ignoresSafeArea(edges: .top)
+            .ignoresSafeArea(edges: [.top, .horizontal])
           }
-        }
-
-        ScrollView {
-          VStack(alignment: .leading, spacing: 0) {
-            if let detail {
-              AnyView(
-                heroHeaderOverlay(
-                  detail,
-                  height: heroHeight,
-                  margin: margin,
-                  isWide: isWide,
-                  isCompactLandscape: isCompactLandscape
-                )
-              )
-              .frame(maxWidth: 1020, alignment: .center)
-              .frame(maxWidth: .infinity)
-
-              VStack(alignment: .leading, spacing: isCompactLandscape ? 16 : 22) {
-                detailPrimaryContent(detail, isCompactLandscape: isCompactLandscape)
-                detailHierarchyContent(
-                  detail, viewportWidth: viewportWidth, isWide: isWide)
-                detailSecondaryContent(detail)
-              }
-              .frame(maxWidth: 1020, alignment: .leading)
-              .padding(.horizontal, margin)
-              .padding(.top, 8)
-              .padding(.bottom, 40)
-              .frame(maxWidth: .infinity)
-            } else if loadFailed {
-              AnyView(failureCard)
-                .frame(maxWidth: 820)
-                .padding(.horizontal, margin)
-                .padding(.top, 110)
-                .frame(maxWidth: .infinity)
-            } else {
-              AnyView(
-                NativeMediaServerDetailSkeletonView(
-                  heroHeight: heroHeight,
-                  viewportWidth: viewportWidth,
-                  horizontalMargin: margin,
-                  isWide: isWide,
-                  isCompactLandscape: isCompactLandscape,
-                  fallbackTitle: fallbackTitle,
-                  fallbackItemType: fallbackItemType,
-                  canSubscribe: canSubscribe,
-                  canSearchResources: canSearchResources
-                )
-              )
-              .transition(.opacity)
-            }
-          }
-          .frame(maxWidth: .infinity)
-          .modifier(MediaServerDetailLegacyScrollProbe())
-        }
-        .coordinateSpace(name: "native-mediaserver-detail-scroll")
-        .scrollIndicators(.hidden)
-        .refreshable { await loadAll() }
-        .modifier(MediaServerDetailScrollClipping())
-        .modifier(NativeSoftTopScrollEdge(isActive: eased > 0.02))
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      } else {
+        loadingHeroBackdrop(
+          width: viewportWidth,
+          height: heroHeight,
+          progress: progress,
+          eased: eased
+        )
         .ignoresSafeArea(edges: .top)
-        .modifier(MediaServerDetailScrollObservation(offset: $scrollOffset))
-        .accessibilityIdentifier("native-mediaserver-detail-scroll")
       }
-      .nativeHeroNavigationBar(
-        scrollProgress: eased,
-        scrolledTitle: detail.map(navigationBarTitle) ?? ""
+    }
+  }
+
+  private func viewportScrollLayer(
+    viewportWidth: CGFloat,
+    heroHeight: CGFloat,
+    margin: CGFloat,
+    isWide: Bool,
+    isCompactLandscape: Bool,
+    eased: CGFloat
+  ) -> some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 0) {
+        if let detail {
+          AnyView(
+            heroHeaderOverlay(
+              detail,
+              height: heroHeight,
+              margin: margin,
+              isWide: isWide,
+              isCompactLandscape: isCompactLandscape
+            )
+          )
+          .frame(maxWidth: 1020, alignment: .center)
+          .frame(maxWidth: .infinity)
+
+          VStack(alignment: .leading, spacing: isCompactLandscape ? 16 : 22) {
+            detailPrimaryContent(detail, isCompactLandscape: isCompactLandscape)
+            detailHierarchyContent(
+              detail, viewportWidth: viewportWidth, isWide: isWide)
+            detailSecondaryContent(detail)
+          }
+          .frame(maxWidth: 1020, alignment: .leading)
+          .padding(.horizontal, margin)
+          .padding(.top, 8)
+          .padding(.bottom, 40)
+          .frame(maxWidth: .infinity)
+        } else if loadFailed {
+          AnyView(failureCard)
+            .frame(maxWidth: 820)
+            .padding(.horizontal, margin)
+            .padding(.top, 110)
+            .frame(maxWidth: .infinity)
+        } else {
+          AnyView(
+            NativeMediaServerDetailSkeletonView(
+              heroHeight: heroHeight,
+              viewportWidth: viewportWidth,
+              horizontalMargin: margin,
+              isWide: isWide,
+              isCompactLandscape: isCompactLandscape,
+              fallbackTitle: fallbackTitle,
+              fallbackItemType: fallbackItemType,
+              canSubscribe: canSubscribe,
+              canSearchResources: canSearchResources
+            )
+          )
+          .transition(.opacity)
+        }
+      }
+      .frame(maxWidth: .infinity)
+      .modifier(MediaServerDetailLegacyScrollProbe())
+    }
+    .coordinateSpace(name: "native-mediaserver-detail-scroll")
+    .scrollIndicators(.hidden)
+    .refreshable { await loadAll() }
+    .modifier(MediaServerDetailScrollClipping())
+    .modifier(NativeSoftTopScrollEdge(isActive: eased > 0.02))
+    .ignoresSafeArea(edges: .top)
+    .modifier(MediaServerDetailScrollObservation(offset: $scrollOffset))
+    .accessibilityIdentifier("native-mediaserver-detail-scroll")
+  }
+
+  private func viewportContent(_ viewport: GeometryProxy) -> some View {
+    let viewportWidth: CGFloat = viewport.size.width
+    let hasHorizontalInset: Bool =
+      viewport.safeAreaInsets.leading > 0 || viewport.safeAreaInsets.trailing > 0
+    let backdropWidth: CGFloat =
+      hasHorizontalInset
+      ? viewportWidth + viewport.safeAreaInsets.leading + viewport.safeAreaInsets.trailing
+      : viewportWidth
+    let margin: CGFloat = NativeDeviceLayout.horizontalMargin(for: viewportWidth)
+    let isPortraitPhone: Bool = viewportWidth < viewport.size.height && viewportWidth < 680
+    let isCompactLandscape: Bool = viewportWidth > viewport.size.height && viewport.size.height < 500
+    let isWide: Bool = viewportWidth >= 680
+    let heroHeight: CGFloat = NativeDeviceLayout.detailHeroHeight(
+      width: viewportWidth,
+      height: viewport.size.height,
+      isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
+    )
+    let denominator: CGFloat = max(heroHeight * 0.62, 1)
+    let progress: CGFloat = min(max(-scrollOffset / denominator, 0), 1)
+    let eased: CGFloat = progress * progress * (3 - 2 * progress)
+    let barTitle: String = detail.map(navigationBarTitle) ?? ""
+
+    return ZStack(alignment: .top) {
+      ambientSurface(progress: eased).ignoresSafeArea()
+      viewportBackdropLayer(
+        viewportWidth: viewportWidth,
+        backdropWidth: backdropWidth,
+        heroHeight: heroHeight,
+        topSafeInset: viewport.safeAreaInsets.top,
+        hasHorizontalInset: hasHorizontalInset,
+        isPortraitPhone: isPortraitPhone,
+        progress: progress,
+        eased: eased
+      )
+      viewportScrollLayer(
+        viewportWidth: viewportWidth,
+        heroHeight: heroHeight,
+        margin: margin,
+        isWide: isWide,
+        isCompactLandscape: isCompactLandscape,
+        eased: eased
       )
     }
-    .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      if let detail {
-        let subscribeTarget = effectiveExternalIdentity
-        let externalURL = detail.playUrl.flatMap(URL.init(string:))
-        let canTogglePlayed =
-          !detail.kind.isMusic && detail.kind != .boxSet && !(resolvedServer ?? "").isEmpty
-        if subscribeTarget != nil || externalURL != nil || canTogglePlayed {
-          ToolbarItem(placement: .topBarTrailing) {
-            overflowActionMenu(
-              detail: detail,
-              external: subscribeTarget,
-              externalURL: externalURL
-            )
-            .tint(.primary)
-          }
-        }
+    .nativeHeroNavigationBar(scrollProgress: eased, scrolledTitle: barTitle)
+  }
+
+  private var lifecycleDetailView: some View {
+    let partsTaskKey =
+      "parts|\(prePlayState.activeOwnerItemID ?? itemID)|\(activeMediaSource?.id ?? "")|\(detail?.id ?? "")"
+    let loadTaskKey = "\(session.scope.generation)|\(server ?? "")|\(itemID)"
+    let coverageTaskKey: [String] = [
+      session.scope.generation.uuidString, detail?.itemId ?? "",
+      String(selectedSeasonNumber ?? detail?.seasonNumber ?? 1),
+      effectiveExternalIdentity?.source ?? "", effectiveExternalIdentity?.mediaID ?? "",
+    ]
+    return baseViewportView
+      .task(id: partsTaskKey) {
+        await loadSelectedPartDetail()
+      }
+      .task(id: loadTaskKey) {
+        await loadAll()
+      }
+      .task(id: coverageTaskKey) {
+        await refreshSubscriptionCoverage()
+      }
+      .onDisappear { detailLoadID = UUID() }
+      .onReceive(NotificationCenter.default.publisher(for: .moviePilotPlaybackDidStop)) { _ in
+        Task { await loadAll() }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: .moviePilotWatchStateDidChange)) { _ in
+        guard updatingPlayedItemID == nil else { return }
+        Task { await loadAll() }
+      }
+  }
+
+  private func refreshSubscriptionCoverage() async {
+    libraryComplete = nil
+    guard let detail, let external = effectiveExternalIdentity else { return }
+    let season =
+      external.type == "电视剧" ? (selectedSeasonNumber ?? detail.seasonNumber ?? 1) : nil
+    /// 仅查询固定作品和当前季的实时缺失信息。
+    struct CoverageRequest: Encodable {
+      let title: String
+      let type: String
+      let mediaSource: String
+      let mediaID: String
+      let season: Int?
+      /// 保持后端字段名，避免编码器策略影响外部媒体标识。
+      enum CodingKeys: String, CodingKey {
+        case title, type, season
+        case mediaSource = "media_source"
+        case mediaID = "media_id"
       }
     }
-    .task(
-      id:
-        "parts|\(prePlayState.activeOwnerItemID ?? itemID)|\(activeMediaSource?.id ?? "")|\(detail?.id ?? "")"
-    ) {
-      await loadSelectedPartDetail()
-    }
-    .task(id: "\(session.scope.generation)|\(server ?? "")|\(itemID)") {
-      await loadAll()
-    }
-    .task(
-      id: [
-        session.scope.generation.uuidString, detail?.itemId ?? "",
-        String(selectedSeasonNumber ?? detail?.seasonNumber ?? 1),
-        effectiveExternalIdentity?.source ?? "", effectiveExternalIdentity?.mediaID ?? "",
-      ]
-    ) {
-      libraryComplete = nil
-      guard let detail, let external = effectiveExternalIdentity else { return }
-      let season = external.type == "电视剧" ? (selectedSeasonNumber ?? detail.seasonNumber ?? 1) : nil
-      /// 仅查询固定作品和当前季的实时缺失信息。
-      struct CoverageRequest: Encodable {
-        let title: String
-        let type: String
-        let mediaSource: String
-        let mediaID: String
-        let season: Int?
-        /// 保持后端字段名，避免编码器策略影响外部媒体标识。
-        enum CodingKeys: String, CodingKey {
-          case title, type, season
-          case mediaSource = "media_source"
-          case mediaID = "media_id"
-        }
-      }
-      guard
-        let body = try? JSONEncoder().encode(
-          CoverageRequest(
-            title: subscriptionBaseTitle(detail),
-            type: external.type, mediaSource: external.source, mediaID: external.mediaID,
-            season: season)),
-        let ep = try? APIEndpoint(
-          path: ["mediaserver", "notexists"], method: .post, body: body, responseContract: .payload),
-        let response = try? await session.requestPayload(ep).value, !Task.isCancelled
-      else { return }
-      libraryComplete = MediaSubscriptionCoverage.isComplete(response: response, season: season)
-    }
+    guard
+      let body = try? JSONEncoder().encode(
+        CoverageRequest(
+          title: subscriptionBaseTitle(detail),
+          type: external.type, mediaSource: external.source, mediaID: external.mediaID,
+          season: season)),
+      let ep = try? APIEndpoint(
+        path: ["mediaserver", "notexists"], method: .post, body: body, responseContract: .payload),
+      let response = try? await session.requestPayload(ep).value, !Task.isCancelled
+    else { return }
+    libraryComplete = MediaSubscriptionCoverage.isComplete(response: response, season: season)
+  }
+
+  private var presentedDetailView: some View {
+    lifecycleDetailView
     .sheet(item: $subscriptionDraft) { seed in
       NativeSubscribeEditorSheet(session: session, creating: seed) { createdSeason in
         isSubscribed = true
@@ -389,15 +460,6 @@ struct NativeMediaServerDetailPage: View {
         }
       }
       .nativeAdaptiveSheetSizing()
-    }
-    .nativeImmersiveHiddenTabBar()
-    .onDisappear { detailLoadID = UUID() }
-    .onReceive(NotificationCenter.default.publisher(for: .moviePilotPlaybackDidStop)) { _ in
-      Task { await loadAll() }
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .moviePilotWatchStateDidChange)) { _ in
-      guard updatingPlayedItemID == nil else { return }
-      Task { await loadAll() }
     }
     .sheet(item: $activeFilesTarget) { target in
       NativeSubscribeFilesSheet(session: session, target: target)

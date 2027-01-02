@@ -11,7 +11,7 @@
     {
       "name": "emulatorPreview",
       "config": {
-        "deviceType": ["phone"]
+        "deviceType": ["tv"]
       }
     }
   ]

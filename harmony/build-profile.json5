@@ -36,8 +36,7 @@
       "name": "tv_entry",
       "srcPath": "./tv_entry",
       "targets": [
-        { "name": "default", "applyToProducts": ["tv"] },
-        { "name": "emulatorPreview", "applyToProducts": ["default"] }
+        { "name": "default", "applyToProducts": ["tv"] }
       ]
     },
     { "name": "core_rust_bridge", "srcPath": "./commons/core_rust_bridge" },

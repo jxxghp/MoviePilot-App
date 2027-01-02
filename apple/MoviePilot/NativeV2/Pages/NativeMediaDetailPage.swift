@@ -517,26 +517,29 @@ struct NativeMediaDetailPage: View {
 
   /// 按当前认证会话直接加载单部影视详情、入库/订阅状态、演职员与推荐；头图采用与发现页一致的沉浸式固定背景、下拉延展、轻视差、渐进柔焦与六段无痕溶解。
   var body: some View {
-    GeometryReader { viewport in
-      let viewportWidth = viewport.size.width
-      let hasHorizontalInset =
+    presentedMediaDetailView
+  }
+
+  private func mediaDetailViewportContent(_ viewport: GeometryProxy) -> some View {
+      let viewportWidth: CGFloat = viewport.size.width
+      let hasHorizontalInset: Bool =
         viewport.safeAreaInsets.leading > 0 || viewport.safeAreaInsets.trailing > 0
-      let backdropWidth =
+      let backdropWidth: CGFloat =
         hasHorizontalInset
         ? viewportWidth + viewport.safeAreaInsets.leading + viewport.safeAreaInsets.trailing
         : viewportWidth
-      let margin = NativeDeviceLayout.horizontalMargin(for: viewportWidth)
-      let isPortraitPhone = viewportWidth < viewport.size.height && viewportWidth < 680
-      let isCompactLandscape = viewportWidth > viewport.size.height && viewport.size.height < 500
-      let isWide = viewportWidth >= 680
-      let heroHeight = NativeDeviceLayout.detailHeroHeight(
+      let margin: CGFloat = NativeDeviceLayout.horizontalMargin(for: viewportWidth)
+      let isPortraitPhone: Bool = viewportWidth < viewport.size.height && viewportWidth < 680
+      let isCompactLandscape: Bool = viewportWidth > viewport.size.height && viewport.size.height < 500
+      let isWide: Bool = viewportWidth >= 680
+      let heroHeight: CGFloat = NativeDeviceLayout.detailHeroHeight(
         width: viewportWidth,
         height: viewport.size.height,
         isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
       )
-      let progress = transitionProgress(height: heroHeight)
-      let eased = smoothstep(progress)
-      ZStack(alignment: .top) {
+      let progress: CGFloat = transitionProgress(height: heroHeight)
+      let eased: CGFloat = smoothstep(progress)
+      return ZStack(alignment: .top) {
         ambientSurface(progress: eased).ignoresSafeArea()
         if let detail {
           if hasHorizontalInset {
@@ -664,6 +667,11 @@ struct NativeMediaDetailPage: View {
         .accessibilityIdentifier("native-media-detail-scroll")
       }
       .nativeHeroNavigationBar(scrollProgress: eased, scrolledTitle: detail?.title ?? "")
+  }
+
+  private var baseMediaDetailView: some View {
+    GeometryReader { viewport in
+      mediaDetailViewportContent(viewport)
     }
     .navigationBarTitleDisplayMode(.inline)
     .nativeImmersiveHiddenTabBar()
@@ -682,6 +690,10 @@ struct NativeMediaDetailPage: View {
       let tv = detail.map(isTelevision) ?? (MediaSummaryItem.normalizeMediaType(identity.type) == "电视剧")
       Task { await loadLibraryPlaybackState(itemID: itemID, server: status.server, isTV: tv) }
     }
+  }
+
+  private var presentedMediaDetailView: some View {
+    baseMediaDetailView
     .navigationDestination(
       isPresented: Binding(
         get: { selectedSeasonDetail != nil },
