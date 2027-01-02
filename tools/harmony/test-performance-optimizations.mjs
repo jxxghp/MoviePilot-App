@@ -504,18 +504,19 @@ test('MoviePilotRepository：并发水合、策略合并、媒体服务器缓存
   assert.equal(dashSchedulers[0].id, 'sync')
 })
 
-test('TvIndex 懒加载非首页标签页 & Index 高频列表子页保活接线校验', () => {
+test('TvIndex 懒加载非默认标签页、独立片库/发现拆分 & Index 高频列表子页保活接线校验', () => {
   const tvSrc = fs.readFileSync(path.join(root, 'harmony/tv_entry/src/main/ets/pages/TvIndex.ets'), 'utf8')
   const loadStart = tvSrc.indexOf('private async loadAllContent()')
   const loadEnd = tvSrc.indexOf('private async ensureLibrariesCatalogLoaded()', loadStart)
   assert.ok(loadStart > 0 && loadEnd > loadStart, '应找到 TV loadAllContent 与懒加载拆分方法')
   const homeLoader = tvSrc.slice(loadStart, loadEnd)
+  assert.match(tvSrc, /navTabs:\s*string\[\]\s*=\s*\['library',\s*'discover',\s*'subscribe',\s*'calendar',\s*'music'\]/)
+  assert.match(tvSrc, /activeTab:\s*string\s*=\s*'library'/)
   assert.match(homeLoader, /repo\.orderedMediaServers\(\)/)
   assert.match(homeLoader, /fetchContinueWatching\(ordered\)/)
   assert.match(homeLoader, /fetchMediaServerLatest\(ordered\)/)
-  assert.equal(homeLoader.includes('fetchMediaServerLibraries'), false, '首页加载不应阻塞在隐藏的媒体库目录')
-  assert.equal(homeLoader.includes('fetchMusicFeed'), false, '首页加载不应阻塞在隐藏的音乐页')
-  assert.equal(homeLoader.includes('fetchSubscribeCalendar'), false, '首页加载不应阻塞在隐藏的日历页')
+  assert.equal(homeLoader.includes('fetchSubscribeCalendar'), false, '片库首屏加载不应阻塞在隐藏的日历页')
+  assert.match(tvSrc, /private async ensureDiscoverTabLoaded\(\)/)
   assert.match(tvSrc, /private switchTab\(tab: string\): void/)
   assert.match(tvSrc, /MpImageLoader\.clearCache\(\)/)
 

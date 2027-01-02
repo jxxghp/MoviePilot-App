@@ -236,6 +236,207 @@ struct TVWideCardView: View {
   }
 }
 
+/// 无边框 1:1 方形音乐/专辑卡片（供发现页热门音乐、片库最新音乐与音乐分库共用）。
+struct TVSquareCardView: View {
+  let title: String
+  let subtitle: String?
+  let imageURL: String?
+  var size: CGFloat = 248
+  var onFocusChanged: ((Bool) -> Void)? = nil
+  let action: () -> Void
+
+  @EnvironmentObject private var session: TVSessionManager
+  @FocusState private var isFocused: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Button(action: action) {
+        TVRemoteImage(
+          url: TVMediaAPI.imageURL(raw: imageURL, maxWidth: 540),
+          authToken: session.activeToken,
+          instanceOrigin: session.activeOrigin,
+          fallbackIcon: "music.note"
+        )
+        .frame(width: size, height: size)
+      }
+      .buttonStyle(TVArtworkFocusStyle(cornerRadius: 18, focusScale: 1.07))
+      .focused($isFocused)
+      .onChange(of: isFocused) { _, focused in
+        onFocusChanged?(focused)
+      }
+
+      VStack(alignment: .leading, spacing: 4) {
+        Text(title)
+          .font(.system(size: 20, weight: isFocused ? .bold : .semibold))
+          .foregroundStyle(isFocused ? .white : Color.white.opacity(0.88))
+          .lineLimit(1)
+        if let subtitle, !subtitle.isEmpty {
+          Text(subtitle)
+            .font(.system(size: 17, weight: .medium))
+            .foregroundStyle(isFocused ? Color.white.opacity(0.84) : Color.white.opacity(0.62))
+            .lineLimit(1)
+        }
+      }
+      .padding(.horizontal, 4)
+      .offset(y: isFocused ? 8 : 0)
+      .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isFocused)
+    }
+    .frame(width: size, alignment: .leading)
+  }
+}
+
+/// 媒体库分类大图标映射（与手机端保持一致：音乐 / 电影 / 剧集 / 相册 / 图书 / 媒体库）。
+enum TVLibraryVisuals {
+  static func fallbackSymbol(for library: TVMediaLibrary) -> String {
+    let type = (library.type ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let name = library.displayName.lowercased()
+    if type.contains("music") || type.contains("audio") || name.contains("音乐") || name.contains("music") || name.contains("歌曲") {
+      return "music.note"
+    }
+    if type.contains("movie") || name.contains("电影") || name.contains("movie") || name.contains("影片") {
+      return "film"
+    }
+    if type.contains("tv") || type.contains("series") || type.contains("show") || name.contains("剧") || name.contains("番") || name.contains("动漫") || name.contains("综艺") || name.contains("纪录") {
+      return "tv"
+    }
+    if type.contains("photo") || name.contains("相册") || name.contains("照片") || name.contains("图片") {
+      return "photo.on.rectangle.angled"
+    }
+    if type.contains("book") || name.contains("书") || name.contains("漫画") || name.contains("有声") {
+      return "book.closed"
+    }
+    if type.contains("boxset") || name.contains("合集") {
+      return "square.stack.3d.up"
+    }
+    return "play.rectangle.on.rectangle"
+  }
+
+  static func isMusicLibrary(_ library: TVMediaLibrary) -> Bool {
+    let type = (library.type ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let name = library.displayName.lowercased()
+    return type.contains("music") || type.contains("audio") || name.contains("音乐") || name.contains("music")
+  }
+}
+
+/// 16:9 客厅大屏媒体库封面卡片：
+/// - 有分库封面图时完整呈现并叠底缘柔暗渐变；
+/// - 无封面图时使用暗夜质感渐变底 + 大号柔和单色分库类型图标，清晰表达电影/剧集/音乐等类型。
+struct TVLibraryTileCard: View {
+  let library: TVMediaLibrary
+  var width: CGFloat = 348
+  var onFocusChanged: ((Bool) -> Void)? = nil
+  let action: () -> Void
+
+  @EnvironmentObject private var session: TVSessionManager
+  @FocusState private var isFocused: Bool
+
+  private var cardHeight: CGFloat { width * 9.0 / 16.0 }
+  private var symbolName: String { TVLibraryVisuals.fallbackSymbol(for: library) }
+
+  var body: some View {
+    Button(action: action) {
+      ZStack(alignment: .bottomLeading) {
+        if let url = TVMediaAPI.imageURL(raw: library.image, maxWidth: 960) {
+          TVRemoteImage(
+            url: url,
+            authToken: session.activeToken,
+            instanceOrigin: session.activeOrigin,
+            fallbackIcon: symbolName
+          )
+          .frame(width: width, height: cardHeight)
+        } else {
+          ZStack {
+            LinearGradient(
+              colors: [Color(hex: 0x1A2234), Color(hex: 0x0E121D)],
+              startPoint: .topLeading,
+              endPoint: .bottomTrailing
+            )
+            Image(systemName: symbolName)
+              .font(.system(size: 56, weight: .regular))
+              .foregroundStyle(Color.white.opacity(isFocused ? 0.42 : 0.26))
+              .offset(y: -8)
+          }
+          .frame(width: width, height: cardHeight)
+        }
+
+        LinearGradient(
+          colors: [.clear, Color.black.opacity(0.32), Color.black.opacity(0.78)],
+          startPoint: .top,
+          endPoint: .bottom
+        )
+
+        VStack {
+          HStack {
+            Spacer()
+            if let count = library.itemCount {
+              Text(TVFormatters.count(count))
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .monospacedDigit()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Color.black.opacity(0.58)))
+            }
+          }
+          .padding(14)
+          Spacer()
+        }
+
+        VStack(alignment: .leading, spacing: 3) {
+          Text(library.displayName)
+            .font(.system(size: 24, weight: .bold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+          if let server = library.server, !server.isEmpty {
+            Text(TVMediaAPI.displayServer(server))
+              .font(.system(size: 15, weight: .medium))
+              .foregroundStyle(Color.white.opacity(0.72))
+              .lineLimit(1)
+          }
+        }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 15)
+      }
+      .frame(width: width, height: cardHeight)
+    }
+    .buttonStyle(TVArtworkFocusStyle(cornerRadius: 18, focusScale: 1.06))
+    .focused($isFocused)
+    .onChange(of: isFocused) { _, focused in
+      onFocusChanged?(focused)
+    }
+  }
+}
+
+/// 货架末尾的遥控器友好「查看全部」玻璃卡片，方便方向键向右直达完整浏览墙。
+struct TVMoreActionCard: View {
+  let title: String
+  var subtitle: String? = nil
+  var icon: String = "arrow.right.circle"
+  var width: CGFloat = 210
+  var height: CGFloat = 230
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      VStack(spacing: 12) {
+        Image(systemName: icon)
+          .font(.system(size: 34, weight: .medium))
+        Text(title)
+          .font(.system(size: 20, weight: .bold))
+          .lineLimit(1)
+        if let subtitle, !subtitle.isEmpty {
+          Text(subtitle)
+            .font(.system(size: 15, weight: .medium))
+            .opacity(0.70)
+            .lineLimit(1)
+        }
+      }
+      .frame(width: width, height: height)
+    }
+    .buttonStyle(TVGlassRowButtonStyle(cornerRadius: 18, focusScale: 1.05))
+  }
+}
+
 /// 统一分区标题条（克制留白、清晰层次）。
 struct TVSectionHeader: View {
   let title: String

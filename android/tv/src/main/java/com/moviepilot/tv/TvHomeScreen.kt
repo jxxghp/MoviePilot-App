@@ -11,15 +11,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,17 +36,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.moviepilot.rustbridge.ContinueWatchingItem
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MoviePilotRepository
-import com.moviepilot.rustbridge.SubscribeItemDto
+import com.moviepilot.rustbridge.MusicAlbumDto
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
 /**
- * Android TV 影院首页（严格对标 Apple TV 02-home）：
- * - 全屏无模糊高清 Hero 剧照自由呼吸，左侧文字自然羽化浮现
- * - 极简点分元数据 + 莹白主按钮 + 轻盈 16:9 继续观看与 2:3 无边框海报货架
+ * Android TV 发现页（纯线上影视与音乐探索，彻底剥离媒体库内容）：
+ * - 全屏无模糊高清 Hero 剧照 + 聚焦动态切换
+ * - 本周趋势 / 热门电影 / 热门剧集 / 豆瓣热映 / 豆瓣 Top250 / 热门音乐（1:1 专辑方卡）
  */
 @Composable
 fun TvHomeScreen(
@@ -54,68 +53,62 @@ fun TvHomeScreen(
     cache: TvSessionTabCache? = null,
     onBackdropChanged: (String?) -> Unit,
     onOpenMedia: (MediaCardItem) -> Unit,
-    onOpenServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
-    onQuickPlayServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
-    onOpenSubscriptionAction: (SubscribeItemDto) -> Unit,
+    onOpenMusicTab: () -> Unit,
 ) {
-    val cached = remember(cache) { cache?.home }
+    val cached = remember(cache) { cache?.discover }
     var loading by remember(cache) { mutableStateOf(cached == null) }
-    var continueWatching by remember(cache) {
-        mutableStateOf(
-            cached?.continueWatching.orEmpty().filterNot {
-                MoviePilotRepository.isMusicContinueWatchingItem(type = it.type, serverType = it.serverType)
-            },
-        )
-    }
-    var latestItems by remember(cache) { mutableStateOf(cached?.latestItems.orEmpty()) }
-    var favoriteItems by remember(cache) { mutableStateOf(cached?.favoriteItems.orEmpty()) }
-    var subscriptions by remember(cache) { mutableStateOf(cached?.subscriptions.orEmpty()) }
-    // 独立持有 Hero 焦点状态，仅 Hero 子项订阅，避免在下方货架移动方向键时整页 LazyColumn 重组。
+    var trending by remember(cache) { mutableStateOf(cached?.trending.orEmpty()) }
+    var movies by remember(cache) { mutableStateOf(cached?.movies.orEmpty()) }
+    var tvs by remember(cache) { mutableStateOf(cached?.tvs.orEmpty()) }
+    var doubanShowing by remember(cache) { mutableStateOf(cached?.doubanShowing.orEmpty()) }
+    var doubanTop250 by remember(cache) { mutableStateOf(cached?.doubanTop250.orEmpty()) }
+    var hotMusic by remember(cache) { mutableStateOf(cached?.hotMusic.orEmpty()) }
     val heroMediaState = remember(cache) { mutableStateOf(cached?.heroMedia) }
 
     LaunchedEffect(repository, cache) {
-        val existing = cache?.home
+        val existing = cache?.discover
         if (existing != null) {
-            val existingBg = existing.heroMedia?.backdropPath?.takeIf { it.isNotBlank() }
+            val bg = existing.heroMedia?.backdropPath?.takeIf { it.isNotBlank() }
                 ?: existing.heroMedia?.posterPath?.takeIf { it.isNotBlank() }
-                ?: existing.continueWatching.firstOrNull()?.image
-            onBackdropChanged(existingBg)
+            onBackdropChanged(bg)
             loading = false
             return@LaunchedEffect
         }
         loading = true
-        val (cw, latest, favs, subs) = coroutineScope {
-            val cwDef = async { runCatching { repository.fetchContinueWatching() }.getOrDefault(emptyList()) }
-            val latestDef = async { runCatching { repository.fetchMediaServerLatest() }.getOrDefault(emptyList()) }
-            val favDef = async { runCatching { repository.fetchMediaServerFavorites(count = 20, page = 1) }.getOrDefault(emptyList()) }
-            val subDef = async { runCatching { repository.fetchSubscriptions(forceRefresh = false) }.getOrDefault(emptyList()) }
-            listOf(cwDef.await(), latestDef.await(), favDef.await(), subDef.await())
+        val (trList, mvList, tvList, showList, topList, musicList) = coroutineScope {
+            val trDef = async { runCatching { repository.fetchDiscoverTrending(1) }.getOrDefault(emptyList()) }
+            val mvDef = async { runCatching { repository.fetchExplore("tmdb_movies", 1) }.getOrDefault(emptyList()) }
+            val tvDef = async { runCatching { repository.fetchExplore("tmdb_tvs", 1) }.getOrDefault(emptyList()) }
+            val showDef = async { runCatching { repository.fetchDoubanShowing(1) }.getOrDefault(emptyList()) }
+            val topDef = async { runCatching { repository.fetchDoubanTop250(1) }.getOrDefault(emptyList()) }
+            val muDef = async { runCatching { repository.fetchMusicFeed("douban", 1) }.getOrDefault(emptyList()) }
+            TvDiscoverFetchBundle(
+                trending = trDef.await(),
+                movies = mvDef.await(),
+                tvs = tvDef.await(),
+                doubanShowing = showDef.await(),
+                doubanTop250 = topDef.await(),
+                hotMusic = muDef.await(),
+            )
         }
-        @Suppress("UNCHECKED_CAST")
-        val cwList = cw as List<ContinueWatchingItem>
-        @Suppress("UNCHECKED_CAST")
-        val latestList = latest as List<MediaCardItem>
-        @Suppress("UNCHECKED_CAST")
-        val favList = favs as List<MediaCardItem>
-        @Suppress("UNCHECKED_CAST")
-        val subList = subs as List<SubscribeItemDto>
-        val firstHero = latestList.firstOrNull() ?: favList.firstOrNull()
+        val firstHero = trList.firstOrNull() ?: mvList.firstOrNull() ?: tvList.firstOrNull() ?: showList.firstOrNull()
+        trending = trList
+        movies = mvList
+        tvs = tvList
+        doubanShowing = showList
+        doubanTop250 = topList
+        hotMusic = musicList
         heroMediaState.value = firstHero
-        continueWatching = cwList
-        latestItems = latestList
-        favoriteItems = favList
-        subscriptions = subList
-        cache?.home = TvHomeCacheSnapshot(
-            continueWatching = cwList,
-            latestItems = latestList,
-            favoriteItems = favList,
-            subscriptions = subList,
+        cache?.discover = TvDiscoverCacheSnapshot(
+            trending = trList,
+            movies = mvList,
+            tvs = tvList,
+            doubanShowing = showList,
+            doubanTop250 = topList,
+            hotMusic = musicList,
             heroMedia = firstHero,
         )
-        val initialBg = firstHero?.backdropPath?.takeIf { it.isNotBlank() }
-            ?: firstHero?.posterPath?.takeIf { it.isNotBlank() }
-            ?: cwList.firstOrNull()?.image
-        onBackdropChanged(initialBg)
+        onBackdropChanged(firstHero?.backdropPath?.takeIf { it.isNotBlank() } ?: firstHero?.posterPath)
         loading = false
     }
 
@@ -126,13 +119,21 @@ fun TvHomeScreen(
         return
     }
 
+    val isEmptyAll = trending.isEmpty() && movies.isEmpty() && tvs.isEmpty() &&
+        doubanShowing.isEmpty() && doubanTop250.isEmpty() && hotMusic.isEmpty()
+    if (isEmptyAll) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("当前未能加载发现榜单，请稍后重试", color = TvPalette.TextSecondary, fontSize = 15.sp)
+        }
+        return
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 20.dp, bottom = 56.dp),
+        contentPadding = PaddingValues(top = 18.dp, bottom = 56.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
-        // 顶部沉浸 Hero 焦点展区（独立读取 heroMediaState，焦点移动时不触发整页重组）
-        item(key = "tv_hero") {
+        item(key = "tv_discover_hero") {
             val hero = heroMediaState.value ?: return@item
             Column(
                 modifier = Modifier
@@ -140,7 +141,6 @@ fun TvHomeScreen(
                     .padding(horizontal = 52.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // 极简点分元数据（对标 Apple TV：电视剧 · ● 已入库 · 2024）
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -148,18 +148,18 @@ fun TvHomeScreen(
                     if (hero.type.isNotBlank()) {
                         Text(hero.type, color = TvPalette.TextSecondary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
                     }
-                    if (!hero.serverName.isNullOrBlank()) {
-                        Text("·", color = TvPalette.TextMuted, fontSize = 13.5.sp)
-                        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(TvPalette.Success))
-                        Text("已入库", color = TvPalette.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                    }
                     if (hero.year.isNotBlank()) {
                         Text("·", color = TvPalette.TextMuted, fontSize = 13.5.sp)
                         Text(hero.year, color = TvPalette.TextSecondary, fontSize = 13.5.sp)
                     }
                     if (hero.voteAverage > 0.0) {
                         Text("·", color = TvPalette.TextMuted, fontSize = 13.5.sp)
-                        Text("★ ${"%.1f".format(hero.voteAverage)}", color = TvPalette.AccentGold, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "★ ${"%.1f".format(hero.voteAverage)}",
+                            color = TvPalette.AccentGold,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
 
@@ -189,157 +189,166 @@ fun TvHomeScreen(
                 Spacer(Modifier.height(4.dp))
 
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val srvItemId = hero.serverItemId
-                    val srvName = hero.serverName.orEmpty()
                     TvGlassPillButton(
-                        text = "查看详情",
-                        icon = Icons.Rounded.Info,
+                        text = "查看详情与订阅",
+                        icon = Icons.Rounded.AutoAwesome,
                         primary = true,
-                        onClick = {
-                            if (!srvItemId.isNullOrBlank()) {
-                                onOpenServerItem(srvItemId, srvName, hero.title, hero.posterPath)
-                            } else {
-                                onOpenMedia(hero)
-                            }
-                        },
+                        onClick = { onOpenMedia(hero) },
                     )
-                    val heroPlayable = !srvItemId.isNullOrBlank() &&
-                        hero.type != "电视剧" &&
-                        !hero.type.equals("series", ignoreCase = true) &&
-                        !hero.type.equals("boxset", ignoreCase = true)
-                    if (heroPlayable) {
-                        TvGlassPillButton(
-                            text = "立即播放",
-                            icon = Icons.Rounded.PlayArrow,
-                            onClick = {
-                                onQuickPlayServerItem(srvItemId!!, srvName, hero.title, hero.posterPath ?: hero.backdropPath)
-                            },
-                        )
-                    }
                 }
             }
         }
 
-        // 1. 继续观看
-        if (continueWatching.isNotEmpty()) {
-            item(key = "shelf_continue") {
-                TvShelfSection(title = "继续观看", trailing = "按播放进度同步") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 52.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    ) {
-                        items(continueWatching, key = { "${it.server}_${it.id}" }) { cw ->
-                            TvLandscapeCard(
-                                title = cw.title,
-                                subtitle = cw.subtitle.ifBlank { if (cw.server == "MoviePilot Local") "本地" else cw.server },
-                                imageUrl = cw.image,
-                                badge = if (cw.percent in 1..99) "看到 ${cw.percent}%" else "",
-                                progressFraction = if (cw.percent > 0) cw.percent / 100f else null,
-                                width = 232.dp,
-                                onFocused = { onBackdropChanged(cw.image) },
-                                onClick = { onOpenServerItem(cw.id, cw.server, cw.title, cw.image) },
-                            )
-                        }
-                    }
-                }
+        if (trending.isNotEmpty()) {
+            item(key = "discover_trending") {
+                TvDiscoverPosterShelf(
+                    title = "本周趋势",
+                    trailing = "TMDB 热度榜",
+                    items = trending,
+                    keyPrefix = "trend",
+                    onFocusCard = { item ->
+                        heroMediaState.value = item
+                        onBackdropChanged(item.backdropPath?.takeIf { it.isNotBlank() } ?: item.posterPath)
+                    },
+                    onOpenMedia = onOpenMedia,
+                )
             }
         }
 
-        // 2. 最近入库
-        if (latestItems.isNotEmpty()) {
-            item(key = "shelf_latest") {
-                TvShelfSection(title = "最近入库") {
+        if (movies.isNotEmpty()) {
+            item(key = "discover_movies") {
+                TvDiscoverPosterShelf(
+                    title = "热门电影",
+                    trailing = "${movies.size} 部",
+                    items = movies,
+                    keyPrefix = "movie",
+                    onFocusCard = { item ->
+                        heroMediaState.value = item
+                        onBackdropChanged(item.backdropPath?.takeIf { it.isNotBlank() } ?: item.posterPath)
+                    },
+                    onOpenMedia = onOpenMedia,
+                )
+            }
+        }
+
+        if (tvs.isNotEmpty()) {
+            item(key = "discover_tvs") {
+                TvDiscoverPosterShelf(
+                    title = "热门剧集",
+                    trailing = "${tvs.size} 部",
+                    items = tvs,
+                    keyPrefix = "tv",
+                    onFocusCard = { item ->
+                        heroMediaState.value = item
+                        onBackdropChanged(item.backdropPath?.takeIf { it.isNotBlank() } ?: item.posterPath)
+                    },
+                    onOpenMedia = onOpenMedia,
+                )
+            }
+        }
+
+        if (doubanShowing.isNotEmpty()) {
+            item(key = "discover_douban_showing") {
+                TvDiscoverPosterShelf(
+                    title = "豆瓣热映",
+                    trailing = "正在热映",
+                    items = doubanShowing,
+                    keyPrefix = "dbshow",
+                    onFocusCard = { item ->
+                        heroMediaState.value = item
+                        onBackdropChanged(item.backdropPath?.takeIf { it.isNotBlank() } ?: item.posterPath)
+                    },
+                    onOpenMedia = onOpenMedia,
+                )
+            }
+        }
+
+        if (doubanTop250.isNotEmpty()) {
+            item(key = "discover_douban_top250") {
+                TvDiscoverPosterShelf(
+                    title = "豆瓣 Top250",
+                    trailing = "高分经典",
+                    items = doubanTop250,
+                    keyPrefix = "dbtop",
+                    onFocusCard = { item ->
+                        heroMediaState.value = item
+                        onBackdropChanged(item.backdropPath?.takeIf { it.isNotBlank() } ?: item.posterPath)
+                    },
+                    onOpenMedia = onOpenMedia,
+                )
+            }
+        }
+
+        if (hotMusic.isNotEmpty()) {
+            item(key = "discover_hot_music") {
+                TvShelfSection(title = "热门音乐", trailing = "豆瓣新碟") {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 52.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
-                        items(latestItems, key = { "${it.serverItemId}_${it.title}_${it.year}" }) { item ->
+                        items(hotMusic.take(16), key = { "mu_${it.id}_${it.title}" }) { album ->
+                            val sub = listOf(album.artist, album.year).filter { it.isNotBlank() }.joinToString(" · ")
                             TvPosterCard(
-                                title = item.title,
-                                subtitle = item.year.ifBlank { item.type },
-                                imageUrl = item.posterPath ?: item.backdropPath,
-                                badge = if (item.voteAverage > 0.0) "★ ${"%.1f".format(item.voteAverage)}" else "",
-                                width = 152.dp,
-                                onFocused = {
-                                    heroMediaState.value = item
-                                    onBackdropChanged(item.backdropPath?.takeIf { it.isNotBlank() } ?: item.posterPath)
-                                },
-                                onClick = {
-                                    val sid = item.serverItemId
-                                    if (!sid.isNullOrBlank()) {
-                                        onOpenServerItem(sid, item.serverName.orEmpty(), item.title, item.posterPath)
-                                    } else {
-                                        onOpenMedia(item)
-                                    }
-                                },
+                                title = album.title,
+                                subtitle = sub,
+                                imageUrl = album.coverUrl,
+                                width = 154.dp,
+                                aspectRatio = 1f,
+                                placeholderIcon = Icons.Rounded.MusicNote,
+                                onFocused = { onBackdropChanged(album.coverUrl) },
+                                onClick = onOpenMusicTab,
+                            )
+                        }
+                        item(key = "discover_music_more") {
+                            TvMoreActionCard(
+                                title = "音乐厅",
+                                subtitle = "查看全部榜单",
+                                icon = Icons.Rounded.LibraryMusic,
+                                width = 148.dp,
+                                height = 154.dp,
+                                onClick = onOpenMusicTab,
                             )
                         }
                     }
                 }
             }
         }
+    }
+}
 
-        // 3. 我的收藏
-        if (favoriteItems.isNotEmpty()) {
-            item(key = "shelf_favorites") {
-                TvShelfSection(title = "我的收藏") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 52.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    ) {
-                        items(favoriteItems, key = { "fav_${it.serverItemId}_${it.title}" }) { item ->
-                            TvPosterCard(
-                                title = item.title,
-                                subtitle = item.year.ifBlank { item.type },
-                                imageUrl = item.posterPath ?: item.backdropPath,
-                                width = 152.dp,
-                                onFocused = {
-                                    heroMediaState.value = item
-                                    onBackdropChanged(item.backdropPath?.takeIf { it.isNotBlank() } ?: item.posterPath)
-                                },
-                                onClick = {
-                                    val sid = item.serverItemId
-                                    if (!sid.isNullOrBlank()) {
-                                        onOpenServerItem(sid, item.serverName.orEmpty(), item.title, item.posterPath)
-                                    } else {
-                                        onOpenMedia(item)
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        }
+private data class TvDiscoverFetchBundle(
+    val trending: List<MediaCardItem>,
+    val movies: List<MediaCardItem>,
+    val tvs: List<MediaCardItem>,
+    val doubanShowing: List<MediaCardItem>,
+    val doubanTop250: List<MediaCardItem>,
+    val hotMusic: List<MusicAlbumDto>,
+)
 
-        // 4. 正在追剧
-        if (subscriptions.isNotEmpty()) {
-            item(key = "shelf_subscriptions") {
-                TvShelfSection(title = "正在追剧") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 52.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    ) {
-                        items(subscriptions.take(18), key = { "sub_${it.id}" }) { sub ->
-                            val frac = if (sub.totalEpisode > 0) {
-                                (sub.totalEpisode - sub.lackEpisode).coerceAtLeast(0).toFloat() / sub.totalEpisode
-                            } else null
-                            TvPosterCard(
-                                title = sub.name,
-                                subtitle = listOfNotNull(
-                                    sub.year.takeIf { it.isNotBlank() },
-                                    sub.season?.let { "第 $it 季" },
-                                ).joinToString(" · "),
-                                imageUrl = sub.poster ?: sub.backdrop,
-                                badge = if (sub.vote > 0.0) "★ ${"%.1f".format(sub.vote)}" else "",
-                                bottomProgressFraction = frac,
-                                width = 152.dp,
-                                onFocused = { onBackdropChanged(sub.backdrop?.takeIf { it.isNotBlank() } ?: sub.poster) },
-                                onClick = { onOpenSubscriptionAction(sub) },
-                            )
-                        }
-                    }
-                }
+@Composable
+private fun TvDiscoverPosterShelf(
+    title: String,
+    trailing: String,
+    items: List<MediaCardItem>,
+    keyPrefix: String,
+    onFocusCard: (MediaCardItem) -> Unit,
+    onOpenMedia: (MediaCardItem) -> Unit,
+) {
+    TvShelfSection(title = title, trailing = trailing) {
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 52.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            items(items, key = { "${keyPrefix}_${it.resolvedId}_${it.title}_${it.year}" }) { item ->
+                TvPosterCard(
+                    title = item.title,
+                    subtitle = item.year.ifBlank { item.type },
+                    imageUrl = item.posterPath ?: item.backdropPath,
+                    badge = if (item.voteAverage > 0.0) "★ ${"%.1f".format(item.voteAverage)}" else "",
+                    width = 152.dp,
+                    onFocused = { onFocusCard(item) },
+                    onClick = { onOpenMedia(item) },
+                )
             }
         }
     }

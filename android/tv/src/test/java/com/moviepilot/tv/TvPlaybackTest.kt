@@ -1,19 +1,44 @@
 package com.moviepilot.tv
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.VideoLibrary
 import com.moviepilot.rustbridge.MediaLibraryStatusDto
 import com.moviepilot.rustbridge.MediaPlaybackManifestDto
 import com.moviepilot.rustbridge.MediaServerBrowseItemDto
+import com.moviepilot.rustbridge.MediaServerLibraryDto
 import com.moviepilot.rustbridge.MusicAlbumDto
 import org.junit.Assert.*
 import org.junit.Test
 
 /** TV 队列延迟解析、会话隔离及不可播放条目回归。 */
 class TvPlaybackTest {
-    /** 服务清单控制媒体库入口，无可见服务时保留其他标签和顺序。 */
+    /** 服务清单控制片库入口：有服务时默认进入片库，无服务时自动隐藏片库并回退至发现。 */
     @Test fun libraryTabFollowsVisibleMediaServers() {
         val visible = tvPrimaryTabs(hasMediaServer = true)
-        assertTrue(TvNavTab.Library in visible)
-        assertEquals(visible - TvNavTab.Library, tvPrimaryTabs(hasMediaServer = false))
+        val hidden = tvPrimaryTabs(hasMediaServer = false)
+        assertEquals(
+            listOf(TvNavTab.Library, TvNavTab.Discover, TvNavTab.Subscribe, TvNavTab.Calendar, TvNavTab.Music),
+            visible,
+        )
+        assertEquals(
+            listOf(TvNavTab.Discover, TvNavTab.Subscribe, TvNavTab.Calendar, TvNavTab.Music),
+            hidden,
+        )
+        assertEquals(TvNavTab.Library, tvDefaultTab(hasMediaServer = true))
+        assertEquals(TvNavTab.Discover, tvDefaultTab(hasMediaServer = false))
+    }
+
+    /** 媒体库缺图大图标按 type 与名称准确区分音乐、电影、剧集与默认媒体库。 */
+    @Test fun libraryFallbackIconMatchesMediaTypes() {
+        assertEquals(Icons.Rounded.MusicNote, tvLibraryFallbackIcon(MediaServerLibraryDto(name = "音乐", type = "music")))
+        assertEquals(Icons.Rounded.Movie, tvLibraryFallbackIcon(MediaServerLibraryDto(name = "电影", type = "movies")))
+        assertEquals(Icons.Rounded.Tv, tvLibraryFallbackIcon(MediaServerLibraryDto(name = "电视剧", type = "tvshows")))
+        assertEquals(Icons.Rounded.VideoLibrary, tvLibraryFallbackIcon(MediaServerLibraryDto(name = "综合库", type = "")))
+        assertTrue(isTvMusicLibrary(MediaServerLibraryDto(name = "音乐", type = "music")))
+        assertFalse(isTvMusicLibrary(MediaServerLibraryDto(name = "电影", type = "movies")))
     }
 
     /** 入库状态可来自不同服务，缺少任一定位字段或撤权时仍可订阅，不能打开失效条目。 */

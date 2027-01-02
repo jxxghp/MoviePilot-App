@@ -705,6 +705,36 @@ final class TVMediaAPI {
     return dtos.compactMap { $0.toCard() }
   }
 
+  /// 获取 TMDB 本周趋势推荐榜单。
+  func fetchDiscoverTrending(page: Int = 1) async throws -> [TVMediaCard] {
+    let dtos = try await requestDecoded(
+      [TVDiscoverMediaDTO].self,
+      path: ["recommend", "tmdb_trending"],
+      query: [URLQueryItem(name: "page", value: String(page))]
+    )
+    return dtos.compactMap { $0.toCard() }
+  }
+
+  /// 获取豆瓣正在热映榜单。
+  func fetchDoubanShowing(page: Int = 1) async throws -> [TVMediaCard] {
+    let dtos = try await requestDecoded(
+      [TVDiscoverMediaDTO].self,
+      path: ["recommend", "douban_showing"],
+      query: [URLQueryItem(name: "page", value: String(page))]
+    )
+    return dtos.compactMap { $0.toCard() }
+  }
+
+  /// 获取豆瓣电影 Top250 经典榜单。
+  func fetchDoubanTop250(page: Int = 1) async throws -> [TVMediaCard] {
+    let dtos = try await requestDecoded(
+      [TVDiscoverMediaDTO].self,
+      path: ["recommend", "douban_top250"],
+      query: [URLQueryItem(name: "page", value: String(page))]
+    )
+    return dtos.compactMap { $0.toCard() }
+  }
+
   /// 按影视标题检索可进入详情的发现卡片。
   func searchDiscoverMedia(title: String) async throws -> [TVMediaCard] {
     let normalized = title.trimmingCharacters(in: .whitespacesAndNewlines)

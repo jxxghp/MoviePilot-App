@@ -1,5 +1,5 @@
 import { KeyCode } from '@kit.InputKit';
-import { MpRemoteImage } from '@moviepilot/core_rust_bridge';
+import { MpMediaServerLibrary, MpRemoteImage } from '@moviepilot/core_rust_bridge';
 import { HarmonySurfaceModifier } from '@moviepilot/design_system';
 
 /** 对标 Apple TV Liquid Glass 的鸿蒙智慧屏客厅暗夜光学玻璃色板与无边框焦点组件体系。 */
@@ -30,6 +30,35 @@ export interface TvSheetActionItem {
   primary: boolean;
   destructive: boolean;
   onTap: () => void;
+}
+
+/** 按媒体库 type 与名称关键词映射清晰的语义大图标，供智慧屏无封面分库卡片使用。 */
+export function tvLibraryFallbackSymbol(lib: MpMediaServerLibrary): Resource {
+  const type = (lib.type || '').trim().toLowerCase();
+  const name = (lib.name || '').trim().toLowerCase();
+  if (type.includes('music') || type.includes('audio') || name.includes('音乐') || name.includes('music') || name.includes('歌曲')) {
+    return $r('sys.symbol.music');
+  }
+  if (type.includes('movie') || name.includes('电影') || name.includes('movie') || name.includes('影片')) {
+    return $r('sys.symbol.film');
+  }
+  if (type.includes('tv') || type.includes('series') || type.includes('show') || name.includes('剧') || name.includes('番') || name.includes('动漫') || name.includes('综艺') || name.includes('纪录')) {
+    return $r('sys.symbol.TV_tv');
+  }
+  if (type.includes('photo') || name.includes('相册') || name.includes('照片') || name.includes('图片')) {
+    return $r('sys.symbol.picture');
+  }
+  if (type.includes('book') || name.includes('书') || name.includes('漫画') || name.includes('有声')) {
+    return $r('sys.symbol.bookmark');
+  }
+  return $r('sys.symbol.play_round_rectangle');
+}
+
+/** 判断智慧屏分库是否属于音乐分库（用于切换 1:1 专辑方卡与 2:3 影视海报卡）。 */
+export function isTvMusicLibrary(lib: MpMediaServerLibrary): boolean {
+  const type = (lib.type || '').trim().toLowerCase();
+  const name = (lib.name || '').trim().toLowerCase();
+  return type.includes('music') || type.includes('audio') || name.includes('音乐') || name.includes('music');
 }
 
 /** 遥控器确认键（Enter / DPad Center）统一识别。 */
@@ -217,6 +246,7 @@ export struct TvPosterCard {
   @Prop bottomProgress: number = 0; // 0..100
   @Prop cardWidth: number = 148;
   @Prop aspectRatioVal: number = 2 / 3;
+  @Prop isMusicPlaceholder: boolean = false;
   onTap: () => void = () => {};
   onCardFocus: () => void = () => {};
   @State private focused: boolean = false;
@@ -236,15 +266,24 @@ export struct TvPosterCard {
             .height('100%')
         } else {
           Column() {
-            Text(this.title.substring(0, 2))
-              .fontSize(20)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(TvColors.TEXT_MUTED)
+            if (this.isMusicPlaceholder) {
+              SymbolGlyph($r('sys.symbol.music'))
+                .fontSize(36)
+                .fontColor(['#52FFFFFF'])
+            } else {
+              Text(this.title.substring(0, 2))
+                .fontSize(20)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(TvColors.TEXT_MUTED)
+            }
           }
           .width('100%')
           .height('100%')
           .justifyContent(FlexAlign.Center)
-          .backgroundColor(TvColors.DEEP_SURFACE)
+          .linearGradient({
+            direction: GradientDirection.RightBottom,
+            colors: [['#1A2234', 0.0], ['#0E121D', 1.0]]
+          })
         }
 
         if (this.topStartBadge.length > 0 || this.badge.length > 0) {
@@ -433,6 +472,174 @@ export struct TvLandscapeCard {
       this.focused = true;
       this.onCardFocus();
     })
+    .onBlur(() => { this.focused = false; })
+    .onClick(() => { this.onTap(); })
+    .onKeyEvent((e: KeyEvent) => {
+      if (isRemoteConfirmKey(e)) { e.stopPropagation(); this.onTap(); }
+    })
+  }
+}
+
+/**
+ * 16:9 智慧屏媒体库封面卡片：
+ * 有分库封面图时平铺展示并叠底缘暗幕；无封面时呈现暗夜对角渐变 + 大号柔和单色分库类型图标。
+ */
+@Component
+export struct TvLibraryTileCard {
+  @Prop library: MpMediaServerLibrary = { id: '', name: '', type: '', serverName: '', imageUrl: '' };
+  @Prop cardWidth: number = 204;
+  onTap: () => void = () => {};
+  onCardFocus: () => void = () => {};
+  @State private focused: boolean = false;
+
+  private serverDisplayLabel(): string {
+    return this.library.serverName === 'MoviePilot Local' ? '本地' : this.library.serverName;
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.BottomStart }) {
+      if (this.library.imageUrl && this.library.imageUrl.length > 0) {
+        MpRemoteImage({
+          src: this.library.imageUrl,
+          imgWidth: '100%',
+          imgHeight: '100%',
+          fit: ImageFit.Cover,
+          placeholderColor: TvColors.DEEP_SURFACE
+        })
+          .width('100%')
+          .height('100%')
+      } else {
+        Column() {
+          SymbolGlyph(tvLibraryFallbackSymbol(this.library))
+            .fontSize(42)
+            .fontColor([this.focused ? '#6BFFFFFF' : '#42FFFFFF'])
+            .margin({ bottom: 12 })
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .linearGradient({
+          direction: GradientDirection.RightBottom,
+          colors: [['#1A2234', 0.0], ['#0E121D', 1.0]]
+        })
+      }
+
+      Column()
+        .width('100%')
+        .height('52%')
+        .linearGradient({
+          direction: GradientDirection.Bottom,
+          colors: [['#0007080D', 0.0], ['#D807080D', 1.0]]
+        })
+
+      if (this.library.itemCount !== undefined && this.library.itemCount !== null) {
+        Row() {
+          Blank()
+          Text(`${this.library.itemCount}`)
+            .fontSize(10.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#FFFFFF')
+            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+            .borderRadius(999)
+            .backgroundColor('#A6080A10')
+        }
+        .width('100%')
+        .padding({ right: 9, top: 9 })
+        .position({ x: 0, y: 0 })
+      }
+
+      Column({ space: 2 }) {
+        Text(this.library.name || '媒体库')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#FFFFFF')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.serverDisplayLabel().length > 0) {
+          Text(this.serverDisplayLabel())
+            .fontSize(10.5)
+            .fontColor('#B8FFFFFF')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, bottom: 10 })
+      .alignItems(HorizontalAlign.Start)
+    }
+    .width(this.cardWidth)
+    .aspectRatio(16 / 9)
+    .borderRadius(13)
+    .clip(true)
+    .backgroundColor(TvColors.DEEP_SURFACE)
+    .border({
+      width: this.focused ? 2.2 : 0.8,
+      color: this.focused ? TvColors.FOCUS_RIM : TvColors.HAIRLINE
+    })
+    .shadow(this.focused
+      ? { radius: 24, color: '#CC000000', offsetY: 10 }
+      : { radius: 10, color: '#80000000', offsetY: 5 })
+    .scale({ x: this.focused ? 1.06 : 1.0, y: this.focused ? 1.06 : 1.0 })
+    .animation({ duration: 200, curve: Curve.EaseOut })
+    .focusable(true)
+    .onFocus(() => {
+      this.focused = true;
+      this.onCardFocus();
+    })
+    .onBlur(() => { this.focused = false; })
+    .onClick(() => { this.onTap(); })
+    .onKeyEvent((e: KeyEvent) => {
+      if (isRemoteConfirmKey(e)) { e.stopPropagation(); this.onTap(); }
+    })
+  }
+}
+
+/** 货架末尾的遥控器友好「查看全部 / 进入分库」玻璃卡片。 */
+@Component
+export struct TvMoreActionCard {
+  @Prop title: string = '查看全部';
+  @Prop subtitle: string = '';
+  @Prop cardWidth: number = 140;
+  @Prop cardHeight: number = 112;
+  onTap: () => void = () => {};
+  @State private focused: boolean = false;
+
+  build() {
+    Column({ space: 6 }) {
+      Text('›')
+        .fontSize(26)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.focused ? TvColors.PRIMARY_INK : TvColors.TEXT_PRIMARY)
+      Text(this.title)
+        .fontSize(13)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.focused ? TvColors.PRIMARY_INK : TvColors.TEXT_PRIMARY)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      if (this.subtitle.length > 0) {
+        Text(this.subtitle)
+          .fontSize(10.5)
+          .fontColor(this.focused ? '#B80A0C12' : TvColors.TEXT_MUTED)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+    }
+    .width(this.cardWidth)
+    .height(this.cardHeight)
+    .padding({ left: 10, right: 10 })
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .borderRadius(13)
+    .backgroundColor(this.focused ? TvColors.PRIMARY_FILL : TvColors.GLASS_CAPSULE)
+    .border({
+      width: this.focused ? 2 : 0.8,
+      color: this.focused ? '#FFFFFF' : TvColors.HAIRLINE
+    })
+    .scale({ x: this.focused ? 1.05 : 1.0, y: this.focused ? 1.05 : 1.0 })
+    .animation({ duration: 180, curve: Curve.EaseOut })
+    .focusable(true)
+    .onFocus(() => { this.focused = true; })
     .onBlur(() => { this.focused = false; })
     .onClick(() => { this.onTap(); })
     .onKeyEvent((e: KeyEvent) => {

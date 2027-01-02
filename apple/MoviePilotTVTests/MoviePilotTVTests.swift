@@ -48,12 +48,29 @@ final class MoviePilotTVTests: XCTestCase {
       "http://[fd00::2]:3001")
   }
 
-  /// 同一入口支持本地和外部服务，服务列表为空时其余标签顺序不变。
+  /// 同一入口支持本地和外部服务，默认落地片库并在服务为空时自动隐藏片库、回退至发现。
   func testLibraryTabFollowsVisibleMediaServers() {
     let visible = TVMainShellView.Tab.primaryTabs(hasMediaServer: true)
     let empty = TVMainShellView.Tab.primaryTabs(hasMediaServer: false)
-    XCTAssertTrue(visible.contains(.library))
-    XCTAssertEqual(empty, visible.filter { $0 != .library })
+    XCTAssertEqual(visible, [.library, .discover, .subscribe, .calendar, .music])
+    XCTAssertEqual(empty, [.discover, .subscribe, .calendar, .music])
+    XCTAssertEqual(TVMainShellView.Tab.defaultTab(hasMediaServer: true), .library)
+    XCTAssertEqual(TVMainShellView.Tab.defaultTab(hasMediaServer: false), .discover)
+  }
+
+  /// 媒体库缺图大图标需同时按 type 与名称识别，确保音乐/电影/剧集图标清晰区分。
+  func testLibraryFallbackSymbolMapping() throws {
+    let decoder = JSONDecoder()
+    let music = try decoder.decode(TVMediaLibrary.self, from: Data(#"{"name":"音乐","type":"music"}"#.utf8))
+    let movie = try decoder.decode(TVMediaLibrary.self, from: Data(#"{"name":"电影","type":"movies"}"#.utf8))
+    let tv = try decoder.decode(TVMediaLibrary.self, from: Data(#"{"name":"电视剧","type":"tvshows"}"#.utf8))
+    let other = try decoder.decode(TVMediaLibrary.self, from: Data(#"{"name":"综合库"}"#.utf8))
+    XCTAssertEqual(TVLibraryVisuals.fallbackSymbol(for: music), "music.note")
+    XCTAssertEqual(TVLibraryVisuals.fallbackSymbol(for: movie), "film")
+    XCTAssertEqual(TVLibraryVisuals.fallbackSymbol(for: tv), "tv")
+    XCTAssertEqual(TVLibraryVisuals.fallbackSymbol(for: other), "play.rectangle.on.rectangle")
+    XCTAssertTrue(TVLibraryVisuals.isMusicLibrary(music))
+    XCTAssertFalse(TVLibraryVisuals.isMusicLibrary(movie))
   }
 
   /// 发现页只有同时命中服务和条目时才提供入口，名称相同也不能复用其他来源。

@@ -30,10 +30,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.ViewCarousel
+import com.moviepilot.rustbridge.MediaServerLibraryDto
+import java.text.NumberFormat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -97,13 +107,12 @@ object TvPalette {
     val TextMuted = Color(0x78C8D0E4)
 }
 
-/** 遥控器顶栏可访问的独立页面。 */
+/** 遥控器顶栏可访问的独立页面（精简 5 主页签：片库 / 发现 / 订阅 / 日历 / 音乐 + 搜索）。 */
 enum class TvNavTab(val label: String) {
-    Home("首页"),
-    Library("媒体库"),
+    Library("片库"),
+    Discover("发现"),
     Subscribe("订阅"),
     Calendar("日历"),
-    Collections("合集"),
     Music("音乐"),
     Search("搜索"),
 }
@@ -238,10 +247,14 @@ fun TvCinematicBackdrop(
     }
 }
 
-/** 本地与外部服务共享媒体库标签，按当前成员可见的服务清单显示。 */
+/** 本地与外部服务共享片库入口，无可用服务时隐藏片库并由发现页承接。 */
 internal fun tvPrimaryTabs(hasMediaServer: Boolean): List<TvNavTab> =
-    listOf(TvNavTab.Home, TvNavTab.Library, TvNavTab.Subscribe, TvNavTab.Calendar, TvNavTab.Collections, TvNavTab.Music)
+    listOf(TvNavTab.Library, TvNavTab.Discover, TvNavTab.Subscribe, TvNavTab.Calendar, TvNavTab.Music)
         .filter { it != TvNavTab.Library || hasMediaServer }
+
+/** 电视端默认落地页：有可用媒体服务器时直达片库，否则回退至发现。 */
+internal fun tvDefaultTab(hasMediaServer: Boolean): TvNavTab =
+    if (hasMediaServer) TvNavTab.Library else TvNavTab.Discover
 
 /**
  * 顶部悬浮光学玻璃导航栏（严格对标 Apple TV）：
@@ -881,6 +894,237 @@ fun TvLandscapeCard(
                     text = subtitle,
                     color = TvPalette.TextMuted,
                     fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** 按媒体库 type 与名称关键词映射清晰的语义大图标，供无封面媒体库卡片使用。 */
+internal fun tvLibraryFallbackIcon(library: MediaServerLibraryDto): ImageVector {
+    val type = library.type.trim().lowercase()
+    val name = library.name.trim().lowercase()
+    return when {
+        type.contains("music") || type.contains("audio") || name.contains("音乐") || name.contains("music") || name.contains("歌曲") ->
+            Icons.Rounded.MusicNote
+        type.contains("movie") || name.contains("电影") || name.contains("movie") || name.contains("影片") ->
+            Icons.Rounded.Movie
+        type.contains("tv") || type.contains("series") || type.contains("show") || name.contains("剧") || name.contains("番") || name.contains("动漫") || name.contains("综艺") || name.contains("纪录") ->
+            Icons.Rounded.Tv
+        type.contains("photo") || name.contains("相册") || name.contains("照片") || name.contains("图片") ->
+            Icons.Rounded.PhotoLibrary
+        type.contains("book") || name.contains("书") || name.contains("漫画") || name.contains("有声") ->
+            Icons.AutoMirrored.Rounded.MenuBook
+        type.contains("boxset") || name.contains("合集") ->
+            Icons.Rounded.ViewCarousel
+        else -> Icons.Rounded.VideoLibrary
+    }
+}
+
+/** 判断媒体库是否属于音乐分库（用于区分 1:1 专辑方卡与 2:3 影视海报卡）。 */
+internal fun isTvMusicLibrary(library: MediaServerLibraryDto): Boolean {
+    val type = library.type.trim().lowercase()
+    val name = library.name.trim().lowercase()
+    return type.contains("music") || type.contains("audio") || name.contains("音乐") || name.contains("music")
+}
+
+/**
+ * 16:9 客厅大屏媒体库封面卡片：
+ * 有封面时平铺剧照并叠加底缘暗幕；无封面时呈现暗夜对角渐变 + 大号柔和单色分库类型图标。
+ */
+@Composable
+fun TvLibraryTileCard(
+    library: MediaServerLibraryDto,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onFocused: (() -> Unit)? = null,
+    width: Dp = 214.dp,
+) {
+    val context = LocalContext.current
+    var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+        label = "library_tile_scale",
+    )
+    val shape = RoundedCornerShape(14.dp)
+    val coverUrl = library.imageUrl?.takeIf { it.isNotBlank() }
+    val imageModel = remember(context, coverUrl) {
+        coverUrl?.let { url ->
+            ImageRequest.Builder(context).data(url).size(560, 315).build()
+        }
+    }
+    val fallbackIcon = remember(library.type, library.name) { tvLibraryFallbackIcon(library) }
+    val serverLabel = if (library.server == "MoviePilot Local") "本地" else library.server
+
+    Box(
+        modifier = modifier
+            .width(width)
+            .aspectRatio(16f / 9f)
+            .zIndex(if (focused) 4f else 0f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .shadow(
+                elevation = if (focused) 18.dp else 0.dp,
+                shape = shape,
+                ambientColor = Color.Black,
+                spotColor = Color.Black,
+            )
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF1A2234), Color(0xFF0E121D)),
+                ),
+            )
+            .border(2.dp, if (focused) TvPalette.SpecularRimFocused else TvPalette.Hairline, shape)
+            .onFocusChanged {
+                val now = it.isFocused
+                focused = now
+                if (now) onFocused?.invoke()
+            }
+            .clickable(onClick = onClick),
+    ) {
+        if (imageModel != null) {
+            AsyncImage(
+                model = imageModel,
+                contentDescription = library.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = fallbackIcon,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = if (focused) 0.42f else 0.26f),
+                    modifier = Modifier
+                        .padding(bottom = 14.dp)
+                        .size(44.dp),
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.52f to Color(0x2807080D),
+                        1.0f to Color(0xD607080D),
+                    ),
+                ),
+        )
+        if (library.itemCount != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(9.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xA6080A10))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = NumberFormat.getIntegerInstance().format(library.itemCount),
+                    color = Color.White,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = library.name.ifBlank { "媒体库" },
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (serverLabel.isNotBlank()) {
+                Text(
+                    text = serverLabel,
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** 货架末尾的遥控器友好「查看全部 / 进入分库」卡片。 */
+@Composable
+fun TvMoreActionCard(
+    title: String,
+    subtitle: String = "",
+    icon: ImageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+    width: Dp = 148.dp,
+    height: Dp = 116.dp,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.05f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+        label = "more_card_scale",
+    )
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = Modifier
+            .width(width)
+            .height(height)
+            .zIndex(if (focused) 4f else 0f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .shadow(if (focused) 16.dp else 0.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(shape)
+            .background(if (focused) TvPalette.PrimaryFill else TvPalette.GlassCapsule)
+            .border(if (focused) 2.dp else 0.8.dp, if (focused) Color.White else TvPalette.Hairline, shape)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 12.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (focused) TvPalette.PrimaryInk else TvPalette.TextPrimary,
+                modifier = Modifier.size(24.dp),
+            )
+            Text(
+                text = title,
+                color = if (focused) TvPalette.PrimaryInk else TvPalette.TextPrimary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    color = if (focused) TvPalette.PrimaryInk.copy(alpha = 0.72f) else TvPalette.TextMuted,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
