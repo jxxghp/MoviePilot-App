@@ -32,6 +32,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -83,6 +86,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -169,10 +173,17 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -335,6 +346,7 @@ data class MediaPlaybackRequest(
     val queueIndex: Int = 0,
     val partGroupId: String? = null,
     val partDurationMs: Long? = null,
+    val episodeDurationMs: Long = 0L,
     val requestedPartItemId: String? = null,
     val initialPositionMsOverride: Long? = null,
     val lazySpec: QueueTrackSpec? = null,
@@ -650,6 +662,45 @@ internal fun shouldShowVideoUpNext(positionMs: Long, durationMs: Long): Boolean 
 /** 支持的全量倍速档位（与播放偏好页一致）。 */
 val PLAYER_SUPPORTED_SPEEDS: List<Float> = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
+/** TV 端「更多播放选项」右侧抽屉的页面层级。 */
+internal enum class TvMoreDrawerPage {
+    Root,
+    DiscTitles,
+    Output,
+    SecondarySub,
+    Sources,
+    Quality,
+    SkipIntroOutro,
+}
+
+/** TV 端抽屉逐级返回的纯状态决策结果，便于单测验证。 */
+internal enum class TvSheetBackStep {
+    None,
+    CloseSubtitleSettings,
+    MoreSecondarySubToOutput,
+    MoreSubpageToRoot,
+    ReturnChildSheetToMore,
+    DismissAllSheets,
+}
+
+/** 根据当前面板与二级页状态，决定 TV 遥控返回键的下一层级。 */
+internal fun resolveTvSheetBackStep(
+    anySheetOpen: Boolean,
+    showSubtitleSheet: Boolean,
+    showSubtitleSettings: Boolean,
+    showTopMoreMenu: Boolean,
+    moreDrawerPage: TvMoreDrawerPage,
+    returnToMoreOnSheetBack: Boolean,
+    isMoreChildSheetOpen: Boolean,
+): TvSheetBackStep = when {
+    !anySheetOpen -> TvSheetBackStep.None
+    showSubtitleSheet && showSubtitleSettings -> TvSheetBackStep.CloseSubtitleSettings
+    showTopMoreMenu && moreDrawerPage == TvMoreDrawerPage.SecondarySub -> TvSheetBackStep.MoreSecondarySubToOutput
+    showTopMoreMenu && moreDrawerPage != TvMoreDrawerPage.Root -> TvSheetBackStep.MoreSubpageToRoot
+    returnToMoreOnSheetBack && isMoreChildSheetOpen -> TvSheetBackStep.ReturnChildSheetToMore
+    else -> TvSheetBackStep.DismissAllSheets
+}
+
 /** 切换片源时保留播放界面状态，方向锁独立于系统自动旋转。 */
 @Stable
 private class PlayerUiPersistentState(
@@ -673,10 +724,14 @@ private class PlayerUiPersistentState(
     var showLyricsView by mutableStateOf(false)
     var showQueueSheet by mutableStateOf(false)
     var showSubtitleSheet by mutableStateOf(false)
+    var showSubtitleSettings by mutableStateOf(false)
     var showAudioTrackSheet by mutableStateOf(false)
     var showSpeedSheet by mutableStateOf(false)
     var showCastSheet by mutableStateOf(false)
     var showTopMoreMenu by mutableStateOf(false)
+    var moreDrawerPage by mutableStateOf(TvMoreDrawerPage.Root)
+    var returnToMoreOnSheetBack by mutableStateOf(false)
+    var moreReturnFocusKey by mutableStateOf<String?>(null)
     var showPlaybackInfo by mutableStateOf(false)
     var showChapterSheet by mutableStateOf(false)
     var showBlurayRemote by mutableStateOf(false)
@@ -697,16 +752,74 @@ private class PlayerUiPersistentState(
             showSpeedSheet || showCastSheet || showTopMoreMenu ||
             showChapterSheet || showDanmakuSettingsSheet || showDanmakuMatchSheet ||
             showBlurayRemote || showPlaybackInfo
+
+    val isMoreChildSheetOpen: Boolean
+        get() = showSpeedSheet || showChapterSheet || showPlaybackInfo ||
+            showDanmakuSettingsSheet || showDanmakuMatchSheet
+
     /** 更新交互时间，菜单或拖动期间延后自动隐藏控制栏。 */
     fun bumpInteraction() {
         lastInteractionTick = System.currentTimeMillis()
     }
 
+    /** TV 端按遥控返回键时逐级回退二级页或子面板，避免一步关闭整个菜单。 */
+    fun handleTvSheetBack(): Boolean {
+        return when (
+            resolveTvSheetBackStep(
+                anySheetOpen = anySheetOpen,
+                showSubtitleSheet = showSubtitleSheet,
+                showSubtitleSettings = showSubtitleSettings,
+                showTopMoreMenu = showTopMoreMenu,
+                moreDrawerPage = moreDrawerPage,
+                returnToMoreOnSheetBack = returnToMoreOnSheetBack,
+                isMoreChildSheetOpen = isMoreChildSheetOpen,
+            )
+        ) {
+            TvSheetBackStep.None -> false
+            TvSheetBackStep.CloseSubtitleSettings -> {
+                showSubtitleSettings = false
+                bumpInteraction()
+                true
+            }
+            TvSheetBackStep.MoreSecondarySubToOutput -> {
+                moreDrawerPage = TvMoreDrawerPage.Output
+                bumpInteraction()
+                true
+            }
+            TvSheetBackStep.MoreSubpageToRoot -> {
+                moreDrawerPage = TvMoreDrawerPage.Root
+                bumpInteraction()
+                true
+            }
+            TvSheetBackStep.ReturnChildSheetToMore -> {
+                showSpeedSheet = false
+                showChapterSheet = false
+                showPlaybackInfo = false
+                showDanmakuSettingsSheet = false
+                showDanmakuMatchSheet = false
+                returnToMoreOnSheetBack = false
+                moreDrawerPage = TvMoreDrawerPage.Root
+                showTopMoreMenu = true
+                bumpInteraction()
+                true
+            }
+            TvSheetBackStep.DismissAllSheets -> {
+                dismissSheetsOnPipEnter()
+                bumpInteraction()
+                true
+            }
+        }
+    }
+
     /** 进入画中画前关闭当前面板。 */
     fun dismissSheetsOnPipEnter() {
         showTopMoreMenu = false
+        moreDrawerPage = TvMoreDrawerPage.Root
+        returnToMoreOnSheetBack = false
+        moreReturnFocusKey = null
         showChapterSheet = false
         showSubtitleSheet = false
+        showSubtitleSettings = false
         showAudioTrackSheet = false
         showQueueSheet = false
         showSpeedSheet = false
@@ -1848,9 +1961,8 @@ private fun PlayerBackAndCommonTimersEffect(
             ui.dismissSheetsOnPipEnter()
             ui.bumpInteraction()
         } else if (!request.isAudio && isTelevision && ui.anySheetOpen) {
-            // 独立窗口弹层先由自身处理返回；同窗口抽屉在这里关闭，绝不直接退出。
-            ui.dismissSheetsOnPipEnter()
-            ui.bumpInteraction()
+            // TV 端二级页与「更多」唤起的子面板逐级返回上一级，不一步关闭整个菜单。
+            ui.handleTvSheetBack()
         } else if (!request.isAudio && isTelevision && ui.controlsVisible) {
             ui.controlsVisible = false
             ui.bumpInteraction()
@@ -2344,15 +2456,19 @@ private fun PlayerProgressTickerEffect(controller: PlayerRuntimeController) {
 }
 
 /** 展示续播位置，允许从头播放或收起提示。 */
+@kotlin.OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun ResumeFromHistoryBanner(
     savedMs: Long?,
     onRestartFromZero: () -> Unit,
     onDismiss: () -> Unit,
+    actionFocusRequester: FocusRequester? = null,
+    downFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     if (savedMs == null) return
     val colors = LocalMoviePilotColors.current
+    val isTelevision = rememberIsTelevision()
     Surface(
         shape = CircleShape,
         color = Color(0xDD171B26),
@@ -2360,7 +2476,7 @@ private fun ResumeFromHistoryBanner(
             .border(0.8.dp, Color.White.copy(alpha = 0.18f), CircleShape),
     ) {
         Row(
-            modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            modifier = Modifier.padding(start = 14.dp, end = if (isTelevision) 14.dp else 8.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -2368,43 +2484,63 @@ private fun ResumeFromHistoryBanner(
             Text(
                 text = "已从 ${formatDurationMs(savedMs)} 继续播放",
                 color = Color.White,
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
                 fontWeight = FontWeight.Medium,
             )
             Surface(
                 onClick = onRestartFromZero,
                 shape = CircleShape,
                 color = colors.accent,
-                modifier = Modifier.remoteFocusHighlight(CircleShape, fillOnFocus = false),
+                modifier = Modifier
+                    .then(if (actionFocusRequester != null) Modifier.focusRequester(actionFocusRequester) else Modifier)
+                    .then(
+                        if (isTelevision && downFocusRequester != null) {
+                            Modifier.focusProperties {
+                                up = FocusRequester.Cancel
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                down = downFocusRequester
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .remoteFocusHighlight(CircleShape, fillOnFocus = false),
             ) {
                 Text(
                     text = "从头开始",
                     color = colors.primaryButtonFg,
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier.remoteFocusHighlight(CircleShape),
-            ) {
-                Icon(Icons.Rounded.Close, contentDescription = "关闭提示", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+            if (!isTelevision) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.remoteFocusHighlight(CircleShape),
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "关闭提示", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+                }
             }
         }
     }
 }
 
 /** 蓝光主正片进入时询问是否续播；默认从头播，点“继续播放”才跳转。 */
+@kotlin.OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun BlurayResumePrompt(
     savedMs: Long?,
     onContinue: () -> Unit,
     onDismiss: () -> Unit,
+    actionFocusRequester: FocusRequester? = null,
+    downFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     if (savedMs == null) return
     val colors = LocalMoviePilotColors.current
+    val isTelevision = rememberIsTelevision()
     Surface(
         shape = CircleShape,
         color = Color(0xDD171B26),
@@ -2412,7 +2548,7 @@ private fun BlurayResumePrompt(
             .border(0.8.dp, Color.White.copy(alpha = 0.18f), CircleShape),
     ) {
         Row(
-            modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            modifier = Modifier.padding(start = 14.dp, end = if (isTelevision) 14.dp else 8.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -2420,28 +2556,44 @@ private fun BlurayResumePrompt(
             Text(
                 text = "上次看到 ${formatDurationMs(savedMs)}，是否继续播放？",
                 color = Color.White,
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
                 fontWeight = FontWeight.Medium,
             )
             Surface(
                 onClick = onContinue,
                 shape = CircleShape,
                 color = colors.accent,
-                modifier = Modifier.remoteFocusHighlight(CircleShape, fillOnFocus = false),
+                modifier = Modifier
+                    .then(if (actionFocusRequester != null) Modifier.focusRequester(actionFocusRequester) else Modifier)
+                    .then(
+                        if (isTelevision && downFocusRequester != null) {
+                            Modifier.focusProperties {
+                                up = FocusRequester.Cancel
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                down = downFocusRequester
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .remoteFocusHighlight(CircleShape, fillOnFocus = false),
             ) {
                 Text(
                     text = "继续播放",
                     color = colors.primaryButtonFg,
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier.remoteFocusHighlight(CircleShape),
-            ) {
-                Icon(Icons.Rounded.Close, contentDescription = "从头播放", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+            if (!isTelevision) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.remoteFocusHighlight(CircleShape),
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "从头播放", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+                }
             }
         }
     }
@@ -3753,6 +3905,7 @@ private fun AudioQueueBottomSheet(
 
 /** 视频加载期间只展示顶部标题/返回及居中进度圈。 */
 @OptIn(UnstableApi::class)
+@kotlin.OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun NativeVideoPlayerStage(
     controller: PlayerRuntimeController,
@@ -4087,6 +4240,120 @@ private fun NativeVideoPlayerStage(
     val videoFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
     val unlockFocus = remember { FocusRequester() }
+    val queuePillFocus = remember { FocusRequester() }
+    val subtitlePillFocus = remember { FocusRequester() }
+    val audioPillFocus = remember { FocusRequester() }
+    val morePillFocus = remember { FocusRequester() }
+    var lastTvActionSlot by remember { mutableStateOf<TvPlayerActionSlot?>(null) }
+
+    val skipStore = remember(controller.context) { SeriesSkipPreferencesStore(controller.context) }
+    val seriesSkipKey = remember(
+        request.server, request.seriesName, request.title, request.seasonNumber,
+        request.episodeNumber, request.queue.size, request.isAudio, request.isSupplementalDiscTitle,
+    ) { seriesSkipStorageKey(request) }
+    var skipSettingsVersion by remember { mutableIntStateOf(0) }
+    val seriesSkipSettings = remember(seriesSkipKey, skipSettingsVersion) { skipStore.load(seriesSkipKey) }
+    var dismissedSkipKind by remember(request.url, session) { mutableStateOf<PlaybackSkipKind?>(null) }
+    var autoSkippedIntro by remember(request.url, session) { mutableStateOf(false) }
+    var autoSkippedOutro by remember(request.url, session) { mutableStateOf(false) }
+
+    fun updateSeriesSkipSettings(transform: (SeriesSkipSettings) -> SeriesSkipSettings) {
+        val key = seriesSkipKey ?: return
+        val next = transform(skipStore.load(key))
+        skipStore.save(key, next)
+        dismissedSkipKind = null
+        skipSettingsVersion++
+    }
+
+    fun performSkip(skip: PlaybackSkip, auto: Boolean) {
+        if (skip.advanceToNextEpisode && controller.hasNextVideoEpisode) {
+            session.autoAdvancedTriggered = true
+            ui.hudMessage = if (auto) "已自动跳过片尾，切换下一集" else "正在切换下一集"
+            controller.switchVideoEpisode(request.queueIndex + 1)
+        } else {
+            controller.activeSeekTo(skip.endMs)
+            ui.hudMessage = if (auto) "已自动${skip.label}" else "已${skip.label}"
+        }
+        ui.bumpInteraction()
+    }
+
+    LaunchedEffect(controller.ownsPlayer, request.itemId, request.server, request.isAudio, request.partGroupId) {
+        val repo = controller.repository
+        if (!controller.ownsPlayer || request.isAudio || request.partGroupId != null ||
+            !request.isSessionBound || repo == null ||
+            request.itemId.isBlank() || request.server.isBlank()
+        ) {
+            session.availableMediaSources = emptyList()
+            return@LaunchedEffect
+        }
+        val sources = runCatching {
+            repo.fetchMediaServerItemDetail(request.itemId, request.server, enrichMetadata = false)?.mediaSources
+        }.getOrNull().orEmpty().filter { it.id.isNotBlank() }
+        session.availableMediaSources = sources
+    }
+
+    // 与 2.3.0 对齐：仅在片尾最后 15 秒触发下一集卡片，避免常规剧集提前数分钟屏蔽「跳过片尾 · 下一集」。
+    val showUpNextCard = !ui.isInPipMode &&
+        controller.hasNextVideoEpisode &&
+        controller.nextVideoEpisode != null &&
+        !session.upNextCancelled &&
+        shouldShowVideoUpNext(session.positionMs, session.durationMs)
+
+    val activeSkip = remember(
+        request.navigationChapters, session.positionMs, session.durationMs,
+        controller.hasNextVideoEpisode, seriesSkipSettings, isTelevision,
+        ui.isInPipMode, isVideoLoading, ui.isLocked, blurayMenuShowing,
+        ui.anySheetOpen, session.playbackLoadFailed,
+    ) {
+        if (ui.isInPipMode || isVideoLoading || ui.isLocked || blurayMenuShowing ||
+            ui.anySheetOpen || session.playbackLoadFailed || session.durationMs <= 10_000L
+        ) {
+            null
+        } else {
+            resolvePlaybackSkip(
+                chapters = request.navigationChapters,
+                positionMs = session.positionMs,
+                durationMs = session.durationMs,
+                hasNextEpisode = isTelevision && controller.hasNextVideoEpisode,
+                custom = if (isTelevision) seriesSkipSettings else SeriesSkipSettings(),
+            )
+        }
+    }
+
+    val previewMsForOverlay = when {
+        ui.draggingProgress >= 0f -> {
+            val timeline = MultipartPlaybackTimeline.from(request, session.durationMs)
+            (ui.draggingProgress * (timeline?.durationMs ?: session.durationMs)).toLong() - (timeline?.offsetMs ?: 0L)
+        }
+        dragSeekDeltaMs != 0L -> (session.positionMs + dragSeekDeltaMs).coerceIn(0L, session.durationMs)
+        else -> remotePreviewMs
+    }
+    // 移动端保留原有控制栏显示边界，TV 端支持隐藏控制栏时全屏浮现一键跳过胶囊。
+    val showSkipButton = activeSkip != null &&
+        activeSkip.kind != dismissedSkipKind &&
+        !showUpNextCard &&
+        (isTelevision || ui.controlsVisible) &&
+        previewMsForOverlay !in 0..session.durationMs
+
+    val topPromptFocus = remember { FocusRequester() }
+    val skipButtonFocus = remember { FocusRequester() }
+    val upNextPlayFocus = remember { FocusRequester() }
+
+    LaunchedEffect(isTelevision, activeSkip, seriesSkipSettings, autoSkippedIntro, autoSkippedOutro, ui.draggingProgress, remotePreviewMs) {
+        if (!isTelevision || ui.draggingProgress >= 0f || remotePreviewMs >= 0L) return@LaunchedEffect
+        val skip = activeSkip ?: return@LaunchedEffect
+        if (skip.kind == PlaybackSkipKind.Intro && seriesSkipSettings.autoSkipIntro && !autoSkippedIntro) {
+            autoSkippedIntro = true
+            performSkip(skip, auto = true)
+        } else if (skip.kind == PlaybackSkipKind.Outro && seriesSkipSettings.autoSkipOutro && !autoSkippedOutro) {
+            autoSkippedOutro = true
+            performSkip(skip, auto = true)
+        }
+    }
+
+    BackHandler(enabled = isTelevision && showSkipButton && !ui.controlsVisible && !ui.anySheetOpen && !ui.isLocked) {
+        dismissedSkipKind = activeSkip?.kind
+    }
 
     LaunchedEffect(session.playbackLoadFailed) {
         if (session.playbackLoadFailed) {
@@ -4095,18 +4362,30 @@ private fun NativeVideoPlayerStage(
         }
     }
 
+    LaunchedEffect(ui.controlsVisible) {
+        if (!ui.controlsVisible) lastTvActionSlot = null
+    }
+
     LaunchedEffect(isTelevision, ui.controlsVisible, ui.anySheetOpen, ui.isLocked, ui.isInPipMode, isVideoLoading, blurayMenuShowing, session) {
         if (!isTelevision || ui.isInPipMode || ui.anySheetOpen) return@LaunchedEffect
-        // 等控件挂载/移除后再定向归还焦点，避免自动隐藏后落到顶部“返回”。
+        // 等控件挂载/移除后再定向归还焦点；关闭抽屉时精准回到触发该抽屉的右下角按钮。
         androidx.compose.runtime.withFrameNanos { }
         val target = when {
             blurayMenuShowing || !ui.controlsVisible || isVideoLoading -> videoFocus
             ui.isLocked -> unlockFocus
-            else -> playFocus
+            else -> when (lastTvActionSlot) {
+                TvPlayerActionSlot.Queue -> queuePillFocus
+                TvPlayerActionSlot.Subtitle -> subtitlePillFocus
+                TvPlayerActionSlot.Audio -> audioPillFocus
+                TvPlayerActionSlot.More -> morePillFocus
+                null -> playFocus
+            }
         }
         if (runCatching { target.requestFocus() }.isFailure) {
             androidx.compose.runtime.withFrameNanos { }
-            runCatching { target.requestFocus() }
+            if (runCatching { target.requestFocus() }.isFailure && target !== playFocus) {
+                runCatching { playFocus.requestFocus() }
+            }
         }
     }
 
@@ -4127,6 +4406,7 @@ private fun NativeVideoPlayerStage(
                 canSeek = true,
                 discMenuVisible = blurayMenuShowing,
                 discNavigation = bluraySessionActive,
+                skipPromptVisible = showSkipButton,
             ),
         )
         if (result.interaction) ui.bumpInteraction()
@@ -4135,6 +4415,7 @@ private fun NativeVideoPlayerStage(
             RemotePlaybackAction.ShowControls -> ui.controlsVisible = true
             RemotePlaybackAction.Play -> controller.activePlay()
             RemotePlaybackAction.Pause -> controller.activePause()
+            RemotePlaybackAction.SkipSegment -> activeSkip?.let { performSkip(it, auto = false) }
             is RemotePlaybackAction.SeekTo -> {
                 remotePreviewMs = action.positionMs
                 controller.activeSeekTo(action.positionMs)
@@ -4187,12 +4468,6 @@ private fun NativeVideoPlayerStage(
             blurayOnlySelected = request.preferDiscSubtitle && bluraySessionActive,
         )
     }
-
-    val showUpNextCard = !ui.isInPipMode &&
-        controller.hasNextVideoEpisode &&
-        controller.nextVideoEpisode != null &&
-        !session.upNextCancelled &&
-        shouldShowVideoUpNext(session.positionMs, session.durationMs)
 
     Box(
         modifier = Modifier
@@ -4357,30 +4632,82 @@ private fun NativeVideoPlayerStage(
         val safePlayerInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
 
         if (!ui.isInPipMode && !isVideoLoading) {
-            if (request.chapters.isNotEmpty() && !ui.isLocked && !blurayMenuShowing && !ui.anySheetOpen) {
-                val preview = when {
-                    ui.draggingProgress >= 0f -> {
-                        val timeline = MultipartPlaybackTimeline.from(request, session.durationMs)
-                        (ui.draggingProgress * (timeline?.durationMs ?: session.durationMs)).toLong() - (timeline?.offsetMs ?: 0L)
-                    }
-                    dragSeekDeltaMs != 0L -> (session.positionMs + dragSeekDeltaMs).coerceIn(0L, session.durationMs)
-                    else -> remotePreviewMs
+            if (request.chapters.isNotEmpty() && !ui.isLocked && !blurayMenuShowing && !ui.anySheetOpen &&
+                previewMsForOverlay in 0..session.durationMs
+            ) {
+                request.chapters.lastOrNull { it.startMs in 0..previewMsForOverlay }?.let { chapter ->
+                    VideoChapterPreview(chapter, previewMsForOverlay, Modifier.align(Alignment.Center))
                 }
-                if (preview in 0..session.durationMs) {
-                    request.chapters.lastOrNull { it.startMs in 0..preview }?.let { chapter ->
-                        VideoChapterPreview(chapter, preview, Modifier.align(Alignment.Center))
-                    }
-                } else if (ui.controlsVisible && !session.playbackLoadFailed) {
-                    skipAt(request.navigationChapters, session.positionMs, session.durationMs)?.let { skip ->
-                        Text(skip.label, color = Color.White, fontSize = 15.sp,
-                            modifier = Modifier.align(Alignment.BottomEnd).windowInsetsPadding(safePlayerInsets)
-                                .padding(end = 24.dp, bottom = if (isLandscape) 88.dp else 132.dp)
-                                .clip(CircleShape).background(Color.Black.copy(alpha = 0.76f))
-                                .remoteFocusHighlight(CircleShape)
-                                .clickable {
-                                    controller.activeSeekTo(skip.endMs)
-                                    ui.bumpInteraction()
-                                }.padding(horizontal = 18.dp, vertical = 10.dp))
+            }
+            val skipCandidate = if (showSkipButton) activeSkip else null
+            if (skipCandidate != null) {
+                val skipBottomPadding = when {
+                    isTelevision && ui.controlsVisible -> 124.dp
+                    isTelevision -> 32.dp
+                    ui.controlsVisible && isLandscape -> 88.dp
+                    ui.controlsVisible -> 132.dp
+                    else -> 28.dp
+                }
+                val fullscreenTvReady = isTelevision && !ui.controlsVisible
+                Surface(
+                    onClick = { performSkip(skipCandidate, auto = false) },
+                    shape = CircleShape,
+                    color = if (fullscreenTvReady) Color(0xD91A1D28) else Color.Black.copy(alpha = 0.76f),
+                    border = BorderStroke(
+                        width = if (fullscreenTvReady) 2.dp else 1.dp,
+                        color = if (fullscreenTvReady) Color.White else Color.White.copy(alpha = 0.28f),
+                    ),
+                    shadowElevation = if (fullscreenTvReady) 14.dp else 6.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.End))
+                        .padding(end = 22.dp, bottom = skipBottomPadding)
+                        .focusRequester(skipButtonFocus)
+                        .then(
+                            if (isTelevision) {
+                                val hasTvQueueForSkip = request.canAdvanceEpisodes && session.videoQueue.size > 1
+                                val bottomCapsuleTarget = when {
+                                    request.blurayMenuMode || bluraySessionActive -> morePillFocus
+                                    hasTvQueueForSkip -> queuePillFocus
+                                    else -> subtitlePillFocus
+                                }
+                                Modifier.focusProperties {
+                                    up = playFocus
+                                    down = bottomCapsuleTarget
+                                    left = playFocus
+                                    right = FocusRequester.Cancel
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .remoteFocusHighlight(CircleShape),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = skipCandidate.label,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (fullscreenTvReady) {
+                            Text(
+                                text = "按确认键",
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
                     }
                 }
             }
@@ -4477,6 +4804,8 @@ private fun NativeVideoPlayerStage(
                         ui.bumpInteraction()
                     },
                     onDismiss = { session.blurayResumePromptMs = null },
+                    actionFocusRequester = topPromptFocus,
+                    downFocusRequester = playFocus,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
@@ -4492,6 +4821,8 @@ private fun NativeVideoPlayerStage(
                         ui.hudMessage = "已从头开始播放"
                     },
                     onDismiss = { session.resumeBannerPositionMs = null },
+                    actionFocusRequester = topPromptFocus,
+                    downFocusRequester = playFocus,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
@@ -4500,7 +4831,7 @@ private fun NativeVideoPlayerStage(
             }
         }
 
-        if (!ui.isInPipMode && ui.controlsVisible && !isVideoLoading && !bluraySessionActive) {
+        if (!isTelevision && !ui.isInPipMode && ui.controlsVisible && !isVideoLoading && !bluraySessionActive) {
             VideoIconButton(
                 icon = if (ui.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                 label = if (ui.isLocked) "解锁屏幕" else "锁定屏幕",
@@ -4536,11 +4867,64 @@ private fun NativeVideoPlayerStage(
             )
         }
 
-        if (!ui.isInPipMode && ui.controlsVisible && !ui.isLocked && !isVideoLoading && !blurayMenuShowing) {
+        // 任意抽屉/底部选集栏展开时隐藏底层 TV 控制按钮与时间轴，彻底杜绝右侧半透明抽屉透底重影。
+        val hideTvTransportForSheet = isTelevision && ui.anySheetOpen
+        val hasTopPromptBanner = !ui.isInPipMode &&
+            !ui.isLongPressBoost &&
+            ui.trackSwitchNotice == null &&
+            !session.playbackLoadFailed &&
+            ui.hudMessage == null &&
+            session.loadingExternalSubKey == null &&
+            ((request.blurayMainFeature && session.blurayResumePromptMs != null) || session.resumeBannerPositionMs != null)
+        if (!ui.isInPipMode && ui.controlsVisible && !ui.isLocked && !isVideoLoading && !blurayMenuShowing && !hideTvTransportForSheet) {
+            val hasTvQueue = request.canAdvanceEpisodes && session.videoQueue.size > 1
+            val firstTvActionFocus = when {
+                request.blurayMenuMode || bluraySessionActive -> morePillFocus
+                hasTvQueue -> queuePillFocus
+                else -> subtitlePillFocus
+            }
+            val playUpTarget = when {
+                hasTopPromptBanner -> topPromptFocus
+                showUpNextCard -> upNextPlayFocus
+                showSkipButton -> skipButtonFocus
+                else -> FocusRequester.Cancel
+            }
+            val bottomCapsulesUpTarget = when {
+                showUpNextCard -> upNextPlayFocus
+                showSkipButton -> skipButtonFocus
+                else -> playFocus
+            }
             VideoCenterTransportOverlay(
                 controller = controller,
                 compactVideoHeight = compactVideoHeight,
-                playModifier = if (isTelevision) Modifier.focusRequester(playFocus) else Modifier,
+                playModifier = if (isTelevision) {
+                    Modifier
+                        .focusRequester(playFocus)
+                        .focusProperties {
+                            up = playUpTarget
+                            down = firstTvActionFocus
+                        }
+                        .onPreviewKeyEvent { keyEvent ->
+                            // 控制栏展开且焦点在播放键时，按遥控器左右键同样支持 ±10 秒即时快进/快退，不形成焦点死循环。
+                            val isLeft = keyEvent.key == Key.DirectionLeft
+                            val isRight = keyEvent.key == Key.DirectionRight
+                            if (!isLeft && !isRight) return@onPreviewKeyEvent false
+                            if (keyEvent.type == KeyEventType.KeyDown) {
+                                val dur = controller.activeDurationMs()
+                                if (dur > 0L) {
+                                    val delta = if (isLeft) -10_000L else 10_000L
+                                    val target = (controller.activeCurrentPositionMs() + delta).coerceIn(0L, dur)
+                                    controller.activeSeekTo(target)
+                                    val label = if (isLeft) "快退 10 秒" else "快进 10 秒"
+                                    ui.hudMessage = "$label · ${formatDurationMs(target)}"
+                                }
+                                ui.bumpInteraction()
+                            }
+                            true
+                        }
+                } else {
+                    Modifier
+                },
                 modifier = Modifier.align(Alignment.Center),
             )
 
@@ -4551,6 +4935,13 @@ private fun NativeVideoPlayerStage(
                 compactVideoHeight = compactVideoHeight,
                 safePlayerInsets = safePlayerInsets,
                 showRotation = !isTelevision && !bluraySessionActive,
+                menuOverlayVisible = bluraySessionActive,
+                queuePillFocus = queuePillFocus,
+                subtitlePillFocus = subtitlePillFocus,
+                audioPillFocus = audioPillFocus,
+                morePillFocus = morePillFocus,
+                upFocusTarget = bottomCapsulesUpTarget,
+                onSelectTvAction = { slot -> lastTvActionSlot = slot },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
@@ -4564,12 +4955,21 @@ private fun NativeVideoPlayerStage(
             )
         }
 
+        val hasTvQueueForUpNext = request.canAdvanceEpisodes && session.videoQueue.size > 1
+        val upNextDownTarget = when {
+            request.blurayMenuMode || bluraySessionActive -> morePillFocus
+            hasTvQueueForUpNext -> queuePillFocus
+            else -> subtitlePillFocus
+        }
         VideoUpNextCardOverlay(
             visible = showUpNextCard,
             nextEpisode = controller.nextVideoEpisode,
             controlsVisible = ui.controlsVisible,
             compactVideoHeight = compactVideoHeight,
             safePlayerInsets = safePlayerInsets,
+            primaryFocusRequester = upNextPlayFocus,
+            upFocusTarget = playFocus,
+            downFocusTarget = upNextDownTarget,
             onPlayNextNow = {
                 session.autoAdvancedTriggered = true
                 controller.switchVideoEpisode(request.queueIndex + 1)
@@ -4579,6 +4979,15 @@ private fun NativeVideoPlayerStage(
         )
 
         val routeSummary = if (request.server.isNotBlank()) formatPlaybackRouteSummary(session.currentRouteKind) else null
+        fun dismissMoreChildSheet(clearFlag: () -> Unit) {
+            clearFlag()
+            if (isTelevision && ui.returnToMoreOnSheetBack) {
+                ui.returnToMoreOnSheetBack = false
+                ui.moreDrawerPage = TvMoreDrawerPage.Root
+                ui.showTopMoreMenu = true
+            }
+            ui.bumpInteraction()
+        }
         VideoChapterRightDrawer(
             visible = ui.showChapterSheet,
             chapters = request.navigationChapters,
@@ -4587,22 +4996,43 @@ private fun NativeVideoPlayerStage(
             safePlayerInsets = safePlayerInsets,
             onSelectChapter = { chapter ->
                 ui.showChapterSheet = false
+                ui.returnToMoreOnSheetBack = false
+                ui.moreReturnFocusKey = null
                 controller.activeSeekTo(chapter.startMs)
                 ui.hudMessage = chapter.title.ifBlank { formatDurationMs(chapter.startMs) }
                 ui.bumpInteraction()
             },
-            onDismiss = { ui.showChapterSheet = false },
+            onDismiss = { dismissMoreChildSheet { ui.showChapterSheet = false } },
         )
-        VideoQueueRightDrawer(
-            visible = ui.showQueueSheet,
-            request = if (session.videoQueue === request.queue) request else request.copy(queue = session.videoQueue),
-            safePlayerInsets = safePlayerInsets,
-            onSelectEpisode = { idx ->
-                ui.showQueueSheet = false
-                if (idx != request.queueIndex) controller.switchVideoEpisode(idx)
-            },
-            onDismiss = { ui.showQueueSheet = false },
-        )
+        val queueRequest = if (session.videoQueue === request.queue) request else request.copy(queue = session.videoQueue)
+        if (isTelevision) {
+            VideoTvBottomEpisodeShelf(
+                visible = ui.showQueueSheet,
+                request = queueRequest,
+                positionMs = session.positionMs,
+                durationMs = session.durationMs,
+                safePlayerInsets = safePlayerInsets,
+                onSelectEpisode = { idx ->
+                    ui.showQueueSheet = false
+                    if (idx != request.queueIndex) controller.switchVideoEpisode(idx)
+                },
+                onDismiss = {
+                    ui.showQueueSheet = false
+                    ui.bumpInteraction()
+                },
+            )
+        } else {
+            VideoQueueRightDrawer(
+                visible = ui.showQueueSheet,
+                request = queueRequest,
+                safePlayerInsets = safePlayerInsets,
+                onSelectEpisode = { idx ->
+                    ui.showQueueSheet = false
+                    if (idx != request.queueIndex) controller.switchVideoEpisode(idx)
+                },
+                onDismiss = { ui.showQueueSheet = false },
+            )
+        }
         // 播放器内手动添加字幕：系统文件选择器选完后复制到缓存并挂载。
         // 选择期间自动暂停，选完（或取消返回）后恢复播放。
         var resumeAfterSubtitlePick by remember { mutableStateOf(false) }
@@ -4635,6 +5065,8 @@ private fun NativeVideoPlayerStage(
             selectedExternalSubUrl.endsWith(".ssa")
         VideoSubtitleRightDrawer(
             visible = ui.showSubtitleSheet,
+            showSettings = ui.showSubtitleSettings,
+            onShowSettingsChange = { ui.showSubtitleSettings = it },
             choices = subtitleChoices,
             safePlayerInsets = safePlayerInsets,
             hint = if (request.preferDiscSubtitle && bluraySessionActive) {
@@ -4667,7 +5099,11 @@ private fun NativeVideoPlayerStage(
                 // 这里放开类型，选中后再按扩展名二次校验。
                 subtitlePickerLauncher.launch(arrayOf("*/*"))
             },
-            onDismiss = { ui.showSubtitleSheet = false },
+            onDismiss = {
+                ui.showSubtitleSheet = false
+                ui.showSubtitleSettings = false
+                ui.bumpInteraction()
+            },
         )
         VideoAudioTrackRightDrawer(
             visible = ui.showAudioTrackSheet,
@@ -4691,8 +5127,10 @@ private fun NativeVideoPlayerStage(
                 controller.activeSetSpeed(spd)
                 ui.hudMessage = "倍速：${spd}x"
                 ui.showSpeedSheet = false
+                ui.returnToMoreOnSheetBack = false
+                ui.moreReturnFocusKey = null
             },
-            onDismiss = { ui.showSpeedSheet = false },
+            onDismiss = { dismissMoreChildSheet { ui.showSpeedSheet = false } },
         )
         if (isTelevision) {
             VideoMoreRightDrawer(
@@ -4701,8 +5139,20 @@ private fun NativeVideoPlayerStage(
                 danmakuPrefs = danmakuPrefs,
                 menuOverlayVisible = bluraySessionActive,
                 safePlayerInsets = safePlayerInsets,
+                seriesSkipKey = seriesSkipKey,
+                seriesSkipSettings = seriesSkipSettings,
+                onUpdateSeriesSkip = ::updateSeriesSkipSettings,
+                onClearSeriesSkip = {
+                    skipStore.clear(seriesSkipKey)
+                    dismissedSkipKind = null
+                    skipSettingsVersion++
+                    ui.hudMessage = "已清除本剧片头片尾设置"
+                },
                 onDismiss = {
                     ui.showTopMoreMenu = false
+                    ui.moreDrawerPage = TvMoreDrawerPage.Root
+                    ui.returnToMoreOnSheetBack = false
+                    ui.moreReturnFocusKey = null
                     ui.bumpInteraction()
                 },
             )
@@ -4829,7 +5279,8 @@ private fun NativeVideoPlayerStage(
                 else -> 1f
             },
             landscape = isLandscape,
-            onDismiss = { ui.showPlaybackInfo = false; ui.bumpInteraction() },
+            showCloseButton = !isTelevision,
+            onDismiss = { dismissMoreChildSheet { ui.showPlaybackInfo = false } },
         )
     }
 
@@ -5345,19 +5796,19 @@ private fun VideoTopBarOverlay(
         modifier = modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent)))
             .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = if (isTelevision) 24.dp else 16.dp, vertical = if (isTelevision) 16.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        VideoIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "返回", { controller.closeVideoCleanly() })
-        Text(headerTitle, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+        if (!isTelevision) {
+            VideoIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "返回", { controller.closeVideoCleanly() })
+        }
+        Text(headerTitle, color = Color.White, fontSize = if (isTelevision) 18.sp else 16.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (!isLoading) {
+        if (!isLoading && !isTelevision) {
             // 横屏顶栏外露小窗、字幕、音轨与更多；画面比例和投屏收进更多菜单，竖屏全部折叠进更多。
             if (isLandscape && !request.blurayMenuMode && !menuOverlayVisible) {
-                if (!isTelevision) {
-                    VideoIconButton(Icons.Rounded.PictureInPictureAlt, "小窗播放", triggerPip, enabled = pipSupported)
-                }
+                VideoIconButton(Icons.Rounded.PictureInPictureAlt, "小窗播放", triggerPip, enabled = pipSupported)
                 VideoIconButton(Icons.Rounded.ClosedCaption, "字幕", { ui.showSubtitleSheet = true; ui.bumpInteraction() })
                 VideoIconButton(Icons.Rounded.GraphicEq, "音轨", { ui.showAudioTrackSheet = true; ui.bumpInteraction() })
             }
@@ -5366,20 +5817,6 @@ private fun VideoTopBarOverlay(
                 var pickingOutput by remember(request.url) { mutableStateOf(false) }
                 var pickingQuality by remember(request.url) { mutableStateOf(false) }
                 var pickingSource by remember(request.url) { mutableStateOf(false) }
-                LaunchedEffect(controller.ownsPlayer, request.itemId, request.server, request.isAudio, request.partGroupId) {
-                    val repo = controller.repository
-                    if (!controller.ownsPlayer || request.isAudio || request.partGroupId != null ||
-                        !request.isSessionBound || repo == null ||
-                        request.itemId.isBlank() || request.server.isBlank()
-                    ) {
-                        session.availableMediaSources = emptyList()
-                        return@LaunchedEffect
-                    }
-                    val sources = runCatching {
-                        repo.fetchMediaServerItemDetail(request.itemId, request.server, enrichMetadata = false)?.mediaSources
-                    }.getOrNull().orEmpty().filter { it.id.isNotBlank() }
-                    session.availableMediaSources = sources
-                }
                 VideoIconButton(Icons.Rounded.MoreHoriz, "更多播放选项", {
                     pickingSource = false
                     pickingQuality = false
@@ -5387,7 +5824,7 @@ private fun VideoTopBarOverlay(
                     pickingDisc = false
                     ui.bumpInteraction(); ui.showTopMoreMenu = true
                 })
-                DropdownMenu(expanded = !isTelevision && ui.showTopMoreMenu, onDismissRequest = {
+                DropdownMenu(expanded = ui.showTopMoreMenu, onDismissRequest = {
                     ui.showTopMoreMenu = false; ui.bumpInteraction()
                 }) {
                     val disc = request.blurayMainPlayback
@@ -5797,6 +6234,18 @@ private fun VideoCenterTransportOverlay(
     val canGoPrev = prevChapter != null || (!isBluray && controller.hasPrevVideoEpisode)
     val canGoNext = nextChapter != null || (!isBluray && controller.hasNextVideoEpisode)
 
+    val isTelevision = rememberIsTelevision()
+    if (isTelevision) {
+        TvCenterPlayPauseButton(
+            isPlaying = controller.isPlaying,
+            modifier = modifier.then(playModifier),
+        ) {
+            if (controller.activeIsPlaying()) controller.activePause() else controller.activePlay()
+            ui.bumpInteraction()
+        }
+        return
+    }
+
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
         VideoTransportButton(
             icon = Icons.Rounded.Replay10,
@@ -5822,6 +6271,55 @@ private fun VideoCenterTransportOverlay(
             ui.hudMessage = "快进 10 秒"
             ui.bumpInteraction()
         }
+    }
+}
+
+/** TV 端中央影院级光学玻璃播放/暂停圆钮：聚焦纯白实底微放大，未聚焦深透磨砂轻高光边。 */
+@kotlin.OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun TvCenterPlayPauseButton(
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val reduceMotion = rememberReduceMotion()
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused && !reduceMotion) 1.08f else 1f,
+        animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+        label = "tv_play_scale",
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (focused) Color.White else Color(0xA8121620),
+        animationSpec = tween(if (reduceMotion) 0 else 140),
+        label = "tv_play_bg",
+    )
+    val iconColor = if (focused) Color(0xFF0A0C12) else Color.White
+    val borderColor = if (focused) Color.White else Color.White.copy(alpha = 0.28f)
+    Box(
+        modifier = modifier
+            .zIndex(if (focused) 4f else 1f)
+            .size(76.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(if (focused) 22.dp else 10.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(CircleShape)
+            .background(bgColor)
+            .border(1.2.dp, borderColor, CircleShape)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+            contentDescription = if (isPlaying) "暂停" else "播放",
+            tint = iconColor,
+            modifier = Modifier
+                .size(38.dp)
+                .offset(x = if (isPlaying) 0.dp else 2.dp),
+        )
     }
 }
 
@@ -5932,7 +6430,10 @@ private fun VideoChapterTimeline(controller: PlayerRuntimeController, modifier: 
     }
 }
 
-/** 时间轴首行和两端对齐工具栏次行用于竖屏，横屏合并为一行。 */
+private enum class TvPlayerActionSlot { Queue, Subtitle, Audio, More }
+
+/** 时间轴首行和两端对齐工具栏次行用于竖屏，横屏合并为一行；TV 端将功能胶囊排在右下角进度条正上方。 */
+@kotlin.OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun VideoBottomControlsOverlay(
     controller: PlayerRuntimeController,
@@ -5941,15 +6442,94 @@ private fun VideoBottomControlsOverlay(
     compactVideoHeight: Boolean,
     safePlayerInsets: WindowInsets,
     showRotation: Boolean = true,
+    menuOverlayVisible: Boolean = false,
+    queuePillFocus: FocusRequester = remember { FocusRequester() },
+    subtitlePillFocus: FocusRequester = remember { FocusRequester() },
+    audioPillFocus: FocusRequester = remember { FocusRequester() },
+    morePillFocus: FocusRequester = remember { FocusRequester() },
+    upFocusTarget: FocusRequester = remember { FocusRequester() },
+    onSelectTvAction: (TvPlayerActionSlot) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val configuration = LocalConfiguration.current
+    val isTelevision = rememberIsTelevision()
     val compact = configuration.orientation != Configuration.ORIENTATION_LANDSCAPE || configuration.screenWidthDp < 600
     Column(modifier = modifier.fillMaxWidth()
-        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))))
+        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))))
         .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-        .padding(horizontal = 20.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (compact) {
+        .padding(horizontal = 20.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(if (isTelevision) 6.dp else 4.dp)) {
+        if (isTelevision) {
+            val ui = controller.ui
+            val request = controller.request
+            val hasQueue = request.canAdvanceEpisodes && controller.session.videoQueue.size > 1
+            val showTrackActions = !request.blurayMenuMode && !menuOverlayVisible
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusProperties {
+                        up = upFocusTarget
+                        down = FocusRequester.Cancel
+                    }
+                    .focusGroup(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showTrackActions) {
+                    if (hasQueue) {
+                        VideoTvActionPillButton(
+                            icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                            label = if (request.partGroupId != null) "选段" else "选集",
+                            modifier = Modifier
+                                .focusRequester(queuePillFocus)
+                                .focusProperties { left = FocusRequester.Cancel },
+                            onClick = {
+                                onSelectTvAction(TvPlayerActionSlot.Queue)
+                                ui.showQueueSheet = true
+                                ui.bumpInteraction()
+                            },
+                        )
+                    }
+                    VideoTvActionPillButton(
+                        icon = Icons.Rounded.ClosedCaption,
+                        label = "字幕",
+                        modifier = Modifier
+                            .focusRequester(subtitlePillFocus)
+                            .focusProperties { if (!hasQueue) left = FocusRequester.Cancel },
+                        onClick = {
+                            onSelectTvAction(TvPlayerActionSlot.Subtitle)
+                            ui.showSubtitleSheet = true
+                            ui.bumpInteraction()
+                        },
+                    )
+                    VideoTvActionPillButton(
+                        icon = Icons.Rounded.GraphicEq,
+                        label = "音轨",
+                        modifier = Modifier.focusRequester(audioPillFocus),
+                        onClick = {
+                            onSelectTvAction(TvPlayerActionSlot.Audio)
+                            ui.showAudioTrackSheet = true
+                            ui.bumpInteraction()
+                        },
+                    )
+                }
+                VideoTvActionPillButton(
+                    icon = Icons.Rounded.MoreHoriz,
+                    label = "更多",
+                    modifier = Modifier
+                        .focusRequester(morePillFocus)
+                        .focusProperties {
+                            if (!showTrackActions) left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                        },
+                    onClick = {
+                        onSelectTvAction(TvPlayerActionSlot.More)
+                        ui.bumpInteraction()
+                        ui.showTopMoreMenu = true
+                    },
+                )
+            }
+            VideoTimelineRow(controller, Modifier.fillMaxWidth())
+        } else if (compact) {
             VideoTimelineRow(controller, Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
@@ -5963,6 +6543,62 @@ private fun VideoBottomControlsOverlay(
                 VideoUtilityButtons(controller, showRotation)
             }
         }
+    }
+}
+
+/** TV 端进度条正上方的光学玻璃胶囊功能按钮（聚焦纯白实底黑字微放大，与全站 TV 胶囊风格统一）。 */
+@Composable
+private fun VideoTvActionPillButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val reduceMotion = rememberReduceMotion()
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused && !reduceMotion) 1.06f else 1f,
+        animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+        label = "tv_player_pill_scale",
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (focused) Color.White else Color(0xA6161922),
+        animationSpec = tween(if (reduceMotion) 0 else 130),
+        label = "tv_player_pill_bg",
+    )
+    val fgColor = if (focused) Color(0xFF0A0C12) else Color.White
+    val borderColor = if (focused) Color.White else Color.White.copy(alpha = 0.22f)
+    Row(
+        modifier = modifier
+            .zIndex(if (focused) 3f else 0f)
+            .height(36.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(if (focused) 14.dp else 0.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(CircleShape)
+            .background(bgColor)
+            .border(0.9.dp, borderColor, CircleShape)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = fgColor,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = label,
+            color = fgColor,
+            fontSize = 13.sp,
+            fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+        )
     }
 }
 
@@ -6029,6 +6665,7 @@ private fun VideoUtilityButtons(controller: PlayerRuntimeController, showRotatio
 }
 
 /** 下一集提示卡不改变中央快进按钮语义。 */
+@kotlin.OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun VideoUpNextCardOverlay(
     visible: Boolean,
@@ -6036,19 +6673,31 @@ private fun VideoUpNextCardOverlay(
     controlsVisible: Boolean,
     compactVideoHeight: Boolean,
     safePlayerInsets: WindowInsets,
+    primaryFocusRequester: FocusRequester? = null,
+    upFocusTarget: FocusRequester? = null,
+    downFocusTarget: FocusRequester? = null,
     onPlayNextNow: () -> Unit,
     onCancelUpNext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
     val reduceMotion = rememberReduceMotion()
+    val isTelevision = rememberIsTelevision()
     AnimatedVisibility(
         visible = visible,
         enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 2 },
         exit = if (reduceMotion) ExitTransition.None else fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 2 },
         modifier = modifier
             .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.End))
-            .padding(end = 20.dp, bottom = if (controlsVisible) (if (compactVideoHeight) 110.dp else 148.dp) else 28.dp),
+            .padding(
+                end = 20.dp,
+                bottom = when {
+                    controlsVisible && isTelevision -> 134.dp
+                    controlsVisible && compactVideoHeight -> 110.dp
+                    controlsVisible -> 148.dp
+                    else -> 28.dp
+                },
+            ),
     ) {
         nextEpisode?.let { nextEp ->
             Surface(
@@ -6072,6 +6721,14 @@ private fun VideoUpNextCardOverlay(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Row(
+                        modifier = if (isTelevision && (upFocusTarget != null || downFocusTarget != null)) {
+                            Modifier.focusProperties {
+                                if (upFocusTarget != null) up = upFocusTarget
+                                if (downFocusTarget != null) down = downFocusTarget
+                            }
+                        } else {
+                            Modifier
+                        },
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -6079,7 +6736,9 @@ private fun VideoUpNextCardOverlay(
                             onClick = onPlayNextNow,
                             shape = CircleShape,
                             color = colors.accent,
-                            modifier = Modifier.remoteFocusHighlight(CircleShape, fillOnFocus = false),
+                            modifier = Modifier
+                                .then(if (primaryFocusRequester != null) Modifier.focusRequester(primaryFocusRequester) else Modifier)
+                                .remoteFocusHighlight(CircleShape, fillOnFocus = false),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -6203,7 +6862,7 @@ private fun VideoRightSideDrawer(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = if (isTelevision) 2.dp else 0.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -6213,18 +6872,21 @@ private fun VideoRightSideDrawer(
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
-                            IconButton(
-                                onClick = onDismiss,
-                                modifier = Modifier
-                                    .then(if (isTelevision) Modifier.focusRequester(closeFocus) else Modifier)
-                                    .remoteFocusHighlight(CircleShape),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = "关闭",
-                                    tint = Color.White.copy(alpha = 0.72f),
-                                    modifier = Modifier.size(16.dp),
-                                )
+                            if (!isTelevision) {
+                                IconButton(
+                                    onClick = onDismiss,
+                                    modifier = Modifier.remoteFocusHighlight(CircleShape),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "关闭",
+                                        tint = Color.White.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            } else if (initialFocusRequester == null) {
+                                // 抽屉完全无选项时保留不可见焦点落点，确保遥控器返回键稳定关闭抽屉。
+                                Box(modifier = Modifier.size(1.dp).focusRequester(closeFocus).focusable())
                             }
                         }
                         content()
@@ -6496,10 +7158,584 @@ private fun VideoQueueRightDrawer(
     }
 }
 
+/** 播放器底部选集栏的 20 集区间描述（复用共享分段模型）。 */
+internal typealias PlayerEpisodeRange = EpisodeRangeChunk
+
+internal const val PLAYER_EPISODE_RANGE_SIZE = DEFAULT_EPISODE_RANGE_SIZE
+
+/** 超过 20 集时按 20 集分段，不足或等于 20 集直接平铺不显示区间条。 */
+internal fun buildPlayerEpisodeRanges(episodes: List<MediaPlaybackRequest>): List<PlayerEpisodeRange> =
+    buildEpisodeRangeChunks(episodes, PLAYER_EPISODE_RANGE_SIZE) { it.episodeNumber }
+
+/** 返回指定队列下标所在的选集区间下标。 */
+internal fun playerRangeIndexForEpisode(ranges: List<PlayerEpisodeRange>, episodeIndex: Int): Int =
+    episodeRangeIndexFor(ranges, episodeIndex)
+
+private val PLAYER_EP_PREFIX_REGEX = Regex(
+    """^(?:第\s*\d+\s*集|EP?\s*\d+|S\d{1,2}\s*E\d{1,3})\s*(?:[·•\-–—:|｜]\s*)?""",
+    RegexOption.IGNORE_CASE,
+)
+
+/** 为播放器底部影院风选集卡生成集号眉标与去重后的纯集名。 */
+internal fun formatPlayerEpisodeCardMeta(
+    episode: MediaPlaybackRequest,
+    globalIndex: Int,
+    isPart: Boolean,
+): Pair<String, String> {
+    if (isPart) {
+        val label = "第 ${globalIndex + 1} 段"
+        return label to episode.title.trim().ifBlank { label }
+    }
+    val rowMeta = episodeRowMeta(episode)
+    val epNum = episode.episodeNumber?.takeIf { it > 0 }
+    val eyebrow = when {
+        epNum != null -> "第 $epNum 集"
+        rowMeta.label != null -> rowMeta.label
+        else -> "第 ${globalIndex + 1} 集"
+    }
+    val cleanedName = PLAYER_EP_PREFIX_REGEX.replaceFirst(rowMeta.name.trim(), "").trim()
+    val title = cleanedName.ifBlank { rowMeta.name.trim().ifBlank { eyebrow } }
+    return eyebrow to title
+}
+
+/** TV 端底部影院风选集栏（方案 A）：半透明底部渐变 + 20 集区间胶囊 + 16:9 剧照横滑卡片。 */
+@kotlin.OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun VideoTvBottomEpisodeShelf(
+    visible: Boolean,
+    request: MediaPlaybackRequest,
+    positionMs: Long,
+    durationMs: Long,
+    safePlayerInsets: WindowInsets,
+    onSelectEpisode: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val list = request.queue.ifEmpty { listOf(request) }
+    val isPart = request.partGroupId != null
+    val safeQueueIndex = request.queueIndex.coerceIn(list.indices)
+    val ranges = remember(list) { buildPlayerEpisodeRanges(list) }
+    var selectedRangeIndex by remember(list, request.queueIndex) {
+        mutableIntStateOf(playerRangeIndexForEpisode(ranges, safeQueueIndex))
+    }
+    var focusedRangeIndex by remember(list, request.queueIndex) {
+        mutableIntStateOf(playerRangeIndexForEpisode(ranges, safeQueueIndex))
+    }
+    val safeRangeIndex = if (ranges.isNotEmpty()) selectedRangeIndex.coerceIn(ranges.indices) else 0
+    val activeRange = ranges.getOrNull(safeRangeIndex)
+    val rangeStart = activeRange?.startIndex ?: 0
+    val rangeEnd = activeRange?.endExclusive ?: list.size
+    val visibleEpisodes = remember(list, rangeStart, rangeEnd) {
+        if (list.isEmpty()) emptyList() else list.subList(rangeStart.coerceIn(0, list.size), rangeEnd.coerceIn(0, list.size))
+    }
+
+    val rangeRowState = rememberLazyListState()
+    val episodeRowState = rememberLazyListState()
+    val fallbackFocus = remember { FocusRequester() }
+    val rangeFocusRequesters = remember(ranges.size) { List(ranges.size) { FocusRequester() } }
+    val episodeFocusRequesters = remember(visibleEpisodes.size) { List(visibleEpisodes.size) { FocusRequester() } }
+
+    // 区间胶囊焦点停稳 220ms 后自动切换区间，兼顾快滑流畅度与零误触。
+    LaunchedEffect(visible, focusedRangeIndex, ranges.size) {
+        if (!visible || ranges.isEmpty()) return@LaunchedEffect
+        val target = focusedRangeIndex.coerceIn(ranges.indices)
+        if (target == selectedRangeIndex) return@LaunchedEffect
+        delay(220L)
+        selectedRangeIndex = target
+    }
+
+    // 切换区间时将分集栏重置至当前播放集（若在该区间）或首集。
+    var initializedForOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(visible, safeRangeIndex) {
+        if (!visible) {
+            initializedForOpen = false
+            return@LaunchedEffect
+        }
+        if (!initializedForOpen) return@LaunchedEffect
+        if (visibleEpisodes.isEmpty()) return@LaunchedEffect
+        val localTarget = if (safeQueueIndex in rangeStart until rangeEnd) {
+            (safeQueueIndex - rangeStart).coerceIn(visibleEpisodes.indices)
+        } else {
+            0
+        }
+        episodeRowState.scrollToItem(localTarget)
+    }
+
+    // 打开选集栏时直接定位到正在播放的集并居中聚焦，零冗余跳转。
+    LaunchedEffect(visible, request.queueIndex, list.size) {
+        if (!visible) return@LaunchedEffect
+        val targetRange = playerRangeIndexForEpisode(ranges, safeQueueIndex)
+        selectedRangeIndex = targetRange
+        focusedRangeIndex = targetRange
+        val start = ranges.getOrNull(targetRange)?.startIndex ?: 0
+        val end = ranges.getOrNull(targetRange)?.endExclusive ?: list.size
+        val localTarget = (safeQueueIndex - start).coerceIn(0, (end - start - 1).coerceAtLeast(0))
+        if (ranges.isNotEmpty()) {
+            rangeRowState.scrollToItem(targetRange)
+        }
+        if (end > start) {
+            episodeRowState.scrollToItem(localTarget)
+            androidx.compose.runtime.withFrameNanos { }
+            val layoutInfo = episodeRowState.layoutInfo
+            val item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == localTarget }
+            if (item != null) {
+                val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+                val itemCenter = item.offset + item.size / 2
+                val delta = itemCenter - viewportCenter
+                if (delta != 0) episodeRowState.scrollBy(delta.toFloat())
+            }
+            androidx.compose.runtime.withFrameNanos { }
+            val focused = episodeFocusRequesters.getOrNull(localTarget)?.let { req ->
+                runCatching { req.requestFocus(); true }.getOrDefault(false)
+            } ?: false
+            if (!focused) {
+                androidx.compose.runtime.withFrameNanos { }
+                episodeFocusRequesters.getOrNull(localTarget)?.let { runCatching { it.requestFocus() } }
+            }
+        } else {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { fallbackFocus.requestFocus() }
+        }
+        initializedForOpen = true
+    }
+
+    val currentEp = list.getOrNull(safeQueueIndex)
+    val currentSummary = currentEp?.let {
+        val (eyebrow, title) = formatPlayerEpisodeCardMeta(it, safeQueueIndex, isPart)
+        if (title == eyebrow) eyebrow else "$eyebrow · $title"
+    }.orEmpty()
+
+    val reduceMotion = rememberReduceMotion()
+    AnimatedVisibility(
+        visible = visible,
+        enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(180)),
+        exit = if (reduceMotion) ExitTransition.None else fadeOut(tween(150)),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = false },
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = if (reduceMotion) EnterTransition.None else slideInVertically(tween(220)) { it / 2 } + fadeIn(tween(160)),
+                exit = if (reduceMotion) ExitTransition.None else slideOutVertically(tween(170)) { it / 2 } + fadeOut(tween(120)),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color(0xCC07090F),
+                                    Color(0xF507090F),
+                                ),
+                            ),
+                        )
+                        .onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.key == Key.Back || keyEvent.key == Key.Escape) {
+                                if (keyEvent.type == KeyEventType.KeyUp) onDismiss()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                        .padding(top = 40.dp, bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 36.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = if (isPart) "选段" else "选集",
+                                color = Color.White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (isPart) "共 ${list.size} 段" else "共 ${list.size} 集",
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 12.5.sp,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                            )
+                        }
+                        if (currentSummary.isNotBlank()) {
+                            Text(
+                                text = "正在播放 · $currentSummary",
+                                color = Color(0xFF4DD0E1),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 420.dp),
+                            )
+                        }
+                    }
+
+                    if (ranges.isNotEmpty()) {
+                        LazyRow(
+                            state = rangeRowState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusProperties {
+                                    enter = {
+                                        if (rangeRowState.layoutInfo.visibleItemsInfo.any { it.index == safeRangeIndex }) {
+                                            rangeFocusRequesters.getOrNull(safeRangeIndex) ?: FocusRequester.Default
+                                        } else {
+                                            FocusRequester.Default
+                                        }
+                                    }
+                                }
+                                .focusGroup(),
+                            contentPadding = PaddingValues(horizontal = 36.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            itemsIndexed(ranges, key = { _, r -> "${r.startIndex}_${r.label}" }) { idx, range ->
+                                TvBottomShelfRangePill(
+                                    label = range.label,
+                                    selected = idx == safeRangeIndex,
+                                    modifier = Modifier
+                                        .focusRequester(rangeFocusRequesters[idx])
+                                        .focusProperties {
+                                            if (idx == 0) left = FocusRequester.Cancel
+                                            if (idx == ranges.lastIndex) right = FocusRequester.Cancel
+                                            up = FocusRequester.Cancel
+                                        },
+                                    onFocused = { focusedRangeIndex = idx },
+                                    onClick = {
+                                        focusedRangeIndex = idx
+                                        selectedRangeIndex = idx
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    if (visibleEpisodes.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(140.dp)
+                                .focusRequester(fallbackFocus)
+                                .focusable(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("暂无可切换分集", color = Color.White.copy(alpha = 0.65f), fontSize = 14.sp)
+                        }
+                    } else {
+                        LazyRow(
+                            state = episodeRowState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusProperties {
+                                    enter = {
+                                        val preferredLocal = if (safeQueueIndex in rangeStart until rangeEnd) {
+                                            (safeQueueIndex - rangeStart).coerceIn(visibleEpisodes.indices)
+                                        } else {
+                                            0
+                                        }
+                                        if (episodeRowState.layoutInfo.visibleItemsInfo.any { it.index == preferredLocal }) {
+                                            episodeFocusRequesters.getOrNull(preferredLocal) ?: FocusRequester.Default
+                                        } else {
+                                            FocusRequester.Default
+                                        }
+                                    }
+                                }
+                                .focusGroup(),
+                            contentPadding = PaddingValues(horizontal = 36.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            itemsIndexed(
+                                visibleEpisodes,
+                                key = { localIdx, ep -> "${rangeStart + localIdx}_${ep.itemId.ifBlank { ep.title }}" },
+                            ) { localIdx, ep ->
+                                val globalIdx = rangeStart + localIdx
+                                val isCurrent = globalIdx == safeQueueIndex
+                                val (eyebrow, cleanTitle) = formatPlayerEpisodeCardMeta(ep, globalIdx, isPart)
+                                val epDurMs = when {
+                                    isCurrent && durationMs > 0L -> durationMs
+                                    ep.episodeDurationMs > 0L -> ep.episodeDurationMs
+                                    (ep.partDurationMs ?: 0L) > 0L -> ep.partDurationMs ?: 0L
+                                    else -> 0L
+                                }
+                                val progressFraction = when {
+                                    isCurrent && durationMs > 0L -> (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0.03f, 1f)
+                                    ep.resumePositionMs > 0L && epDurMs > 0L -> (ep.resumePositionMs.toFloat() / epDurMs.toFloat()).coerceIn(0.03f, 1f)
+                                    else -> null
+                                }
+                                val stillBandText = when {
+                                    isCurrent && positionMs > 0L -> "看到 ${formatDurationMs(positionMs)}"
+                                    ep.resumePositionMs > 0L -> "看到 ${formatDurationMs(ep.resumePositionMs)}"
+                                    epDurMs >= 60_000L -> "${(epDurMs / 60_000L).coerceAtLeast(1L)} 分钟"
+                                    epDurMs > 0L -> formatDurationMs(epDurMs)
+                                    else -> ""
+                                }
+                                TvBottomShelfEpisodeCard(
+                                    eyebrow = eyebrow,
+                                    title = cleanTitle,
+                                    imageUrl = ep.artworkUrl,
+                                    stillBandText = stillBandText,
+                                    isCurrent = isCurrent,
+                                    progressFraction = progressFraction,
+                                    modifier = Modifier
+                                        .focusRequester(episodeFocusRequesters[localIdx])
+                                        .focusProperties {
+                                            if (localIdx == 0) left = FocusRequester.Cancel
+                                            if (localIdx == visibleEpisodes.lastIndex) right = FocusRequester.Cancel
+                                            down = FocusRequester.Cancel
+                                            if (ranges.isEmpty()) up = FocusRequester.Cancel
+                                        },
+                                    onClick = { onSelectEpisode(globalIdx) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 底部选集栏的 20 集区间光学胶囊按钮。 */
+@Composable
+private fun TvBottomShelfRangePill(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onFocused: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val reduceMotion = rememberReduceMotion()
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused && !reduceMotion) 1.06f else 1f,
+        animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "player_range_pill_scale",
+    )
+    val bgColor = when {
+        focused -> Color.White
+        selected -> Color.White.copy(alpha = 0.20f)
+        else -> Color.White.copy(alpha = 0.08f)
+    }
+    val fgColor = when {
+        focused -> Color(0xFF0A0D14)
+        selected -> Color.White
+        else -> Color.White.copy(alpha = 0.76f)
+    }
+    val borderColor = when {
+        focused -> Color.White
+        selected -> Color.White.copy(alpha = 0.42f)
+        else -> Color.White.copy(alpha = 0.14f)
+    }
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .clip(CircleShape)
+            .background(bgColor)
+            .border(1.2.dp, borderColor, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = fgColor,
+            fontSize = 12.5.sp,
+            fontWeight = if (focused || selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 底部选集栏的 16:9 影院风剧照卡片：聚焦仅放大并描边剧照本身，文字保持清晰稳定。 */
+@Composable
+private fun TvBottomShelfEpisodeCard(
+    eyebrow: String,
+    title: String,
+    imageUrl: String?,
+    stillBandText: String,
+    isCurrent: Boolean,
+    progressFraction: Float?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val reduceMotion = rememberReduceMotion()
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused && !reduceMotion) 1.06f else 1f,
+        animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "player_ep_card_scale",
+    )
+    val stillShape = RoundedCornerShape(12.dp)
+    val borderColor = when {
+        focused -> Color.White
+        isCurrent -> Color(0xFF4DD0E1).copy(alpha = 0.85f)
+        else -> Color.White.copy(alpha = 0.14f)
+    }
+    Column(
+        modifier = modifier
+            .width(220.dp)
+            .zIndex(if (focused) 2f else 0f)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .shadow(if (focused) 16.dp else 4.dp, stillShape, clip = false)
+                .clip(stillShape)
+                .background(Color(0xFF151926))
+                .border(if (focused) 2.2.dp else 1.dp, borderColor, stillShape),
+        ) {
+            if (!imageUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = imageUrl,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.34f),
+                    modifier = Modifier.size(34.dp).align(Alignment.Center),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0xCC06080D)),
+                        ),
+                    ),
+            )
+            if (isCurrent) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(7.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xE60B111C))
+                        .border(1.dp, Color(0xFF4DD0E1).copy(alpha = 0.72f), CircleShape)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = Color(0xFF4DD0E1),
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = "正在播放",
+                        color = Color(0xFF4DD0E1),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            if (stillBandText.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 8.dp, bottom = if (progressFraction != null) 8.dp else 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = stillBandText,
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (progressFraction != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(Color.White.copy(alpha = 0.20f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progressFraction)
+                            .fillMaxHeight()
+                            .background(if (isCurrent) Color(0xFF4DD0E1) else Color.White),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = eyebrow,
+            color = when {
+                focused -> Color.White
+                isCurrent -> Color(0xFF4DD0E1)
+                else -> Color.White.copy(alpha = 0.68f)
+            },
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+        Text(
+            text = title,
+            color = if (focused || isCurrent) Color.White else Color.White.copy(alpha = 0.88f),
+            fontSize = 14.sp,
+            fontWeight = if (focused || isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+    }
+}
+
 /** 展示字幕选择、外挂字幕及样式调整入口。 */
 @Composable
 private fun VideoSubtitleRightDrawer(
     visible: Boolean,
+    showSettings: Boolean,
+    onShowSettingsChange: (Boolean) -> Unit,
     choices: List<ResolvedTrackChoice>,
     safePlayerInsets: WindowInsets,
     hint: String? = null,
@@ -6515,11 +7751,11 @@ private fun VideoSubtitleRightDrawer(
     onAddSubtitle: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val isTelevision = rememberIsTelevision()
     val disableChoice = choices.firstOrNull { it.isDisable }
     val trackChoices = choices.filterNot { it.isDisable }
-    var showSettings by remember { mutableStateOf(false) }
-    LaunchedEffect(visible) { if (!visible) showSettings = false }
-    BackHandler(enabled = visible && showSettings) { showSettings = false }
+    LaunchedEffect(visible) { if (!visible) onShowSettingsChange(false) }
+    BackHandler(enabled = !isTelevision && visible && showSettings) { onShowSettingsChange(false) }
     val listState = rememberLazyListState()
     val selectedTrackIdx = trackChoices.indexOfFirst { it.selected }
     LaunchedEffect(visible, selectedTrackIdx) {
@@ -6527,10 +7763,10 @@ private fun VideoSubtitleRightDrawer(
             listState.scrollToItem(selectedTrackIdx)
         }
     }
-    // 遥控器焦点：打开直落当前选中字幕或首项；进入设置落在「返回」，返回列表落在「字幕设置」入口。
+    // 遥控器焦点：打开直落当前选中字幕或首项；进入设置直落首个可操作控件，返回列表落回「字幕设置」入口。
     val initialSubFocus = remember { FocusRequester() }
     val settingsEntryFocus = remember { FocusRequester() }
-    val settingsBackFocus = remember { FocusRequester() }
+    val settingsPrimaryFocus = remember { FocusRequester() }
     var settingsOpenedOnce by remember { mutableStateOf(false) }
     LaunchedEffect(visible, showSettings) {
         if (!visible) {
@@ -6540,7 +7776,7 @@ private fun VideoSubtitleRightDrawer(
         if (showSettings) {
             settingsOpenedOnce = true
             androidx.compose.runtime.withFrameNanos { }
-            runCatching { settingsBackFocus.requestFocus() }
+            runCatching { settingsPrimaryFocus.requestFocus() }
         } else if (settingsOpenedOnce) {
             androidx.compose.runtime.withFrameNanos { }
             runCatching { settingsEntryFocus.requestFocus() }
@@ -6558,7 +7794,8 @@ private fun VideoSubtitleRightDrawer(
         safePlayerInsets = safePlayerInsets,
         onDismiss = onDismiss,
         widthOverride = 264.dp,
-        initialFocusRequester = if (showSettings) settingsBackFocus else initialSubFocus,
+        initialFocusRequester = if (showSettings) settingsPrimaryFocus else if (settingsOpenedOnce) settingsEntryFocus else initialSubFocus,
+        focusResetKey = showSettings,
     ) {
         if (showSettings) {
             SubtitleAdjustContent(
@@ -6567,11 +7804,12 @@ private fun VideoSubtitleRightDrawer(
                 supportsSubtitleDelay = supportsSubtitleDelay,
                 bitmapSubtitle = bitmapSubtitle,
                 assSubtitle = assSubtitle,
+                showBackRow = !isTelevision,
                 onScaleChange = onScaleChange,
                 onDelayChange = onDelayChange,
                 onReset = onReset,
-                onBack = { showSettings = false },
-                backFocusRequester = settingsBackFocus,
+                onBack = { onShowSettingsChange(false) },
+                firstFocusRequester = settingsPrimaryFocus,
             )
         } else {
         if (hint != null) {
@@ -6648,7 +7886,7 @@ private fun VideoSubtitleRightDrawer(
                 .border(1.dp, Color(0xFF4DD0E1).copy(alpha = 0.7f), RoundedCornerShape(11.dp))
                 .remoteFocusHighlight(RoundedCornerShape(11.dp))
                 .focusRequester(settingsEntryFocus)
-                .clickable { showSettings = true }
+                .clickable { onShowSettingsChange(true) }
                 .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -6727,40 +7965,51 @@ private fun SubtitleAdjustContent(
     supportsSubtitleDelay: Boolean = true,
     bitmapSubtitle: Boolean,
     assSubtitle: Boolean,
+    showBackRow: Boolean = true,
     onScaleChange: (Float) -> Unit,
     onDelayChange: (Float) -> Unit,
     onReset: () -> Unit,
     onBack: () -> Unit,
-    backFocusRequester: FocusRequester,
+    firstFocusRequester: FocusRequester,
 ) {
     val accent = Color(0xFF4DD0E1)
+    val showScaleControls = !bitmapSubtitle && !assSubtitle
+    val scaleMinusEnabled = subtitleScale > 0.80f
+    val scalePlusEnabled = subtitleScale < 1.60f
+    val focusOnBack = showBackRow
+    val focusOnScaleMinus = !focusOnBack && showScaleControls && scaleMinusEnabled
+    val focusOnScalePlus = !focusOnBack && showScaleControls && !scaleMinusEnabled && scalePlusEnabled
+    val focusOnDelayFirst = !focusOnBack && !focusOnScaleMinus && !focusOnScalePlus && supportsSubtitleDelay
+    val focusOnReset = !focusOnBack && !focusOnScaleMinus && !focusOnScalePlus && !focusOnDelayFirst
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(11.dp))
-                .background(Color.White.copy(alpha = 0.06f))
-                .remoteFocusHighlight(RoundedCornerShape(11.dp))
-                .focusRequester(backFocusRequester)
-                .clickable { onBack() }
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text("返回字幕列表", color = Color.White, fontSize = 14.sp)
+        if (showBackRow) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .remoteFocusHighlight(RoundedCornerShape(11.dp))
+                    .focusRequester(firstFocusRequester)
+                    .clickable { onBack() }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("返回字幕列表", color = Color.White, fontSize = 14.sp)
+            }
         }
 
         // ASS 与位图字幕都无法改字号，直接不显示字号区块，只保留时间差。
-        if (!bitmapSubtitle && !assSubtitle) {
+        if (showScaleControls) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -6782,7 +8031,8 @@ private fun SubtitleAdjustContent(
                 ) {
                     SubtitleStepButton(
                         label = "A-",
-                        enabled = subtitleScale > 0.80f,
+                        enabled = scaleMinusEnabled,
+                        modifier = if (focusOnScaleMinus) Modifier.focusRequester(firstFocusRequester) else Modifier,
                         onClick = { onScaleChange(subtitleScale - 0.05f) },
                     )
                     Box(
@@ -6801,7 +8051,8 @@ private fun SubtitleAdjustContent(
                     }
                     SubtitleStepButton(
                         label = "A+",
-                        enabled = subtitleScale < 1.60f,
+                        enabled = scalePlusEnabled,
+                        modifier = if (focusOnScalePlus) Modifier.focusRequester(firstFocusRequester) else Modifier,
                         onClick = { onScaleChange(subtitleScale + 0.05f) },
                     )
                 }
@@ -6838,7 +8089,11 @@ private fun SubtitleAdjustContent(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    SubtitleDelayChip("◀1s", enabled = true) { onDelayChange(subtitleDelaySeconds + 1f) }
+                    SubtitleDelayChip(
+                        label = "◀1s",
+                        enabled = true,
+                        modifier = if (focusOnDelayFirst) Modifier.focusRequester(firstFocusRequester) else Modifier,
+                    ) { onDelayChange(subtitleDelaySeconds + 1f) }
                     SubtitleDelayChip("◀0.1s", enabled = true) { onDelayChange(subtitleDelaySeconds + 0.1f) }
                     SubtitleDelayChip(
                         label = "归零",
@@ -6855,6 +8110,7 @@ private fun SubtitleAdjustContent(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (focusOnReset) Modifier.focusRequester(firstFocusRequester) else Modifier)
                 .clip(RoundedCornerShape(11.dp))
                 .background(Color.White.copy(alpha = 0.06f))
                 .remoteFocusHighlight(RoundedCornerShape(11.dp))
@@ -6880,9 +8136,14 @@ private fun SubtitleAdjustHint(text: String, warning: Boolean = false) {
 
 /** 按可用状态处理字幕设置的单步增减。 */
 @Composable
-private fun SubtitleStepButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+private fun SubtitleStepButton(
+    label: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(width = 44.dp, height = 34.dp)
             .clip(RoundedCornerShape(9.dp))
             .background(Color.White.copy(alpha = if (enabled) 0.08f else 0.03f))
@@ -6906,9 +8167,14 @@ private fun SubtitleStepButton(label: String, enabled: Boolean, onClick: () -> U
 
 /** 提供按预设时间步长调整字幕延迟的按钮。 */
 @Composable
-private fun RowScope.SubtitleDelayChip(label: String, enabled: Boolean, onClick: () -> Unit) {
+private fun RowScope.SubtitleDelayChip(
+    label: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .weight(1f)
             .clip(RoundedCornerShape(9.dp))
             .background(Color.White.copy(alpha = if (enabled) 0.08f else 0.03f))
@@ -7070,15 +8336,6 @@ private fun VideoSpeedRightDrawer(
     }
 }
 
-private enum class TvMoreDrawerPage {
-    Root,
-    DiscTitles,
-    Output,
-    SecondarySub,
-    Sources,
-    Quality,
-}
-
 /** TV 端同窗口「更多播放选项」右侧抽屉，替代系统 PopupWindow 下拉菜单以彻底消除遥控器焦点丢失。 */
 @Composable
 private fun VideoMoreRightDrawer(
@@ -7087,6 +8344,10 @@ private fun VideoMoreRightDrawer(
     danmakuPrefs: DanmakuPreferencesStore,
     menuOverlayVisible: Boolean,
     safePlayerInsets: WindowInsets,
+    seriesSkipKey: String?,
+    seriesSkipSettings: SeriesSkipSettings,
+    onUpdateSeriesSkip: ((SeriesSkipSettings) -> SeriesSkipSettings) -> Unit,
+    onClearSeriesSkip: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val request = controller.request
@@ -7094,15 +8355,21 @@ private fun VideoMoreRightDrawer(
     val session = controller.session
     val prefs = controller.playbackPrefs
     val engine = session.mpvEngineHolder
-    var page by remember(request.url) { mutableStateOf(TvMoreDrawerPage.Root) }
+    val page = ui.moreDrawerPage
     var delayMs by remember(engine) { mutableIntStateOf(engine?.audioDelayMs ?: 0) }
     val firstItemFocus = remember { FocusRequester() }
-    LaunchedEffect(visible) {
-        if (!visible) page = TvMoreDrawerPage.Root
+    val rootListState = rememberLazyListState()
+    val disc = request.blurayMainPlayback
+    var discTitles by remember(disc) { mutableStateOf<List<Pair<Int, Long>>?>(null) }
+    LaunchedEffect(page, disc) {
+        if (page == TvMoreDrawerPage.DiscTitles) {
+            discTitles = runCatching { disc?.titles().orEmpty() }.getOrDefault(emptyList())
+        }
     }
-    BackHandler(enabled = visible && page != TvMoreDrawerPage.Root) {
-        page = if (page == TvMoreDrawerPage.SecondarySub) TvMoreDrawerPage.Output else TvMoreDrawerPage.Root
-        ui.bumpInteraction()
+    LaunchedEffect(request.url) {
+        ui.moreDrawerPage = TvMoreDrawerPage.Root
+        ui.returnToMoreOnSheetBack = false
+        ui.moreReturnFocusKey = null
     }
     val drawerTitle = when (page) {
         TvMoreDrawerPage.Root -> "更多播放选项"
@@ -7111,11 +8378,59 @@ private fun VideoMoreRightDrawer(
         TvMoreDrawerPage.SecondarySub -> "选择第二字幕"
         TvMoreDrawerPage.Sources -> "播放版本"
         TvMoreDrawerPage.Quality -> "Emby 画质"
+        TvMoreDrawerPage.SkipIntroOutro -> "片头片尾跳过"
     }
     val resizeModeLabel = VIDEO_RESIZE_MODES.getOrElse(ui.resizeModeIndex) { VIDEO_RESIZE_MODES[0] }
     val speedLabel = controller.speeds.getOrNull(controller.speedIndex)?.let { "${it}x" } ?: "1.0x"
-    val disc = request.blurayMainPlayback
     val routeSummary = if (request.server.isNotBlank()) formatPlaybackRouteSummary(session.currentRouteKind) else null
+
+    val hasDiscMenu = disc?.menuSource != null
+    val hasBackDiscMenu = !hasDiscMenu && request.blurayMenuSessionId.isNotBlank() && !request.blurayMenuMode
+    val hasDiscTitles = disc != null && request.isSessionBound && request.server.isNotEmpty() && request.itemId.isNotEmpty()
+    val hasSources = controller.ownsPlayer && controller.repository != null &&
+        !request.isAudio && request.partGroupId == null &&
+        session.availableMediaSources.size > 1
+    val hasQuality = controller.ownsPlayer && controller.repository != null && session.supportsEmbyQuality &&
+        session.currentRouteKind in setOf(request.activeRouteKind, "emby_hls")
+    val hasOutput = !request.blurayMenuMode && !menuOverlayVisible
+    val hasSkipIntroOutro = seriesSkipKey != null && !request.blurayMenuMode && !menuOverlayVisible
+    val hasChapters = request.navigationChapters.isNotEmpty()
+    val hasInfo = controller.playbackPrefs.infoMenuEnabled
+    val hasDanmaku = request.danmakuEnabled
+    val rootKeys = buildList {
+        if (hasDiscMenu) add("disc_menu")
+        if (hasBackDiscMenu) add("back_disc_menu")
+        if (hasDiscTitles) add("disc_titles")
+        if (hasSources) add("sources")
+        if (hasQuality) add("quality")
+        if (hasOutput) add("output")
+        add("speed")
+        add("resize")
+        if (hasSkipIntroOutro) add("skip_intro_outro")
+        if (hasChapters) add("chapters")
+        if (hasInfo) add("info")
+        if (hasDanmaku) {
+            add("danmaku_toggle")
+            add("danmaku_settings")
+            add("danmaku_match")
+        }
+        if (controller.hasPrevVideoEpisode) add("prev_ep")
+        if (controller.hasNextVideoEpisode) add("next_ep")
+        add("diag")
+    }
+    val rootFocusTargetKey = ui.moreReturnFocusKey?.takeIf { it in rootKeys } ?: rootKeys.firstOrNull()
+    val rootFocusIndex = rootFocusTargetKey?.let { rootKeys.indexOf(it) } ?: -1
+    LaunchedEffect(visible, page, rootFocusIndex) {
+        if (visible && page == TvMoreDrawerPage.Root && rootFocusIndex > 3) {
+            rootListState.scrollToItem(rootFocusIndex)
+        }
+    }
+
+    val pageHasFocusableItem = when (page) {
+        TvMoreDrawerPage.DiscTitles -> !discTitles.isNullOrEmpty()
+        TvMoreDrawerPage.Sources -> session.availableMediaSources.isNotEmpty()
+        else -> true
+    }
 
     /** 构建同窗口抽屉中的可聚焦操作行。 */
     @Composable
@@ -7182,131 +8497,143 @@ private fun VideoMoreRightDrawer(
         safePlayerInsets = safePlayerInsets,
         onDismiss = onDismiss,
         widthOverride = 296.dp,
-        initialFocusRequester = firstItemFocus,
-        focusResetKey = page,
+        initialFocusRequester = if (pageHasFocusableItem) firstItemFocus else null,
+        focusResetKey = Triple(page, discTitles?.size ?: -1, rootFocusTargetKey),
     ) {
         when (page) {
             TvMoreDrawerPage.Root -> {
-                var firstAssigned = false
-                fun claimFirst(): Boolean {
-                    if (firstAssigned) return false
-                    firstAssigned = true
-                    return true
-                }
                 LazyColumn(
+                    state = rootListState,
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (disc?.menuSource != null) {
-                        val isFirst = claimFirst()
+                    if (hasDiscMenu) {
                         item(key = "disc_menu") {
-                            DrawerActionRow("蓝光菜单", Icons.Rounded.Menu, focusFirst = isFirst) {
+                            DrawerActionRow("蓝光菜单", Icons.Rounded.Menu, focusFirst = rootFocusTargetKey == "disc_menu") {
                                 onDismiss()
                                 controller.openDiscMenu()
                             }
                         }
-                    } else if (request.blurayMenuSessionId.isNotBlank() && !request.blurayMenuMode) {
-                        val isFirst = claimFirst()
+                    } else if (hasBackDiscMenu) {
                         item(key = "back_disc_menu") {
-                            DrawerActionRow("返回蓝光菜单", Icons.Rounded.Menu, focusFirst = isFirst) {
+                            DrawerActionRow("返回蓝光菜单", Icons.Rounded.Menu, focusFirst = rootFocusTargetKey == "back_disc_menu") {
                                 onDismiss()
                                 BlurayPlaybackSessions.get(request.blurayMenuSessionId)?.engine?.sendKey(BlurayKey.ROOT_MENU)
                             }
                         }
                     }
-                    if (disc != null && request.isSessionBound && request.server.isNotEmpty() && request.itemId.isNotEmpty()) {
-                        val isFirst = claimFirst()
+                    if (hasDiscTitles) {
                         item(key = "disc_titles") {
                             DrawerActionRow(
                                 label = "原盘标题",
                                 icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                                trailingText = "%05d.mpls".format(disc.playlist),
-                                focusFirst = isFirst,
+                                trailingText = "%05d.mpls".format(disc?.playlist ?: 0),
+                                focusFirst = rootFocusTargetKey == "disc_titles",
                             ) {
-                                page = TvMoreDrawerPage.DiscTitles
+                                ui.moreReturnFocusKey = "disc_titles"
+                                ui.moreDrawerPage = TvMoreDrawerPage.DiscTitles
                                 ui.bumpInteraction()
                             }
                         }
                     }
-                    if (controller.ownsPlayer && controller.repository != null &&
-                        !request.isAudio && request.partGroupId == null &&
-                        session.availableMediaSources.size > 1
-                    ) {
-                        val isFirst = claimFirst()
+                    if (hasSources) {
                         item(key = "sources") {
-                            DrawerActionRow("播放版本", Icons.Rounded.Tune, focusFirst = isFirst) {
-                                page = TvMoreDrawerPage.Sources
+                            DrawerActionRow("播放版本", Icons.Rounded.Tune, focusFirst = rootFocusTargetKey == "sources") {
+                                ui.moreReturnFocusKey = "sources"
+                                ui.moreDrawerPage = TvMoreDrawerPage.Sources
                                 ui.bumpInteraction()
                             }
                         }
                     }
-                    if (controller.ownsPlayer && controller.repository != null && session.supportsEmbyQuality &&
-                        session.currentRouteKind in setOf(request.activeRouteKind, "emby_hls")
-                    ) {
-                        val isFirst = claimFirst()
+                    if (hasQuality) {
                         item(key = "quality") {
                             DrawerActionRow(
                                 label = "Emby 画质",
                                 icon = Icons.Rounded.Tune,
                                 trailingText = session.embyQuality.label,
-                                focusFirst = isFirst,
+                                focusFirst = rootFocusTargetKey == "quality",
                             ) {
-                                page = TvMoreDrawerPage.Quality
+                                ui.moreReturnFocusKey = "quality"
+                                ui.moreDrawerPage = TvMoreDrawerPage.Quality
                                 ui.bumpInteraction()
                             }
                         }
                     }
-                    if (!request.blurayMenuMode && !menuOverlayVisible) {
-                        val isFirst = claimFirst()
+                    if (hasOutput) {
                         item(key = "output") {
                             val activeEngine = if (engine?.engineName == "exo") "Exo" else "MPV"
                             DrawerActionRow(
                                 label = "音画输出与双字幕",
                                 icon = Icons.Rounded.Tune,
                                 trailingText = activeEngine,
-                                focusFirst = isFirst,
+                                focusFirst = rootFocusTargetKey == "output",
                             ) {
                                 delayMs = engine?.audioDelayMs ?: 0
-                                page = TvMoreDrawerPage.Output
+                                ui.moreReturnFocusKey = "output"
+                                ui.moreDrawerPage = TvMoreDrawerPage.Output
                                 ui.bumpInteraction()
                             }
                         }
                     }
-                    val speedFirst = claimFirst()
                     item(key = "speed") {
-                        DrawerActionRow("倍速", Icons.Rounded.Speed, trailingText = speedLabel, focusFirst = speedFirst) {
+                        DrawerActionRow("倍速", Icons.Rounded.Speed, trailingText = speedLabel, focusFirst = rootFocusTargetKey == "speed") {
+                            ui.moreReturnFocusKey = "speed"
+                            ui.returnToMoreOnSheetBack = true
                             ui.showTopMoreMenu = false
                             ui.showSpeedSheet = true
                             ui.bumpInteraction()
                         }
                     }
                     item(key = "resize") {
-                        DrawerActionRow("画面比例", videoResizeModeIcon(ui.resizeModeIndex), trailingText = resizeModeLabel) {
+                        DrawerActionRow("画面比例", videoResizeModeIcon(ui.resizeModeIndex), trailingText = resizeModeLabel, focusFirst = rootFocusTargetKey == "resize") {
                             onDismiss()
                             cycleVideoResizeMode(controller)
                         }
                     }
-                    if (request.navigationChapters.isNotEmpty()) {
+                    if (hasSkipIntroOutro) {
+                        val skipSummary = buildList {
+                            if (seriesSkipSettings.hasCustomIntro) add("头 ${formatDurationMs(seriesSkipSettings.introEndSec * 1_000L)}")
+                            if (seriesSkipSettings.hasCustomOutro) add("尾 ${formatDurationMs(seriesSkipSettings.outroRemainingSec * 1_000L)}")
+                            if (seriesSkipSettings.autoSkipIntro || seriesSkipSettings.autoSkipOutro) add("自动")
+                        }.joinToString(" · ").ifBlank { "章节" }
+                        item(key = "skip_intro_outro") {
+                            DrawerActionRow(
+                                label = "片头片尾跳过",
+                                icon = Icons.Rounded.SkipNext,
+                                trailingText = skipSummary,
+                                focusFirst = rootFocusTargetKey == "skip_intro_outro",
+                            ) {
+                                ui.moreReturnFocusKey = "skip_intro_outro"
+                                ui.moreDrawerPage = TvMoreDrawerPage.SkipIntroOutro
+                                ui.bumpInteraction()
+                            }
+                        }
+                    }
+                    if (hasChapters) {
                         item(key = "chapters") {
-                            DrawerActionRow("章节", Icons.AutoMirrored.Rounded.FormatListBulleted) {
+                            DrawerActionRow("章节", Icons.AutoMirrored.Rounded.FormatListBulleted, focusFirst = rootFocusTargetKey == "chapters") {
+                                ui.moreReturnFocusKey = "chapters"
+                                ui.returnToMoreOnSheetBack = true
                                 ui.showTopMoreMenu = false
                                 ui.showChapterSheet = true
                                 ui.bumpInteraction()
                             }
                         }
                     }
-                    if (controller.playbackPrefs.infoMenuEnabled) {
+                    if (hasInfo) {
                         item(key = "info") {
-                            DrawerActionRow("播放信息", Icons.Outlined.Info) {
+                            DrawerActionRow("播放信息", Icons.Outlined.Info, focusFirst = rootFocusTargetKey == "info") {
+                                ui.moreReturnFocusKey = "info"
+                                ui.returnToMoreOnSheetBack = true
                                 ui.showTopMoreMenu = false
                                 ui.showPlaybackInfo = true
                                 ui.bumpInteraction()
                             }
                         }
                     }
-                    if (request.danmakuEnabled) {
+                    if (hasDanmaku) {
                         item(key = "danmaku_toggle") {
-                            DrawerActionRow(if (ui.danmakuVisible) "关闭弹幕" else "开启弹幕", Icons.Rounded.Comment) {
+                            DrawerActionRow(if (ui.danmakuVisible) "关闭弹幕" else "开启弹幕", Icons.Rounded.Comment, focusFirst = rootFocusTargetKey == "danmaku_toggle") {
                                 val enabled = !danmakuPrefs.enabled
                                 danmakuPrefs.updateEnabled(enabled)
                                 ui.danmakuVisible = enabled
@@ -7315,14 +8642,18 @@ private fun VideoMoreRightDrawer(
                             }
                         }
                         item(key = "danmaku_settings") {
-                            DrawerActionRow("弹幕设置", Icons.Rounded.Tune) {
+                            DrawerActionRow("弹幕设置", Icons.Rounded.Tune, focusFirst = rootFocusTargetKey == "danmaku_settings") {
+                                ui.moreReturnFocusKey = "danmaku_settings"
+                                ui.returnToMoreOnSheetBack = true
                                 ui.showTopMoreMenu = false
                                 ui.showDanmakuSettingsSheet = true
                                 ui.bumpInteraction()
                             }
                         }
                         item(key = "danmaku_match") {
-                            DrawerActionRow("更换弹幕匹配", Icons.Rounded.Search) {
+                            DrawerActionRow("更换弹幕匹配", Icons.Rounded.Search, focusFirst = rootFocusTargetKey == "danmaku_match") {
+                                ui.moreReturnFocusKey = "danmaku_match"
+                                ui.returnToMoreOnSheetBack = true
                                 ui.showTopMoreMenu = false
                                 ui.showDanmakuMatchSheet = true
                                 ui.bumpInteraction()
@@ -7331,7 +8662,7 @@ private fun VideoMoreRightDrawer(
                     }
                     if (controller.hasPrevVideoEpisode) {
                         item(key = "prev_ep") {
-                            DrawerActionRow("上一集", Icons.Rounded.SkipPrevious) {
+                            DrawerActionRow("上一集", Icons.Rounded.SkipPrevious, focusFirst = rootFocusTargetKey == "prev_ep") {
                                 onDismiss()
                                 controller.switchVideoEpisode(request.queueIndex - 1)
                             }
@@ -7339,7 +8670,7 @@ private fun VideoMoreRightDrawer(
                     }
                     if (controller.hasNextVideoEpisode) {
                         item(key = "next_ep") {
-                            DrawerActionRow("下一集", Icons.Rounded.SkipNext) {
+                            DrawerActionRow("下一集", Icons.Rounded.SkipNext, focusFirst = rootFocusTargetKey == "next_ep") {
                                 onDismiss()
                                 controller.switchVideoEpisode(request.queueIndex + 1)
                             }
@@ -7363,15 +8694,9 @@ private fun VideoMoreRightDrawer(
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    item(key = "back") {
-                        DrawerActionRow("返回上级", Icons.AutoMirrored.Rounded.ArrowBack, focusFirst = true) {
-                            page = TvMoreDrawerPage.Root
-                            ui.bumpInteraction()
-                        }
-                    }
                     item(key = "kernel") {
                         val activeName = if (engine?.engineName == "exo") "ExoPlayer（硬件直出）" else "MPV（全能特效）"
-                        DrawerActionRow("播放内核", Icons.Rounded.Tune, trailingText = activeName) {
+                        DrawerActionRow("播放内核", Icons.Rounded.Tune, trailingText = activeName, focusFirst = true) {
                             val next = if (engine?.engineName == "exo") "mpv" else "exo"
                             prefs.updatePlayerEngine(next)
                             session.engineResumeMs = controller.activeCurrentPositionMs()
@@ -7440,7 +8765,7 @@ private fun VideoMoreRightDrawer(
                     ) {
                         item(key = "secondary_sub") {
                             DrawerActionRow("选择第二字幕", Icons.Rounded.ClosedCaption) {
-                                page = TvMoreDrawerPage.SecondarySub
+                                ui.moreDrawerPage = TvMoreDrawerPage.SecondarySub
                                 ui.bumpInteraction()
                             }
                         }
@@ -7461,16 +8786,10 @@ private fun VideoMoreRightDrawer(
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    item(key = "back") {
-                        DrawerActionRow("返回上级", Icons.AutoMirrored.Rounded.ArrowBack, focusFirst = true) {
-                            page = TvMoreDrawerPage.Output
-                            ui.bumpInteraction()
-                        }
-                    }
                     item(key = "disable_secondary") {
-                        DrawerActionRow("关闭第二字幕", selected = secondary == null) {
+                        DrawerActionRow("关闭第二字幕", selected = secondary == null, focusFirst = true) {
                             engine?.selectSecondarySubtitle(null)
-                            page = TvMoreDrawerPage.Output
+                            ui.moreDrawerPage = TvMoreDrawerPage.Output
                             ui.bumpInteraction()
                         }
                     }
@@ -7494,19 +8813,150 @@ private fun VideoMoreRightDrawer(
                 }
             }
 
-            TvMoreDrawerPage.DiscTitles -> {
-                var choices by remember(disc) { mutableStateOf<List<Pair<Int, Long>>?>(null) }
-                LaunchedEffect(disc) { choices = runCatching { disc?.titles().orEmpty() }.getOrDefault(emptyList()) }
+            TvMoreDrawerPage.SkipIntroOutro -> {
+                val introLabel = if (seriesSkipSettings.hasCustomIntro) {
+                    formatDurationMs(seriesSkipSettings.introEndSec * 1_000L)
+                } else {
+                    "未设定"
+                }
+                val outroLabel = if (seriesSkipSettings.hasCustomOutro) {
+                    "剩 ${formatDurationMs(seriesSkipSettings.outroRemainingSec * 1_000L)}"
+                } else {
+                    "未设定"
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    item(key = "back") {
-                        DrawerActionRow("返回上级", Icons.AutoMirrored.Rounded.ArrowBack, focusFirst = true) {
-                            page = TvMoreDrawerPage.Root
+                    item(key = "skip_hint") {
+                        val sourceHint = if (seriesSkipSettings.hasCustomIntro || seriesSkipSettings.hasCustomOutro) {
+                            "本剧已设：片头 $introLabel · 片尾 $outroLabel"
+                        } else {
+                            "未设自定义时长，自动按章节识别跳过"
+                        }
+                        Text(
+                            text = sourceHint,
+                            color = Color.White.copy(alpha = 0.68f),
+                            fontSize = 12.5.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                    }
+                    item(key = "set_intro_now") {
+                        DrawerActionRow(
+                            label = "将当前位置设为片头终点",
+                            trailingText = introLabel,
+                            focusFirst = true,
+                        ) {
+                            val sec = (controller.activeCurrentPositionMs() / 1_000L).toInt()
+                            if (sec in SeriesSkipSettings.MIN_CUSTOM_INTRO_SEC..SeriesSkipSettings.MAX_CUSTOM_SKIP_SEC) {
+                                onUpdateSeriesSkip { it.copy(introEndSec = sec) }
+                                ui.hudMessage = "已将片头终点设为 ${formatDurationMs(sec * 1_000L)}"
+                            } else {
+                                ui.hudMessage = "请先播放至片头结束处（5 秒至 10 分钟内）"
+                            }
                             ui.bumpInteraction()
                         }
                     }
+                    item(key = "intro_plus") {
+                        DrawerActionRow("片头终点 +10 秒", trailingText = introLabel) {
+                            onUpdateSeriesSkip { cur ->
+                                val base = if (cur.hasCustomIntro) cur.introEndSec else 80
+                                cur.copy(introEndSec = (base + 10).coerceAtMost(SeriesSkipSettings.MAX_CUSTOM_SKIP_SEC))
+                            }
+                            ui.bumpInteraction()
+                        }
+                    }
+                    if (seriesSkipSettings.hasCustomIntro) {
+                        item(key = "intro_minus") {
+                            DrawerActionRow("片头终点 -10 秒", trailingText = introLabel) {
+                                val willRemove = seriesSkipSettings.introEndSec - 10 < SeriesSkipSettings.MIN_CUSTOM_INTRO_SEC
+                                if (willRemove) runCatching { firstItemFocus.requestFocus() }
+                                onUpdateSeriesSkip { cur ->
+                                    val next = cur.introEndSec - 10
+                                    cur.copy(introEndSec = if (next < SeriesSkipSettings.MIN_CUSTOM_INTRO_SEC) 0 else next)
+                                }
+                                ui.bumpInteraction()
+                            }
+                        }
+                    }
+                    item(key = "set_outro_now") {
+                        DrawerActionRow(
+                            label = "将当前位置设为片尾起点",
+                            trailingText = outroLabel,
+                        ) {
+                            val durMs = controller.activeDurationMs()
+                            val posMs = controller.activeCurrentPositionMs()
+                            val remSec = ((durMs - posMs) / 1_000L).toInt()
+                            if (durMs > 20_000L && posMs > durMs / 2L &&
+                                remSec in SeriesSkipSettings.MIN_CUSTOM_OUTRO_SEC..SeriesSkipSettings.MAX_CUSTOM_SKIP_SEC
+                            ) {
+                                onUpdateSeriesSkip { it.copy(outroRemainingSec = remSec) }
+                                ui.hudMessage = "已将片尾设为结尾前 ${formatDurationMs(remSec * 1_000L)}"
+                            } else {
+                                ui.hudMessage = "请先播放至后半段片尾开始处（距结尾 10 分钟内）"
+                            }
+                            ui.bumpInteraction()
+                        }
+                    }
+                    item(key = "outro_plus") {
+                        DrawerActionRow("片尾时长 +10 秒", trailingText = outroLabel) {
+                            onUpdateSeriesSkip { cur ->
+                                val base = if (cur.hasCustomOutro) cur.outroRemainingSec else 110
+                                cur.copy(outroRemainingSec = (base + 10).coerceAtMost(SeriesSkipSettings.MAX_CUSTOM_SKIP_SEC))
+                            }
+                            ui.bumpInteraction()
+                        }
+                    }
+                    if (seriesSkipSettings.hasCustomOutro) {
+                        item(key = "outro_minus") {
+                            DrawerActionRow("片尾时长 -10 秒", trailingText = outroLabel) {
+                                val willRemove = seriesSkipSettings.outroRemainingSec - 10 < SeriesSkipSettings.MIN_CUSTOM_OUTRO_SEC
+                                if (willRemove) runCatching { firstItemFocus.requestFocus() }
+                                onUpdateSeriesSkip { cur ->
+                                    val next = cur.outroRemainingSec - 10
+                                    cur.copy(outroRemainingSec = if (next < SeriesSkipSettings.MIN_CUSTOM_OUTRO_SEC) 0 else next)
+                                }
+                                ui.bumpInteraction()
+                            }
+                        }
+                    }
+                    item(key = "auto_skip_intro") {
+                        DrawerActionRow(
+                            label = "自动跳过片头",
+                            trailingText = if (seriesSkipSettings.autoSkipIntro) "开" else "关",
+                        ) {
+                            onUpdateSeriesSkip { it.copy(autoSkipIntro = !it.autoSkipIntro) }
+                            ui.bumpInteraction()
+                        }
+                    }
+                    item(key = "auto_skip_outro") {
+                        DrawerActionRow(
+                            label = "自动跳过片尾（切下一集）",
+                            trailingText = if (seriesSkipSettings.autoSkipOutro) "开" else "关",
+                        ) {
+                            onUpdateSeriesSkip { it.copy(autoSkipOutro = !it.autoSkipOutro) }
+                            ui.bumpInteraction()
+                        }
+                    }
+                    if (seriesSkipSettings.hasAnyCustom) {
+                        item(key = "clear_skip") {
+                            DrawerActionRow("清除本剧跳过设置") {
+                                runCatching { firstItemFocus.requestFocus() }
+                                onClearSeriesSkip()
+                                ui.bumpInteraction()
+                            }
+                        }
+                    }
+                }
+            }
+
+            TvMoreDrawerPage.DiscTitles -> {
+                val choices = discTitles
+                val selectedIdx = choices?.indexOfFirst { it.first == disc?.playlist }?.takeIf { it >= 0 } ?: 0
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     if (choices.isNullOrEmpty()) {
                         item(key = "disc_loading") {
                             Text(
@@ -7517,9 +8967,9 @@ private fun VideoMoreRightDrawer(
                             )
                         }
                     } else {
-                        itemsIndexed(choices.orEmpty()) { _, (id, duration) ->
+                        itemsIndexed(choices) { idx, (id, duration) ->
                             val name = "%05d.mpls · %s".format(id, formatDurationMs(duration))
-                            DrawerActionRow(name, selected = disc?.playlist == id) {
+                            DrawerActionRow(name, selected = disc?.playlist == id, focusFirst = idx == selectedIdx) {
                                 onDismiss()
                                 if (disc != null && disc.playlist != id) {
                                     controller.switchToRequest(request.forDiscPlaylist(id))
@@ -7531,16 +8981,11 @@ private fun VideoMoreRightDrawer(
             }
 
             TvMoreDrawerPage.Sources -> {
+                val selectedIdx = session.availableMediaSources.indexOfFirst { it.id == request.mediaSourceId }.takeIf { it >= 0 } ?: 0
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    item(key = "back") {
-                        DrawerActionRow("返回上级", Icons.AutoMirrored.Rounded.ArrowBack, focusFirst = true) {
-                            page = TvMoreDrawerPage.Root
-                            ui.bumpInteraction()
-                        }
-                    }
                     itemsIndexed(session.availableMediaSources) { index, source ->
                         val video = source.streams.firstOrNull { it.type.equals("video", true) }
                         val specParts = listOfNotNull(
@@ -7561,7 +9006,7 @@ private fun VideoMoreRightDrawer(
                         } else {
                             specParts.joinToString(" · ").ifBlank { source.name.ifBlank { "版本 ${index + 1}" } }
                         }
-                        DrawerActionRow(title, selected = source.id == request.mediaSourceId) {
+                        DrawerActionRow(title, selected = source.id == request.mediaSourceId, focusFirst = index == selectedIdx) {
                             onDismiss()
                             controller.switchMediaSource(source)
                         }
@@ -7574,14 +9019,9 @@ private fun VideoMoreRightDrawer(
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    item(key = "back") {
-                        DrawerActionRow("返回上级", Icons.AutoMirrored.Rounded.ArrowBack, focusFirst = true) {
-                            page = TvMoreDrawerPage.Root
-                            ui.bumpInteraction()
-                        }
-                    }
                     itemsIndexed(EmbyQuality.entries) { _, quality ->
-                        DrawerActionRow(quality.label, selected = quality == session.embyQuality) {
+                        val isSelected = quality == session.embyQuality
+                        DrawerActionRow(quality.label, selected = isSelected, focusFirst = isSelected) {
                             onDismiss()
                             controller.changeEmbyQuality(quality)
                         }
@@ -7602,6 +9042,7 @@ private fun VideoDanmakuHost(
     val ui = controller.ui
     val session = controller.session
     val repository = controller.repository
+    val isTelevision = rememberIsTelevision()
     val danmakuScope = rememberCoroutineScope()
     val danmakuState = remember(request.url, request.itemId) { VideoDanmakuSessionState() }
 
@@ -7733,7 +9174,15 @@ private fun VideoDanmakuHost(
                     loadEpisodeComments(epId, forceRefresh = true)
                 }
             },
-            onDismiss = { ui.showDanmakuSettingsSheet = false },
+            onDismiss = {
+                ui.showDanmakuSettingsSheet = false
+                if (isTelevision && ui.returnToMoreOnSheetBack) {
+                    ui.returnToMoreOnSheetBack = false
+                    ui.moreDrawerPage = TvMoreDrawerPage.Root
+                    ui.showTopMoreMenu = true
+                }
+                ui.bumpInteraction()
+            },
         )
     }
 
@@ -7819,7 +9268,15 @@ private fun VideoDanmakuHost(
                     ui.hudMessage = "已解除手动绑定并恢复自动匹配"
                 }
             },
-            onDismiss = { ui.showDanmakuMatchSheet = false },
+            onDismiss = {
+                ui.showDanmakuMatchSheet = false
+                if (isTelevision && ui.returnToMoreOnSheetBack) {
+                    ui.returnToMoreOnSheetBack = false
+                    ui.moreDrawerPage = TvMoreDrawerPage.Root
+                    ui.showTopMoreMenu = true
+                }
+                ui.bumpInteraction()
+            },
         )
     }
 }

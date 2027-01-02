@@ -64,3 +64,44 @@ internal fun Modifier.remoteFocusHighlight(
         .border(2.5.dp, if (focused) Color.White else Color.Transparent, shape)
         .border(4.dp, if (focused) Color.Black.copy(alpha = 0.72f) else Color.Transparent, shape)
 }
+
+/** 选集区间默认每段集数上限（详情页与播放器底部选集栏共用）。 */
+const val DEFAULT_EPISODE_RANGE_SIZE: Int = 20
+
+/** 通用选集区间分段描述（左闭右开下标与展示文案）。 */
+data class EpisodeRangeChunk(
+    val startIndex: Int,
+    val endExclusive: Int,
+    val label: String,
+)
+
+/** 按固定集数切分选集区间；总集数未超过单段上限时返回空列表不展示区间条。 */
+fun <T> buildEpisodeRangeChunks(
+    items: List<T>,
+    chunkSize: Int = DEFAULT_EPISODE_RANGE_SIZE,
+    episodeNumberOf: (T) -> Int?,
+): List<EpisodeRangeChunk> {
+    if (chunkSize <= 0 || items.size <= chunkSize) return emptyList()
+    val ranges = mutableListOf<EpisodeRangeChunk>()
+    var start = 0
+    while (start < items.size) {
+        val end = minOf(start + chunkSize, items.size)
+        val firstNum = episodeNumberOf(items[start])?.takeIf { it > 0 } ?: (start + 1)
+        val lastNum = episodeNumberOf(items[end - 1])?.takeIf { it > 0 } ?: end
+        val label = when {
+            firstNum == lastNum -> "$firstNum"
+            firstNum < lastNum -> "$firstNum-$lastNum"
+            else -> "${start + 1}-$end"
+        }
+        ranges += EpisodeRangeChunk(startIndex = start, endExclusive = end, label = label)
+        start = end
+    }
+    return ranges
+}
+
+/** 查找指定分集下标所属的选集区间序号，区间为空或越界时安全回落 0。 */
+fun episodeRangeIndexFor(ranges: List<EpisodeRangeChunk>, episodeIndex: Int): Int {
+    if (ranges.isEmpty()) return 0
+    val idx = ranges.indexOfFirst { episodeIndex in it.startIndex until it.endExclusive }
+    return if (idx >= 0) idx else 0
+}

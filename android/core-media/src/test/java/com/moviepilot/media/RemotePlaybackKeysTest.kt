@@ -104,4 +104,14 @@ class RemotePlaybackKeysTest {
         assertTrue(keys.handle(up(82), movie).consumed)
         assertFalse(keys.handle(down(82), movie.copy(menuOpen = true)).consumed)
     }
+
+    /** 控制栏隐藏且浮现片头/片尾跳过胶囊时，按确认键直接执行跳过，方向上下键仍唤出控制栏。 */
+    @Test fun skipPromptConfirmTriggersSkipSegment() {
+        val keys = RemotePlaybackKeys()
+        val withSkip = hidden.copy(skipPromptVisible = true)
+        assertEquals(RemotePlaybackAction.SkipSegment, keys.handle(down(23), withSkip).action)
+        assertTrue(keys.handle(up(23), withSkip).consumed)
+        assertEquals(RemotePlaybackAction.ShowControls, keys.handle(down(20, 2), withSkip).action)
+        assertFalse(keys.handle(down(23, 3), withSkip.copy(controlsVisible = true)).consumed)
+    }
 }

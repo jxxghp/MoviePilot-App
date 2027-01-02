@@ -356,4 +356,142 @@ class PlaybackExperienceTest {
         assertEquals(0, nextQuickVideoResizeMode(1))
         assertEquals(1, nextQuickVideoResizeMode(2))
     }
+
+    /** 综合片头片尾跳过：支持末章片尾联动下一集、本剧自定义时长优先以及电影不误触发。 */
+    @Test fun resolvePlaybackSkipHandlesFinalOutroAndCustomSettings() {
+        val chapters = listOf(
+            PlaybackChapterDto(startMs = 0L, title = "Opening"),
+            PlaybackChapterDto(startMs = 90_000L, title = "正片"),
+            PlaybackChapterDto(startMs = 2_280_000L, title = "Ending Credits"),
+        )
+        val duration = 2_400_000L
+
+        // 章节片头命中
+        val introSkip = resolvePlaybackSkip(chapters, positionMs = 15_000L, durationMs = duration, hasNextEpisode = true)
+        assertEquals("跳过片头", introSkip?.label)
+        assertEquals(90_000L, introSkip?.endMs)
+        assertFalse(introSkip?.advanceToNextEpisode ?: true)
+
+        // 末章片尾：有下一集时触发「跳过片尾 · 下一集」，最后一集不误跳结束
+        val outroSkip = resolvePlaybackSkip(chapters, positionMs = 2_290_000L, durationMs = duration, hasNextEpisode = true)
+        assertEquals("跳过片尾 · 下一集", outroSkip?.label)
+        assertTrue(outroSkip?.advanceToNextEpisode == true)
+        assertNull(resolvePlaybackSkip(chapters, positionMs = 2_290_000L, durationMs = duration, hasNextEpisode = false))
+
+        // 常规 45 分钟剧集在片尾前 120 秒处于手动跳过窗口，不应被 15 秒下一集卡片提前屏蔽
+        val epDuration = 45 * 60_000L
+        assertFalse(shouldShowVideoUpNext(positionMs = epDuration - 120_000L, durationMs = epDuration))
+        assertTrue(shouldShowVideoUpNext(positionMs = epDuration - 10_000L, durationMs = epDuration))
+
+        // 自定义片头/片尾时长在无章节片源上生效且优先于章节
+        val custom = SeriesSkipSettings(introEndSec = 105, outroRemainingSec = 150, autoSkipIntro = true)
+        val customIntro = resolvePlaybackSkip(emptyList(), positionMs = 30_000L, durationMs = duration, hasNextEpisode = true, custom = custom)
+        assertEquals(105_000L, customIntro?.endMs)
+        assertTrue(customIntro?.fromCustomSettings == true)
+
+        val customOutro = resolvePlaybackSkip(emptyList(), positionMs = 2_260_000L, durationMs = duration, hasNextEpisode = true, custom = custom)
+        assertTrue(customOutro?.advanceToNextEpisode == true)
+        assertTrue(customOutro?.fromCustomSettings == true)
+
+        // 剧集键仅对剧集生效，电影返回 null
+        val epReq = MediaPlaybackRequest(url = "http://x/e1.mkv", title = "绝命毒师 S01E01", server = "Emby", seriesName = "绝命毒师", seasonNumber = 1, episodeNumber = 1)
+        assertEquals("emby::绝命毒师", seriesSkipStorageKey(epReq))
+        val movieReq = MediaPlaybackRequest(url = "http://x/m.mkv", title = "阿凡达", server = "Emby")
+        assertNull(seriesSkipStorageKey(movieReq))
+    }
+
+    /** 播放器底部选集栏：不足 20 集不分区，超出 20 集按 20 集分段并去重集号前缀。 */
+    @Test fun playerEpisodeShelfRangesAndMetaFormatting() {
+        val shortQueue = (1..20).map { MediaPlaybackRequest(url = "", title = "第 $it 集 · 标题$it", episodeNumber = it) }
+        assertTrue(buildPlayerEpisodeRanges(shortQueue).isEmpty())
+
+        val longQueue = (1..212).map { MediaPlaybackRequest(url = "", title = "海尔兄弟 S01E%03d 第 %d 集".format(it, it), episodeNumber = it) }
+        val ranges = buildPlayerEpisodeRanges(longQueue)
+        assertEquals(11, ranges.size)
+        assertEquals("1-20", ranges.first().label)
+        assertEquals("201-212", ranges.last().label)
+        assertEquals(0, playerRangeIndexForEpisode(ranges, 0))
+        assertEquals(1, playerRangeIndexForEpisode(ranges, 20))
+        assertEquals(10, playerRangeIndexForEpisode(ranges, 211))
+
+        val (eyebrow, title) = formatPlayerEpisodeCardMeta(
+            MediaPlaybackRequest(url = "", title = "权力的游戏 S02E03 · 燃烧磨坊", seasonNumber = 2, episodeNumber = 3),
+            globalIndex = 2,
+            isPart = false,
+        )
+        assertEquals("第 3 集", eyebrow)
+        assertEquals("燃烧磨坊", title)
+
+        val (partEyebrow, partTitle) = formatPlayerEpisodeCardMeta(
+            MediaPlaybackRequest(url = "", title = "CD2"),
+            globalIndex = 1,
+            isPart = true,
+        )
+        assertEquals("第 2 段", partEyebrow)
+        assertEquals("CD2", partTitle)
+    }
+
+    /** TV 端遥控返回键必须逐级退出「字幕设置」和「更多」子页/子面板，不一步关闭整个面板。 */
+    @Test fun tvSheetBackStepsGraduallyThroughSubpagesAndChildSheets() {
+        assertEquals(
+            TvSheetBackStep.CloseSubtitleSettings,
+            resolveTvSheetBackStep(
+                anySheetOpen = true,
+                showSubtitleSheet = true,
+                showSubtitleSettings = true,
+                showTopMoreMenu = false,
+                moreDrawerPage = TvMoreDrawerPage.Root,
+                returnToMoreOnSheetBack = false,
+                isMoreChildSheetOpen = false,
+            ),
+        )
+        assertEquals(
+            TvSheetBackStep.MoreSecondarySubToOutput,
+            resolveTvSheetBackStep(
+                anySheetOpen = true,
+                showSubtitleSheet = false,
+                showSubtitleSettings = false,
+                showTopMoreMenu = true,
+                moreDrawerPage = TvMoreDrawerPage.SecondarySub,
+                returnToMoreOnSheetBack = false,
+                isMoreChildSheetOpen = false,
+            ),
+        )
+        assertEquals(
+            TvSheetBackStep.MoreSubpageToRoot,
+            resolveTvSheetBackStep(
+                anySheetOpen = true,
+                showSubtitleSheet = false,
+                showSubtitleSettings = false,
+                showTopMoreMenu = true,
+                moreDrawerPage = TvMoreDrawerPage.SkipIntroOutro,
+                returnToMoreOnSheetBack = false,
+                isMoreChildSheetOpen = false,
+            ),
+        )
+        assertEquals(
+            TvSheetBackStep.ReturnChildSheetToMore,
+            resolveTvSheetBackStep(
+                anySheetOpen = true,
+                showSubtitleSheet = false,
+                showSubtitleSettings = false,
+                showTopMoreMenu = false,
+                moreDrawerPage = TvMoreDrawerPage.Root,
+                returnToMoreOnSheetBack = true,
+                isMoreChildSheetOpen = true,
+            ),
+        )
+        assertEquals(
+            TvSheetBackStep.DismissAllSheets,
+            resolveTvSheetBackStep(
+                anySheetOpen = true,
+                showSubtitleSheet = false,
+                showSubtitleSettings = false,
+                showTopMoreMenu = true,
+                moreDrawerPage = TvMoreDrawerPage.Root,
+                returnToMoreOnSheetBack = false,
+                isMoreChildSheetOpen = false,
+            ),
+        )
+    }
 }
