@@ -9,10 +9,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tv
@@ -51,12 +55,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -132,6 +139,82 @@ fun TvCinematicBackdrop(
     val state = remember { TvBackdropState(imageUrl) }
     state.url = imageUrl
     TvCinematicBackdrop(state = state, modifier = modifier, sharpHero = sharpHero)
+}
+
+/**
+ * TV 端跨浮层/播放器返回时的焦点记忆器：
+ * 自动记录当前页面最后聚焦的可交互节点，从详情页、播放器或弹层返回时精准恢复到原卡片，不再回跳顶部导航栏。
+ */
+@Stable
+class TvFocusMemory {
+    private var lastFocusedTarget: (() -> Boolean)? = null
+    /** 浮层打开或正在恢复焦点期间冻结记录，防止弹窗销毁瞬间的系统自动首项聚焦覆盖原记忆点。 */
+    var trackingEnabled: Boolean = true
+
+    fun record(requester: FocusRequester) {
+        if (!trackingEnabled) return
+        lastFocusedTarget = {
+            runCatching { requester.requestFocus(); true }.getOrDefault(false)
+        }
+    }
+
+    internal fun recordAction(action: () -> Boolean) {
+        if (!trackingEnabled) return
+        lastFocusedTarget = action
+    }
+
+    fun clear() {
+        lastFocusedTarget = null
+    }
+
+    fun hasTarget(): Boolean = lastFocusedTarget != null
+
+    fun restore(): Boolean = lastFocusedTarget?.invoke() == true
+}
+
+val LocalTvFocusMemory = staticCompositionLocalOf<TvFocusMemory?> { null }
+
+/** 为任意可聚焦 TV 卡片或按钮接入全局焦点记忆，兼容外部已绑定的 FocusRequester。 */
+fun Modifier.tvTrackFocus(): Modifier = composed {
+    val memory = LocalTvFocusMemory.current ?: return@composed this
+    val requester = remember { FocusRequester() }
+    this
+        .focusRequester(requester)
+        .onFocusChanged { state ->
+            if (state.isFocused) memory.record(requester)
+        }
+}
+
+/** 共享 Hero 区域防跳动 BringIntoViewSpec：焦点停留在顶部 Hero 主操作按钮行时直接返回 0f，避免横向切焦触发纵向跳动。 */
+@ExperimentalFoundationApi
+@Composable
+fun rememberHeroAwareBringIntoViewSpec(
+    isHeroActionsFocused: () -> Boolean,
+): BringIntoViewSpec {
+    val defaultSpec = LocalBringIntoViewSpec.current
+    return remember(defaultSpec) {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                if (isHeroActionsFocused()) return 0f
+                return defaultSpec.calculateScrollDistance(offset, size, containerSize)
+            }
+        }
+    }
+}
+
+/** 读取系统动画缩放比例，遵循辅助功能「移除动画 / 减弱动态效果」偏好。 */
+@Composable
+internal fun rememberTvReduceMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
 }
 
 /** 独立持有动态背景 URL，避免焦点切换时触发顶层 Shell 整树重组。 */
@@ -272,6 +355,7 @@ fun TvTopNavigationBar(
     selectedTab: TvNavTab,
     hasMediaServer: Boolean,
     userName: String,
+    userAvatarUrl: String? = null,
     onSelectTab: (TvNavTab) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenProfile: () -> Unit,
@@ -410,28 +494,25 @@ fun TvTopNavigationBar(
                 contentDescription = moviePilotText("设置"),
                 selected = false,
                 onClick = onOpenProfile,
+                modifier = Modifier.tvTrackFocus(),
             )
             var profFocused by remember { mutableStateOf(false) }
-            val initial = userName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "M"
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(if (profFocused) TvPalette.PrimaryFill else Color.Transparent)
+                    .tvTrackFocus()
                     .onFocusChanged { profFocused = it.isFocused }
                     .clickable(onClick = onOpenProfile)
                     .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(TvPalette.Accent),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(initial, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                }
+                TvUserAvatar(
+                    avatarUrl = userAvatarUrl,
+                    userName = userName,
+                    size = 24.dp,
+                )
                 Text(
                     text = userName.ifBlank { moviePilotText("成员") },
                     color = if (profFocused) TvPalette.PrimaryInk else TvPalette.TextPrimary,
@@ -440,6 +521,63 @@ fun TvTopNavigationBar(
                     maxLines = 1,
                 )
             }
+        }
+    }
+}
+
+/** 同步展示 MoviePilot 服务端成员头像（支持 URL 与 Base64 data URI），为空或加载失败时优雅回落首字母或品牌徽标。 */
+@Composable
+fun TvUserAvatar(
+    avatarUrl: String?,
+    userName: String,
+    size: Dp,
+    shape: Shape = CircleShape,
+    fallbackToBrandmark: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val cleanUrl = avatarUrl?.trim()?.takeIf { it.isNotBlank() }
+    var loaded by remember(cleanUrl) { mutableStateOf(false) }
+    var failed by remember(cleanUrl) { mutableStateOf(false) }
+    val initial = userName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "M"
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(if (loaded && !failed) Color.Transparent else TvPalette.Accent),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!loaded || failed || cleanUrl == null) {
+            if (fallbackToBrandmark) {
+                Image(
+                    painter = painterResource(id = R.drawable.brandmark),
+                    contentDescription = userName.ifBlank { "MoviePilot" },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text(
+                    text = initial,
+                    color = Color.White,
+                    fontSize = (size.value * 0.52f).coerceIn(12.5f, 24f).sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        if (cleanUrl != null && !failed) {
+            AsyncImage(
+                model = cleanUrl,
+                contentDescription = userName.ifBlank { moviePilotText("成员") },
+                contentScale = ContentScale.Crop,
+                onSuccess = {
+                    loaded = true
+                    failed = false
+                },
+                onError = {
+                    loaded = false
+                    failed = true
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
@@ -609,14 +747,16 @@ fun TvGlassPillButton(
     primary: Boolean = false,
     destructive: Boolean = false,
     selected: Boolean = false,
+    accentColor: Color? = null,
     enabled: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
     centerContent: Boolean = false,
 ) {
+    val reduceMotion = rememberTvReduceMotion()
     var focused by remember { mutableStateOf(false) }
     val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.05f else 1f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+        targetValue = if (focused && !reduceMotion) 1.05f else 1f,
+        animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
         label = "pill_scale",
     )
     val bgColor = when {
@@ -625,6 +765,7 @@ fun TvGlassPillButton(
         focused -> Color.White
         primary -> Color(0xFFB5CBFF)
         destructive -> TvPalette.DangerGlass
+        accentColor != null -> accentColor.copy(alpha = 0.22f)
         selected -> Color(0x36FFFFFF)
         else -> TvPalette.GlassFill
     }
@@ -635,10 +776,17 @@ fun TvGlassPillButton(
         destructive -> Color(0xFFFFB5BE)
         else -> TvPalette.TextPrimary
     }
+    val iconColor = when {
+        !enabled -> TvPalette.TextMuted
+        focused && destructive -> Color.White
+        accentColor != null -> accentColor
+        else -> fgColor
+    }
     val borderColor = when {
         focused -> Color.White
         primary -> Color.Transparent
         destructive -> Color(0x44FF6B7A)
+        accentColor != null -> accentColor.copy(alpha = 0.55f)
         else -> TvPalette.Hairline
     }
     Row(
@@ -653,6 +801,7 @@ fun TvGlassPillButton(
             .clip(CircleShape)
             .background(bgColor)
             .border(0.9.dp, borderColor, CircleShape)
+            .tvTrackFocus()
             .onFocusChanged { focused = it.isFocused }
             .clickable(enabled = enabled, onClick = onClick)
             .padding(contentPadding),
@@ -660,13 +809,13 @@ fun TvGlassPillButton(
         horizontalArrangement = if (centerContent) Arrangement.Center else Arrangement.spacedBy(8.dp),
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = fgColor, modifier = Modifier.size(17.dp))
+            Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(17.dp))
         }
         Text(
             text = text,
             color = fgColor,
             fontSize = 14.sp,
-            fontWeight = if (primary || focused || selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = if (primary || focused || selected || accentColor != null) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -723,6 +872,7 @@ fun TvPlayProgressPillButton(
                 }
             }
             .border(0.9.dp, borderColor, CircleShape)
+            .tvTrackFocus()
             .onFocusChanged { focused = it.isFocused }
             .clickable(enabled = enabled, onClick = onClick)
             .padding(contentPadding),
@@ -805,6 +955,7 @@ fun TvCircleIconButton(
             .clip(CircleShape)
             .background(bgColor)
             .border(0.9.dp, borderColor, CircleShape)
+            .tvTrackFocus()
             .onFocusChanged { focused = it.isFocused }
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -873,6 +1024,7 @@ fun TvPosterCard(
         modifier = modifier
             .width(width)
             .zIndex(if (focused) 4f else 0f)
+            .tvTrackFocus()
             .onFocusChanged {
                 val now = it.isFocused
                 focused = now
@@ -1034,6 +1186,7 @@ fun TvLandscapeCard(
         modifier = modifier
             .width(width)
             .zIndex(if (focused) 4f else 0f)
+            .tvTrackFocus()
             .onFocusChanged {
                 val now = it.isFocused
                 focused = now
@@ -1530,3 +1683,255 @@ data class TvSheetAction(
     val destructive: Boolean = false,
     val onClick: () -> Unit,
 )
+
+/**
+ * 详情页选季 / 20 集区间光学胶囊按钮：
+ * 聚焦纯白高光微放大，已选态高对比亮环与磨砂填充，遵循 10-Foot 可读性与减弱动态效果设置。
+ */
+@Composable
+fun TvDetailTabPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onFocused: (() -> Unit)? = null,
+) {
+    val reduceMotion = rememberTvReduceMotion()
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused && !reduceMotion) 1.06f else 1f,
+        animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMedium),
+        label = "detail_tab_pill_scale",
+    )
+    val bgColor = when {
+        focused -> Color.White
+        selected -> Color(0x3DFFFFFF)
+        else -> TvPalette.GlassCapsule
+    }
+    val fgColor = when {
+        focused -> TvPalette.PrimaryInk
+        selected -> Color.White
+        else -> TvPalette.TextSecondary
+    }
+    val borderColor = when {
+        focused -> Color.White
+        selected -> Color(0x88FFFFFF)
+        else -> TvPalette.Hairline
+    }
+    Box(
+        modifier = modifier
+            .zIndex(if (focused) 3f else 0f)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(if (focused) 12.dp else 0.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(CircleShape)
+            .background(bgColor)
+            .border(if (focused || selected) 1.2.dp else 0.8.dp, borderColor, CircleShape)
+            .tvTrackFocus()
+            .onFocusChanged {
+                val now = it.isFocused
+                focused = now
+                if (now) onFocused?.invoke()
+            }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = fgColor,
+            fontSize = 13.5.sp,
+            fontWeight = if (focused || selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * 标准影院 16:9 剧集单集卡片（客厅 10-Foot 12.5sp+ 字号基线）：
+ * 剧照（含时长/续播时钟、已看角标与底部进度条）+ 集号 + 去重集名 + 可选 2 行简介 + 首播日期。
+ */
+@Composable
+fun TvEpisodeCard(
+    episodeLabel: String,
+    title: String,
+    imageUrl: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    overview: String = "",
+    showOverviewSlot: Boolean = true,
+    airDate: String = "",
+    stillBandText: String = "",
+    watched: Boolean = false,
+    progressFraction: Float? = null,
+    onFocused: (() -> Unit)? = null,
+    width: Dp = 252.dp,
+) {
+    val context = LocalContext.current
+    val reduceMotion = rememberTvReduceMotion()
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused && !reduceMotion) 1.05f else 1f,
+        animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+        label = "episode_card_scale",
+    )
+    val stillShape = RoundedCornerShape(14.dp)
+    val imageModel = remember(context, imageUrl) {
+        imageUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context).data(url).size(560, 315).build()
+        }
+    }
+    Column(
+        modifier = modifier
+            .width(width)
+            .zIndex(if (focused) 4f else 0f)
+            .tvTrackFocus()
+            .onFocusChanged {
+                val now = it.isFocused
+                focused = now
+                if (now) onFocused?.invoke()
+            }
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .shadow(
+                    elevation = if (focused) 18.dp else 0.dp,
+                    shape = stillShape,
+                    ambientColor = Color.Black,
+                    spotColor = Color.Black,
+                )
+                .clip(stillShape)
+                .background(TvPalette.DeepSurface)
+                .border(2.dp, if (focused) TvPalette.SpecularRimFocused else Color.Transparent, stillShape),
+        ) {
+            if (imageModel != null) {
+                AsyncImage(
+                    model = imageModel,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = TvPalette.TextMuted,
+                        modifier = Modifier.size(34.dp),
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC06080D))),
+                    ),
+            )
+            if (watched) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xD90E291B))
+                        .border(0.9.dp, TvPalette.Success.copy(alpha = 0.72f), CircleShape)
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = moviePilotText("已看"),
+                        color = TvPalette.Success,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            if (stillBandText.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 10.dp, bottom = if (progressFraction != null) 9.dp else 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = stillBandText,
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (progressFraction != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(Color.White.copy(alpha = 0.24f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progressFraction.coerceIn(0.03f, 1f))
+                            .height(3.dp)
+                            .background(Color.White),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = episodeLabel,
+            color = if (focused) Color.White else TvPalette.TextMuted,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+        Text(
+            text = title,
+            color = if (focused) Color.White else TvPalette.TextPrimary,
+            fontSize = 14.5.sp,
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (showOverviewSlot) {
+            Text(
+                text = overview.ifBlank { " " },
+                color = TvPalette.TextSecondary,
+                fontSize = 12.5.sp,
+                lineHeight = 17.5.sp,
+                minLines = 2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (airDate.isNotBlank()) {
+            Text(
+                text = airDate,
+                color = TvPalette.TextMuted,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+            )
+        }
+    }
+}

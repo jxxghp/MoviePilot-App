@@ -1057,6 +1057,7 @@ private fun TvCalendarHorizontalCard(
                 color = if (focused) Color.White else TvPalette.Hairline,
                 shape = shape,
             )
+            .tvTrackFocus()
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()

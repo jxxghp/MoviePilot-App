@@ -59,6 +59,7 @@ class TvMediaDetailScreenTest {
                             json("""{"item_id":"second","server":"Jellyfin","item_type":"Movie","title":"另一部电影","can_play":true}""")
                         }
                         "/mediaserver/seasons" -> json("""[{"item_id":"season-1","item_type":"Season","title":"第一季","season_number":1}]""")
+                        "/mediaserver/episodes" -> json("""[{"item_id":"ep-1","item_type":"Episode","title":"第一集","season_number":1,"episode_number":1,"can_play":true}]""")
                         "/media/721686" -> {
                             metadataStarted.countDown()
                             if (!releaseMetadata.await(20, TimeUnit.SECONDS)) return json("{}", 504)
@@ -85,11 +86,13 @@ class TvMediaDetailScreenTest {
                     }
                 }
                 assertTrue("等待外部资料请求", metadataStarted.await(10, TimeUnit.SECONDS))
-                val action = if (series) "浏览分季（1 季）" else "立即播放"
+                val action = if (series) "播放 E01" else "立即播放"
                 compose.waitUntil(5_000) { compose.onNodeWithText(action).isDisplayed() }
                 compose.onNodeWithText("媒体库作品").assertIsDisplayed()
                 compose.onNodeWithText(action).assertIsEnabled()
-                if (!series) {
+                if (series) {
+                    compose.onNodeWithText("分集 · 第 1 季").assertIsDisplayed()
+                } else {
                     compose.runOnIdle { itemId = "second" }
                     compose.waitUntil(5_000) { compose.onNodeWithText("另一部电影").isDisplayed() }
                 }

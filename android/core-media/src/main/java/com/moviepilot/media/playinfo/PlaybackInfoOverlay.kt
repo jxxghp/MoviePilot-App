@@ -71,6 +71,7 @@ fun PlaybackInfoOverlay(
     autoHideSeconds: Int = 0,
     contentScale: Float = 1f,
     landscape: Boolean = false,
+    showCloseButton: Boolean = true,
     onDismiss: () -> Unit,
 ) {
     if (!visible) return
@@ -91,10 +92,16 @@ fun PlaybackInfoOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.55f))
-            .clickable(
-                interactionSource = scrimInteraction,
-                indication = null,
-                onClick = onDismiss,
+            .then(
+                if (showCloseButton) {
+                    Modifier.clickable(
+                        interactionSource = scrimInteraction,
+                        indication = null,
+                        onClick = onDismiss,
+                    )
+                } else {
+                    Modifier
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -102,13 +109,27 @@ fun PlaybackInfoOverlay(
             modifier = Modifier
                 .fillMaxWidth(widthFraction)
                 .fillMaxHeight(heightFraction)
+                .then(if (!showCloseButton) Modifier.focusRequester(focusRequester).focusable() else Modifier)
                 .onPreviewKeyEvent { event ->
-                    event.type == KeyEventType.KeyDown && event.key in FOCUS_TRAP_KEYS
+                    when {
+                        !showCloseButton && (event.key == Key.Back || event.key == Key.Escape) -> {
+                            if (event.type == KeyEventType.KeyUp) onDismiss()
+                            true
+                        }
+                        event.type == KeyEventType.KeyDown && event.key in FOCUS_TRAP_KEYS -> true
+                        else -> false
+                    }
                 }
-                .clickable(
-                    interactionSource = cardInteraction,
-                    indication = null,
-                    onClick = {},
+                .then(
+                    if (showCloseButton) {
+                        Modifier.clickable(
+                            interactionSource = cardInteraction,
+                            indication = null,
+                            onClick = {},
+                        )
+                    } else {
+                        Modifier
+                    },
                 ),
             shape = RoundedCornerShape(22.dp),
             color = backgroundColor,
@@ -134,26 +155,28 @@ fun PlaybackInfoOverlay(
                             .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 12.dp),
                     )
                 }
-                var closeFocused by remember { mutableStateOf(false) }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(if (closeFocused) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f))
-                        .border(2.dp, if (closeFocused) Color.White else Color.Transparent, CircleShape)
-                        .onFocusChanged { closeFocused = it.isFocused || it.hasFocus }
-                        .focusRequester(focusRequester)
-                        .focusable(),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "关闭播放信息",
-                        tint = Color.White.copy(alpha = if (closeFocused) 1f else 0.86f),
-                        modifier = Modifier.size(16.dp),
-                    )
+                if (showCloseButton) {
+                    var closeFocused by remember { mutableStateOf(false) }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(if (closeFocused) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f))
+                            .border(2.dp, if (closeFocused) Color.White else Color.Transparent, CircleShape)
+                            .onFocusChanged { closeFocused = it.isFocused || it.hasFocus }
+                            .focusRequester(focusRequester)
+                            .focusable(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "关闭播放信息",
+                            tint = Color.White.copy(alpha = if (closeFocused) 1f else 0.86f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
             }
         }

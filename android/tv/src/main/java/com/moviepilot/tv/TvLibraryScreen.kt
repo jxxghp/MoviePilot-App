@@ -2,8 +2,10 @@ package com.moviepilot.tv
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -372,6 +376,21 @@ fun TvLibraryScreen(
         return
     }
 
+    var heroActionsFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(heroActionsFocused) {
+        if (heroActionsFocused) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (hubListState.firstVisibleItemIndex > 0 || hubListState.firstVisibleItemScrollOffset > 0) {
+                hubListState.animateScrollToItem(0)
+            }
+        }
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    val heroBringIntoViewSpec = rememberHeroAwareBringIntoViewSpec { heroActionsFocused }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    CompositionLocalProvider(LocalBringIntoViewSpec provides heroBringIntoViewSpec) {
     LazyColumn(
         state = hubListState,
         modifier = Modifier.fillMaxSize(),
@@ -467,7 +486,10 @@ fun TvLibraryScreen(
 
                     Spacer(Modifier.height(2.dp))
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.onFocusChanged { heroActionsFocused = it.hasFocus },
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         if (hero.canDirectPlay) {
                             TvGlassPillButton(
                                 text = if (hero.isContinue) moviePilotText("继续播放") else moviePilotText("立即播放"),
@@ -566,7 +588,7 @@ fun TvLibraryScreen(
                                     heroState.value = cw.toTvHero()
                                     onBackdropChanged(cw.image)
                                 },
-                                onClick = { onQuickPlayServerItem(cw.id, cw.server, cw.title, cw.image) },
+                                onClick = { onQuickPlayServerItem(cw.id, cw.server, formatContinueWatchingPlaybackTitle(cw), cw.image) },
                             )
                         }
                     }
@@ -767,6 +789,18 @@ fun TvLibraryScreen(
                 }
             }
         }
+    }
+    }
+}
+
+/** 拼装「继续观看」卡片直播时的播放缓冲标题（去重副标题与片名）。 */
+internal fun formatContinueWatchingPlaybackTitle(cw: ContinueWatchingItem): String {
+    val title = cw.title.trim()
+    val subtitle = cw.subtitle.trim()
+    return when {
+        title.isBlank() -> subtitle
+        subtitle.isBlank() || subtitle.equals(title, ignoreCase = true) -> title
+        else -> "$title · $subtitle"
     }
 }
 

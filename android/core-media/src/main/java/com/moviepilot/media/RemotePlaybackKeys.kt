@@ -25,6 +25,7 @@ internal data class RemotePlaybackKeyContext(
     val canSeek: Boolean = true,
     val discMenuVisible: Boolean = false,
     val discNavigation: Boolean = false,
+    val skipPromptVisible: Boolean = false,
 )
 
 /** 仅描述操作，不依赖 Media3、MPV 或 Android 平台类。 */
@@ -39,6 +40,8 @@ internal sealed interface RemotePlaybackAction {
     data class SeekTo(val positionMs: Long) : RemotePlaybackAction
     /** 盘内交互由真实 HDMV 状态机处理，播放器不推算按钮位置。 */
     data class DiscKey(val key: Int) : RemotePlaybackAction
+    /** 全屏浮现片头/片尾跳过胶囊时，按确认键直接执行跳过。 */
+    data object SkipSegment : RemotePlaybackAction
 }
 
 /** consumed 决定事件归属；interaction 用于延后控制层自动隐藏。 */
@@ -110,6 +113,9 @@ internal class RemotePlaybackKeys {
 
         // 弹层中的方向和确认必须完整下发，包括 DOWN、重复及 UP。
         if (context.menuOpen) return RemotePlaybackKeyResult(interaction = interaction)
+        if (!context.controlsVisible && !context.isLocked && context.skipPromptVisible && event.keyCode in CONFIRM_KEYS) {
+            return consume(press, event, RemotePlaybackAction.SkipSegment)
+        }
         if (event.keyCode in CONFIRM_KEYS || event.keyCode == KEY_UP || event.keyCode == KEY_DOWN) {
             if (!context.controlsVisible) return consume(press, event, RemotePlaybackAction.ShowControls)
             return RemotePlaybackKeyResult(interaction = interaction)

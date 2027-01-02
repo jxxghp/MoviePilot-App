@@ -116,4 +116,128 @@ class TvPlaybackTest {
         assertNotNull(shuffled)
         assertNotEquals(1, shuffled)
     }
+
+    /** 清单缺少剧名/季集号时必须回落保留队列原有元数据，防止片头片尾剧集键退化。 */
+    @Test fun withTvManifestPreservesQueueSeriesMetadataFallback() {
+        val dto = MediaServerBrowseItemDto(
+            itemId = "ep3",
+            title = "第 3 集 · 燃烧磨坊",
+            seriesName = "权力的游戏前传：龙族",
+            seasonNumber = 2,
+            episodeNumber = 3,
+            durationMs = 3_600_000L,
+            thumb = "http://emby/thumb.jpg",
+            poster = "http://emby/poster.jpg",
+        )
+        val item = dto.tvQueueItem("Emby")
+        assertEquals(2, item.seasonNumber)
+        assertEquals(3, item.episodeNumber)
+        assertEquals(3_600_000L, item.episodeDurationMs)
+        assertEquals("权力的游戏前传：龙族", item.seriesName)
+        assertEquals("http://emby/thumb.jpg", item.artworkUrl)
+
+        val resolved = requireNotNull(
+            item.withTvManifest(
+                MediaPlaybackManifestDto(contentUrl = "https://media/ep3"),
+                "https://mp",
+                false,
+            ),
+        )
+        assertEquals("权力的游戏前传：龙族", resolved.seriesName)
+        assertEquals(2, resolved.seasonNumber)
+        assertEquals(3, resolved.episodeNumber)
+    }
+
+    /** 详情页选季排序、20 集区间切分、推荐续播集定位与去重标题格式化。 */
+    @Test fun detailSeasonRangesAndEpisodeDisplayWorkCleanly() {
+        val s0 = MediaServerBrowseItemDto(itemId = "s0", seasonNumber = 0)
+        val s2 = MediaServerBrowseItemDto(itemId = "s2", seasonNumber = 2, playedPercentage = 35.0)
+        val s1 = MediaServerBrowseItemDto(itemId = "s1", seasonNumber = 1, played = true)
+        assertEquals(listOf(s1, s2, s0), sortTvSeasonsForDisplay(listOf(s2, s0, s1)))
+        assertEquals(s2, recommendedTvSeason(listOf(s2, s0, s1)))
+        assertEquals("特别篇", formatTvSeasonLabel(s0))
+        assertEquals("第 2 季", formatTvSeasonLabel(s2))
+
+        val shortEps = (1..20).map { MediaServerBrowseItemDto(itemId = "e$it", episodeNumber = it) }
+        assertTrue(buildTvEpisodeRanges(shortEps).isEmpty())
+
+        val longEps = (1..55).map { MediaServerBrowseItemDto(itemId = "e$it", episodeNumber = it, played = it <= 22) }
+        val ranges = buildTvEpisodeRanges(longEps)
+        assertEquals(listOf("1-20", "21-40", "41-55"), ranges.map { it.label })
+        assertEquals(22, recommendedTvEpisodeIndex(longEps))
+        assertEquals(1, rangeIndexForEpisode(ranges, 22))
+
+        val resuming = MediaServerBrowseItemDto(
+            itemId = "e5",
+            title = "第 5 集 · 灰质",
+            episodeNumber = 5,
+            durationMs = 2_880_000L,
+            resumePositionMs = 1_100_000L,
+            premiereDate = "2008-02-24T00:00:00Z",
+        )
+        val display = formatTvEpisodeCardDisplay(resuming, 4)
+        assertEquals("第 5 集", display.episodeLabel)
+        assertEquals("灰质", display.title)
+        assertEquals("看到 18:20", display.stillBandText)
+        assertEquals("2008-02-24", display.airDate)
+        assertNotNull(display.progressFraction)
+    }
+
+    /** 继续观看直播标题去重、全局焦点记忆器冻结恢复与 Base64 data URI 严格校验。 */
+    @Test fun continueWatchingTitleFocusMemoryAndBase64Guard() {
+        val ep = com.moviepilot.rustbridge.ContinueWatchingItem(
+            id = "e1",
+            title = "海尔兄弟",
+            subtitle = "S1:1 - 海尔归来",
+        )
+        assertEquals("海尔兄弟 · S1:1 - 海尔归来", formatContinueWatchingPlaybackTitle(ep))
+        assertEquals("阿凡达", formatContinueWatchingPlaybackTitle(ep.copy(title = "阿凡达", subtitle = "阿凡达")))
+
+        assertTrue(isBase64ImageDataUri("data:image/png;base64,iVBORw0KGgo="))
+        assertFalse(isBase64ImageDataUri("data:image/svg+xml,<svg/>"))
+        assertFalse(isBase64ImageDataUri("https://example.com/a.png"))
+
+        val memory = TvFocusMemory()
+        assertFalse(memory.hasTarget())
+        var restoredCount = 0
+        memory.recordAction {
+            restoredCount++
+            true
+        }
+        assertTrue(memory.restore())
+        assertEquals(1, restoredCount)
+        memory.trackingEnabled = false
+        memory.recordAction { false }
+        assertTrue(memory.restore())
+        assertEquals(2, restoredCount)
+        memory.trackingEnabled = true
+        memory.clear()
+        assertFalse(memory.hasTarget())
+    }
+
+    /** 标记已看仅针对电影与单集：剧集详情指向当前聚焦单集，合集与音乐不展示。 */
+    @Test fun playedToggleResolvesMovieAndFocusedEpisodeOnly() {
+        val movie = com.moviepilot.rustbridge.MediaServerItemDetailDto(itemId = "m1", server = "emby", itemType = "Movie", played = false)
+        val movieTarget = resolveTvPlayedTarget(movie, "emby", isSeries = false, isBoxSet = false, seasonEpisodes = emptyList(), activeEpisodeIndex = 0)
+        assertNotNull(movieTarget)
+        assertEquals("m1", movieTarget?.itemId)
+        assertNull(movieTarget?.episodeLabel)
+
+        val series = com.moviepilot.rustbridge.MediaServerItemDetailDto(itemId = "s1", server = "emby", itemType = "Series")
+        val episodes = listOf(
+            MediaServerBrowseItemDto(itemId = "ep1", title = "第 1 集", episodeNumber = 1, played = true),
+            MediaServerBrowseItemDto(itemId = "ep2", title = "第 2 集", episodeNumber = 2, played = false),
+            MediaServerBrowseItemDto(itemId = "ep3", title = "第 3 集", episodeNumber = 3, played = false),
+        )
+        val focusedTarget = resolveTvPlayedTarget(series, "emby", isSeries = true, isBoxSet = false, seasonEpisodes = episodes, activeEpisodeIndex = 2)
+        assertNotNull(focusedTarget)
+        assertEquals("ep3", focusedTarget?.itemId)
+        assertEquals("第 3 集", focusedTarget?.episodeLabel)
+        assertEquals(2, focusedTarget?.episodeIndex)
+
+        val boxSet = com.moviepilot.rustbridge.MediaServerItemDetailDto(itemId = "b1", server = "emby", itemType = "BoxSet")
+        assertNull(resolveTvPlayedTarget(boxSet, "emby", isSeries = false, isBoxSet = true, seasonEpisodes = emptyList(), activeEpisodeIndex = 0))
+        val music = com.moviepilot.rustbridge.MediaServerItemDetailDto(itemId = "a1", server = "emby", itemType = "Audio")
+        assertNull(resolveTvPlayedTarget(music, "emby", isSeries = false, isBoxSet = false, seasonEpisodes = emptyList(), activeEpisodeIndex = 0))
+    }
 }
