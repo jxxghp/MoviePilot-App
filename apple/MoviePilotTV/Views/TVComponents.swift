@@ -25,15 +25,25 @@ struct TVBrandLogoMark: View {
   }
 }
 
+/// 遥控器长按卡片弹出的快捷操作项（收藏 / 标记已看 / 直接播放 / 打开详情）。
+struct TVCardContextAction: Identifiable {
+  let id: String
+  let title: String
+  let systemImage: String
+  var role: ButtonRole? = nil
+  let action: () -> Void
+}
+
 /// 影院级 2:3 无边框竖版海报卡片：
 /// - 画面干净纯粹，绝不把大块标题压在海报画幅上；
-/// - 标题与精简副标排在海报正下方，聚焦时海报悬浮抬起并同步点亮下方文字；
-/// - 仅保留克制的右上角毛玻璃评分角标与极细底边进度条。
+/// - 标题与精简副标排在海报正下方，聚焦时海报按固定像素悬浮抬起并同步点亮下方文字；
+/// - 仅保留克制的右上角毛玻璃评分角标与极细底边进度条，支持长按确认键呼出快捷上下文菜单。
 struct TVPosterCardView: View {
   let card: TVMediaCard
   var width: CGFloat = 248
   var showSubtitle: Bool = true
   var badgeOverride: (text: String, tone: TVBadgeTone)? = nil
+  var contextActions: [TVCardContextAction] = []
   var onFocusChanged: ((Bool) -> Void)? = nil
   let action: () -> Void
 
@@ -74,6 +84,8 @@ struct TVPosterCardView: View {
                 Text(badgeOverride.text)
                   .font(.system(size: 16, weight: .semibold))
                   .foregroundStyle(badgeOverride.tone.foreground)
+                  .lineLimit(1)
+                  .fixedSize(horizontal: true, vertical: false)
                   .padding(.horizontal, 12)
                   .padding(.vertical, 5)
                   .background {
@@ -88,17 +100,19 @@ struct TVPosterCardView: View {
                   .frame(width: 32, height: 32)
                   .background(Circle().fill(Color.black.opacity(0.60)))
               }
-              Spacer()
+              Spacer(minLength: 4)
               if let score = TVFormatters.rating(card.rating) {
                 HStack(spacing: 4) {
                   Image(systemName: "star.fill")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(Color(hex: 0xFFD98A))
                   Text(score)
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(.white)
                     .monospacedDigit()
+                    .lineLimit(1)
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(Capsule().fill(Color.black.opacity(0.62)))
@@ -122,13 +136,28 @@ struct TVPosterCardView: View {
         }
         .frame(width: width, height: width * 1.5)
       }
-      .buttonStyle(TVArtworkFocusStyle(cornerRadius: 16, focusScale: 1.08))
+      .buttonStyle(
+        TVArtworkFocusStyle(
+          cornerRadius: 16,
+          cardSize: CGSize(width: width, height: width * 1.5),
+          expandPoints: 14
+        )
+      )
       .focused($isFocused)
       .onChange(of: isFocused) { _, focused in
         onFocusChanged?(focused)
       }
+      .contextMenu {
+        if !contextActions.isEmpty {
+          ForEach(contextActions) { item in
+            Button(role: item.role, action: item.action) {
+              Label(item.title, systemImage: item.systemImage)
+            }
+          }
+        }
+      }
 
-      // 海报正下方干净排版：聚焦时轻微下移避让放大海报并点亮文字
+      // 海报正下方干净排版：使用平滑无回弹缓动下移避让放大海报并点亮文字
       VStack(alignment: .leading, spacing: 5) {
         Text(card.title)
           .font(.system(size: 20, weight: isFocused ? .bold : .semibold))
@@ -142,10 +171,8 @@ struct TVPosterCardView: View {
         }
       }
       .padding(.horizontal, 4)
-      .offset(y: (isFocused && !reduceMotion) ? 8 : 0)
-      .animation(
-        reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: isFocused
-      )
+      .offset(y: (isFocused && !reduceMotion) ? 10 : 0)
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: isFocused)
     }
     .frame(width: width, alignment: .leading)
   }
@@ -161,6 +188,7 @@ struct TVWideCardView: View {
   var progressPercent: Double?
   var width: CGFloat = 410
   var fallbackIcon: String = "play.tv"
+  var contextActions: [TVCardContextAction] = []
   var onFocusChanged: ((Bool) -> Void)? = nil
   let action: () -> Void
 
@@ -214,10 +242,25 @@ struct TVWideCardView: View {
         }
         .frame(width: width, height: width * 9.0 / 16.0)
       }
-      .buttonStyle(TVArtworkFocusStyle(cornerRadius: 16, focusScale: 1.06))
+      .buttonStyle(
+        TVArtworkFocusStyle(
+          cornerRadius: 16,
+          cardSize: CGSize(width: width, height: width * 9.0 / 16.0),
+          expandPoints: 14
+        )
+      )
       .focused($isFocused)
       .onChange(of: isFocused) { _, focused in
         onFocusChanged?(focused)
+      }
+      .contextMenu {
+        if !contextActions.isEmpty {
+          ForEach(contextActions) { item in
+            Button(role: item.role, action: item.action) {
+              Label(item.title, systemImage: item.systemImage)
+            }
+          }
+        }
       }
 
       VStack(alignment: .leading, spacing: 5) {
@@ -233,10 +276,8 @@ struct TVWideCardView: View {
         }
       }
       .padding(.horizontal, 4)
-      .offset(y: (isFocused && !reduceMotion) ? 7 : 0)
-      .animation(
-        reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: isFocused
-      )
+      .offset(y: (isFocused && !reduceMotion) ? 9 : 0)
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: isFocused)
     }
     .frame(width: width, alignment: .leading)
   }
@@ -266,7 +307,13 @@ struct TVSquareCardView: View {
         )
         .frame(width: size, height: size)
       }
-      .buttonStyle(TVArtworkFocusStyle(cornerRadius: 18, focusScale: 1.07))
+      .buttonStyle(
+        TVArtworkFocusStyle(
+          cornerRadius: 18,
+          cardSize: CGSize(width: size, height: size),
+          expandPoints: 14
+        )
+      )
       .focused($isFocused)
       .onChange(of: isFocused) { _, focused in
         onFocusChanged?(focused)
@@ -285,10 +332,8 @@ struct TVSquareCardView: View {
         }
       }
       .padding(.horizontal, 4)
-      .offset(y: (isFocused && !reduceMotion) ? 8 : 0)
-      .animation(
-        reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: isFocused
-      )
+      .offset(y: (isFocused && !reduceMotion) ? 10 : 0)
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: isFocused)
     }
     .frame(width: size, alignment: .leading)
   }
@@ -299,13 +344,20 @@ enum TVLibraryVisuals {
   static func fallbackSymbol(for library: TVMediaLibrary) -> String {
     let type = (library.type ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     let name = library.displayName.lowercased()
-    if type.contains("music") || type.contains("audio") || name.contains("音乐") || name.contains("music") || name.contains("歌曲") {
+    if type.contains("music") || type.contains("audio") || name.contains("音乐")
+      || name.contains("music") || name.contains("歌曲")
+    {
       return "music.note"
     }
-    if type.contains("movie") || name.contains("电影") || name.contains("movie") || name.contains("影片") {
+    if type.contains("movie") || name.contains("电影") || name.contains("movie")
+      || name.contains("影片")
+    {
       return "film"
     }
-    if type.contains("tv") || type.contains("series") || type.contains("show") || name.contains("剧") || name.contains("番") || name.contains("动漫") || name.contains("综艺") || name.contains("纪录") {
+    if type.contains("tv") || type.contains("series") || type.contains("show")
+      || name.contains("剧") || name.contains("番") || name.contains("动漫")
+      || name.contains("综艺") || name.contains("纪录")
+    {
       return "tv"
     }
     if type.contains("photo") || name.contains("相册") || name.contains("照片") || name.contains("图片") {
@@ -323,7 +375,8 @@ enum TVLibraryVisuals {
   static func isMusicLibrary(_ library: TVMediaLibrary) -> Bool {
     let type = (library.type ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     let name = library.displayName.lowercased()
-    return type.contains("music") || type.contains("audio") || name.contains("音乐") || name.contains("music")
+    return type.contains("music") || type.contains("audio") || name.contains("音乐")
+      || name.contains("music")
   }
 }
 
@@ -408,7 +461,13 @@ struct TVLibraryTileCard: View {
       }
       .frame(width: width, height: cardHeight)
     }
-    .buttonStyle(TVArtworkFocusStyle(cornerRadius: 18, focusScale: 1.06))
+    .buttonStyle(
+      TVArtworkFocusStyle(
+        cornerRadius: 18,
+        cardSize: CGSize(width: width, height: cardHeight),
+        expandPoints: 14
+      )
+    )
     .focused($isFocused)
     .onChange(of: isFocused) { _, focused in
       onFocusChanged?(focused)
@@ -446,21 +505,22 @@ struct TVMoreActionCard: View {
   }
 }
 
-/// 统一分区标题条（克制留白、清晰层次）。
+/// 统一分区标题条（克制留白、清晰层次；当下方内容行获焦时可轻微提亮避让）。
 struct TVSectionHeader: View {
   let title: String
   var trailingText: String?
+  var isLifted: Bool = false
 
   var body: some View {
     HStack(alignment: .firstTextBaseline) {
       Text(title)
         .font(.system(size: 26, weight: .bold))
-        .foregroundStyle(Color.white.opacity(0.94))
+        .foregroundStyle(isLifted ? .white : Color.white.opacity(0.92))
       Spacer()
       if let trailingText, !trailingText.isEmpty {
         Text(trailingText)
           .font(.system(size: 18, weight: .medium))
-          .foregroundStyle(Color.white.opacity(0.68))
+          .foregroundStyle(isLifted ? Color.white.opacity(0.84) : Color.white.opacity(0.66))
           .monospacedDigit()
       }
     }

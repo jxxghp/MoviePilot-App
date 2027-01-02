@@ -1,7 +1,7 @@
 import MoviePilotCore
 import SwiftUI
 
-/// TV 极简偏好设置页：Liquid Glass 分栏视图，保留「播放偏好」「外观主题」「账号与连接」「关于与缓存」4 组。
+/// TV 极简偏好设置页：Liquid Glass 分栏视图，保留「播放与画质」「外观与桌面」「账号与连接」「关于与诊断」4 组。
 struct TVSettingsView: View {
   @AppStorage("nativeV2.playback.preferCompatibleSDR") private var preferCompatibleSDR = false
   @AppStorage("nativeV2.playback.dualLayer") private var dualLayer = false
@@ -9,10 +9,10 @@ struct TVSettingsView: View {
 
   /// 侧边栏可切换的设置分组。
   enum SettingsGroup: String, CaseIterable, Identifiable {
-    case playback = "播放偏好"
-    case appearance = "外观主题"
+    case playback = "播放与画质"
+    case appearance = "外观与桌面"
     case account = "账号与连接"
-    case about = "关于与缓存"
+    case about = "关于与诊断"
 
     var id: String { rawValue }
     /// 本地化分组标题。
@@ -29,6 +29,7 @@ struct TVSettingsView: View {
 
   @EnvironmentObject private var session: TVSessionManager
   @EnvironmentObject private var prefs: TVPreferencesStore
+  @StateObject private var logExportServer = TVLogExportServer()
 
   @State private var selectedGroup: SettingsGroup = .playback
   @State private var toastMessage: String?
@@ -49,6 +50,7 @@ struct TVSettingsView: View {
           ForEach(SettingsGroup.allCases) { group in
             Button {
               selectedGroup = group
+              if group != .about { logExportServer.stop() }
             } label: {
               HStack(spacing: 16) {
                 Image(systemName: group.icon)
@@ -105,6 +107,9 @@ struct TVSettingsView: View {
       .padding(.top, 134)
       .padding(.bottom, 40)
     }
+    .onDisappear {
+      logExportServer.stop()
+    }
     .overlay(alignment: .bottom) {
       if let toastMessage {
         TVToastBanner(message: toastMessage)
@@ -116,10 +121,137 @@ struct TVSettingsView: View {
 
   private var playbackSection: some View {
     Group {
-      Text(L10n.text("播放与路由偏好"))
-        .font(.system(size: 26, weight: .bold))
-        .foregroundStyle(Color.white.opacity(0.94))
-        .padding(.bottom, 6)
+      sectionLabel("画质增强与动态范围")
+
+      #if !AETHER_ENGINE_LEGACY
+        if PlaybackEnginePreferences.supportsVideoUpscaling {
+          settingToggle(
+            title: L10n.text("SDR 画质超分增强"),
+            subtitle: L10n.text("将 1080p 及以下 SDR 内容经 VideoToolbox / EWA Lanczos 缩放至 4K 显示"),
+            isOn: $prefs.upscalingEnabled
+          )
+
+          settingChoiceRow(
+            title: L10n.text("动漫线稿超分模式"),
+            subtitle: prefs.upscaleLineArtMode.summary,
+            options: PlaybackUpscaleLineArtMode.allCases,
+            selected: prefs.upscaleLineArtMode,
+            label: \.title
+          ) { mode in
+            prefs.upscaleLineArtMode = mode
+            showToast("线稿超分：\(mode.title)")
+          }
+
+          if prefs.upscaleLineArtMode != .off {
+            settingChoiceRow(
+              title: L10n.text("线稿超分模型规模"),
+              subtitle: L10n.text("帧预算不足时内核自动平滑降档，避免掉帧卡顿"),
+              options: PlaybackUpscaleModelSize.allCases,
+              selected: prefs.upscaleLineArtSize,
+              label: \.title
+            ) { size in
+              prefs.upscaleLineArtSize = size
+              showToast("模型规模：\(size.title)")
+            }
+          }
+
+          settingToggle(
+            title: L10n.text("优先保留杜比全景声"),
+            subtitle: L10n.text("起播音轨含 Dolby Atmos 时优先直通全景声并自动让出超分路径"),
+            isOn: $prefs.upscaleYieldsToAtmos
+          )
+        }
+
+        settingToggle(
+          title: L10n.text("HDR10+ 转杜比视界输出"),
+          subtitle: L10n.text("在仅支持杜比视界的电视上将 HDR10+ 动态元数据实时转换为 Profile 8.1"),
+          isOn: $prefs.convertsHDR10PlusToDolbyVision
+        )
+        settingToggle(
+          title: L10n.text("杜比视界 P7 FEL 亮度曲线折叠"),
+          subtitle: L10n.text("逐场景折叠增强层亮度曲线至单层 8.1 RPU，关闭可略微加快续播起播"),
+          isOn: $prefs.foldsDolbyVisionFEL
+        )
+        settingToggle(
+          title: L10n.text("杜比视界双层合成"),
+          subtitle: L10n.text("实验性增强层 GPU 重建，解码负载较高，下次播放生效"),
+          isOn: $dualLayer
+        )
+        settingToggle(
+          title: L10n.text("无损环绕声桥接（FLAC 7.1）"),
+          subtitle: L10n.text("将 TrueHD / DTS-HD MA 桥接为无损多声道 LPCM（仅适用于功放或 eARC 回音壁）"),
+          isOn: $prefs.losslessSurroundAudio
+        )
+        settingToggle(
+          title: L10n.text("对象音频渲染"),
+          subtitle: L10n.text("尝试将 TrueHD Atmos / DTS:X 对象音轨渲染为多声道空间输出"),
+          isOn: $objectAudio
+        )
+      #endif
+
+      sectionLabel("网络缓冲、起播与字幕")
+
+      settingChoiceRow(
+        title: L10n.text("网络预读缓冲窗口"),
+        subtitle: L10n.text("高码率 4K 原盘 / 远端服务器建议调高预读窗口以减少网络抖动卡顿"),
+        options: PlaybackReadAheadProfile.allCases,
+        selected: prefs.readAheadProfile,
+        label: \.title
+      ) { profile in
+        prefs.readAheadProfile = profile
+        showToast("预读窗口：\(profile.title)")
+      }
+
+      settingToggle(
+        title: L10n.text("快速起播与续播界限优化"),
+        subtitle: L10n.text("收紧首包预读与续播头探测，显著缩短点击播放后的首帧等待时间"),
+        isOn: $prefs.fastStart
+      )
+      settingToggle(
+        title: L10n.text("原生画面卡顿自动修复"),
+        subtitle: L10n.text("检测原生 SDR 解码画面停滞并执行有界自动恢复"),
+        isOn: $prefs.nativeVideoFrameRecovery
+      )
+
+      settingChoiceRow(
+        title: L10n.text("字幕渲染风格"),
+        subtitle: L10n.text("可选择保留 ASS 富文本与内封字体，或跟随 Apple TV 系统辅助功能字幕外观"),
+        options: PlaybackSubtitleRenderMode.allCases,
+        selected: prefs.subtitleRenderMode,
+        label: \.title
+      ) { mode in
+        prefs.subtitleRenderMode = mode
+        showToast("字幕风格：\(mode.title)")
+      }
+
+      settingChoiceRow(
+        title: L10n.text("默认片头/片尾跳过策略"),
+        subtitle: L10n.text("支持在播放器内按每部剧集单独覆盖，手动提示支持双击 ⏯ 跳过"),
+        options: PlaybackIntroSkipPolicy.allCases,
+        selected: prefs.defaultIntroSkipPolicy,
+        label: \.title
+      ) { policy in
+        prefs.defaultIntroSkipPolicy = policy
+        showToast("跳过策略：\(policy.title)")
+      }
+
+      settingToggle(
+        title: L10n.text("优先简体中文字幕"),
+        subtitle: L10n.text("起播自动匹配中文内封或外挂字幕"),
+        isOn: $prefs.preferChineseSubtitle
+      )
+      settingToggle(
+        title: L10n.text("自动连播下一集"),
+        subtitle: L10n.text("剧集片尾与多段分卷结束时无缝切换下一集（保持显示模式不闪烁）"),
+        isOn: $prefs.autoPlayNextEpisode
+      )
+      settingToggle(
+        title: L10n.text("默认开启弹幕"),
+        subtitle: L10n.text("仅在后端已启用弹幕代理服务时生效"),
+        isOn: $prefs.danmakuEnabled
+      )
+
+      sectionLabel("路由与兼容性")
 
       settingToggle(
         title: L10n.text("媒体服务器直连优先"),
@@ -132,26 +264,6 @@ struct TVSettingsView: View {
         isOn: $prefs.preferStrmDirect
       )
       settingToggle(
-        title: L10n.text("自动连播下一集"),
-        subtitle: L10n.text("剧集片尾与多段分卷结束时自动衔接播放"),
-        isOn: $prefs.autoPlayNextEpisode
-      )
-      settingToggle(
-        title: L10n.text("优先简体中文字幕"),
-        subtitle: L10n.text("起播自动匹配中文内封或外挂字幕"),
-        isOn: $prefs.preferChineseSubtitle
-      )
-      settingToggle(
-        title: L10n.text("默认开启弹幕"),
-        subtitle: L10n.text("仅在后端已启用弹幕代理服务时生效"),
-        isOn: $prefs.danmakuEnabled
-      )
-      settingToggle(
-        title: L10n.text("高码率大缓冲策略"),
-        subtitle: L10n.text("为 4K 原盘 / REMUX 流提供更长预读窗口"),
-        isOn: $prefs.useLargeBuffer
-      )
-      settingToggle(
         title: L10n.text("信任局域网自签名 HTTPS"),
         subtitle: L10n.text("适用于 NAS 或内网反向代理自签证书环境"),
         isOn: $prefs.allowSelfSignedTLS
@@ -161,18 +273,6 @@ struct TVSettingsView: View {
         subtitle: L10n.text("有多个版本时优先 1080p 及以下 SDR，手动选版优先"),
         isOn: $preferCompatibleSDR
       )
-      #if !AETHER_ENGINE_LEGACY
-        settingToggle(
-          title: L10n.text("杜比视界双层合成"),
-          subtitle: L10n.text("尝试增强层重建，解码负载较高，下次播放生效"),
-          isOn: $dualLayer
-        )
-        settingToggle(
-          title: L10n.text("对象音频渲染"),
-          subtitle: L10n.text("尝试将支持的对象音轨渲染为多声道，实际输出取决于音频设备"),
-          isOn: $objectAudio
-        )
-      #endif
       settingToggle(
         title: L10n.text("强制软件解码"),
         subtitle: L10n.text("硬解异常（如 10-bit H.264 / VC-1 / 黑屏无画）时强制走软件解码兜底"),
@@ -182,7 +282,7 @@ struct TVSettingsView: View {
   }
 
   private var appearanceSection: some View {
-    VStack(alignment: .leading, spacing: 26) {
+    VStack(alignment: .leading, spacing: 24) {
       Text(L10n.text("影院背景氛围"))
         .font(.system(size: 26, weight: .bold))
         .foregroundStyle(Color.white.opacity(0.94))
@@ -222,7 +322,7 @@ struct TVSettingsView: View {
       Text(L10n.text("强调色"))
         .font(.system(size: 26, weight: .bold))
         .foregroundStyle(Color.white.opacity(0.94))
-        .padding(.top, 10)
+        .padding(.top, 6)
 
       HStack(spacing: 18) {
         ForEach(TVAccentPreset.allCases) { accent in
@@ -252,6 +352,28 @@ struct TVSettingsView: View {
             TVGlassRowButtonStyle(cornerRadius: 22, isSelected: selected, focusScale: 1.05)
           )
         }
+      }
+
+      Text(L10n.text("焦点与 Apple TV 桌面"))
+        .font(.system(size: 26, weight: .bold))
+        .foregroundStyle(Color.white.opacity(0.94))
+        .padding(.top, 6)
+
+      settingToggle(
+        title: L10n.text("高对比度双层焦点强调环"),
+        subtitle: L10n.text("为聚焦海报叠加白外框与内黑描边，在亮色封面与远距离客厅中更清晰"),
+        isOn: $prefs.focusEmphasisEnabled
+      )
+
+      settingChoiceRow(
+        title: L10n.text("桌面 Top Shelf 展示内容"),
+        subtitle: L10n.text("决定聚焦主屏幕 MoviePilot 图标时顶部轮播呈现的栏目"),
+        options: TVTopShelfContentMode.allCases,
+        selected: prefs.topShelfContentMode,
+        label: \.title
+      ) { mode in
+        prefs.topShelfContentMode = mode
+        showToast("Top Shelf：\(mode.title)")
       }
     }
   }
@@ -316,21 +438,136 @@ struct TVSettingsView: View {
         Divider().overlay(Color.white.opacity(0.08))
         infoRow(L10n.text("版本号"), version)
         Divider().overlay(Color.white.opacity(0.08))
-        infoRow(L10n.text("播放内核"), "AetherEngine (tvOS Native)")
+        infoRow(L10n.text("播放内核"), "AetherEngine 8.1 (tvOS Native)")
         Divider().overlay(Color.white.opacity(0.08))
         infoRow(L10n.text("共享核心"), "MoviePilotCore / API / Session")
         Divider().overlay(Color.white.opacity(0.08))
-        infoRow(L10n.text("字幕与弹幕"), L10n.text("ASS / PGS / SRT + 统一轨道防碰撞弹幕"))
+        infoRow(L10n.text("字幕与弹幕"), L10n.text("ASS 内封字体 / 系统字幕样式 / PGS 强制字幕 + 防碰撞弹幕"))
       }
       .padding(30)
       .frame(maxWidth: .infinity, alignment: .leading)
       .tvLiquidGlass(cornerRadius: 24, tintOpacity: 0.07, rimOpacity: 0.20, shadowOpacity: 0.26)
 
-      actionRow(title: L10n.text("清理本地图片缓存"), icon: "trash") {
+      // 局域网脱敏诊断日志扫码导出面板
+      VStack(alignment: .leading, spacing: 16) {
+        HStack(spacing: 20) {
+          VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.text("局域网扫码导出诊断日志"))
+              .font(.system(size: 22, weight: .bold))
+              .foregroundStyle(.white)
+            Text(L10n.text("自动脱敏凭据与令牌，生成 5 分钟临时随机端口二维码供手机浏览器下载"))
+              .font(.system(size: 17))
+              .foregroundStyle(Color.white.opacity(0.70))
+          }
+          Spacer()
+          Button(logExportServer.exportURLString == nil ? "生成导出二维码" : "停止导出服务") {
+            if logExportServer.exportURLString != nil {
+              logExportServer.stop()
+            } else {
+              let full = TVPlaybackLogStore.shared.exportText(diagnosticSnapshot: "")
+              logExportServer.start(logText: full)
+            }
+          }
+          .buttonStyle(
+            TVPillButtonStyle(
+              variant: logExportServer.exportURLString != nil ? .selected : .primary,
+              horizontalPadding: 24,
+              verticalPadding: 11
+            )
+          )
+        }
+
+        if let err = logExportServer.errorMessage {
+          Text(err)
+            .font(.system(size: 17))
+            .foregroundStyle(Color(hex: 0xFFA3AB))
+        }
+
+        if let qr = logExportServer.qrImage, let urlStr = logExportServer.exportURLString {
+          HStack(spacing: 28) {
+            Image(uiImage: qr)
+              .interpolation(.none)
+              .resizable()
+              .frame(width: 210, height: 210)
+              .padding(14)
+              .background(.white)
+              .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            VStack(alignment: .leading, spacing: 10) {
+              Text("使用同一局域网下的手机扫描二维码")
+                .font(.system(size: 21, weight: .semibold))
+                .foregroundStyle(.white)
+              Text(urlStr)
+                .font(.system(size: 16, design: .monospaced))
+                .foregroundStyle(Color.white.opacity(0.76))
+                .lineLimit(2)
+              Text("临时令牌将在 \(logExportServer.secondsRemaining) 秒后自动失效")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(Color(hex: 0xFFD98A))
+                .monospacedDigit()
+            }
+          }
+          .padding(.top, 6)
+        }
+      }
+      .padding(28)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .tvLiquidGlass(cornerRadius: 24, tintOpacity: 0.07, rimOpacity: 0.20, shadowOpacity: 0.26)
+
+      actionRow(title: L10n.text("清理本地图片与预热缓存"), icon: "trash") {
         TVImageCache.shared.removeAll()
-        showToast(L10n.text("已清理本地海报与封面缓存"))
+        TVPlaybackPrewarmStore.shared.clearAll()
+        showToast(L10n.text("已清理本地海报、封面与预热缓存"))
       }
     }
+  }
+
+  private func sectionLabel(_ title: String) -> some View {
+    Text(L10n.text(title))
+      .font(.system(size: 24, weight: .bold))
+      .foregroundStyle(Color.white.opacity(0.94))
+      .padding(.top, 10)
+      .padding(.bottom, 2)
+  }
+
+  private func settingChoiceRow<Option: Identifiable & Equatable>(
+    title: String,
+    subtitle: String,
+    options: [Option],
+    selected: Option,
+    label: KeyPath<Option, String>,
+    onSelect: @escaping (Option) -> Void
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 14) {
+      VStack(alignment: .leading, spacing: 5) {
+        Text(title)
+          .font(.system(size: 22, weight: .semibold))
+          .foregroundStyle(.white)
+        Text(subtitle)
+          .font(.system(size: 17))
+          .foregroundStyle(Color.white.opacity(0.70))
+      }
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 12) {
+          ForEach(options) { option in
+            Button(option[keyPath: label]) {
+              onSelect(option)
+            }
+            .buttonStyle(
+              TVPillButtonStyle(
+                variant: option == selected ? .selected : .glass,
+                horizontalPadding: 20,
+                verticalPadding: 10
+              )
+            )
+          }
+        }
+        .padding(.vertical, 6)
+      }
+    }
+    .padding(.horizontal, 26)
+    .padding(.vertical, 20)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .tvLiquidGlass(cornerRadius: 22, tintOpacity: 0.05, rimOpacity: 0.16, shadowOpacity: 0.22)
   }
 
   private func actionRow(title: String, icon: String, action: @escaping () -> Void) -> some View {

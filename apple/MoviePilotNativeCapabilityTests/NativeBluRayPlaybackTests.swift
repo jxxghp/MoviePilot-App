@@ -204,7 +204,11 @@ final class NativeBluRayPlaybackTests: XCTestCase {
   func testVideoTransitionAndBackgroundRestorePreserveIntent() async throws {
     continueAfterFailure = false
     let file = try unpackDisc()
-    let player = try AetherEngine()
+    #if AETHER_ENGINE_LEGACY
+      let player = try AetherEngine()
+    #else
+      let player = AetherEngine()
+    #endif
     player.backgroundTeardownGraceSeconds = 0
     let engine = AetherPlaybackEngine(player: player)
     let view = UIView(frame: CGRect(x: 0, y: 0, width: 640, height: 360))

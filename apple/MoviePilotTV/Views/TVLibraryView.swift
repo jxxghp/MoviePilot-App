@@ -166,10 +166,15 @@ struct TVLibraryView: View {
             emptyLibraryHeader
           }
 
-          // 1. 继续观看（16:9 宽卡，支持遥控器直达续播）
+          // 1. 继续观看（16:9 宽卡，支持遥控器直达续播、300ms 停留预热与长按快捷操作）
           if !continueWatching.isEmpty {
-            VStack(alignment: .leading, spacing: 18) {
-              TVSectionHeader(title: L10n.text("继续观看"), trailingText: L10n.text("按播放进度同步"))
+            TVFocusLiftSection { lifted in
+              TVSectionHeader(
+                title: L10n.text("继续观看"),
+                trailingText: L10n.text("按播放进度同步"),
+                isLifted: lifted
+              )
+            } content: {
               ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 28) {
                   ForEach(continueWatching) { card in
@@ -183,10 +188,14 @@ struct TVLibraryView: View {
                       },
                       progressPercent: card.progressPercent,
                       width: 410,
+                      contextActions: quickContextActions(for: card),
                       onFocusChanged: { focused in
                         if focused {
                           focusedHeroCard = card
                           focusedBackdropURL = card.backdropURL ?? card.posterURL
+                          TVPlaybackPrewarmStore.shared.schedulePrewarm(for: card)
+                        } else {
+                          TVPlaybackPrewarmStore.shared.cancelPendingDwell(for: card)
                         }
                       }
                     ) {
@@ -202,11 +211,13 @@ struct TVLibraryView: View {
 
           // 2. 我的收藏（16:9 紧凑横卡 + 尾部「全部收藏」遥控器入口）
           if !favorites.isEmpty {
-            VStack(alignment: .leading, spacing: 18) {
+            TVFocusLiftSection { lifted in
               TVSectionHeader(
                 title: L10n.text("我的收藏"),
-                trailingText: "\(TVFormatters.count(favorites.count)) 项"
+                trailingText: "\(TVFormatters.count(favorites.count)) 项",
+                isLifted: lifted
               )
+            } content: {
               ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 26) {
                   ForEach(favorites.prefix(16)) { card in
@@ -217,6 +228,7 @@ struct TVLibraryView: View {
                       imageURL: card.backdropURL ?? card.posterURL,
                       width: 348,
                       fallbackIcon: card.isMusic ? "music.note" : "heart.fill",
+                      contextActions: quickContextActions(for: card),
                       onFocusChanged: { focused in
                         if focused {
                           focusedHeroCard = card
@@ -245,11 +257,13 @@ struct TVLibraryView: View {
 
           // 3. 我的媒体库（16:9 暗色渐变大图标/封面分库卡，含音乐分库）
           if !libraries.isEmpty {
-            VStack(alignment: .leading, spacing: 18) {
+            TVFocusLiftSection { lifted in
               TVSectionHeader(
                 title: L10n.text("我的媒体库"),
-                trailingText: TVMediaAPI.displayServer(activeServer)
+                trailingText: TVMediaAPI.displayServer(activeServer),
+                isLifted: lifted
               )
+            } content: {
               ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 26) {
                   ForEach(libraries) { lib in
@@ -274,11 +288,13 @@ struct TVLibraryView: View {
 
           // 4. 系列合集（归入片库，仅非空时展示）
           if !collections.isEmpty {
-            VStack(alignment: .leading, spacing: 18) {
+            TVFocusLiftSection { lifted in
               TVSectionHeader(
                 title: L10n.text("系列合集"),
-                trailingText: "\(TVFormatters.count(collections.count)) 个合集"
+                trailingText: "\(TVFormatters.count(collections.count)) 个合集",
+                isLifted: lifted
               )
+            } content: {
               ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 26) {
                   ForEach(collections.prefix(12)) { col in
@@ -319,17 +335,20 @@ struct TVLibraryView: View {
               perLibraryShelfView(shelf)
             }
           } else if !fallbackLatest.isEmpty {
-            VStack(alignment: .leading, spacing: 18) {
+            TVFocusLiftSection { lifted in
               TVSectionHeader(
                 title: L10n.text("最近入库"),
-                trailingText: "\(TVFormatters.count(fallbackLatest.count)) 项"
+                trailingText: "\(TVFormatters.count(fallbackLatest.count)) 项",
+                isLifted: lifted
               )
+            } content: {
               ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 30) {
                   ForEach(fallbackLatest) { card in
                     TVPosterCardView(
                       card: card,
                       width: 236,
+                      contextActions: quickContextActions(for: card),
                       onFocusChanged: { focused in
                         if focused {
                           focusedHeroCard = card
@@ -561,11 +580,13 @@ struct TVLibraryView: View {
 
   @ViewBuilder
   private func perLibraryShelfView(_ shelf: TVLibraryLatestShelf) -> some View {
-    VStack(alignment: .leading, spacing: 18) {
+    TVFocusLiftSection { lifted in
       TVSectionHeader(
         title: "最新 · \(shelf.library.displayName)",
-        trailingText: shelf.library.itemCount.map { "共 \(TVFormatters.count($0)) 项" }
+        trailingText: shelf.library.itemCount.map { "共 \(TVFormatters.count($0)) 项" },
+        isLifted: lifted
       )
+    } content: {
       ScrollView(.horizontal, showsIndicators: false) {
         LazyHStack(spacing: shelf.isMusic ? 28 : 30) {
           ForEach(shelf.items) { card in
@@ -588,6 +609,7 @@ struct TVLibraryView: View {
               TVPosterCardView(
                 card: card,
                 width: 236,
+                contextActions: quickContextActions(for: card),
                 onFocusChanged: { focused in
                   if focused {
                     focusedHeroCard = card
@@ -613,6 +635,55 @@ struct TVLibraryView: View {
         .padding(.vertical, 24)
       }
     }
+  }
+
+  /// 为片库卡片提供遥控器长按快捷操作（播放 / 查看详情 / 收藏 / 已观看状态）。
+  private func quickContextActions(for card: TVMediaCard) -> [TVCardContextAction] {
+    var actions: [TVCardContextAction] = []
+    if card.isDirectlyPlayable && !card.isMusic {
+      actions.append(
+        TVCardContextAction(id: "play", title: L10n.text("立即播放"), systemImage: "play.fill") {
+          playOrOpenDetail(card)
+        })
+    }
+    actions.append(
+      TVCardContextAction(id: "detail", title: L10n.text("查看详情"), systemImage: "info.circle") {
+        onOpenDetail(card)
+      })
+    if case .mediaServer(let srv, let itemID) = card.source {
+      let targetServer = srv ?? activeServer
+      if !targetServer.isEmpty {
+        actions.append(
+          TVCardContextAction(
+            id: "fav",
+            title: card.isFavorite ? L10n.text("取消收藏") : L10n.text("加入收藏"),
+            systemImage: card.isFavorite ? "heart.slash" : "heart"
+          ) {
+            Task {
+              guard let api = TVMediaAPI.current() else { return }
+              _ = try? await api.setFavorite(
+                server: targetServer, itemID: itemID, favorite: !card.isFavorite, title: card.title)
+              NotificationCenter.default.post(name: .moviePilotFavoritesDidChange, object: nil)
+            }
+          })
+        if !card.isMusic {
+          actions.append(
+            TVCardContextAction(
+              id: "played",
+              title: card.isPlayed ? L10n.text("标记为未观看") : L10n.text("标记为已观看"),
+              systemImage: card.isPlayed ? "checkmark.circle.badge.xmark" : "checkmark.circle"
+            ) {
+              Task {
+                guard let api = TVMediaAPI.current() else { return }
+                _ = try? await api.setPlayed(
+                  server: targetServer, itemID: itemID, played: !card.isPlayed)
+                await refreshContinueWatchingOnly()
+              }
+            })
+        }
+      }
+    }
+    return actions
   }
 
   private func playOrOpenDetail(_ card: TVMediaCard) {
@@ -712,6 +783,7 @@ struct TVLibraryView: View {
     collections = boxSets
     fallbackLatest = recents
     TVTopShelfStore.save(continueWatching: playing, latest: recents)
+    TVSearchSuggestionIndex.shared.ingest(cards: playing + favs + recents, tier: .library)
 
     // 并发拉取最多 4 个分库的最新入库（按分库类型自动区分电影/剧集与音乐专辑）
     let shelfLibs = Array(libs.prefix(4))
@@ -741,6 +813,7 @@ struct TVLibraryView: View {
     }
     guard !Task.isCancelled, loadNonce == token else { return }
     perLibraryShelves = shelves
+    TVSearchSuggestionIndex.shared.ingest(cards: shelves.flatMap(\.items), tier: .library)
   }
 
   private func refreshContinueWatchingOnly() async {

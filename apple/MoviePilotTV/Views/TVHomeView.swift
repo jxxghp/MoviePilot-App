@@ -106,8 +106,10 @@ struct TVHomeView: View {
           }
 
           if !hotMusic.isEmpty {
-            VStack(alignment: .leading, spacing: 18) {
-              TVSectionHeader(title: L10n.text("热门音乐"), trailingText: L10n.text("豆瓣新碟"))
+            TVFocusLiftSection { lifted in
+              TVSectionHeader(
+                title: L10n.text("热门音乐"), trailingText: L10n.text("豆瓣新碟"), isLifted: lifted)
+            } content: {
               ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 28) {
                   ForEach(hotMusic.prefix(16)) { album in
@@ -268,8 +270,9 @@ struct TVHomeView: View {
   }
 
   private func posterRail(title: String, trailing: String?, cards: [TVMediaCard]) -> some View {
-    VStack(alignment: .leading, spacing: 18) {
-      TVSectionHeader(title: title, trailingText: trailing)
+    TVFocusLiftSection { lifted in
+      TVSectionHeader(title: title, trailingText: trailing, isLifted: lifted)
+    } content: {
       ScrollView(.horizontal, showsIndicators: false) {
         LazyHStack(spacing: 30) {
           ForEach(cards) { card in
@@ -319,6 +322,8 @@ struct TVHomeView: View {
     doubanShowing = sh
     doubanTop250 = top
     hotMusic = mu
+    TVSearchSuggestionIndex.shared.ingest(
+      cards: tr + mv + tv + sh + top, tier: .discovery)
     if tr.isEmpty && mv.isEmpty && tv.isEmpty && sh.isEmpty && top.isEmpty && mu.isEmpty {
       errorMessage = "当前未能获取到推荐榜单，请检查网络连接或后端状态。"
     }

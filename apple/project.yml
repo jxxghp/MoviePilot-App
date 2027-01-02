@@ -11,7 +11,7 @@ packages:
   AetherEngine:
     url: https://github.com/superuser404notfound/AetherEngine
     # 标准版编译高级音画能力。对象声与双层合成需用户分别选择。
-    exactVersion: 7.83.1
+    exactVersion: 8.1.0
     traits: [TrueHDObjectAudio, DTSXObjectAudio, DolbyVisionFelCurves, DualLayerDolbyVision, DolbyVisionStillReshaping]
 settings:
   base:

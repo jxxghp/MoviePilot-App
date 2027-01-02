@@ -46,11 +46,13 @@ struct TVMediaDetailView: View {
   @State private var isSubscribed = false
   @State private var subscribeRecordID: Int?
   @State private var confirmCancelSubscribe = false
+  @State private var isReadingOverview = false
   @State private var isMutating = false
   /// 首要操作优先定位已入库作品，未入库时定位订阅。
   private enum HeroFocus: Hashable {
     case primary
     case secondary
+    case overview
   }
 
   @State private var toastMessage: String?
@@ -368,6 +370,20 @@ struct TVMediaDetailView: View {
     } message: {
       Text("确定取消订阅《\(titleText)》吗？")
     }
+    .tvRestoreFocus(afterAlert: confirmCancelSubscribe, to: $heroFocus)
+    .fullScreenCover(isPresented: $isReadingOverview) {
+      TVReadingSheet(
+        title: titleText,
+        subtitle: [
+          msDetail?.yearText ?? parentSeriesDetail?.yearText ?? discoverDetail?.year?.value ?? card.year,
+          effectiveGenres.prefix(3).joined(separator: " / "),
+        ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
+        bodyText: overviewText
+      ) {
+        isReadingOverview = false
+      }
+      .environmentObject(prefs)
+    }
     .sheet(item: $selectedCastTarget) { target in
       TVActorWorksSheet(person: target.person) { selectedWork in
         selectedCastTarget = nil
@@ -393,45 +409,74 @@ struct TVMediaDetailView: View {
 
   // MARK: - Hero & 3-Level Breadcrumb
 
+  /// 提炼详情页 Hero 右侧紧凑展示的导演与主演名单。
+  private var heroCreditsSummary: (directors: String?, actors: String?) {
+    let people = effectivePeople
+    guard !people.isEmpty else { return (nil, nil) }
+    let directors = people
+      .filter {
+        let role = ($0.type ?? $0.role ?? "").lowercased()
+        return role.contains("director") || role.contains("导演")
+      }
+      .map(\.name)
+      .filter { !$0.isEmpty }
+    let actors = people
+      .filter {
+        let role = ($0.type ?? $0.role ?? "").lowercased()
+        return role.isEmpty || role.contains("actor") || role.contains("演员") || role.contains("主演")
+      }
+      .map(\.name)
+      .filter { !$0.isEmpty }
+    return (
+      directors.isEmpty ? nil : directors.prefix(2).joined(separator: "、"),
+      actors.isEmpty ? nil : actors.prefix(3).joined(separator: "、")
+    )
+  }
+
   private var heroStage: some View {
-    VStack(alignment: .leading, spacing: 20) {
-      // 顶部返回 + 剧集/季层级面包屑 + 来源指示
+    let credits = heroCreditsSummary
+    let isDrillDown = canPopBack || resolvedKind == .season || resolvedKind == .episode
+
+    return VStack(alignment: .leading, spacing: 20) {
+      // 顶部栏：根详情页移除冗余「返回」按钮（遵循 tvOS 原生 Menu 返回），仅在季/集下钻页展示精简层级面包屑
       HStack(spacing: 14) {
-        Button {
-          handleBackNavigation()
-        } label: {
-          Label(L10n.text("返回"), systemImage: "chevron.left")
-        }
-        .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 22, verticalPadding: 11))
-
-        // 单季或单集页展示返回父级剧集的 Liquid Glass 面包屑
-        if resolvedKind == .season || resolvedKind == .episode,
-          let seriesID = msDetail?.seriesId, !seriesID.isEmpty
-        {
-          let seriesTitle =
-            msDetail?.seriesName ?? parentSeriesDetail?.title ?? card.seriesName ?? "返回剧集"
-          Button {
-            openParentSeries(seriesID: seriesID, title: seriesTitle)
-          } label: {
-            Label(seriesTitle, systemImage: "tv")
-          }
-          .buttonStyle(
-            TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 11))
-
-          if resolvedKind == .episode,
-            let seasonID = msDetail?.seasonId, !seasonID.isEmpty
+        if isDrillDown {
+          if resolvedKind == .season || resolvedKind == .episode,
+            let seriesID = msDetail?.seriesId, !seriesID.isEmpty
           {
-            let sTitle =
-              msDetail?.seasonName
-              ?? msDetail?.seasonNumber.map { $0 == 0 ? "特别篇" : "第 \($0) 季" }
-              ?? "所属季"
+            let seriesTitle =
+              msDetail?.seriesName ?? parentSeriesDetail?.title ?? card.seriesName ?? "返回剧集"
             Button {
-              openParentSeason(seasonID: seasonID, title: sTitle)
+              openParentSeries(seriesID: seriesID, title: seriesTitle)
             } label: {
-              Label(sTitle, systemImage: "rectangle.stack")
+              Label(seriesTitle, systemImage: "chevron.left")
             }
             .buttonStyle(
-              TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 11))
+              TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 10))
+
+            if resolvedKind == .episode,
+              let seasonID = msDetail?.seasonId, !seasonID.isEmpty
+            {
+              let sTitle =
+                msDetail?.seasonName
+                ?? msDetail?.seasonNumber.map { $0 == 0 ? "特别篇" : "第 \($0) 季" }
+                ?? "所属季"
+              Button {
+                openParentSeason(seasonID: seasonID, title: sTitle)
+              } label: {
+                Label(sTitle, systemImage: "rectangle.stack")
+              }
+              .buttonStyle(
+                TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 10))
+            }
+          } else if canPopBack {
+            Button {
+              handleBackNavigation()
+            } label: {
+              Label(L10n.text("上一级"), systemImage: "chevron.left")
+            }
+            .buttonStyle(
+              TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 10))
           }
         }
 
@@ -453,49 +498,106 @@ struct TVMediaDetailView: View {
         .padding(.vertical, 9)
         .tvLiquidGlass(cornerRadius: 999, tintOpacity: 0.08, rimOpacity: 0.22, shadowOpacity: 0.24)
       }
-      .padding(.top, 64)
+      .padding(.top, 56)
 
-      Spacer(minLength: 28)
+      Spacer(minLength: 44)
 
-      // 单行克制元数据（自动防悬空分隔符）
-      heroMetadataRow
+      // Apple TV+ 双栏 Hero：左侧标题/元数据/可展开简介，右侧底部对齐导演与主演信息
+      HStack(alignment: .bottom, spacing: 56) {
+        VStack(alignment: .leading, spacing: 18) {
+          heroMetadataRow
 
-      if resolvedKind == .episode,
-        let rawSeries = msDetail?.seriesName ?? parentSeriesDetail?.title ?? card.seriesName
-      {
-        let cleanSeries = rawSeries.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleanSeries.isEmpty && !titleText.contains(cleanSeries) {
-          let seasonLabel: String? = {
-            if let named = msDetail?.seasonName?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !named.isEmpty, named != cleanSeries
-            {
-              return named
+          if resolvedKind == .episode,
+            let rawSeries = msDetail?.seriesName ?? parentSeriesDetail?.title ?? card.seriesName
+          {
+            let cleanSeries = rawSeries.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanSeries.isEmpty && !titleText.contains(cleanSeries) {
+              let seasonLabel: String? = {
+                if let named = msDetail?.seasonName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !named.isEmpty, named != cleanSeries
+                {
+                  return named
+                }
+                return msDetail?.seasonNumber.map { $0 == 0 ? "特别篇" : "第 \($0) 季" }
+              }()
+              let eyebrow = seasonLabel.map { "\(cleanSeries) · \($0)" } ?? cleanSeries
+              Label(eyebrow, systemImage: "tv")
+                .font(.system(size: 23, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.90))
+                .lineLimit(1)
+                .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
             }
-            return msDetail?.seasonNumber.map { $0 == 0 ? "特别篇" : "第 \($0) 季" }
-          }()
-          let eyebrow = seasonLabel.map { "\(cleanSeries) · \($0)" } ?? cleanSeries
-          Label(eyebrow, systemImage: "tv")
-            .font(.system(size: 24, weight: .semibold))
-            .foregroundStyle(Color.white.opacity(0.9))
-            .lineLimit(1)
-            .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
+          }
+
+          Text(titleText)
+            .font(.system(size: 56, weight: .bold))
+            .foregroundStyle(.white)
+            .lineLimit(2)
+            .shadow(color: .black.opacity(0.48), radius: 18, y: 6)
+
+          // 可点击展开的剧情简介：短简介正常展示，较长简介聚焦可直达全屏分段阅读页
+          if overviewText.count > 70 {
+            Button {
+              isReadingOverview = true
+            } label: {
+              HStack(alignment: .bottom, spacing: 12) {
+                Text(overviewText)
+                  .font(.system(size: 20))
+                  .lineSpacing(4)
+                  .lineLimit(3)
+                  .multilineTextAlignment(.leading)
+                Text("全文")
+                  .font(.system(size: 16, weight: .bold))
+                  .opacity(0.75)
+              }
+              .padding(.horizontal, 16)
+              .padding(.vertical, 12)
+              .frame(maxWidth: 880, alignment: .leading)
+            }
+            .buttonStyle(TVOverviewReadButtonStyle())
+            .focused($heroFocus, equals: .overview)
+          } else {
+            Text(overviewText)
+              .font(.system(size: 20))
+              .foregroundStyle(Color.white.opacity(0.84))
+              .lineSpacing(4)
+              .lineLimit(3)
+              .frame(maxWidth: 880, alignment: .leading)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        if credits.directors != nil || credits.actors != nil {
+          VStack(alignment: .leading, spacing: 14) {
+            if let directors = credits.directors {
+              VStack(alignment: .leading, spacing: 3) {
+                Text(L10n.text("导演"))
+                  .font(.system(size: 15, weight: .semibold))
+                  .foregroundStyle(Color.white.opacity(0.56))
+                Text(directors)
+                  .font(.system(size: 19, weight: .medium))
+                  .foregroundStyle(Color.white.opacity(0.90))
+                  .lineLimit(2)
+              }
+            }
+            if let actors = credits.actors {
+              VStack(alignment: .leading, spacing: 3) {
+                Text(L10n.text("主演"))
+                  .font(.system(size: 15, weight: .semibold))
+                  .foregroundStyle(Color.white.opacity(0.56))
+                Text(actors)
+                  .font(.system(size: 19, weight: .medium))
+                  .foregroundStyle(Color.white.opacity(0.90))
+                  .lineLimit(3)
+              }
+            }
+          }
+          .frame(width: 340, alignment: .leading)
+          .padding(.bottom, 6)
         }
       }
 
-      Text(titleText)
-        .font(.system(size: 52, weight: .bold))
-        .foregroundStyle(.white)
-        .lineLimit(2)
-        .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
-
-      Text(overviewText)
-        .font(.system(size: 20))
-        .foregroundStyle(Color.white.opacity(0.82))
-        .lineSpacing(4)
-        .lineLimit(2)
-        .frame(maxWidth: 880, alignment: .leading)
-
-      // 影院操作栏
+      // 影院操作栏（单行克制布局，含播放/从头播放/版本/订阅/已看/收藏）
       let playState = primaryPlayPresentation
       let canShowPrimaryPlay =
         isMediaServerEntry && resolvedKind != .boxSet
@@ -565,10 +667,13 @@ struct TVMediaDetailView: View {
             selectedSourceIndex = (index + 1) % effectiveMediaSources.count
             showToast("已切换版本：\(activeMediaSource?.name ?? L10n.text("默认版本"))")
           } label: {
-            Text("\(L10n.text("版本")) · \(activeMediaSource?.name ?? L10n.text("切换"))")
+            Label(
+              activeMediaSource?.name ?? L10n.text("切换版本"),
+              systemImage: "square.stack"
+            )
           }
           .buttonStyle(
-            TVPillButtonStyle(variant: .glass, horizontalPadding: 26, verticalPadding: 15))
+            TVPillButtonStyle(variant: .glass, horizontalPadding: 24, verticalPadding: 15))
         }
 
         if resolvedKind != .boxSet {
@@ -641,8 +746,8 @@ struct TVMediaDetailView: View {
       .padding(.top, 10)
     }
     .padding(.horizontal, 84)
-    .padding(.bottom, 12)
-    .frame(minHeight: 450, alignment: .bottomLeading)
+    .padding(.bottom, 16)
+    .frame(minHeight: 490, alignment: .bottomLeading)
   }
 
   private var heroMetadataRow: some View {
@@ -829,12 +934,13 @@ struct TVMediaDetailView: View {
 
   // MARK: - Generic Poster Shelf (Similar Works / Collection Movies)
 
-  /// 复用媒体卡片显示类似作品或合集内容。
+  /// 复用媒体卡片显示类似作品或合集内容，支持分区标题随焦点避让。
   private func posterShelfSection(title: String, trailing: String?, cards: [TVMediaCard])
     -> some View
   {
-    VStack(alignment: .leading, spacing: 18) {
-      TVSectionHeader(title: title, trailingText: trailing)
+    TVFocusLiftSection { lifted in
+      TVSectionHeader(title: title, trailingText: trailing, isLifted: lifted)
+    } content: {
       ScrollView(.horizontal, showsIndicators: false) {
         LazyHStack(spacing: 28) {
           ForEach(cards) { item in
@@ -1324,9 +1430,13 @@ struct TVMediaDetailView: View {
 
     switch card.source {
     case .mediaServer(let srv, let itemID):
-      guard let detail = try? await api.fetchMediaServerDetail(server: srv, itemID: itemID),
-        !Task.isCancelled
-      else { return }
+      let loadedDetail: MediaServerItemDetailDTO?
+      if let cached = TVPlaybackPrewarmStore.shared.cachedDetail(server: srv, itemID: itemID) {
+        loadedDetail = cached
+      } else {
+        loadedDetail = try? await api.fetchMediaServerDetail(server: srv, itemID: itemID)
+      }
+      guard let detail = loadedDetail, !Task.isCancelled else { return }
       msDetail = detail
       isFavorited = detail.favorite ?? card.isFavorite
       isPlayed = detail.played ?? card.isPlayed
@@ -1800,5 +1910,34 @@ private struct TVActorWorksSheet: View {
     guard !Task.isCancelled else { return }
     libraryWorks = l
     discoverWorks = d
+  }
+}
+
+/// 详情页可展开简介按钮样式：未聚焦透明融入影院背景，聚焦时浮起柔和毛玻璃底并点亮全文提示。
+private struct TVOverviewReadButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    Wrapper(configuration: configuration)
+  }
+
+  private struct Wrapper: View {
+    let configuration: Configuration
+    @Environment(\.isFocused) private var isFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+      let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+      configuration.label
+        .foregroundStyle(isFocused ? .white : Color.white.opacity(0.84))
+        .background {
+          shape
+            .fill(Color.white.opacity(isFocused ? 0.14 : 0.0))
+            .overlay {
+              shape.strokeBorder(
+                Color.white.opacity(isFocused ? 0.34 : 0.0), lineWidth: 1.0)
+            }
+        }
+        .scaleEffect(isFocused && !reduceMotion ? 1.015 : 1.0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isFocused)
+    }
   }
 }

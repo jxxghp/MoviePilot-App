@@ -186,7 +186,7 @@ final class MoviePilotTVTests: XCTestCase {
 
   /// 脱敏诊断只呈现音画状态，账号隔离的配置在离线时不共享选择。
   func testPlaybackDiagnosticsAndOfflineSelection() throws {
-    let engine = try AetherEngine()
+    let engine = AetherEngine()
     defer { engine.stop() }
     let text = PlaybackDiagnostic.summary(player: engine, route: .mpProxy, software: true)
     XCTAssertFalse(text.contains("://"))
@@ -213,7 +213,7 @@ final class MoviePilotTVTests: XCTestCase {
       let root = URL(string: base), root.host == "127.0.0.1"
     else { throw XCTSkip("未配置本机合成片源") }
     for playing in [true, false] {
-      let engine = try AetherEngine()
+      let engine = AetherEngine()
       var options = LoadOptions(audioOnly: false)
       options.autoplay = false
       try await engine.load(
@@ -250,7 +250,7 @@ final class MoviePilotTVTests: XCTestCase {
     else { throw XCTSkip("未配置本机合成片源") }
     for file in ["avc.mp4", "hevc10.mkv", "mpeg2.ts"] {
       for forceSoftware in [false, true] {
-        let engine = try AetherEngine()
+        let engine = AetherEngine()
         defer { engine.stop() }
         var options = LoadOptions(audioOnly: false)
         options.preferredDecodePath = forceSoftware ? .software : .automatic
@@ -276,7 +276,7 @@ final class MoviePilotTVTests: XCTestCase {
     else { throw XCTSkip("未配置本机合成 HLS 服务") }
     let proxy = try LoopbackAuthProxy(target: url, headers: ["X-MP-Sample": "1"])
     defer { proxy.close() }
-    let engine = try AetherEngine()
+    let engine = AetherEngine()
     defer { engine.stop() }
     let source = try await Task.detached { try proxy.start() }.value
     XCTAssertEqual(source.pathExtension, "m3u8")
@@ -923,5 +923,159 @@ final class MoviePilotTVTests: XCTestCase {
     XCTAssertNil(strippedCross.value(forHTTPHeaderField: "Authorization"))
     XCTAssertNil(strippedCross.value(forHTTPHeaderField: "Cookie"))
     XCTAssertNil(strippedCross.value(forHTTPHeaderField: "cf-access-token"))
+  }
+
+  /// 验证 5 档网络预读缓冲映射与旧版键值兼容。
+  func testReadAheadProfileMappingAndCompatibility() {
+    XCTAssertEqual(PlaybackReadAheadProfile.fromStored(nil), .automatic)
+    XCTAssertEqual(PlaybackReadAheadProfile.fromStored("standard"), .automatic)
+    XCTAssertEqual(PlaybackReadAheadProfile.fromStored("large"), .fiveMinutes)
+    XCTAssertEqual(PlaybackReadAheadProfile.fromStored("1m").forwardBufferSegments, 15)
+    XCTAssertEqual(PlaybackReadAheadProfile.fromStored("5m").forwardBufferSegments, 75)
+    XCTAssertEqual(PlaybackReadAheadProfile.fromStored("10m").forwardBufferSegments, 150)
+    XCTAssertEqual(PlaybackReadAheadProfile.fromStored("max").forwardBufferSegments, .max)
+  }
+
+  /// 验证显示模式切换门控与慢源卡顿 60 秒滑动窗口判定。
+  func testDisplayModeGateAndSlowSourceMonitor() {
+    XCTAssertFalse(TVDisplayModeGate.canRevealVideo(hasFirstFrame: false, isAwaitingDisplaySwitch: false))
+    XCTAssertFalse(TVDisplayModeGate.canRevealVideo(hasFirstFrame: true, isAwaitingDisplaySwitch: true))
+    XCTAssertTrue(TVDisplayModeGate.canRevealVideo(hasFirstFrame: true, isAwaitingDisplaySwitch: false))
+
+    var monitor = TVSlowSourceMonitor()
+    // 首帧前与拖动保护期不计卡顿
+    XCTAssertFalse(
+      monitor.record(now: 10, hasFirstFrame: false, isRebuffering: true, isReconnecting: false, isSeeking: false))
+    monitor.noteUserSeek(at: 10)
+    XCTAssertFalse(
+      monitor.record(now: 12, hasFirstFrame: true, isRebuffering: true, isReconnecting: false, isSeeking: false))
+    // 60 秒内出现 3 次独立卡顿触发一次温和提示，随后不再重复触发
+    XCTAssertFalse(
+      monitor.record(now: 20, hasFirstFrame: true, isRebuffering: true, isReconnecting: false, isSeeking: false))
+    XCTAssertFalse(
+      monitor.record(now: 22, hasFirstFrame: true, isRebuffering: false, isReconnecting: false, isSeeking: false))
+    XCTAssertFalse(
+      monitor.record(now: 30, hasFirstFrame: true, isRebuffering: true, isReconnecting: false, isSeeking: false))
+    XCTAssertFalse(
+      monitor.record(now: 32, hasFirstFrame: true, isRebuffering: false, isReconnecting: false, isSeeking: false))
+    XCTAssertTrue(
+      monitor.record(now: 40, hasFirstFrame: true, isRebuffering: true, isReconnecting: false, isSeeking: false))
+    XCTAssertFalse(
+      monitor.record(now: 45, hasFirstFrame: true, isRebuffering: true, isReconnecting: false, isSeeking: false))
+  }
+
+  /// 验证花絮/预告片识别与多版本首帧前自动回退排序。
+  func testPlaybackVersionPolicyExtrasAndFallbackOrder() throws {
+    XCTAssertTrue(
+      TVPlaybackVersionPolicy.isLikelyExtra(
+        name: "Official Trailer 4K", durationMs: 120_000, referenceDurationMs: 7_200_000))
+    XCTAssertFalse(
+      TVPlaybackVersionPolicy.isLikelyExtra(
+        name: "2160p Remux HDR", durationMs: 7_180_000, referenceDurationMs: 7_200_000))
+
+    let raw = """
+      [
+        {"id":"v-extra","name":"预告片 Sample","duration_ms":90000,"streams":[]},
+        {"id":"v-4k","name":"4K DV Remux","duration_ms":7200000,"streams":[]},
+        {"id":"v-1080","name":"1080p SDR","duration_ms":7195000,"streams":[]}
+      ]
+      """
+    let sources = try JSONDecoder().decode([MediaServerSourceDTO].self, from: Data(raw.utf8))
+    let ordered = TVPlaybackVersionPolicy.fallbackOrder(sources: sources, primaryID: "v-4k")
+    XCTAssertEqual(ordered.map(\.id), ["v-4k", "v-1080", "v-extra"])
+  }
+
+  /// 验证按剧集跳过策略评估与双击 ⏯ 计时窗口（含 500ms 宽限期）。
+  func testSeriesSkipStoreAndDoublePressWindow() {
+    XCTAssertEqual(
+      TVSeriesSkipStore.evaluate(policy: .afterFirst, hasCompletedFirstEpisode: false, isOutro: false),
+      .promptManual)
+    XCTAssertEqual(
+      TVSeriesSkipStore.evaluate(policy: .afterFirst, hasCompletedFirstEpisode: true, isOutro: false),
+      .autoSkip)
+    XCTAssertEqual(
+      TVSeriesSkipStore.evaluate(policy: .alwaysAuto, hasCompletedFirstEpisode: false, isOutro: false),
+      .autoSkip)
+    XCTAssertEqual(
+      TVSeriesSkipStore.evaluate(policy: .off, hasCompletedFirstEpisode: true, isOutro: false),
+      .ignore)
+
+    var window = TVPlayPauseDoublePressWindow()
+    window.show(at: 100.0)
+    XCTAssertTrue(window.isVisible(at: 104.8))
+    XCTAssertFalse(window.isVisible(at: 105.2))
+    XCTAssertTrue(window.isArmed(at: 105.3))
+    XCTAssertFalse(window.registerPress(at: 104.9))
+    XCTAssertTrue(window.registerPress(at: 105.3))
+    XCTAssertFalse(window.isArmed(at: 105.4))
+  }
+
+  /// 验证蓝光多集原盘 Play-All 识别与按目标单集时长精准匹配。
+  func testBluRayEpisodeMatcherPlayAllAndDurationRanking() {
+    let ep1Clip = TVBluRayEpisodeMatcher.ClipSignature(clipID: "00001", inTicks: 0, outTicks: 45_000 * 2700)
+    let ep2Clip = TVBluRayEpisodeMatcher.ClipSignature(clipID: "00002", inTicks: 0, outTicks: 45_000 * 2820)
+    let ep3Clip = TVBluRayEpisodeMatcher.ClipSignature(clipID: "00003", inTicks: 0, outTicks: 45_000 * 2640)
+    let titles: [TVBluRayEpisodeMatcher.CandidateTitle] = [
+      .init(id: 0, playlist: "00800.mpls", durationSeconds: 8160, clips: [ep1Clip, ep2Clip, ep3Clip]),
+      .init(id: 1, playlist: "00801.mpls", durationSeconds: 2700, clips: [ep1Clip]),
+      .init(id: 2, playlist: "00802.mpls", durationSeconds: 2820, clips: [ep2Clip]),
+      .init(id: 3, playlist: "00803.mpls", durationSeconds: 2640, clips: [ep3Clip]),
+    ]
+    XCTAssertEqual(TVBluRayEpisodeMatcher.playAllTitleIDs(in: titles), [0])
+    XCTAssertEqual(
+      TVBluRayEpisodeMatcher.bestTitleID(in: titles, targetDurationSeconds: 2815),
+      2)
+  }
+
+  /// 验证分层本地搜索补全索引的位掩码过滤、权重排序与去重。
+  func testSearchSuggestionIndexBitmaskAndTierRanking() {
+    let index = TVSearchSuggestionIndex()
+    let libCard = TVMediaCard(
+      id: "ms:emby:1", title: "星际穿越", subtitle: nil, overview: nil, year: "2014", rating: 9.4,
+      posterURL: nil, backdropURL: nil, itemType: "电影", progressPercent: nil, isPlayed: false,
+      isFavorite: false, isInLibrary: true, source: .mediaServer(server: "Emby", itemID: "1"),
+      tmdbID: 157336, seasonNumber: nil, episodeNumber: nil, seriesName: nil)
+    let discCard = TVMediaCard(
+      id: "disc:tmdb:2", title: "星际迷航", subtitle: nil, overview: nil, year: "2009", rating: 8.1,
+      posterURL: nil, backdropURL: nil, itemType: "电影", progressPercent: nil, isPlayed: false,
+      isFavorite: false, isInLibrary: false,
+      source: .discover(mediaSource: "themoviedb", mediaID: "2", mediaType: "电影"),
+      tmdbID: 13475, seasonNumber: nil, episodeNumber: nil, seriesName: nil)
+    index.ingest(cards: [discCard], tier: .discovery)
+    index.ingest(cards: [libCard], tier: .library)
+    index.ingestHistory(["星际"])
+
+    let results = index.suggestions(for: "星际", limit: 5)
+    XCTAssertEqual(results.map(\.title), ["星际", "星际穿越", "星际迷航"])
+    XCTAssertTrue(results[1].isInLibrary)
+    XCTAssertTrue(index.suggestions(for: "不存在词", limit: 5).isEmpty)
+  }
+
+  /// 验证固定像素外扩几何、长文分段阅读切分以及日志凭据脱敏与安全令牌。
+  func testFocusGeometryAndReadingChunkerAndLogScrubbing() {
+    let posterScale = TVFocusGeometry.fixedExpansionScale(
+      for: CGSize(width: 240, height: 360), expandPoints: 14)
+    let wideScale = TVFocusGeometry.fixedExpansionScale(
+      for: CGSize(width: 410, height: 230), expandPoints: 14)
+    XCTAssertGreaterThan(posterScale, wideScale)
+    XCTAssertLessThanOrEqual(posterScale, 1.12)
+
+    let longText = String(repeating: "这是一段用于测试客厅大屏分段阅读效果的剧情简介。", count: 25)
+    let chunks = TVReadingChunker.chunks(from: longText, maxCharactersPerChunk: 140)
+    XCTAssertGreaterThan(chunks.count, 2)
+    XCTAssertTrue(chunks.allSatisfy { $0.count <= 150 })
+
+    let scrubbed = TVPlaybackLogStore.scrub(
+      "GET /stream?token=secret12345&api_key=abc999 Authorization: Bearer mySecretJwt")
+    XCTAssertFalse(scrubbed.contains("secret12345"))
+    XCTAssertFalse(scrubbed.contains("abc999"))
+    XCTAssertFalse(scrubbed.contains("mySecretJwt"))
+
+    let token = TVLogExportServer.generateToken(length: 8)
+    XCTAssertEqual(token.count, 8)
+    XCTAssertFalse(token.contains("0"))
+    XCTAssertFalse(token.contains("O"))
+    XCTAssertFalse(token.contains("1"))
+    XCTAssertFalse(token.contains("I"))
   }
 }

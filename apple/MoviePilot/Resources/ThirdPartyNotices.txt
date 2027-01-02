@@ -1,23 +1,23 @@
 AetherEngine (LGPL-3.0 with Apple Store / DRM Exception)
 
-Standard iOS build: https://github.com/superuser404notfound/AetherEngine/tree/7.83.1
+Standard iOS and tvOS builds: https://github.com/superuser404notfound/AetherEngine/tree/8.1.0
 Compatibility iOS build: https://github.com/superuser404notfound/AetherEngine/tree/6.89.1
 License: AetherEngine.txt
 
 FFmpegBuild (FFmpeg, dav1d, zimg, libzvbi)
 
-Standard iOS build: https://github.com/superuser404notfound/FFmpegBuild/tree/4.1.4
+Standard iOS and tvOS builds: https://github.com/superuser404notfound/FFmpegBuild/tree/4.5.0
 Compatibility iOS build: https://github.com/superuser404notfound/FFmpegBuild/tree/3.3.0
 Licenses: LGPL-2.1.txt, dav1d.BSD-2-Clause.txt, zimg.WTFPL.txt, libzvbi-ure.MIT.txt
 
 LibTrueHD (MIT and Apache 2.0)
 
-Standard iOS and tvOS builds: https://github.com/superuser404notfound/LibTrueHD/tree/3.2.1
+Standard iOS and tvOS builds: https://github.com/superuser404notfound/LibTrueHD/tree/3.3.0
 Licenses and upstream notices: LibTrueHD.txt
 
 LibDovi (MIT)
 
-Standard iOS build: https://github.com/superuser404notfound/LibDovi/tree/2.2.0
+Standard iOS and tvOS builds: https://github.com/superuser404notfound/LibDovi/tree/2.4.0
 Compatibility iOS build: https://github.com/superuser404notfound/LibDovi/tree/2.1.0
 License and upstream notice: LibDovi.txt
 

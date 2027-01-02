@@ -113,10 +113,20 @@ final class TVPreferencesStore: ObservableObject {
   @Published var danmakuEnabled: Bool {
     didSet { UserDefaults.standard.set(danmakuEnabled, forKey: "nativeV2.danmaku.enabled") }
   }
+  /// 5 档网络预读缓冲配置（自动 / 1 分钟 / 5 分钟 / 10 分钟 / 最大化）。
+  @Published var readAheadProfile: PlaybackReadAheadProfile {
+    didSet {
+      UserDefaults.standard.set(readAheadProfile.rawValue, forKey: "nativeV2.playback.bufferProfile")
+      let large = readAheadProfile != .automatic
+      if useLargeBuffer != large { useLargeBuffer = large }
+    }
+  }
   @Published var useLargeBuffer: Bool {
     didSet {
-      UserDefaults.standard.set(
-        useLargeBuffer ? "large" : "standard", forKey: "nativeV2.playback.bufferProfile")
+      let target: PlaybackReadAheadProfile = useLargeBuffer ? .fiveMinutes : .automatic
+      if readAheadProfile != target && ((useLargeBuffer && readAheadProfile == .automatic) || !useLargeBuffer) {
+        readAheadProfile = target
+      }
     }
   }
   @Published var allowSelfSignedTLS: Bool {
@@ -130,6 +140,89 @@ final class TVPreferencesStore: ObservableObject {
         forKey: "nativeV2.playback.decodeMode"
       )
     }
+  }
+  /// SDR 常规画质超分（将 1080p 及以下 SDR 内容高质量缩放至 4K 显示，需 tvOS 26+）。
+  @Published var upscalingEnabled: Bool {
+    didSet {
+      UserDefaults.standard.set(upscalingEnabled, forKey: "nativeV2.playback.upscalingEnabled")
+    }
+  }
+  /// 动漫线稿超分默认模式。
+  @Published var upscaleLineArtMode: PlaybackUpscaleLineArtMode {
+    didSet {
+      UserDefaults.standard.set(
+        upscaleLineArtMode.rawValue, forKey: "nativeV2.playback.upscaleLineArtMode")
+    }
+  }
+  /// 动漫线稿超分网络规模。
+  @Published var upscaleLineArtSize: PlaybackUpscaleModelSize {
+    didSet {
+      UserDefaults.standard.set(
+        upscaleLineArtSize.rawValue, forKey: "nativeV2.playback.upscaleLineArtSize")
+    }
+  }
+  /// 起播音轨含 Dolby Atmos 时优先保留全景声直通并让出超分路径。
+  @Published var upscaleYieldsToAtmos: Bool {
+    didSet {
+      UserDefaults.standard.set(
+        upscaleYieldsToAtmos, forKey: "nativeV2.playback.upscaleYieldsToAtmos")
+    }
+  }
+  /// 将 HDR10+ 动态元数据实时转换为杜比视界 Profile 8.1 输出到支持 DV 的电视。
+  @Published var convertsHDR10PlusToDolbyVision: Bool {
+    didSet {
+      UserDefaults.standard.set(
+        convertsHDR10PlusToDolbyVision, forKey: "nativeV2.playback.hdr10PlusToDV")
+    }
+  }
+  /// 杜比视界 Profile 7 FEL 增强层亮度曲线逐场景折叠至 8.1 RPU。
+  @Published var foldsDolbyVisionFEL: Bool {
+    didSet {
+      UserDefaults.standard.set(
+        foldsDolbyVisionFEL, forKey: "nativeV2.playback.foldsDolbyVisionFEL")
+    }
+  }
+  /// 桥接环绕声（TrueHD / DTS-HD MA / DTS）采用无损 FLAC 7.1 输出（需 eARC/功放）。
+  @Published var losslessSurroundAudio: Bool {
+    didSet {
+      UserDefaults.standard.set(
+        losslessSurroundAudio, forKey: "nativeV2.playback.losslessSurroundAudio")
+    }
+  }
+  /// 快速起播与续播首包界限优化。
+  @Published var fastStart: Bool {
+    didSet { UserDefaults.standard.set(fastStart, forKey: "nativeV2.playback.fastStart") }
+  }
+  /// 启用原生 SDR 画面卡顿自动修复。
+  @Published var nativeVideoFrameRecovery: Bool {
+    didSet {
+      UserDefaults.standard.set(
+        nativeVideoFrameRecovery, forKey: "nativeV2.playback.nativeVideoFrameRecovery")
+    }
+  }
+  /// 字幕渲染风格（内封富样式与字体 vs Apple 系统字幕样式）。
+  @Published var subtitleRenderMode: PlaybackSubtitleRenderMode {
+    didSet {
+      UserDefaults.standard.set(
+        subtitleRenderMode.rawValue, forKey: "nativeV2.playback.subtitleRenderMode")
+      UserDefaults.standard.set(
+        subtitleRenderMode == .system, forKey: "nativeV2.playback.ignoreAssStyle")
+    }
+  }
+  /// 全局默认片头/片尾跳过策略。
+  @Published var defaultIntroSkipPolicy: PlaybackIntroSkipPolicy {
+    didSet {
+      UserDefaults.standard.set(
+        defaultIntroSkipPolicy.rawValue, forKey: "nativeV2.playback.introSkipPolicy")
+    }
+  }
+  /// 高对比度双层焦点强调环开关（浅色海报上提升焦点识别度）。
+  @Published var focusEmphasisEnabled: Bool {
+    didSet { UserDefaults.standard.set(focusEmphasisEnabled, forKey: "tv.appearance.focusEmphasis") }
+  }
+  /// Apple TV 桌面 Top Shelf 展示模式。
+  @Published var topShelfContentMode: TVTopShelfContentMode {
+    didSet { TVTopShelfStore.contentMode = topShelfContentMode }
   }
 
   private init() {
@@ -145,9 +238,32 @@ final class TVPreferencesStore: ObservableObject {
     preferChineseSubtitle =
       ud.object(forKey: "nativeV2.playback.preferChineseSub") as? Bool ?? true
     danmakuEnabled = ud.object(forKey: "nativeV2.danmaku.enabled") as? Bool ?? true
-    useLargeBuffer = ud.string(forKey: "nativeV2.playback.bufferProfile") == "large"
+    let initialReadAhead = PlaybackReadAheadProfile.fromStored(
+      ud.string(forKey: "nativeV2.playback.bufferProfile"))
+    readAheadProfile = initialReadAhead
+    useLargeBuffer = initialReadAhead != .automatic
     allowSelfSignedTLS = ud.object(forKey: "tv.network.allowSelfSigned") as? Bool ?? true
     forceSoftwareDecoding = ud.string(forKey: "nativeV2.playback.decodeMode") == "sw_force"
+    upscalingEnabled = ud.bool(forKey: "nativeV2.playback.upscalingEnabled")
+    upscaleLineArtMode =
+      PlaybackUpscaleLineArtMode(
+        rawValue: ud.string(forKey: "nativeV2.playback.upscaleLineArtMode") ?? "") ?? .off
+    upscaleLineArtSize =
+      PlaybackUpscaleModelSize(
+        rawValue: ud.string(forKey: "nativeV2.playback.upscaleLineArtSize") ?? "") ?? .small
+    upscaleYieldsToAtmos =
+      ud.object(forKey: "nativeV2.playback.upscaleYieldsToAtmos") as? Bool ?? true
+    convertsHDR10PlusToDolbyVision = ud.bool(forKey: "nativeV2.playback.hdr10PlusToDV")
+    foldsDolbyVisionFEL =
+      ud.object(forKey: "nativeV2.playback.foldsDolbyVisionFEL") as? Bool ?? true
+    losslessSurroundAudio = ud.bool(forKey: "nativeV2.playback.losslessSurroundAudio")
+    fastStart = ud.object(forKey: "nativeV2.playback.fastStart") as? Bool ?? true
+    nativeVideoFrameRecovery =
+      ud.object(forKey: "nativeV2.playback.nativeVideoFrameRecovery") as? Bool ?? true
+    subtitleRenderMode = PlaybackEnginePreferences.subtitleRenderMode
+    defaultIntroSkipPolicy = PlaybackEnginePreferences.defaultIntroSkipPolicy
+    focusEmphasisEnabled = ud.object(forKey: "tv.appearance.focusEmphasis") as? Bool ?? true
+    topShelfContentMode = TVTopShelfStore.contentMode
   }
 
   var accentColor: Color { accentPreset.color }
@@ -311,13 +427,24 @@ struct TVCinematicBackdrop: View {
           endPoint: .trailing
         )
 
-        // 底部宽幅 6 段羽化融合至画布底色，彻底杜绝水平分割线
+        // 左下径向影院护眼暗角，确保浅色剧照左下文字区依然具备充足对比度
+        RadialGradient(
+          colors: [canvas.opacity(0.72), canvas.opacity(0.32), .clear],
+          center: UnitPoint(x: 0.16, y: 0.84),
+          startRadius: 60,
+          endRadius: 920
+        )
+
+        // 底部 8 段平滑羽化融合至画布底色，彻底杜绝水平分割线
         LinearGradient(
           stops: [
             .init(color: .clear, location: bottomFeatherStart),
-            .init(color: canvas.opacity(0.28), location: min(0.98, bottomFeatherStart + 0.14)),
-            .init(color: canvas.opacity(0.68), location: min(0.99, bottomFeatherStart + 0.28)),
-            .init(color: canvas.opacity(0.93), location: min(0.995, bottomFeatherStart + 0.42)),
+            .init(color: canvas.opacity(0.12), location: min(0.95, bottomFeatherStart + 0.08)),
+            .init(color: canvas.opacity(0.30), location: min(0.96, bottomFeatherStart + 0.16)),
+            .init(color: canvas.opacity(0.54), location: min(0.97, bottomFeatherStart + 0.25)),
+            .init(color: canvas.opacity(0.76), location: min(0.98, bottomFeatherStart + 0.34)),
+            .init(color: canvas.opacity(0.92), location: min(0.99, bottomFeatherStart + 0.44)),
+            .init(color: canvas.opacity(0.98), location: min(0.996, bottomFeatherStart + 0.52)),
             .init(color: canvas, location: 1.0),
           ],
           startPoint: .top,
@@ -403,17 +530,22 @@ extension View {
 }
 
 /// 无边框 Apple TV 艺术品焦点样式：
-/// - 未聚焦：完全无边框，仅自然投影，画面干净纯粹；
-/// - 聚焦：平滑悬浮放大（1.08x）+ 电影级深阴影 + 左上角微光扫过的光学反射边（无笨重 4pt 白框）。
+/// - 固定物理像素外扩（默认每边约 14pt）：无论 2:3 竖卡还是 16:9 宽卡，放大外延完全一致，绝不互相挤压；
+/// - 光学扫光与双层高对比度焦点强调环常驻视图树（仅做透明度过渡），高速滚动零插入/移除抖动；
+/// - 焦点离开时自动复位按压态，防止长按弹出上下文菜单关闭后卡片卡在缩小状态。
 struct TVArtworkFocusStyle: ButtonStyle {
   var cornerRadius: CGFloat = 16
   var focusScale: CGFloat = 1.08
+  var cardSize: CGSize? = nil
+  var expandPoints: CGFloat = 14
 
   func makeBody(configuration: Configuration) -> some View {
     TVArtworkFocusWrapper(
       configuration: configuration,
       cornerRadius: cornerRadius,
-      focusScale: focusScale
+      focusScale: focusScale,
+      cardSize: cardSize,
+      expandPoints: expandPoints
     )
   }
 
@@ -421,51 +553,79 @@ struct TVArtworkFocusStyle: ButtonStyle {
     let configuration: Configuration
     let cornerRadius: CGFloat
     let focusScale: CGFloat
+    let cardSize: CGSize?
+    let expandPoints: CGFloat
     @Environment(\.isFocused) private var isFocused
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ObservedObject private var prefs = TVPreferencesStore.shared
+
+    private var computedScale: CGFloat {
+      guard !reduceMotion else { return 1.0 }
+      if let cardSize {
+        return TVFocusGeometry.fixedExpansionScale(for: cardSize, expandPoints: expandPoints)
+      }
+      return focusScale
+    }
+
+    private var usesEmphasisRing: Bool {
+      prefs.focusEmphasisEnabled || colorSchemeContrast == .increased || reduceMotion
+    }
 
     var body: some View {
       let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-      let activeScale: CGFloat = reduceMotion ? 1.0 : focusScale
+      let activeScale = computedScale
+      // 仅在仍持焦点时响应按压缩小，焦点移出后立即复位，避免长按菜单退回卡顿。
+      let effectivePressed = configuration.isPressed && isFocused
+      let scale: CGFloat =
+        effectivePressed ? (reduceMotion ? 0.99 : activeScale * 0.965) : (isFocused ? activeScale : 1.0)
+
       configuration.label
         .clipShape(shape)
         .overlay {
-          if isFocused {
-            // 顶部微光扫光 + 极细 1.5pt 光学折射高光边
-            ZStack {
-              shape.fill(
-                LinearGradient(
-                  colors: [Color.white.opacity(0.22), Color.white.opacity(0.03), .clear],
-                  startPoint: .topLeading,
-                  endPoint: UnitPoint(x: 0.72, y: 0.58)
-                )
+          ZStack {
+            // 顶部微光扫光 + 极细光学折射高光边（常驻视图树，仅驱动 opacity）
+            shape.fill(
+              LinearGradient(
+                colors: [Color.white.opacity(0.20), Color.white.opacity(0.03), .clear],
+                startPoint: .topLeading,
+                endPoint: UnitPoint(x: 0.72, y: 0.58)
               )
-              shape.strokeBorder(
-                LinearGradient(
-                  colors: [
-                    Color.white.opacity(0.72),
-                    Color.white.opacity(0.18),
-                    Color.white.opacity(0.32),
-                  ],
-                  startPoint: .topLeading,
-                  endPoint: .bottomTrailing
-                ),
-                lineWidth: reduceMotion ? 2.5 : 1.5
-              )
-            }
-            .allowsHitTesting(false)
+            )
+            .opacity(isFocused ? 1 : 0)
+
+            shape.strokeBorder(
+              LinearGradient(
+                colors: [
+                  Color.white.opacity(0.76),
+                  Color.white.opacity(0.20),
+                  Color.white.opacity(0.34),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+              ),
+              lineWidth: 1.5
+            )
+            .opacity(isFocused && !usesEmphasisRing ? 1 : 0)
+
+            TVFocusEmphasisRing(
+              cornerRadius: cornerRadius,
+              isVisible: isFocused && usesEmphasisRing
+            )
           }
+          .allowsHitTesting(false)
         }
-        .scaleEffect(
-          configuration.isPressed ? (reduceMotion ? 0.99 : activeScale * 0.96) : (isFocused ? activeScale : 1.0)
-        )
+        .scaleEffect(scale)
         .shadow(
           color: Color.black.opacity(isFocused ? 0.68 : 0.34),
           radius: isFocused ? 34 : 14,
           y: isFocused ? 22 : 8
         )
-        .animation(reduceMotion ? .easeInOut(duration: 0.12) : .spring(response: 0.26, dampingFraction: 0.80), value: isFocused)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+        .animation(
+          reduceMotion ? .easeInOut(duration: 0.12) : .easeOut(duration: 0.22),
+          value: isFocused
+        )
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: effectivePressed)
     }
   }
 }

@@ -19,7 +19,7 @@
 
 | 能力 | iOS / iPadOS | Android（手机/平板） | HarmonyOS NEXT（手机/平板） | 三大电视端（Apple TV / Android TV / 鸿蒙智慧屏） |
 | --- | --- | --- | --- | --- |
-| 内置播放 | 标准包 AetherEngine 7.83.1，兼容包 AetherEngine 6.89.1 | ExoPlayer + MPV 双内核，系统播控使用 Media3 会话 | IJK，系统播控使用 AVSession | **Apple TV**：AetherEngine 7.83.1；**Android TV**：ExoPlayer + MPV 双内核 4K 硬件解码 + 弹幕；**鸿蒙智慧屏**：共享 `@moviepilot/media_player` IJK + XComponent 4K 硬解 + 弹幕。三端均内置全屏音乐 LRC 同步歌词、多段 `parts` 连播与后台迷你播控胶囊 |
+| 内置播放 | 标准包 AetherEngine 8.1.0，兼容包 AetherEngine 6.89.1 | ExoPlayer + MPV 双内核，系统播控使用 Media3 会话 | IJK，系统播控使用 AVSession | **Apple TV**：AetherEngine 8.1.0；**Android TV**：ExoPlayer + MPV 双内核 4K 硬件解码 + 弹幕；**鸿蒙智慧屏**：共享 `@moviepilot/media_player` IJK + XComponent 4K 硬解 + 弹幕。三端均内置全屏音乐 LRC 同步歌词、多段 `parts` 连播与后台迷你播控胶囊 |
 | 业务范围 | 完整功能（含管理、下载、插件与 AI） | 完整功能（已精简移除电视端专用逻辑） | 完整功能 | 客厅观影聚焦：五栏主导航（片库、发现、订阅、日历、音乐）与独立片库中枢、三层剧集详情与「你可能喜欢」、播放、精简订阅（含热门订阅发现墙、暂停/恢复与取消确认）、30 天追剧日历、分栏实时搜索与全屏音乐（不含复杂编辑与后台管理） |
 | 设备端 SMB | 可保存共享、浏览和播放 | 可保存共享、浏览和播放 | 可保存共享、浏览和播放 | 暂未接入，聚焦媒体服务器直连/中转播放 |
 | 无保护蓝光 | 两个包均可打开本地 ISO 并选择正片和章节。标准包还可打开授权的 BDMV 目录 | arm64 可打开 ISO 正片和可识别的蓝光菜单。armeabi-v7a 和 x86_64 的目录盘可回退到单片段，ISO 和蓝光菜单受打包的原生库限制 | 可读取 ISO 的播放列表和章节，目录播放依赖系统文件夹授权 | 依赖媒体服务器直连/中转播放 |

@@ -109,7 +109,7 @@ cargo test --workspace
 
 ### 2. Apple（iOS / iPadOS · SwiftUI + Xcode）
 
-iOS 标准包使用 AetherEngine 7.83.1，支持 iOS / iPadOS 17.4 及以上。iOS / iPadOS 16 到 17.3 请安装使用 AetherEngine 6.89.1 的兼容包。两包使用相同的 App 标识，更新时保持相同的签名与 App Group。
+iOS 标准包使用 AetherEngine 8.1.0，支持 iOS / iPadOS 17.4 及以上。iOS / iPadOS 16 到 17.3 请安装使用 AetherEngine 6.89.1 的兼容包。两包使用相同的 App 标识，更新时保持相同的签名与 App Group。
 
 构建客户端需要 Rust 1.90 或以上。标准包使用 Xcode 27。兼容包可使用 Xcode 26，需用 XcodeGen 2.46 或以上生成工程并复制独立的 SwiftPM 锁文件。
 

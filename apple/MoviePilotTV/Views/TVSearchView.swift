@@ -1,11 +1,15 @@
 import SwiftUI
 
-/// TV 分屏搜索页：左侧暗色玻璃搜索面板（含按实例+账号持久化的搜索历史与热门词）+ 右侧热门预填与分域实时结果海报墙。
+/// TV 原生单屏搜索页：
+/// - 基于 tvOS 原生 `NavigationStack` + `.searchable` + `.searchScopes` + `.searchSuggestions` 构建；
+/// - 顶部原生横向单行键盘与语音输入零遮挡直达，配合本地 64 位位掩码分层补全索引实时高亮候选；
+/// - 下方直接呈现「最佳结果」与全部网格海报墙，并自动为已入库作品标注「已入库」徽标。
 struct TVSearchView: View {
   let onOpenDetail: (TVMediaCard) -> Void
 
   @EnvironmentObject private var session: TVSessionManager
   @EnvironmentObject private var prefs: TVPreferencesStore
+  @ObservedObject private var suggestionIndex = TVSearchSuggestionIndex.shared
 
   @State private var query: String = ""
   @State private var libraryResults: [TVMediaCard] = []
@@ -32,13 +36,12 @@ struct TVSearchView: View {
   private static let maxHistoryCount = 12
   private let hotKeywords = ["星际", "流浪", "异形", "哈利", "沙丘", "进击", "庆余年", "海贼王"]
   private let resultColumns = Array(
-    repeating: GridItem(.flexible(), spacing: 26, alignment: .top), count: 4)
+    repeating: GridItem(.flexible(), spacing: 28, alignment: .top), count: 5)
 
   private var isQueryEmpty: Bool {
     query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
-  /// 按当前实例地址与账号隔离的搜索历史存储键。
   private var historyStorageKey: String {
     let server = session.activeAccount?.serverURL ?? "none"
     let user = session.activeAccount?.username ?? "guest"
@@ -66,14 +69,10 @@ struct TVSearchView: View {
     }
   }
 
-  /// 计算当前搜索范围内的可见结果数。
-  private func count(for scope: Scope) -> Int {
-    switch scope {
-    case .all: allMergedResults.count
-    case .library: libraryResults.count
-    case .discover: discoverResults.count
-    case .music: musicResults.count
-    }
+  /// 基于本地分层索引生成的毫秒级联想建议。
+  private var liveSuggestions: [TVSearchSuggestionIndex.Suggestion] {
+    guard !isQueryEmpty else { return [] }
+    return suggestionIndex.suggestions(for: query, limit: 8)
   }
 
   var body: some View {
@@ -82,196 +81,146 @@ struct TVSearchView: View {
         imageURL: focusedBackdropURL
           ?? visibleCards.first?.backdropURL
           ?? visibleCards.first?.posterURL,
-        blurRadius: 50,
-        dimAmount: 0.50,
-        bottomFeatherStart: 0.14
+        blurRadius: 48,
+        dimAmount: 0.48,
+        bottomFeatherStart: 0.16
       )
 
-      HStack(alignment: .top, spacing: 44) {
-        // 左侧：Liquid Glass 搜索输入、最近搜索历史与热门检索词面板（预留水平内边距防止焦点缩放裁切）
-        ScrollView(.vertical, showsIndicators: false) {
-          VStack(alignment: .leading, spacing: 24) {
-            Text("搜索")
-              .font(.system(size: 38, weight: .bold))
-              .foregroundStyle(.white)
-
-            // 暗色玻璃底搜索输入框
-            HStack(spacing: 12) {
-              Image(systemName: "magnifyingglass")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.72))
-              TextField("片名、剧集、音乐或语音听写…", text: $query)
-                .font(.system(size: 22))
-                .foregroundStyle(.white)
-                .tint(prefs.accentColor)
-                .onSubmit { triggerSearch(immediate: true) }
-                .onChange(of: query) { _, _ in
-                  if skipNextQueryOnChange {
-                    skipNextQueryOnChange = false
-                    return
-                  }
-                  triggerSearch(immediate: false)
-                }
+      NavigationStack {
+        searchBodyContent
+          .searchable(
+            text: $query,
+            prompt: "片名、剧集、音乐或按住 Siri 语音搜索…"
+          )
+          .searchScopes($selectedScope) {
+            ForEach(Scope.allCases) { scope in
+              Text(scope.rawValue).tag(scope)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .background {
-              RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.black.opacity(0.46))
-                .overlay {
-                  RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.20), lineWidth: 1)
-                }
-            }
-
-            HStack(spacing: 12) {
-              Button {
-                triggerSearch(immediate: true)
-              } label: {
-                Label("立即搜索", systemImage: "magnifyingglass")
+          }
+          .searchSuggestions {
+            if isQueryEmpty {
+              ForEach(searchHistory.prefix(5), id: \.self) { term in
+                Label(term, systemImage: "clock.arrow.circlepath")
+                  .searchCompletion(term)
               }
-              .buttonStyle(
-                TVPillButtonStyle(variant: .primary, horizontalPadding: 24, verticalPadding: 11))
-
-              if !query.isEmpty {
-                Button("清空") {
-                  skipNextQueryOnChange = true
-                  query = ""
-                  clearSearchState()
+              ForEach(hotKeywords.prefix(5), id: \.self) { kw in
+                Label(kw, systemImage: "flame.fill")
+                  .searchCompletion(kw)
+              }
+            } else {
+              ForEach(liveSuggestions) { suggestion in
+                HStack(spacing: 10) {
+                  Image(
+                    systemName: suggestion.isInLibrary
+                      ? "play.tv.fill"
+                      : (suggestion.tier == .personal
+                        ? "clock.arrow.circlepath" : "magnifyingglass")
+                  )
+                  Text(highlightedSuggestionTitle(suggestion.title, matching: query))
+                  if suggestion.isInLibrary {
+                    Text("已入库")
+                      .font(.caption2.bold())
+                      .foregroundStyle(Color(hex: 0x8CF0B4))
+                  }
                 }
-                .buttonStyle(
-                  TVPillButtonStyle(variant: .glass, horizontalPadding: 22, verticalPadding: 11))
+                .searchCompletion(suggestion.title)
               }
             }
+          }
+          .onSubmit(of: .search) {
+            triggerSearch(immediate: true)
+          }
+          .onChange(of: query) { _, _ in
+            if skipNextQueryOnChange {
+              skipNextQueryOnChange = false
+              return
+            }
+            triggerSearch(immediate: false)
+          }
+      }
+      .padding(.top, 118)
+    }
+    .task(id: session.activeAccount?.id) {
+      loadHistory()
+      await loadRecommendations()
+    }
+  }
 
-            // 按实例 + 账号持久化的最近搜索历史（上限 12 条，支持点击重搜、单条删除与一键清空）
-            if !searchHistory.isEmpty {
-              VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                  Text("最近搜索")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.76))
-                  Spacer()
-                  Button("清空历史") {
-                    clearHistory()
-                  }
+  private var searchBodyContent: some View {
+    ScrollView(.vertical, showsIndicators: false) {
+      VStack(alignment: .leading, spacing: 34) {
+        // 输入为空时：最近搜索胶囊（热门检索词已由上方原生键盘联想条承接，避免重复占用首屏高度）
+        if isQueryEmpty {
+          if !searchHistory.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+              HStack {
+                Text("最近搜索")
+                  .font(.system(size: 24, weight: .bold))
+                  .foregroundStyle(Color.white.opacity(0.92))
+                Spacer()
+                Button("清空历史") { clearHistory() }
                   .buttonStyle(
-                    TVPillButtonStyle(variant: .glass, horizontalPadding: 16, verticalPadding: 7))
-                }
-
-                VStack(spacing: 10) {
+                    TVPillButtonStyle(variant: .glass, horizontalPadding: 18, verticalPadding: 8))
+              }
+              ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
                   ForEach(searchHistory, id: \.self) { term in
-                    HStack(spacing: 10) {
-                      Button {
-                        applyQuickKeyword(term)
-                      } label: {
-                        HStack(spacing: 10) {
-                          Image(systemName: "clock.arrow.circlepath")
-                            .font(.system(size: 16, weight: .medium))
-                            .opacity(0.72)
-                          Text(term)
-                            .font(.system(size: 19, weight: .medium))
-                            .lineLimit(1)
-                          Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 11)
+                    Button {
+                      applyQuickKeyword(term)
+                    } label: {
+                      Label(term, systemImage: "clock.arrow.circlepath")
+                    }
+                    .buttonStyle(
+                      TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 10)
+                    )
+                  }
+                }
+                .padding(.vertical, 8)
+              }
+            }
+          }
+        } else {
+          // 实时本地补全胶囊 + 分域计数状态条
+          if !liveSuggestions.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+              HStack(spacing: 12) {
+                ForEach(liveSuggestions) { item in
+                  Button {
+                    if let card = item.card {
+                      onOpenDetail(card)
+                    } else {
+                      applyQuickKeyword(item.title)
+                    }
+                  } label: {
+                    HStack(spacing: 8) {
+                      Image(systemName: item.isInLibrary ? "play.tv.fill" : "magnifyingglass")
+                        .font(.system(size: 16, weight: .semibold))
+                      Text(highlightedSuggestionTitle(item.title, matching: query))
+                      if item.isInLibrary {
+                        Text("已入库")
+                          .font(.system(size: 14, weight: .bold))
+                          .foregroundStyle(Color(hex: 0x8CF0B4))
                       }
-                      .buttonStyle(
-                        TVGlassRowButtonStyle(
-                          cornerRadius: 14,
-                          isSelected: query == term,
-                          focusScale: 1.03
-                        )
-                      )
-
-                      Button {
-                        removeHistory(term)
-                      } label: {
-                        Image(systemName: "xmark")
-                          .font(.system(size: 16, weight: .semibold))
-                          .frame(width: 44, height: 44)
-                      }
-                      .buttonStyle(
-                        TVGlassRowButtonStyle(cornerRadius: 14, focusScale: 1.05)
-                      )
-                      .accessibilityLabel("删除历史记录 \(term)")
                     }
                   }
-                }
-              }
-            }
-
-            VStack(alignment: .leading, spacing: 14) {
-              Text("热门检索词")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.76))
-              LazyVGrid(
-                columns: [
-                  GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12),
-                ],
-                spacing: 12
-              ) {
-                ForEach(hotKeywords, id: \.self) { kw in
-                  Button {
-                    applyQuickKeyword(kw)
-                  } label: {
-                    Text(kw)
-                      .font(.system(size: 19, weight: .medium))
-                      .frame(maxWidth: .infinity)
-                      .padding(.vertical, 12)
-                  }
                   .buttonStyle(
-                    TVGlassRowButtonStyle(
-                      cornerRadius: 14,
-                      isSelected: query == kw,
-                      focusScale: 1.04
-                    )
-                  )
+                    TVPillButtonStyle(variant: .glass, horizontalPadding: 18, verticalPadding: 9))
                 }
               }
+              .padding(.vertical, 6)
             }
-
-            Text("同时检索媒体库已入库影片、TMDB / 豆瓣可订阅影视与音乐曲库。")
-              .font(.system(size: 16))
-              .foregroundStyle(Color.white.opacity(0.68))
-              .padding(.top, 4)
           }
-          .padding(.horizontal, 28)
-          .padding(.vertical, 28)
-        }
-        .frame(width: 480)
-        .tvLiquidGlass(cornerRadius: 30, tintOpacity: 0.06, rimOpacity: 0.20, shadowOpacity: 0.30)
 
-        // 右侧：热门预填或实时搜索结果海报墙
-        VStack(alignment: .leading, spacing: 24) {
           HStack(spacing: 16) {
-            if isQueryEmpty {
-              Text("热门与最新推荐")
-                .font(.system(size: 28, weight: .bold))
-                .foregroundStyle(Color.white.opacity(0.94))
-            } else {
-              HStack(spacing: 4) {
-                ForEach(Scope.allCases) { scope in
-                  Button("\(scope.rawValue) (\(count(for: scope)))") {
-                    selectedScope = scope
-                  }
-                  .buttonStyle(
-                    TVTabItemButtonStyle(
-                      isSelected: selectedScope == scope,
-                      horizontalPadding: 18,
-                      verticalPadding: 9
-                    )
-                  )
-                }
-              }
-              .padding(5)
-              .tvLiquidGlass(
-                cornerRadius: 999, tintOpacity: 0.06, rimOpacity: 0.20, shadowOpacity: 0.26)
-            }
-
+            Text("搜索「\(query)」")
+              .font(.system(size: 26, weight: .bold))
+              .foregroundStyle(.white)
+            TVBadge(
+              text:
+                "媒体库 \(libraryResults.count) · 可订阅 \(discoverResults.count) · 音乐 \(musicResults.count)",
+              tone: .neutral
+            )
             Spacer()
-
             if isSearching {
               HStack(spacing: 10) {
                 ProgressView().tint(.white)
@@ -281,30 +230,26 @@ struct TVSearchView: View {
               }
             }
           }
-          .padding(.horizontal, 20)
+        }
 
-          if let searchError, !isQueryEmpty, !isSearching {
-            TVEmptyStateView(
-              icon: "exclamationmark.triangle",
-              title: "搜索暂时失败",
-              message: searchError,
-              actionTitle: "重试搜索"
-            ) {
-              triggerSearch(immediate: true)
-            }
-          } else if !isQueryEmpty && !isSearching && visibleCards.isEmpty {
-            TVEmptyStateView(
-              icon: "text.magnifyingglass",
-              title: "未找到相关内容",
-              message: "尝试缩短关键词，或切换到「全部」或「音乐」分域。"
-            )
-          } else {
-            ScrollView(.vertical, showsIndicators: false) {
-              LazyVGrid(columns: resultColumns, spacing: 36) {
-                ForEach(visibleCards) { card in
-                  TVPosterCardView(
-                    card: card,
-                    width: 256,
+        // 最佳结果横栏（有搜索词且命中媒体库或发现首位时突出展示）
+        if !isQueryEmpty && !isSearching && !visibleCards.isEmpty {
+          let topMatches = Array(visibleCards.prefix(4))
+          VStack(alignment: .leading, spacing: 16) {
+            Text("最佳结果")
+              .font(.system(size: 24, weight: .bold))
+              .foregroundStyle(Color.white.opacity(0.92))
+            ScrollView(.horizontal, showsIndicators: false) {
+              LazyHStack(spacing: 26) {
+                ForEach(topMatches) { card in
+                  TVWideCardView(
+                    title: card.title,
+                    subtitle: [card.year, card.itemType, card.isInLibrary ? "已入库" : "可订阅"]
+                      .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
+                    imageURL: card.backdropURL ?? card.posterURL,
+                    badgeText: card.isInLibrary ? "已入库" : card.itemType,
+                    progressPercent: card.progressPercent,
+                    width: 400,
                     onFocusChanged: { focused in
                       if focused {
                         focusedBackdropURL = card.backdropURL ?? card.posterURL
@@ -315,32 +260,78 @@ struct TVSearchView: View {
                   }
                 }
               }
-              .padding(.horizontal, 22)
-              .padding(.top, 16)
-              .padding(.bottom, 96)
+              .padding(.vertical, 16)
             }
           }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+
+        // 结果网格 / 推荐网格 / 空态 / 错误态
+        if let searchError, !isQueryEmpty, !isSearching {
+          TVEmptyStateView(
+            icon: "exclamationmark.triangle",
+            title: "搜索暂时失败",
+            message: searchError,
+            actionTitle: "重试搜索"
+          ) {
+            triggerSearch(immediate: true)
+          }
+        } else if !isQueryEmpty && !isSearching && visibleCards.isEmpty {
+          TVEmptyStateView(
+            icon: "text.magnifyingglass",
+            title: "未找到相关内容",
+            message: "尝试缩短关键词，或切换顶部搜索范围（媒体库 / 可订阅 / 音乐）。"
+          )
+        } else if !visibleCards.isEmpty {
+          VStack(alignment: .leading, spacing: 16) {
+            Text(isQueryEmpty ? "热门与最新推荐" : "全部结果（\(visibleCards.count)）")
+              .font(.system(size: 24, weight: .bold))
+              .foregroundStyle(Color.white.opacity(0.92))
+            LazyVGrid(columns: resultColumns, spacing: 34) {
+              ForEach(visibleCards) { card in
+                TVPosterCardView(
+                  card: card,
+                  width: 268,
+                  badgeOverride: card.isInLibrary ? ("已入库", .success) : nil,
+                  onFocusChanged: { focused in
+                    if focused {
+                      focusedBackdropURL = card.backdropURL ?? card.posterURL
+                    }
+                  }
+                ) {
+                  onOpenDetail(card)
+                }
+              }
+            }
+            .padding(.top, 8)
+          }
+        }
       }
-      .padding(.horizontal, 76)
-      .padding(.top, 134)
-      .padding(.bottom, 40)
-    }
-    .task(id: session.activeAccount?.id) {
-      loadHistory()
-      await loadRecommendations()
+      .padding(.horizontal, 84)
+      .padding(.top, 16)
+      .padding(.bottom, 96)
     }
   }
 
-  /// 点击热词或历史词时跳过下一次 `onChange` 防抖，直接触发即时检索。
+  /// 对补全标题中命中当前输入的前缀/子串加粗高亮。
+  private func highlightedSuggestionTitle(_ title: String, matching needle: String)
+    -> AttributedString
+  {
+    var attr = AttributedString(title)
+    let clean = needle.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty,
+      let range = title.range(of: clean, options: [.caseInsensitive, .diacriticInsensitive]),
+      let attrRange = Range(range, in: attr)
+    else { return attr }
+    attr[attrRange].inlinePresentationIntent = .stronglyEmphasized
+    return attr
+  }
+
   private func applyQuickKeyword(_ keyword: String) {
     skipNextQueryOnChange = true
     query = keyword
     triggerSearch(immediate: true)
   }
 
-  /// 清空结果并使未返回的请求失效。
   private func clearSearchState() {
     searchTask?.cancel()
     searchGeneration = UUID()
@@ -357,16 +348,17 @@ struct TVSearchView: View {
     if let srv = try? await api.fetchMediaServerClients().first?.name,
       let latest = try? await api.fetchLatest(server: srv)
     {
-      pool.append(contentsOf: latest.prefix(8))
+      pool.append(contentsOf: latest.prefix(10))
+      suggestionIndex.ingest(cards: latest, tier: .library)
     }
     if let hot = try? await api.fetchDiscoverMovies(page: 1) {
       let seen = Set(pool.map(\.title))
-      pool.append(contentsOf: hot.filter { !seen.contains($0.title) }.prefix(8))
+      pool.append(contentsOf: hot.filter { !seen.contains($0.title) }.prefix(10))
+      suggestionIndex.ingest(cards: hot, tier: .discovery)
     }
     recommendations = pool
   }
 
-  /// 执行防抖或即时搜索：输入非空立即进入检索态消除 380ms 闪烁，区分全路失败错误态与空结果态。
   private func triggerSearch(immediate: Bool) {
     searchTask?.cancel()
     let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -381,7 +373,7 @@ struct TVSearchView: View {
 
     searchTask = Task {
       if !immediate {
-        try? await Task.sleep(for: .milliseconds(380))
+        try? await Task.sleep(for: .milliseconds(340))
       }
       guard !Task.isCancelled, searchGeneration == generation else { return }
       guard let api = TVMediaAPI.current() else {
@@ -444,20 +436,19 @@ struct TVSearchView: View {
         libraryResults = libs
         discoverResults = discs
         musicResults = musics
+        suggestionIndex.ingest(cards: libs, tier: .library)
+        suggestionIndex.ingest(cards: discs, tier: .related)
         recordHistory(keyword)
       }
     }
   }
 
-  // MARK: - 搜索历史持久化（按实例 + 账号隔离，最多 12 条）
-
-  /// 恢复当前账号在此实例上的搜索词。
   private func loadHistory() {
     let saved = UserDefaults.standard.stringArray(forKey: historyStorageKey) ?? []
     searchHistory = Array(saved.prefix(Self.maxHistoryCount))
+    suggestionIndex.ingestHistory(searchHistory)
   }
 
-  /// 将最近使用的关键词移动到列表顶部。
   private func recordHistory(_ raw: String) {
     let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !term.isEmpty else { return }
@@ -468,16 +459,9 @@ struct TVSearchView: View {
     }
     searchHistory = updated
     UserDefaults.standard.set(updated, forKey: historyStorageKey)
+    suggestionIndex.ingestHistory([term])
   }
 
-  /// 删除指定历史词并同步本机存储。
-  private func removeHistory(_ term: String) {
-    let updated = searchHistory.filter { $0 != term }
-    searchHistory = updated
-    UserDefaults.standard.set(updated, forKey: historyStorageKey)
-  }
-
-  /// 清理当前实例和账号的全部本机检索记录。
   private func clearHistory() {
     searchHistory = []
     UserDefaults.standard.removeObject(forKey: historyStorageKey)

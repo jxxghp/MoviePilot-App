@@ -201,7 +201,9 @@ final class TVMusicPlayerController: ObservableObject {
       guard generation == playbackGeneration, !Task.isCancelled else { return }
 
       if engine == nil {
-        engine = try AetherEngine()
+        let created = AetherEngine()
+        created.deactivatesAudioSessionOnStop = true
+        engine = created
       }
       guard let engine else { return }
       subscriptions.removeAll()

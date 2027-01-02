@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import MoviePilotCore
+import Security
 import UIKit
 
 #if canImport(TVServices)
@@ -12,8 +13,26 @@ import UIKit
 enum TVTopShelfStore {
   static let appGroupID = "group.com.moviepilot.app.tv"
   static let snapshotKey = "moviepilot.tv.topshelf.v1"
+  static let contentModeKey = "moviepilot.tv.topshelf.contentMode.v1"
+  static let refreshConfigKey = "moviepilot.tv.topshelf.refreshConfig.v1"
   static let imageCacheDirectoryName = "topshelf-images"
   static let maxCachedImageCount = 10
+
+  /// 读取或写入共享 Top Shelf 内容模式，主应用与扩展共享同一配置。
+  nonisolated static var contentMode: TVTopShelfContentMode {
+    get {
+      let raw = UserDefaults(suiteName: appGroupID)?.string(forKey: contentModeKey)
+      return TVTopShelfContentMode(rawValue: raw ?? "") ?? .continueAndLatest
+    }
+    set {
+      UserDefaults(suiteName: appGroupID)?.set(newValue.rawValue, forKey: contentModeKey)
+      #if canImport(TVServices)
+        Task { @MainActor in
+          TVTopShelfContentProvider.topShelfContentDidChange()
+        }
+      #endif
+    }
+  }
 
   /// 单个待缓存的 Top Shelf 图片条目（跨并发边界安全传递）。
   private struct ImageCacheTarget: Sendable {
@@ -275,6 +294,61 @@ enum TVTopShelfStore {
     } catch {
       return nil
     }
+  }
+
+  /// Top Shelf 后台自刷新的非敏感服务器配置（仅存地址与服务器名，绝不含令牌）。
+  struct RefreshDescriptor: Codable, Sendable {
+    let serverURL: String
+    let mediaServerName: String
+  }
+
+  private static let sharedKeychainService = "com.moviepilot.app.tv.topshelf.token"
+  private static let sharedKeychainAccount = "active-session"
+
+  /// 将当前会话的访问令牌写入 App Group 共享 Keychain（仅签名构建可用，模拟器自动静默降级）。
+  nonisolated static func syncSharedCredentials(
+    serverURL: String?,
+    mediaServerName: String?,
+    token: String?
+  ) {
+    guard let defaults = UserDefaults(suiteName: appGroupID) else { return }
+    guard let serverURL, !serverURL.isEmpty,
+      let mediaServerName, !mediaServerName.isEmpty,
+      let token, !token.isEmpty
+    else {
+      defaults.removeObject(forKey: refreshConfigKey)
+      deleteSharedToken()
+      return
+    }
+    let desc = RefreshDescriptor(serverURL: serverURL, mediaServerName: mediaServerName)
+    if let data = try? JSONEncoder().encode(desc) {
+      defaults.set(data, forKey: refreshConfigKey)
+    }
+    saveSharedToken(token)
+  }
+
+  nonisolated private static func saveSharedToken(_ token: String) {
+    let baseQuery: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: sharedKeychainService,
+      kSecAttrAccount as String: sharedKeychainAccount,
+      kSecAttrAccessGroup as String: appGroupID,
+    ]
+    SecItemDelete(baseQuery as CFDictionary)
+    var addQuery = baseQuery
+    addQuery[kSecValueData as String] = Data(token.utf8)
+    addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    _ = SecItemAdd(addQuery as CFDictionary, nil)
+  }
+
+  nonisolated private static func deleteSharedToken() {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: sharedKeychainService,
+      kSecAttrAccount as String: sharedKeychainAccount,
+      kSecAttrAccessGroup as String: appGroupID,
+    ]
+    SecItemDelete(query as CFDictionary)
   }
 
   static func load() -> TVTopShelfSnapshot? {

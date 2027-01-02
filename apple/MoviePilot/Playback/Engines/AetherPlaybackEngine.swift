@@ -45,7 +45,11 @@ final class AetherPlaybackEngine {
 
   /// 初始化引擎。系统锁屏控件和播放进度由 App 驱动。
   convenience init() throws {
-    self.init(player: try AetherEngine())
+    #if AETHER_ENGINE_LEGACY
+      self.init(player: try AetherEngine())
+    #else
+      self.init(player: AetherEngine())
+    #endif
   }
 
   /// 绑定独立会话，允许用真实的引擎事件验证中断与画面恢复。
@@ -53,6 +57,8 @@ final class AetherPlaybackEngine {
     self.player = player
     #if !AETHER_ENGINE_LEGACY
       player.rendererAudioSessionActivationEnabled = false
+      player.deactivatesAudioSessionOnStop = true
+      player.maximumSubtitleAdvanceSeconds = 0
     #endif
     bindEvents()
   }
@@ -148,6 +154,8 @@ final class AetherPlaybackEngine {
     } else {
       subtitleDelayMs = min(10000, max(-10000, subtitleDelayMs + delta))
       #if !AETHER_ENGINE_LEGACY
+        // 仅在用户实际调负偏移时启用提前预读窗口，避免平白占用解码预算。
+        player.maximumSubtitleAdvanceSeconds = subtitleDelayMs < 0 ? 10 : 0
         player.setSoftwareSubtitleDelay(Double(subtitleDelayMs) / 1000)
       #endif
     }
@@ -270,7 +278,7 @@ final class AetherPlaybackEngine {
     // 内核在后台释放视频后会重用首次加载的选项。视频始终由宿主在加载完成后决定是否播放。
     options.autoplay = context.isAudio && wantsPlayback
     options.preferredDecodePath = forceSoftware ? .software : .automatic
-    options.forwardBufferSegments = PlaybackEnginePreferences.usesLargeBuffer ? 25 : nil
+    options.forwardBufferSegments = PlaybackEnginePreferences.readAheadProfile.forwardBufferSegments
     options.prepareNativeSubtitles = !context.isAudio
     #if !AETHER_ENGINE_LEGACY
       if UserDefaults.standard.bool(forKey: "nativeV2.playback.audioNightMode") {
@@ -597,6 +605,15 @@ final class AetherPlaybackEngine {
 
   /// 容器内字幕使用源时间戳，独立字幕文件按播放器的媒体时间轴计时。
   private func observeSubtitles() {
+    #if !AETHER_ENGINE_LEGACY
+      player.$fontAttachments
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] attachments in
+          guard let self, !attachments.isEmpty else { return }
+          self.subtitles?.installEmbeddedFontAttachments(attachments)
+        }
+        .store(in: &subscriptions)
+    #endif
     Publishers.CombineLatest3(
       player.$subtitleCues, player.clock.$sourceTime, player.clock.$currentTime
     )

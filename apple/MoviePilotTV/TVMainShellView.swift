@@ -231,6 +231,8 @@ struct TVMainShellView: View {
       visitedTabs.insert(next)
     }
     .onChange(of: session.activeAccount?.id) { _, _ in
+      TVPlaybackPrewarmStore.shared.clearAll()
+      TVSearchSuggestionIndex.shared.clearAll()
       hasCheckedMediaServers = false
       visibleServers = []
       isLibrarySubViewPresented = false
@@ -260,6 +262,13 @@ struct TVMainShellView: View {
     else { return }
     visibleServers = Set(clients.map(\.name).filter { !$0.isEmpty })
     hasCheckedMediaServers = true
+    if let firstServer = clients.first?.name, !firstServer.isEmpty {
+      TVTopShelfStore.syncSharedCredentials(
+        serverURL: session.activeAccount?.serverURL,
+        mediaServerName: firstServer,
+        token: session.activeToken
+      )
+    }
     if visibleServers.isEmpty && selectedTab == .library {
       isLibrarySubViewPresented = false
       pendingLibrarySubRoute = nil
