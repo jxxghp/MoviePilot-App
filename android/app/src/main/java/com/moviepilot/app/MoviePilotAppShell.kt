@@ -244,6 +244,8 @@ sealed interface AppRoute {
         val server: String,
         val fallbackTitle: String = "",
         val fallbackPoster: String? = null,
+        /** 单集详情为空时沿用的父剧集透明 LOGO，避免集条目没有独立 LOGO 时退化成纯文字标题。 */
+        val fallbackLogo: String? = null,
     ) : AppRoute
     /** 本季全部剧集独立页。 */
     data class SeasonEpisodes(val target: SeasonEpisodesTarget) : AppRoute
@@ -2301,6 +2303,7 @@ fun MoviePilotRootShell(
                                                                         server = route.server,
                                                                         fallbackTitle = route.fallbackTitle,
                                                                         fallbackPoster = route.fallbackPoster,
+                                                                        fallbackLogo = route.fallbackLogo,
                                                                         repository = repository,
                                                                         onBack = requestRouteBack,
                                                                         onPlayMedia = ::startPlayback,
@@ -2362,7 +2365,15 @@ fun MoviePilotRootShell(
                                                                             repository = repository,
                                                                             onBack = requestRouteBack,
                                                                             onOpenEpisode = { itemId, title, poster ->
-                                                                                pushRoute(AppRoute.MediaServerDetail(itemId, target.server, title, poster))
+                                                                                pushRoute(
+                                                                                    AppRoute.MediaServerDetail(
+                                                                                        itemId,
+                                                                                        target.server,
+                                                                                        title,
+                                                                                        poster,
+                                                                                        target.logoUrl,
+                                                                                    ),
+                                                                                )
                                                                             },
                                                                         )
                                                                     }

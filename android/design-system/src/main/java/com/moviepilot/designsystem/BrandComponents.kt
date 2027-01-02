@@ -122,6 +122,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviepilot.designsystem.NativeAsyncImage as AsyncImage
@@ -230,11 +231,38 @@ fun NativeAdaptiveBadge(
 }
 
 /**
+ * 多元评分徽标的尺寸规格，供同一组件在发现页、详情页 Hero 等不同版式中复用。
+ *
+ * @param iconSize 品牌微图标边长
+ * @param scoreFontSize 分数文字字号
+ * @param rowSpacing 相邻徽标之间的间距
+ * @param badgeSpacing 徽标内部图标与分数之间的间距
+ */
+data class MultiSourceRatingsMetrics(
+    val iconSize: Dp,
+    val scoreFontSize: TextUnit,
+    val rowSpacing: Dp,
+    val badgeSpacing: Dp,
+) {
+    companion object {
+        /** 发现页卡片等宽裕场景。 */
+        val Regular = MultiSourceRatingsMetrics(15.5.dp, 12.sp, 10.dp, 4.dp)
+
+        /** 横屏窄高等极限紧凑场景。 */
+        val Compact = MultiSourceRatingsMetrics(11.dp, 9.5.sp, 4.dp, 3.dp)
+
+        /** 详情页 Hero 右侧信息列：比紧凑版明显放大，同时保证 5 个来源单排不溢出。 */
+        val Hero = MultiSourceRatingsMetrics(14.5.dp, 12.sp, 8.dp, 4.dp)
+    }
+}
+
+/**
  * 发现页主视觉与影视/媒体库详情页共用的紧凑多元评分微标横排（品牌微图标 + 分数）。
  *
  * @param badges 按展示顺序排列的 `(source, formattedScore)` 列表
  * @param isDark 当前是否处于深色背景或暗色头图之上
  * @param compact 是否使用紧凑字号（横屏窄高等场景）
+ * @param metrics 显式指定尺寸规格，优先级高于 [compact]
  * @param modifier 外部修饰符
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -243,23 +271,27 @@ fun MultiSourceRatingsRow(
     badges: List<Pair<String, String>>,
     isDark: Boolean,
     compact: Boolean = false,
+    metrics: MultiSourceRatingsMetrics? = null,
     modifier: Modifier = Modifier,
 ) {
     if (badges.isEmpty()) return
     val colors = LocalMoviePilotColors.current
     val textColor = if (isDark) Color.White else colors.textPrimary
-    val iconSize = if (compact) 12.dp else 15.5.dp
+    val iconSize = metrics?.iconSize ?: if (compact) 11.dp else 15.5.dp
+    val scoreFontSize = metrics?.scoreFontSize ?: if (compact) 9.5.sp else 12.sp
+    val rowSpacing = metrics?.rowSpacing ?: if (compact) 4.dp else 10.dp
+    val badgeSpacing = metrics?.badgeSpacing ?: if (compact) 3.dp else 4.dp
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(rowSpacing),
     ) {
         badges.forEach { (rawSource, scoreText) ->
             if (scoreText.isBlank()) return@forEach
             val src = rawSource.trim().lowercase()
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(badgeSpacing),
             ) {
                 when (src) {
                     "tmdb", "themoviedb" -> {
@@ -354,7 +386,7 @@ fun MultiSourceRatingsRow(
                 Text(
                     text = scoreText,
                     color = textColor,
-                    fontSize = if (compact) 10.sp else 12.sp,
+                    fontSize = scoreFontSize,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )

@@ -152,6 +152,54 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 
 /**
+ * 影视库详情页的界面状态容器。
+ *
+ * 该页 composition 体量极大，若把数十个 `remember` 状态直接平铺在 Composable 局部作用域，
+ * 每个 LazyColumn item lambda 都会各自捕获一遍这些状态，使 `MediaDetailScreen` 的 DEX
+ * 寄存器数量超过 255 上限，运行时抛出 `VerifyError` 直接闪退。集中收敛为一个状态对象后，
+ * 所有 lambda 只需捕获单个引用，寄存器占用大幅下降（与 `MediaServerDetailState` 同一模式）。
+ */
+private class MediaDetailUiState(item: MediaCardItem, repository: MoviePilotRepository) {
+    var detail by mutableStateOf(item)
+    var multiRatings by mutableStateOf(repository.seedRatingsForCard(item))
+    var credits by mutableStateOf<List<MediaPersonDto>>(emptyList())
+    var recommendedItems by mutableStateOf<List<MediaCardItem>>(emptyList())
+    var seasons by mutableStateOf<List<MediaSeasonDto>>(emptyList())
+    val episodesBySeason = mutableStateMapOf<Int, List<MediaEpisodeDto>>()
+    var expandedSeason by mutableStateOf<Int?>(null)
+    var expandOverview by mutableStateOf(false)
+    var subscribedSeasons by mutableStateOf<Set<Int>>(emptySet())
+    var subscribedMovie by mutableStateOf(false)
+    var userMovieOverride by mutableStateOf<Boolean?>(null)
+    val userSeasonOverrides = mutableStateMapOf<Int, Boolean>()
+    var movieSubscribeId by mutableStateOf<Int?>(null)
+    val seasonSubscribeIds = mutableStateMapOf<Int, Int>()
+    var pendingUnsubscribeSeason by mutableStateOf<Int?>(null)
+    var showUnsubscribeDialog by mutableStateOf(false)
+    var activeSubscribeFilesId by mutableStateOf<Int?>(null)
+    var activeSubscribeEditor by mutableStateOf<SubscribeItemDto?>(null)
+    var isSavingSubscribeEditor by mutableStateOf(false)
+    var isMutatingSubscribe by mutableStateOf(false)
+    var libraryStatus by mutableStateOf(MediaLibraryStatusDto(inLibrary = item.inLibrary))
+    var serverMediaDetail by mutableStateOf<MediaServerItemDetailDto?>(null)
+    var serverSmartEpisode by mutableStateOf<MediaServerBrowseItemDto?>(null)
+    var serverSmartSeasonEpisodes by mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList())
+    var isServerPlayed by mutableStateOf(false)
+    var isServerFavorited by mutableStateOf(false)
+    var isUpdatingServerPlayed by mutableStateOf(false)
+    var isUpdatingServerFavorite by mutableStateOf(false)
+    var playableEpisodesBySeason by mutableStateOf<Map<Int, Map<Int, String>>>(emptyMap())
+    var remoteExistingBySeason by mutableStateOf<Map<Int, Set<Int>>>(emptyMap())
+    var episodeAvailabilityLoaded by mutableStateOf(false)
+    var feedback by mutableStateOf<String?>(null)
+    var feedbackIsError by mutableStateOf(false)
+    var isDetailLoading by mutableStateOf(true)
+    var isLibraryStatusReady by mutableStateOf(false)
+    var loadingSeasons by mutableStateOf<Set<Int>>(emptySet())
+    var isRefreshing by mutableStateOf(false)
+}
+
+/**
  * 影视 / 剧集 / 豆瓣详情页（1:1 复刻 iOS `NativeMediaDetailPage.swift` 动态滚动物理 + Android 导航压栈最佳实践）： * - 固定底层海报背景（竖屏手机优先竖版高清单张海报，宽屏优先剧照），上滚时 0.08x 视差、渐进柔焦、5 段软边溶解与淡出；
  * - 前景透明 Logo/大标题、元数据、评分与类型胶囊随正文以 1.0x 正常上滚，产生电影感景深分离；
  * - 离开首屏后状态栏下方平滑浮现 GPU 渐进模糊罩，彻底避免滚动图文与系统状态栏重叠；
@@ -195,44 +243,10 @@ fun MediaDetailScreen(
         grants?.search == true && grants.features["search.resource"] != false
     val listState = rememberLazyListState()
 
-    var detail by remember(item.resolvedId) { mutableStateOf(item) }
-    var multiRatings by remember(item.resolvedId) { mutableStateOf(repository.seedRatingsForCard(item)) }
-    var credits by remember(item.resolvedId) { mutableStateOf<List<MediaPersonDto>>(emptyList()) }
-    var recommendedItems by remember(item.resolvedId) { mutableStateOf<List<MediaCardItem>>(emptyList()) }
+    // 全部界面状态收敛到单一容器，避免被每个 item lambda 逐个捕获而撑爆寄存器上限
+    val ui = remember(item.resolvedId) { MediaDetailUiState(item, repository) }
+    with(ui) {
     val reduceMotion = rememberReduceMotionEnabled()
-    var seasons by remember(item.resolvedId) { mutableStateOf<List<MediaSeasonDto>>(emptyList()) }
-    val episodesBySeason = remember(item.resolvedId) { mutableStateMapOf<Int, List<MediaEpisodeDto>>() }
-    var expandedSeason by remember(item.resolvedId) { mutableStateOf<Int?>(null) }
-    var expandOverview by remember(item.resolvedId) { mutableStateOf(false) }
-    var subscribedSeasons by remember(item.resolvedId) { mutableStateOf<Set<Int>>(emptySet()) }
-    var subscribedMovie by remember(item.resolvedId) { mutableStateOf(false) }
-    var userMovieOverride by remember(item.resolvedId) { mutableStateOf<Boolean?>(null) }
-    val userSeasonOverrides = remember(item.resolvedId) { mutableStateMapOf<Int, Boolean>() }
-    var movieSubscribeId by remember(item.resolvedId) { mutableStateOf<Int?>(null) }
-    val seasonSubscribeIds = remember(item.resolvedId) { mutableStateMapOf<Int, Int>() }
-    var pendingUnsubscribeSeason by remember(item.resolvedId) { mutableStateOf<Int?>(null) }
-    var showUnsubscribeDialog by remember(item.resolvedId) { mutableStateOf(false) }
-    var activeSubscribeFilesId by remember(item.resolvedId) { mutableStateOf<Int?>(null) }
-    var activeSubscribeEditor by remember(item.resolvedId) { mutableStateOf<SubscribeItemDto?>(null) }
-    var isSavingSubscribeEditor by remember(item.resolvedId) { mutableStateOf(false) }
-    var isMutatingSubscribe by remember(item.resolvedId) { mutableStateOf(false) }
-    var libraryStatus by remember(item.resolvedId) { mutableStateOf(MediaLibraryStatusDto(inLibrary = item.inLibrary)) }
-    var serverMediaDetail by remember(item.resolvedId) { mutableStateOf<MediaServerItemDetailDto?>(null) }
-    var serverSmartEpisode by remember(item.resolvedId) { mutableStateOf<MediaServerBrowseItemDto?>(null) }
-    var serverSmartSeasonEpisodes by remember(item.resolvedId) { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
-    var isServerPlayed by remember(item.resolvedId) { mutableStateOf(false) }
-    var isServerFavorited by remember(item.resolvedId) { mutableStateOf(false) }
-    var isUpdatingServerPlayed by remember(item.resolvedId) { mutableStateOf(false) }
-    var isUpdatingServerFavorite by remember(item.resolvedId) { mutableStateOf(false) }
-    var playableEpisodesBySeason by remember(item.resolvedId) { mutableStateOf<Map<Int, Map<Int, String>>>(emptyMap()) }
-    var remoteExistingBySeason by remember(item.resolvedId) { mutableStateOf<Map<Int, Set<Int>>>(emptyMap()) }
-    var episodeAvailabilityLoaded by remember(item.resolvedId) { mutableStateOf(false) }
-    var feedback by remember(item.resolvedId) { mutableStateOf<String?>(null) }
-    var feedbackIsError by remember(item.resolvedId) { mutableStateOf(false) }
-    var isDetailLoading by remember(item.resolvedId) { mutableStateOf(true) }
-    var isLibraryStatusReady by remember(item.resolvedId) { mutableStateOf(false) }
-    var loadingSeasons by remember(item.resolvedId) { mutableStateOf<Set<Int>>(emptySet()) }
-    var isRefreshing by remember { mutableStateOf(false) }
 
     /** 拉取已入库条目的媒体服务器播放进度、已观看与收藏状态；剧集同步定位智能续播集。 */
     suspend fun refreshServerMediaDetail(
@@ -1847,6 +1861,7 @@ fun MediaDetailScreen(
                 }
             },
         )
+    }
     }
 }
 
