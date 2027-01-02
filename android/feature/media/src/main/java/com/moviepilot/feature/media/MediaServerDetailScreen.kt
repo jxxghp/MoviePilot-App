@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -128,6 +130,7 @@ import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.LocalBottomOverlayInset
 import com.moviepilot.designsystem.NativeSkeletonBlock
 import com.moviepilot.designsystem.LocalMoviePilotColors
+import com.moviepilot.designsystem.MultiSourceRatingsMetrics
 import com.moviepilot.designsystem.MultiSourceRatingsRow
 import com.moviepilot.designsystem.NativeAdaptiveBadge
 import com.moviepilot.designsystem.NativeAdaptivePill
@@ -450,6 +453,9 @@ private class MediaServerDetailState(val server: String, val itemId: String) {
     var pendingEpisodePlayback by mutableStateOf<PendingEpisodePlayback?>(null)
     var episodePlayRequestSeq by mutableIntStateOf(0)
     var similarItems by mutableStateOf<List<MediaCardItem>>(emptyList())
+    /** 合集（BoxSet）内包含的影片列表，用于海报墙展示。 */
+    var boxSetItems by mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList())
+    var isLoadingBoxSetItems by mutableStateOf(false)
 
     var expandOverview by mutableStateOf(false)
     var isLoading by mutableStateOf(true)
@@ -499,6 +505,8 @@ fun MediaServerDetailScreen(
     server: String,
     fallbackTitle: String = "",
     fallbackPoster: String? = null,
+    /** 单集条目自身没有 LOGO 时沿用的父剧集 LOGO。 */
+    fallbackLogo: String? = null,
     repository: MoviePilotRepository,
     onBack: () -> Unit,
     onPlayMedia: (MediaPlaybackRequest) -> Unit,
@@ -519,12 +527,15 @@ fun MediaServerDetailScreen(
     probeBlurayBdj: suspend (embyPath: String) -> Boolean? = { false },
     /** 短超时探测原盘主机是否可达；失败则不做蓝光判定，直接按普通视频播放。 */
     probeBlurayReachable: suspend (embyPath: String) -> Boolean = { false },
+    /** 打开本季全部剧集独立页；为 null 时不显示「点击查看更多」入口。 */
+    onOpenSeasonEpisodes: ((SeasonEpisodesTarget) -> Unit)? = null,
 ) {
     val sessionOwner by repository.globalSearchSession.collectAsState()
     val state = remember(repository, sessionOwner, server, itemId) { MediaServerDetailState(server, itemId) }
     state.DetailContent(
         fallbackTitle = fallbackTitle,
         fallbackPoster = fallbackPoster,
+        fallbackLogo = fallbackLogo,
         repository = repository,
         sessionOwner = sessionOwner,
         onBack = onBack,
@@ -536,6 +547,7 @@ fun MediaServerDetailScreen(
         onOpenBlurayMenu = onOpenBlurayMenu,
         probeBlurayBdj = probeBlurayBdj,
         probeBlurayReachable = probeBlurayReachable,
+        onOpenSeasonEpisodes = onOpenSeasonEpisodes,
     )
 }
 
@@ -545,6 +557,7 @@ fun MediaServerDetailScreen(
 private fun MediaServerDetailState.DetailContent(
     fallbackTitle: String,
     fallbackPoster: String?,
+    fallbackLogo: String?,
     repository: MoviePilotRepository,
     sessionOwner: Any,
     onBack: () -> Unit,
@@ -564,6 +577,7 @@ private fun MediaServerDetailState.DetailContent(
     ) -> Boolean,
     probeBlurayBdj: suspend (embyPath: String) -> Boolean?,
     probeBlurayReachable: suspend (embyPath: String) -> Boolean,
+    onOpenSeasonEpisodes: ((SeasonEpisodesTarget) -> Unit)?,
 ) {
     val colors = LocalMoviePilotColors.current
     val context = LocalContext.current
@@ -616,6 +630,7 @@ private fun MediaServerDetailState.DetailContent(
             year = d.year,
             type = if (isTvItem) "电视剧" else "电影",
             overview = d.overview,
+            genres = d.genres,
             posterPath = d.poster ?: fallbackPoster,
             backdropPath = d.backdrop ?: d.thumb,
             voteAverage = d.rating,
@@ -719,7 +734,13 @@ private fun MediaServerDetailState.DetailContent(
 
         val showRatings = fetched.itemType.lowercase() !in setOf("musicalbum", "audio", "folder", "boxset")
         if (showRatings) {
-            multiRatings = repository.seedRatingsForCard(toCardSeed(fetched), fetched.criticRating, fetched.ratings)
+            // 先用已聚合好的本地缓存铺满评分，避免每次进详情都先只显示 3 个再补齐
+            val cachedRatings = repository.cachedMultiSourceRatings(toCardSeed(fetched))
+            multiRatings = if (cachedRatings.isNotEmpty()) {
+                cachedRatings
+            } else {
+                repository.seedRatingsForCard(toCardSeed(fetched), fetched.criticRating, fetched.ratings)
+            }
         }
 
         coroutineScope {
@@ -736,15 +757,22 @@ private fun MediaServerDetailState.DetailContent(
                 launch {
                     // 评分聚合也可能读 /media/{id}，等补全返回后再发起，避免重复冷查。
                     val enriched = metadata.await()
+                    val applyRatings: (List<com.moviepilot.rustbridge.MediaRatingBadgeDto>) -> Unit = { latest ->
+                        // 只允许变多不允许变少，避免补全过程中把已缓存的完整评分又缩回去
+                        if (latest.isNotEmpty() && latest.size >= multiRatings.size &&
+                            request == detailReloadRequest && repository.isGlobalSearchSessionCurrent(sessionOwner)
+                        ) {
+                            multiRatings = latest
+                        }
+                    }
                     val ratings = repository.fetchMultiSourceRatings(
                         item = toCardSeed(enriched),
                         criticRating = enriched.criticRating,
                         serverRatings = enriched.ratings,
+                        onPartial = applyRatings,
                     )
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    if (ratings.isNotEmpty() && request == detailReloadRequest && repository.isGlobalSearchSessionCurrent(sessionOwner)) {
-                        multiRatings = ratings
-                    }
+                    applyRatings(ratings)
                 }
             }
             if (!isMusicDetailItem) {
@@ -1466,6 +1494,22 @@ private fun MediaServerDetailState.DetailContent(
                     )
                 } else {
                 ProvideSkeletonShimmer {
+                // 合集（BoxSet）需要额外拉取合集内影片，供海报墙展示
+                val isBoxSetDetail = d?.itemType?.equals("BoxSet", ignoreCase = true) == true ||
+                    d?.itemType?.equals("CollectionFolder", ignoreCase = true) == true
+                if (isBoxSetDetail) {
+                    LaunchedEffect(d?.itemId, activeServerName) {
+                        if (boxSetItems.isEmpty()) {
+                            isLoadingBoxSetItems = true
+                            boxSetItems = repository.fetchMediaServerBrowse(
+                                server = activeServerName,
+                                parentId = d?.itemId.orEmpty(),
+                                limit = 60,
+                            ).items
+                            isLoadingBoxSetItems = false
+                        }
+                    }
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -1474,18 +1518,74 @@ private fun MediaServerDetailState.DetailContent(
                 ) {
                     // 1. Hero 标题、服务器徽标与规格胶囊
                     item(key = "ms_hero") {
-                        val displayTitle = d?.title?.ifBlank { fallbackTitle } ?: fallbackTitle
+                        val displayTitle = if (d?.itemType.equals("Episode", ignoreCase = true) && !d?.seriesName.isNullOrBlank()) {
+                            d!!.seriesName
+                        } else {
+                            d?.title?.ifBlank { fallbackTitle } ?: fallbackTitle
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(heroHeight),
                         ) {
-                            Column(
+                            Row(
                                 modifier = Modifier
-                                    .align(Alignment.BottomCenter)
+                                    .align(Alignment.BottomStart)
                                     .fillMaxWidth()
                                     .padding(horizontal = margin, vertical = if (isCompactLandscape) 8.dp else 14.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
+                                horizontalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 12.dp else 14.dp),
+                                verticalAlignment = Alignment.Bottom,
+                            ) {
+                            if (!isMusicDetail) {
+                                val heroPoster = d?.poster ?: d?.thumb ?: fallbackPoster
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (isCompactLandscape) 76.dp else 104.dp)
+                                        .aspectRatio(2f / 3f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colors.surfaceContainerHigh)
+                                        .border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp)),
+                                ) {
+                                    if (!heroPoster.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = heroPoster,
+                                            contentDescription = displayTitle,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                    if (activeServerName.isNotBlank()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(4.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.58f))
+                                                .border(0.5.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            NativeEntityLogo(
+                                                kind = "mediaserver",
+                                                value = (d?.serverType?.ifBlank { activeServerName }) ?: activeServerName,
+                                                size = 10.dp,
+                                                cornerRadius = 2.dp,
+                                            )
+                                            Text(
+                                                text = if (activeServerName == "MoviePilot Local") "本地" else activeServerName,
+                                                color = Color.White,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.Start,
                                 verticalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 4.dp else 8.dp),
                             ) {
                                 if (isMusicDetail) {
@@ -1528,102 +1628,12 @@ private fun MediaServerDetailState.DetailContent(
                                     Spacer(Modifier.height(if (isCompactLandscape) 2.dp else 4.dp))
                                 }
 
-                                if (activeServerName.isNotBlank()) {
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = if (colors.isDark) 0.50f else 0.10f))
-                                            .border(0.6.dp, if (colors.isDark) Color.White.copy(alpha = 0.22f) else colors.chipBorder, CircleShape)
-                                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        NativeEntityLogo(
-                                            kind = "mediaserver",
-                                            value = (d?.serverType?.ifBlank { activeServerName }) ?: activeServerName,
-                                            size = 16.dp,
-                                            cornerRadius = 4.dp,
-                                        )
-                                        Text(
-                                            text = if (activeServerName == "MoviePilot Local") "本地" else activeServerName,
-                                            color = if (colors.isDark) Color.White else colors.textPrimary,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
-                                }
-
-                                val seriesEyebrow = remember(d?.itemType, d?.seriesName, d?.seasonName, d?.seasonNumber) {
-                                    resolveSeriesContext(d)
-                                }
-                                if (seriesEyebrow != null && d != null) {
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = if (colors.isDark) 0.42f else 0.10f))
-                                            .border(0.6.dp, if (colors.isDark) Color.White.copy(alpha = 0.20f) else colors.chipBorder, CircleShape)
-                                            .padding(horizontal = 11.dp, vertical = if (isCompactLandscape) 3.dp else 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        val seriesId = d.seriesId?.takeIf { it.isNotBlank() }
-                                        Row(
-                                            modifier = if (seriesId != null) {
-                                                Modifier.clickable {
-                                                    onOpenServerDetail(seriesId, activeServerName, seriesEyebrow.seriesName, d.poster)
-                                                }
-                                            } else {
-                                                Modifier
-                                            },
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.Tv,
-                                                contentDescription = null,
-                                                tint = if (colors.isDark) Color.White.copy(alpha = 0.9f) else colors.textPrimary,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                            Text(
-                                                text = seriesEyebrow.seriesName,
-                                                color = if (colors.isDark) Color.White.copy(alpha = 0.92f) else colors.textPrimary,
-                                                fontSize = if (isCompactLandscape) 12.sp else 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        val seasonLabel = seriesEyebrow.seasonLabel
-                                        if (!seasonLabel.isNullOrBlank()) {
-                                            Icon(
-                                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                                contentDescription = null,
-                                                tint = if (colors.isDark) Color.White.copy(alpha = 0.65f) else colors.textSecondary,
-                                                modifier = Modifier.size(15.dp),
-                                            )
-                                            val seasonId = d.seasonId?.takeIf { it.isNotBlank() }
-                                            Text(
-                                                text = seasonLabel,
-                                                color = if (colors.isDark) Color.White.copy(alpha = 0.80f) else colors.textSecondary,
-                                                fontSize = if (isCompactLandscape) 12.sp else 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = if (seasonId != null) {
-                                                    Modifier.clickable {
-                                                        onOpenServerDetail(seasonId, activeServerName, seasonLabel, d.poster)
-                                                    }
-                                                } else {
-                                                    Modifier
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-
-                                var logoReady by remember(d?.logoUrl) { mutableStateOf(false) }
-                                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    if (!logoReady) {
+                                // 单集 / 分季条目通常没有独立 LOGO，回退到父剧集 LOGO，避免只剩纯文字标题
+                                val heroLogoUrl = d?.logoUrl?.takeIf { it.isNotBlank() }
+                                    ?: fallbackLogo?.takeIf { it.isNotBlank() }
+                                val hasLogo = !heroLogoUrl.isNullOrBlank()
+                                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                                    if (!hasLogo) {
                                         Text(
                                             text = displayTitle.ifBlank { "媒体库详情" },
                                             style = TextStyle(
@@ -1644,42 +1654,32 @@ private fun MediaServerDetailState.DetailContent(
                                                     )
                                                 },
                                             ),
-                                            textAlign = TextAlign.Center,
+                                            textAlign = TextAlign.Start,
                                             maxLines = if (isCompactLandscape) 1 else 2,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                    }
-                                    if (!d?.logoUrl.isNullOrBlank()) {
+                                    } else {
                                         AsyncImage(
-                                            model = d!!.logoUrl,
+                                            model = heroLogoUrl,
                                             contentDescription = displayTitle,
                                             contentScale = ContentScale.Fit,
-                                            onSuccess = { logoReady = true },
                                             modifier = Modifier
-                                                .fillMaxWidth(if (isCompactLandscape) 0.54f else 0.72f)
-                                                .height(if (isCompactLandscape) 46.dp else 72.dp)
-                                                .then(
-                                                    if (!colors.isDark && logoReady) {
-                                                        Modifier.drawBehind {
-                                                            val r = maxOf(size.width, size.height) * 0.62f
-                                                            drawRect(
-                                                                brush = Brush.radialGradient(
-                                                                    colors = listOf(
-                                                                        Color.Black.copy(alpha = 0.34f),
-                                                                        Color.Black.copy(alpha = 0.14f),
-                                                                        Color.Transparent,
-                                                                    ),
-                                                                    center = center,
-                                                                    radius = r.coerceAtLeast(1f),
-                                                                ),
-                                                            )
-                                                        }
-                                                    } else {
-                                                        Modifier
-                                                    },
-                                                ),
+                                                .fillMaxWidth(if (isCompactLandscape) 0.62f else 0.82f)
+                                                .height(if (isCompactLandscape) 44.dp else 60.dp),
                                         )
                                     }
+                                }
+                                // LOGO 与文字名称共存：有 LOGO 时仍保留一行清晰可读的片名，超宽自动换到第二行
+                                if (hasLogo && displayTitle.isNotBlank()) {
+                                    Text(
+                                        text = displayTitle,
+                                        color = if (colors.isDark) Color.White.copy(alpha = 0.96f) else colors.textPrimary,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.offset(y = 3.dp),
+                                    )
                                 }
 
                                 if (isMusicDetail) {
@@ -1698,19 +1698,8 @@ private fun MediaServerDetailState.DetailContent(
                                             textAlign = TextAlign.Center,
                                         )
                                     }
-                                } else if (!d?.tagline.isNullOrBlank() && !isCompactLandscape) {
-                                    Text(
-                                        text = d!!.tagline,
-                                        color = if (colors.isDark) Color.White.copy(alpha = 0.78f) else colors.textSecondary,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
-
-                                if (!isMusicDetail && !d?.officialRating.isNullOrBlank()) {
-                                    CinemaOfficialRatingBadge(rating = d!!.officialRating)
+                                } else if (!isCompactLandscape) {
+                                    Spacer(Modifier.height(0.dp))
                                 }
 
                                 val resolutionTag = remember(primaryVideoTrack) {
@@ -1745,12 +1734,13 @@ private fun MediaServerDetailState.DetailContent(
                                             selectedSource?.container?.uppercase()?.takeIf { it.isNotBlank() }?.let { add(it) }
                                             formatCinemaCompactFileSize(selectedSource?.size)?.let { add(it) }
                                         } else {
-                                            formatCinemaDuration(d?.durationMs ?: selectedSource?.durationMs)?.let { add(it) }
-                                            formatCinemaPremiereDate(d?.premiereDate, d?.year)?.let { add(it) }
+                                            d?.year?.takeIf { it.isNotBlank() }?.let { add(it) }
                                             if (d?.itemType.equals("Series", ignoreCase = true) && seasons.isNotEmpty()) {
                                                 add("共 ${seasons.size} 季")
                                             } else if (d?.itemType.equals("Season", ignoreCase = true) && episodes.isNotEmpty()) {
                                                 add("共 ${episodes.size} 集")
+                                            } else {
+                                                formatCinemaDuration(d?.durationMs ?: selectedSource?.durationMs)?.let { add(it) }
                                             }
                                             resolutionTag?.let { add(it) }
                                             primaryVideoTrack?.videoRange?.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -1765,7 +1755,7 @@ private fun MediaServerDetailState.DetailContent(
                                         color = if (colors.isDark) Color.White.copy(alpha = 0.88f) else colors.textPrimary.copy(alpha = 0.84f),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium,
-                                        textAlign = TextAlign.Center,
+                                        textAlign = TextAlign.Start,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -1773,11 +1763,11 @@ private fun MediaServerDetailState.DetailContent(
 
                                 if (!d?.genres.isNullOrEmpty() && !isCompactLandscape) {
                                     Text(
-                                        text = d!!.genres.take(5).joinToString(" · "),
+                                        text = d!!.genres.take(3).joinToString(" · "),
                                         color = if (colors.isDark) Color.White.copy(alpha = 0.78f) else colors.textSecondary,
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Medium,
-                                        textAlign = TextAlign.Center,
+                                        textAlign = TextAlign.Start,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -1796,9 +1786,9 @@ private fun MediaServerDetailState.DetailContent(
                                 }
                                 if (resolvedBadges.isNotEmpty()) {
                                     MultiSourceRatingsRow(
-                                        badges = resolvedBadges.map { it.source to it.label },
+                                        badges = resolvedBadges.take(5).map { it.source to it.label },
                                         isDark = colors.isDark,
-                                        compact = isCompactLandscape,
+                                        metrics = MultiSourceRatingsMetrics.Hero,
                                     )
                                 } else if ((d?.rating ?: 0.0) > 0.0) {
                                     Row(
@@ -1810,10 +1800,181 @@ private fun MediaServerDetailState.DetailContent(
                                     }
                                 }
                             }
+                            }
                         }
                     }
 
                     if (d != null) {
+                        // 1.5 海报下方三按钮：洗版（第一位、最宽）/ 搜索 / 收藏
+                        item(key = "ms_quick_actions") {
+                            val quickHeight = if (isCompactLandscape) 42.dp else 46.dp
+                            val allowQuickSubscribe = !isMusicDetail && grants?.subscribe == true &&
+                                grants.features[if (isTv) "subscribe.tv" else "subscribe.movie"] != false
+                            val quickSubscribeLabel = when {
+                                isCurrentSubscribed && isTv && effectiveSubscribedSeasons.size > 1 ->
+                                    "已订阅 ${effectiveSubscribedSeasons.size} 季"
+                                isCurrentSubscribed && isTv ->
+                                    "第 ${if (currentSeasonNum in effectiveSubscribedSeasons) currentSeasonNum else (effectiveSubscribedSeasons.firstOrNull() ?: currentSeasonNum)} 季已订阅"
+                                isCurrentSubscribed -> "已订阅"
+                                subscriptionState.preparing -> "准备中…"
+                                subscriptionState.complete == true && isTv -> "洗版第 $currentSeasonNum 季"
+                                subscriptionState.complete == true -> "洗版"
+                                isTv -> "订阅第 $currentSeasonNum 季"
+                                else -> "添加订阅"
+                            }
+                            val isBoxSetQuick = d.itemType.equals("BoxSet", ignoreCase = true) ||
+                                d.itemType.equals("CollectionFolder", ignoreCase = true) ||
+                                d.itemType.equals("Folder", ignoreCase = true)
+                            val canTogglePlayedQuick = !isMusicDetail && !isBoxSetQuick &&
+                                activeServerName.isNotBlank() && d.itemId.isNotBlank()
+                            val knownSubscribeIdQuick = if (isTv) {
+                                val targetSeason = if (currentSeasonNum in effectiveSubscribedSeasons) {
+                                    currentSeasonNum
+                                } else {
+                                    effectiveSubscribedSeasons.minOrNull() ?: currentSeasonNum
+                                }
+                                seasonSubscribeIds[targetSeason] ?: libraryStatus.seasonSubscribeIds[targetSeason]
+                            } else {
+                                movieSubscribeId ?: libraryStatus.subscribeId
+                            }
+                            val showSubFilesQuick = allowQuickSubscribe && isCurrentSubscribed &&
+                                knownSubscribeIdQuick != null && knownSubscribeIdQuick > 0
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = margin),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (canTogglePlayedQuick) {
+                                    Surface(
+                                        onClick = { updatePlayed(d.itemId, !d.played) },
+                                        enabled = updatingPlayedItemId == null,
+                                        shape = CircleShape,
+                                        color = if (d.played) {
+                                            Color(0xFF1F9D55).copy(alpha = if (colors.isDark) 0.20f else 0.13f)
+                                        } else {
+                                            colors.surfaceContainerHigh
+                                        },
+                                        border = BorderStroke(
+                                            0.8.dp,
+                                            if (d.played) Color(0xFF1F9D55).copy(alpha = 0.42f) else colors.chipBorder,
+                                        ),
+                                        modifier = Modifier.size(quickHeight),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                if (d.played) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircle,
+                                                contentDescription = if (d.played) "取消已观看" else "标记为已观看",
+                                                tint = if (d.played) Color(0xFF1F9D55) else colors.textPrimary,
+                                                modifier = Modifier.size(21.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                Surface(
+                                    onClick = { toggleFavorite(d) },
+                                    enabled = !isUpdatingFavorite && activeServerName.isNotBlank(),
+                                    shape = CircleShape,
+                                    color = if (isFavorited) {
+                                        Color(0xFFFF3B30).copy(alpha = if (colors.isDark) 0.20f else 0.13f)
+                                    } else {
+                                        colors.surfaceContainerHigh
+                                    },
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (isFavorited) Color(0xFFFF3B30).copy(alpha = 0.42f) else colors.chipBorder,
+                                    ),
+                                    modifier = Modifier.size(quickHeight),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                            contentDescription = if (isFavorited) "取消收藏" else "收藏",
+                                            tint = if (isFavorited) Color(0xFFFF3B30) else colors.textPrimary,
+                                            modifier = Modifier.size(21.dp),
+                                        )
+                                    }
+                                }
+                                if (allowQuickSubscribe) {
+                                    Surface(
+                                        onClick = {
+                                            if (isCurrentSubscribed) {
+                                                showUnsubscribeDialog = true
+                                            } else {
+                                                scope.launch {
+                                                    subscriptionState.preparing = true
+                                                    try {
+                                                        val seed = toCardSeed(d)
+                                                        val season = if (isTv) currentSeasonNum else null
+                                                        val complete = subscriptionState.complete
+                                                            ?: repository.fetchMediaLibraryComplete(seed, season)
+                                                        subscriptionState.draft = repository.prepareMediaLibrarySubscription(seed, season, complete)
+                                                        if (subscriptionState.draft == null) {
+                                                            feedbackIsError = true
+                                                            feedback = "无法获取媒体标识或默认订阅规则，请重试"
+                                                        }
+                                                    } finally {
+                                                        subscriptionState.preparing = false
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        enabled = !isMutatingSubscribe && !subscriptionState.preparing,
+                                        shape = CircleShape,
+                                        color = if (isCurrentSubscribed) Color(0xFF1F9D55) else colors.surfaceContainerHigh,
+                                        border = BorderStroke(0.8.dp, if (isCurrentSubscribed) Color(0xFF1F9D55).copy(alpha = 0.5f) else colors.chipBorder),
+                                        modifier = Modifier.size(quickHeight),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                if (isCurrentSubscribed) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                                                contentDescription = quickSubscribeLabel,
+                                                tint = if (isCurrentSubscribed) Color.White else colors.textPrimary,
+                                                modifier = Modifier.size(21.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (showSubFilesQuick) {
+                                    Surface(
+                                        onClick = { activeSubscribeFilesId = knownSubscribeIdQuick },
+                                        shape = CircleShape,
+                                        color = colors.surfaceContainerHigh,
+                                        border = BorderStroke(0.8.dp, colors.chipBorder),
+                                        modifier = Modifier.size(quickHeight),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Rounded.FolderOpen,
+                                                contentDescription = "订阅文件详情",
+                                                tint = colors.textPrimary,
+                                                modifier = Modifier.size(21.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (resourceSearchEnabled) {
+                                    Surface(
+                                        onClick = { onSearchResource(d.seriesName.ifBlank { d.title }) },
+                                        shape = CircleShape,
+                                        color = colors.surfaceContainerHigh,
+                                        border = BorderStroke(0.8.dp, colors.chipBorder),
+                                        modifier = Modifier.size(quickHeight),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Rounded.Search,
+                                                contentDescription = "搜索资源",
+                                                tint = colors.textPrimary,
+                                                modifier = Modifier.size(21.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // 2. 两层影院播放操作区：第一层白色进度播放胶囊 + 第二层居中极简图标行 + 播前选轨卡
                         item(key = "ms_actions") {
                             val smartEpIdx = remember(episodes, isMusicAlbum) {
@@ -1877,6 +2038,17 @@ private fun MediaServerDetailState.DetailContent(
                                 blurayActive -> {
                                     playLabel = "蓝光原盘"
                                     playTimecode = null
+                                }
+                                // 直接打开单集详情时也要明确播放的是哪一集
+                                d.itemType.equals("Episode", ignoreCase = true) -> {
+                                    val epNum = d.episodeNumber?.takeIf { it > 0 }
+                                    val seasonNum = d.seasonNumber?.takeIf { it > 0 }
+                                    playLabel = when {
+                                        epNum != null && seasonNum != null -> "播放 S%02dE%02d".format(seasonNum, epNum)
+                                        epNum != null -> "播放 E%02d".format(epNum)
+                                        else -> "播放"
+                                    }
+                                    playTimecode = if (hasActiveResume) formatCinemaTimecode(playTargetResumeMs) else null
                                 }
                                 targetPlayEp != null -> {
                                     val epCode = "E%02d".format(targetPlayEp.episodeNumber ?: (targetPlayEpIdx + 1))
@@ -1945,102 +2117,55 @@ private fun MediaServerDetailState.DetailContent(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 // Tier 1：全宽居中白色影院播放胶囊（内嵌左侧播放进度填充与等宽时间码）
-                                CinemaPlayProgressPill(
-                                    label = playLabel,
-                                    timecode = playTimecode,
-                                    progressFraction = if (blurayChecking || blurayActive) 0f else progressFraction,
-                                    icon = when {
-                                        blurayChecking -> Icons.Rounded.HourglassEmpty
-                                        blurayActive -> Icons.Rounded.Album
-                                        else -> Icons.Rounded.PlayArrow
-                                    },
-                                    enabled = hasPlay,
-                                    isCompactLandscape = isCompactLandscape,
-                                    onClick = {
-                                        // 预检已命中蓝光时直接弹窗；BD-J 检测中先不响应，完成后按普通视频起播。
-                                        if (blurayActive) {
-                                            blurayDialogOpen = true
-                                        } else if (!blurayChecking) {
-                                            launchPrimaryPlayback(false)
-                                        }
-                                    },
-                                )
-
-                                // Tier 2：紧贴播放胶囊下方的居中极简图标行（从头播放 / 已观看 / 收藏 / 订阅 / 文件详情 / 搜索资源）
+                                // 续播时右侧并排一枚独立「从头播放」圆钮，保证足够大的独立点击区
+                                // 合集条目本身不可播放，改为下方海报墙选择具体影片
                                 val showRestart = hasPlay && hasActiveResume && !blurayChecking && !blurayActive
-                                val showFavorite = activeServerName.isNotBlank() && d.itemId.isNotBlank()
-                                val showSubFiles = allowSubscribe && isCurrentSubscribed && knownSubscribeId != null && knownSubscribeId > 0
-                                if (showRestart || canTogglePlayed || showFavorite || allowSubscribe || resourceSearchEnabled) {
-                                    CinemaSecondaryActionRow {
-                                        if (showRestart) {
-                                            CinemaSecondaryIconButton(
-                                                icon = Icons.Rounded.Replay,
-                                                contentDescription = "从头播放",
-                                                onClick = { launchPrimaryPlayback(true) },
-                                            )
-                                        }
-                                        if (canTogglePlayed) {
-                                            CinemaSecondaryIconButton(
-                                                icon = if (d.played) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircle,
-                                                contentDescription = if (d.played) "取消已观看" else "标记为已观看",
-                                                tint = if (d.played) CinemaSemanticGreen else null,
-                                                enabled = updatingPlayedItemId == null,
-                                                onClick = { updatePlayed(d.itemId, !d.played) },
-                                            )
-                                        }
-                                        if (showFavorite) {
-                                            CinemaSecondaryIconButton(
-                                                icon = if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                                contentDescription = if (isFavorited) "取消收藏" else "收藏",
-                                                tint = if (isFavorited) CinemaSemanticRed else null,
-                                                enabled = !isUpdatingFavorite,
-                                                onClick = { toggleFavorite(d) },
-                                            )
-                                        }
-                                        if (allowSubscribe) {
-                                            CinemaSecondaryIconButton(
-                                                icon = if (isCurrentSubscribed) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                                                contentDescription = subscribeLabel,
-                                                tint = if (isCurrentSubscribed) CinemaSemanticGreen else null,
-                                                enabled = !isMutatingSubscribe && !subscriptionState.preparing,
-                                                onClick = {
-                                                    if (isCurrentSubscribed) {
-                                                        showUnsubscribeDialog = true
-                                                    } else {
-                                                        scope.launch {
-                                                            subscriptionState.preparing = true
-                                                            try {
-                                                                val seed = toCardSeed(d)
-                                                                val season = if (isTv) currentSeasonNum else null
-                                                                val complete = subscriptionState.complete ?: repository.fetchMediaLibraryComplete(seed, season)
-                                                                subscriptionState.draft = repository.prepareMediaLibrarySubscription(seed, season, complete)
-                                                                if (subscriptionState.draft == null) {
-                                                                    feedbackIsError = true
-                                                                    feedback = "无法获取媒体标识或默认订阅规则，请重试"
-                                                                }
-                                                            } finally {
-                                                                subscriptionState.preparing = false
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                            )
-                                        }
-                                        if (showSubFiles) {
-                                            CinemaSecondaryIconButton(
-                                                icon = Icons.Rounded.FolderOpen,
-                                                contentDescription = "订阅文件详情",
-                                                onClick = { activeSubscribeFilesId = knownSubscribeId },
-                                            )
-                                        }
-                                        if (resourceSearchEnabled) {
-                                            CinemaSecondaryIconButton(
-                                                icon = Icons.Rounded.Search,
-                                                contentDescription = "搜索资源",
-                                                onClick = { onSearchResource(d.seriesName.ifBlank { d.title }) },
-                                            )
+                                if (!isBoxSet) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    CinemaPlayProgressPill(
+                                        label = playLabel,
+                                        timecode = playTimecode,
+                                        progressFraction = if (blurayChecking || blurayActive) 0f else progressFraction,
+                                        icon = when {
+                                            blurayChecking -> Icons.Rounded.HourglassEmpty
+                                            blurayActive -> Icons.Rounded.Album
+                                            else -> Icons.Rounded.PlayArrow
+                                        },
+                                        enabled = hasPlay,
+                                        isCompactLandscape = isCompactLandscape,
+                                        modifier = if (showRestart) Modifier.weight(1f) else Modifier.fillMaxWidth(),
+                                        onClick = {
+                                            // 预检已命中蓝光时直接弹窗；BD-J 检测中先不响应，完成后按普通视频起播。
+                                            if (blurayActive) {
+                                                blurayDialogOpen = true
+                                            } else if (!blurayChecking) {
+                                                launchPrimaryPlayback(false)
+                                            }
+                                        },
+                                    )
+                                    if (showRestart) {
+                                        Surface(
+                                            onClick = { launchPrimaryPlayback(true) },
+                                            shape = CircleShape,
+                                            color = colors.surfaceContainerHigh,
+                                            border = BorderStroke(0.8.dp, colors.chipBorder),
+                                            modifier = Modifier.size(if (isCompactLandscape) 44.dp else 50.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    Icons.Rounded.Replay,
+                                                    contentDescription = "从头播放",
+                                                    tint = colors.textPrimary,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
                                         }
                                     }
+                                }
                                 }
 
                                 // 原盘路径不可达时明确提示：当前走普通视频播放，不提供蓝光入口。
@@ -2125,6 +2250,93 @@ private fun MediaServerDetailState.DetailContent(
                             }
                         }
 
+                        // 2.5 合集（BoxSet）内容：以海报墙列出合集内影片，点击进入各自详情
+                        if (isBoxSetDetail) {
+                            item(key = "ms_boxset_items") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = margin),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("合集影片", color = colors.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                        if (boxSetItems.isNotEmpty()) {
+                                            Text("共 ${boxSetItems.size} 部", color = colors.textMuted, fontSize = 13.sp)
+                                        }
+                                    }
+                                    if (isLoadingBoxSetItems && boxSetItems.isEmpty()) {
+                                        NativeEpisodeShelfSkeleton(
+                                            cardWidth = 104.dp,
+                                            cardHeight = 156.dp,
+                                            count = 3,
+                                            showHeader = false,
+                                        )
+                                    } else if (boxSetItems.isEmpty()) {
+                                        Text("该合集暂无可展示的影片", color = colors.textMuted, fontSize = 13.sp)
+                                    } else {
+                                        boxSetItems.chunked(3).forEach { rowItems ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                rowItems.forEach { movie ->
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .clickable {
+                                                                onOpenServerDetail(
+                                                                    movie.itemId,
+                                                                    movie.server.ifBlank { activeServerName },
+                                                                    movie.title,
+                                                                    movie.poster,
+                                                                )
+                                                            },
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .aspectRatio(2f / 3f)
+                                                                .clip(RoundedCornerShape(12.dp))
+                                                                .background(colors.chipFill),
+                                                        ) {
+                                                            val art = movie.poster ?: movie.imageUrl ?: movie.thumb
+                                                            if (!art.isNullOrBlank()) {
+                                                                AsyncImage(
+                                                                    model = art,
+                                                                    contentDescription = movie.title,
+                                                                    contentScale = ContentScale.Crop,
+                                                                    modifier = Modifier.fillMaxSize(),
+                                                                )
+                                                            }
+                                                        }
+                                                        Text(
+                                                            text = movie.title,
+                                                            color = colors.textPrimary,
+                                                            fontSize = 12.5.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
+                                                // 末行不足 3 个时补位，保证海报宽度一致
+                                                repeat(3 - rowItems.size) {
+                                                    Spacer(Modifier.weight(1f))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // 3. 剧情简介（与影视详情页保持裸排样式）
                         if (d.overview.isNotBlank() || d.studios.isNotEmpty()) {
                             item(key = "ms_overview") {
@@ -2141,14 +2353,6 @@ private fun MediaServerDetailState.DetailContent(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text("剧情简介", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                        if (d.overview.length > 90) {
-                                            Text(
-                                                text = if (expandOverview) "收起" else "展开全部",
-                                                color = colors.accent,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                        }
                                     }
                                     if (d.overview.isNotBlank()) {
                                         Text(
@@ -2175,6 +2379,117 @@ private fun MediaServerDetailState.DetailContent(
                         if (seasons.isNotEmpty() || episodes.isNotEmpty() || isLoadingEpisodes) {
                             item(key = "ms_episodes") {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    if (!isMusicAlbum && !isMusicDetail && seasons.size > 1) {
+                                        LazyRow(
+                                            state = seasonsRowState,
+                                            contentPadding = PaddingValues(horizontal = margin),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            items(seasons, key = { "season_poster_${it.itemId}_${it.seasonNumber}" }) { sea ->
+                                                val sNum = sea.seasonNumber ?: 1
+                                                val isPicked = (selectedSeasonId != null && sea.itemId == selectedSeasonId) ||
+                                                    (selectedSeasonId == null && selectedSeasonNum == sNum)
+                                                val seasonPoster = sea.poster?.takeIf { it.isNotBlank() }
+                                                    ?: sea.thumb?.takeIf { it.isNotBlank() }
+                                                    ?: d.poster
+                                                Column(
+                                                    modifier = Modifier
+                                                        .width(96.dp)
+                                                        .clickable {
+                                                            if (!isPicked) {
+                                                                val requestSeq = ++seasonLoadRequestSeq
+                                                                selectedSeasonId = sea.itemId
+                                                                selectedSeasonNum = sNum
+                                                                val seasonCacheKey = sea.itemId.ifBlank { "season:$sNum" }
+                                                                val cachedSeasonEps = seasonEpisodesCache[seasonCacheKey]
+                                                                if (cachedSeasonEps != null) {
+                                                                    episodes = cachedSeasonEps
+                                                                    val smartIdx = MoviePilotRepository.smartNextPlayableEpisodeIndex(cachedSeasonEps) ?: 0
+                                                                    val firstEp = cachedSeasonEps.getOrNull(smartIdx)
+                                                                    selectedEpisodeId = firstEp?.itemId
+                                                                    isLoadingEpisodes = false
+                                                                    if (d.mediaSources.isEmpty()) {
+                                                                        prePlayState = prePlayState.withPreviewedEpisodeId(firstEp?.itemId)
+                                                                        scope.launch {
+                                                                            ensureEpisodeSourcesLoaded(
+                                                                                epItemId = firstEp?.itemId,
+                                                                                srv = activeServerName,
+                                                                                activate = false,
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                } else {
+                                                                    isLoadingEpisodes = true
+                                                                    scope.launch {
+                                                                        try {
+                                                                            val seriesRootId = if (d.itemType.equals("Season", true)) {
+                                                                                d.seriesId ?: d.parentId ?: d.itemId
+                                                                            } else {
+                                                                                d.itemId
+                                                                            }
+                                                                            val newEps = repository.fetchMediaServerSeasonEpisodes(
+                                                                                seriesId = seriesRootId,
+                                                                                server = activeServerName,
+                                                                                seasonId = sea.itemId,
+                                                                                seasonNumber = sNum,
+                                                                            )
+                                                                            seasonEpisodesCache[seasonCacheKey] = newEps
+                                                                            if (requestSeq != seasonLoadRequestSeq) return@launch
+                                                                            episodes = newEps
+                                                                            val smartIdx = MoviePilotRepository.smartNextPlayableEpisodeIndex(newEps) ?: 0
+                                                                            val firstEp = newEps.getOrNull(smartIdx)
+                                                                            selectedEpisodeId = firstEp?.itemId
+                                                                            isLoadingEpisodes = false
+                                                                            if (d.mediaSources.isEmpty()) {
+                                                                                prePlayState = prePlayState.withPreviewedEpisodeId(firstEp?.itemId)
+                                                                                ensureEpisodeSourcesLoaded(
+                                                                                    epItemId = firstEp?.itemId,
+                                                                                    srv = activeServerName,
+                                                                                    activate = false,
+                                                                                )
+                                                                            }
+                                                                        } finally {
+                                                                            if (requestSeq == seasonLoadRequestSeq) isLoadingEpisodes = false
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .aspectRatio(2f / 3f)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .background(colors.surfaceContainerHigh)
+                                                            .border(
+                                                                width = if (isPicked) 1.2.dp else 0.6.dp,
+                                                                color = if (isPicked) colors.accent else Color.White.copy(alpha = 0.12f),
+                                                                shape = RoundedCornerShape(10.dp),
+                                                            ),
+                                                    ) {
+                                                        if (!seasonPoster.isNullOrBlank()) {
+                                                            AsyncImage(
+                                                                model = seasonPoster,
+                                                                contentDescription = sea.title,
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize(),
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = sea.title.ifBlank { "第 $sNum 季" },
+                                                        color = if (isPicked) colors.accent else colors.textPrimary,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = if (isPicked) FontWeight.SemiBold else FontWeight.Normal,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     val sectionTitle = when {
                                         isMusicAlbum -> "曲目列表"
                                         d.itemType.equals("Episode", ignoreCase = true) -> "本季更多剧集"
@@ -2185,90 +2500,56 @@ private fun MediaServerDetailState.DetailContent(
                                     } else {
                                         null
                                     }
-                                    NativeSectionHeader(
-                                        title = sectionTitle,
-                                        subtitle = sectionSub,
-                                        modifier = Modifier.padding(horizontal = margin),
-                                    )
-                                    if (!isMusicAlbum && seasons.size > 1) {
-                                        LazyRow(
-                                            state = seasonsRowState,
-                                            contentPadding = PaddingValues(horizontal = margin),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            items(seasons, key = { "sea_${it.itemId}_${it.seasonNumber}" }) { sea ->
-                                                val sNum = sea.seasonNumber ?: 1
-                                                val isPicked = (selectedSeasonId != null && sea.itemId == selectedSeasonId) ||
-                                                    (selectedSeasonId == null && selectedSeasonNum == sNum)
-                                                val seaTitle = buildString {
-                                                    append(sea.title.ifBlank { "第 $sNum 季" })
-                                                    sea.childCount?.takeIf { it > 0 }?.let { append(" ($it)") }
-                                                }
-                                                NativeAdaptivePill(
-                                                    title = seaTitle,
-                                                    selected = isPicked,
-                                                    onClick = {
-                                                        if (!isPicked) {
-                                                            val requestSeq = ++seasonLoadRequestSeq
-                                                            selectedSeasonId = sea.itemId
-                                                            selectedSeasonNum = sNum
-                                                            val seasonCacheKey = sea.itemId.ifBlank { "season:$sNum" }
-                                                            val cachedSeasonEps = seasonEpisodesCache[seasonCacheKey]
-                                                            if (cachedSeasonEps != null) {
-                                                                episodes = cachedSeasonEps
-                                                                val smartIdx = MoviePilotRepository.smartNextPlayableEpisodeIndex(cachedSeasonEps) ?: 0
-                                                                val firstEp = cachedSeasonEps.getOrNull(smartIdx)
-                                                                selectedEpisodeId = firstEp?.itemId
-                                                                isLoadingEpisodes = false
-                                                                if (d.mediaSources.isEmpty()) {
-                                                                    prePlayState = prePlayState.withPreviewedEpisodeId(firstEp?.itemId)
-                                                                    scope.launch {
-                                                                        ensureEpisodeSourcesLoaded(
-                                                                            epItemId = firstEp?.itemId,
-                                                                            srv = activeServerName,
-                                                                            activate = false,
-                                                                        )
-                                                                    }
-                                                                }
-                                                            } else {
-                                                                isLoadingEpisodes = true
-                                                                scope.launch {
-                                                                    try {
-                                                                        val seriesRootId = if (d.itemType.equals("Season", true)) {
-                                                                            d.seriesId ?: d.parentId ?: d.itemId
-                                                                        } else {
-                                                                            d.itemId
-                                                                        }
-                                                                        val newEps = repository.fetchMediaServerSeasonEpisodes(
-                                                                            seriesId = seriesRootId,
-                                                                            server = activeServerName,
-                                                                            seasonId = sea.itemId,
-                                                                            seasonNumber = sNum,
-                                                                        )
-                                                                        seasonEpisodesCache[seasonCacheKey] = newEps
-                                                                        if (requestSeq != seasonLoadRequestSeq) return@launch
-                                                                        episodes = newEps
-                                                                        val smartIdx = MoviePilotRepository.smartNextPlayableEpisodeIndex(newEps) ?: 0
-                                                                        val firstEp = newEps.getOrNull(smartIdx)
-                                                                        selectedEpisodeId = firstEp?.itemId
-                                                                        isLoadingEpisodes = false
-                                                                        if (d.mediaSources.isEmpty()) {
-                                                                            prePlayState = prePlayState.withPreviewedEpisodeId(firstEp?.itemId)
-                                                                            ensureEpisodeSourcesLoaded(
-                                                                                epItemId = firstEp?.itemId,
-                                                                                srv = activeServerName,
-                                                                                activate = false,
-                                                                            )
-                                                                        }
-                                                                    } finally {
-                                                                        if (requestSeq == seasonLoadRequestSeq) isLoadingEpisodes = false
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    },
-                                                )
+                                    // 当前季信息，供「全部剧集」独立页顶部展示
+                                    val seasonNow = seasons.firstOrNull {
+                                        if (selectedSeasonId != null) it.itemId == selectedSeasonId else it.seasonNumber == currentSeasonNum
+                                    }
+                                    val targetRatings = multiRatings.ifEmpty {
+                                        repository.seedRatingsForCard(toCardSeed(d), d.criticRating, d.ratings)
+                                    }.map { it.source to it.label }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = margin),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = sectionTitle,
+                                                color = colors.textPrimary,
+                                                fontSize = 18.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            sectionSub?.let {
+                                                Text(text = it, color = colors.textMuted, fontSize = 12.sp)
                                             }
+                                        }
+                                        if (onOpenSeasonEpisodes != null && !isMusicAlbum && !isMusicDetail && episodes.isNotEmpty()) {
+                                            Text(
+                                                text = "点击查看更多 ›",
+                                                color = colors.accent,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        onOpenSeasonEpisodes(
+                                                            SeasonEpisodesTarget(
+                                                                seriesItemId = d.itemId,
+                                                                server = activeServerName,
+                                                                seasonNumber = currentSeasonNum,
+                                                                seasonId = selectedSeasonId,
+                                                                title = seasonNow?.title?.takeIf { it.isNotBlank() }
+                                                                    ?: "第 $currentSeasonNum 季",
+                                                                poster = seasonNow?.poster ?: d.poster ?: fallbackPoster,
+                                                                backdrop = seasonNow?.backdrop ?: d.backdrop ?: seasonNow?.poster ?: d.poster,
+                                                                overview = seasonNow?.overview?.takeIf { it.isNotBlank() }
+                                                                    ?: d.overview.orEmpty(),
+                                                                logoUrl = d.logoUrl,
+                                                                ratings = targetRatings,
+                                                            ),
+                                                        )
+                                                    }
+                                                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                                            )
                                         }
                                     }
 
@@ -2484,6 +2765,24 @@ private fun MediaServerDetailState.DetailContent(
                                                                 modifier = Modifier.fillMaxSize(),
                                                             )
                                                         }
+                                                        if (ep.played) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .align(Alignment.TopEnd)
+                                                                    .padding(8.dp)
+                                                                    .size(20.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(Color(0xFF1F9D55)),
+                                                                contentAlignment = Alignment.Center,
+                                                            ) {
+                                                                Icon(
+                                                                    Icons.Rounded.Check,
+                                                                    contentDescription = "已看完",
+                                                                    tint = Color.White,
+                                                                    modifier = Modifier.size(13.dp),
+                                                                )
+                                                            }
+                                                        }
                                                         // 集号角标
                                                         Box(
                                                             modifier = Modifier
@@ -2536,18 +2835,22 @@ private fun MediaServerDetailState.DetailContent(
                                                         }
                                                     }
 
-                                                    Text(
-                                                        text = ep.title.ifBlank { "第 $epNum 集" },
-                                                        color = colors.textPrimary,
-                                                        fontSize = 14.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                    TextButton(onClick = { updatePlayed(ep.itemId, !ep.played) }, enabled = updatingPlayedItemId == null,
-                                                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
-                                                        Text(if (updatingPlayedItemId == ep.itemId) "正在保存…" else if (ep.played) "已播放 · 取消" else if (ep.playedKnown) "未播放 · 标记已播放" else "状态未知 · 标记已播放",
-                                                            color = if (ep.played) Color(0xFF1F9D55) else colors.textMuted, fontSize = 11.sp)
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        Text(
+                                                            text = "$epNum.${ep.title.ifBlank { "第 $epNum 集" }}",
+                                                            color = colors.textPrimary,
+                                                            fontSize = 14.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f),
+                                                        )
+                                                        formatEpisodeDurationShort(ep.durationMs)?.let {
+                                                            Text(it, color = colors.textMuted, fontSize = 11.sp)
+                                                        }
                                                     }
                                                     if (ep.overview.isNotBlank()) {
                                                         Text(
@@ -3896,6 +4199,244 @@ private fun MediaServerPrePlaySubtitleSheet(
                 }
             }
             Spacer(Modifier.height(14.dp))
+        }
+    }
+}
+
+/** 打开「全部剧集」独立页所需的当前季信息。 */
+data class SeasonEpisodesTarget(
+    val seriesItemId: String,
+    val server: String,
+    val seasonNumber: Int?,
+    val seasonId: String?,
+    val title: String,
+    val poster: String?,
+    val backdrop: String?,
+    val overview: String,
+    val logoUrl: String?,
+    val ratings: List<Pair<String, String>>,
+)
+
+/** 集时长按「23分 42秒」展示，缺失或非法时返回 null。 */
+private fun formatEpisodeDurationShort(durationMs: Long?): String? {
+    val ms = durationMs?.takeIf { it > 0 } ?: return null
+    val totalSeconds = ms / 1000
+    return "${totalSeconds / 60}分 ${totalSeconds % 60}秒"
+}
+
+/**
+ * 本季全部剧集独立页：顶部用季海报墙压暗承托 LOGO、评分与本季简介，下方竖排列出该季全部剧集。
+ */
+@Composable
+fun SeasonEpisodesScreen(
+    target: SeasonEpisodesTarget,
+    repository: MoviePilotRepository,
+    onBack: () -> Unit,
+    onOpenEpisode: (itemId: String, title: String, poster: String?) -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val margin = AdaptiveDeviceLayout.horizontalMargin()
+    val bottomInset = LocalBottomOverlayInset.current
+    var episodes by remember(target) { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
+    var loading by remember(target) { mutableStateOf(true) }
+    var overviewExpanded by remember(target) { mutableStateOf(false) }
+    val expandedRows = remember(target) { mutableStateMapOf<String, Boolean>() }
+    LaunchedEffect(target) {
+        loading = true
+        episodes = repository.fetchMediaServerSeasonEpisodes(
+            seriesId = target.seriesItemId,
+            server = target.server,
+            seasonId = target.seasonId,
+            seasonNumber = target.seasonNumber,
+        )
+        loading = false
+    }
+    Box(modifier = Modifier.fillMaxSize().background(colors.solidSurface)) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomInset + 28.dp),
+        ) {
+            item(key = "season_head") {
+                Box(modifier = Modifier.fillMaxWidth().height(268.dp)) {
+                    val art = target.backdrop ?: target.poster
+                    if (!art.isNullOrBlank()) {
+                        AsyncImage(
+                            model = art,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.3f),
+                                        Color.Black.copy(alpha = 0.52f),
+                                        colors.solidSurface,
+                                    ),
+                                ),
+                            ),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(horizontal = margin + 2.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (!target.logoUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = target.logoUrl,
+                                contentDescription = target.title,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth(0.66f)
+                                    .height(50.dp),
+                            )
+                        } else {
+                            Text(
+                                text = target.title,
+                                color = Color.White,
+                                fontSize = 25.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                            )
+                        }
+                        if (target.ratings.isNotEmpty()) {
+                            MultiSourceRatingsRow(
+                                badges = target.ratings.take(5),
+                                isDark = true,
+                                metrics = MultiSourceRatingsMetrics.Hero,
+                            )
+                        }
+                        if (target.overview.isNotBlank()) {
+                            Text(
+                                text = target.overview,
+                                color = Color.White.copy(alpha = 0.84f),
+                                fontSize = 12.5.sp,
+                                lineHeight = 19.sp,
+                                maxLines = if (overviewExpanded) Int.MAX_VALUE else 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.clickable { overviewExpanded = !overviewExpanded },
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .padding(start = margin, top = 12.dp)
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.42f))
+                            .clickable(onClick = onBack),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+            item(key = "episodes_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = margin + 2.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("本季剧集", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = if (loading) "加载中…" else "共 ${episodes.size} 集",
+                        color = colors.textMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+            itemsIndexed(episodes, key = { _, ep -> ep.itemId }) { index, ep ->
+                val expanded = expandedRows[ep.itemId] == true
+                val epOverview = ep.overview.orEmpty()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenEpisode(ep.itemId, ep.title, ep.thumb ?: ep.backdrop ?: ep.poster) }
+                        .padding(horizontal = margin + 2.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.56f)
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.surfaceContainerHigh),
+                        ) {
+                            val still = ep.thumb ?: ep.backdrop ?: ep.poster
+                            if (!still.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = still,
+                                    contentDescription = ep.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            if (ep.played) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF5B6CFF)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = "已看完",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(top = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "${ep.episodeNumber ?: (index + 1)}.${ep.title.ifBlank { "第 ${index + 1} 集" }}",
+                                color = colors.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            formatEpisodeDurationShort(ep.durationMs)?.let {
+                                Text(it, color = colors.textMuted, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    if (epOverview.isNotBlank()) {
+                        Text(
+                            text = epOverview,
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            maxLines = if (expanded) Int.MAX_VALUE else 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable { expandedRows[ep.itemId] = !expanded },
+                        )
+                    }
+                }
+            }
         }
     }
 }

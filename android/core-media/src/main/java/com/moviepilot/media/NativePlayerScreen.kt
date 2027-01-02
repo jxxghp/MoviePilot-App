@@ -32,6 +32,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -169,8 +170,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -186,6 +189,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -711,7 +715,8 @@ private class PlayerUiPersistentState(
     initialRepeatMode: Int,
     initialDanmakuVisible: Boolean,
 ) {
-    var controlsVisible by mutableStateOf(true)
+    // 起播直接进入沉浸态：控制层默认隐藏，用户点击画面后再唤出；蓝光续播提示独立显示。
+    var controlsVisible by mutableStateOf(false)
     var lastInteractionTick by mutableLongStateOf(System.currentTimeMillis())
     var isLocked by mutableStateOf(false)
     var showRemainingTime by mutableStateOf(false)
@@ -4947,11 +4952,9 @@ private fun NativeVideoPlayerStage(
         }
 
         if (!ui.isInPipMode && isVideoLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.Center).size(40.dp),
-                color = Color.White,
-                trackColor = Color.White.copy(alpha = 0.24f),
-                strokeWidth = 3.dp,
+            PlayerLoadingOverlay(
+                artworkUrl = request.artworkUrl,
+                modifier = Modifier.fillMaxSize(),
             )
         }
 
@@ -6660,6 +6663,80 @@ private fun VideoUtilityButtons(controller: PlayerRuntimeController, showRotatio
                 }
                 ui.bumpInteraction()
             })
+        }
+    }
+}
+
+/** 播放器首帧加载态：用当前条目的横屏剧照做背景，中央播放品牌标志的柔边填充点亮动画。 */
+@Composable
+private fun PlayerLoadingOverlay(
+    artworkUrl: String?,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier) {
+        if (!artworkUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = artworkUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.58f),
+                            Color.Black.copy(alpha = 0.8f),
+                            Color.Black.copy(alpha = 0.92f),
+                        ),
+                    ),
+                ),
+        )
+        BrandMarkFillLoader(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(132.dp),
+        )
+    }
+}
+
+/** 品牌标志填充点亮：底图压暗，亮部自上而下带柔边推进，填满后停顿再循环。 */
+@Composable
+private fun BrandMarkFillLoader(modifier: Modifier = Modifier) {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            progress.snapTo(0f)
+            progress.animateTo(1f, animationSpec = tween(durationMillis = 2100))
+            delay(420)
+        }
+    }
+    val painter = painterResource(R.drawable.player_brand_mark)
+    Box(modifier = modifier) {
+        Image(
+            painter = painter,
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            alpha = 0.3f,
+        )
+        // 多层裁剪叠加形成约 16% 高度的柔边过渡，避免硬切。
+        listOf(0.00f to 0.2f, 0.04f to 0.4f, 0.08f to 0.6f, 0.12f to 0.8f, 0.16f to 1f).forEach { (lag, a) ->
+            Image(
+                painter = painter,
+                contentDescription = null,
+                alpha = a,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        val h = size.height * (progress.value - lag).coerceIn(0f, 1f)
+                        if (h > 0f) {
+                            clipRect(bottom = h) { this@drawWithContent.drawContent() }
+                        }
+                    },
+            )
         }
     }
 }
