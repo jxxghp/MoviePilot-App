@@ -34,7 +34,12 @@ internal fun MediaServerBrowseItemDto.tvQueueItem(defaultServer: String, audio: 
     return MediaPlaybackRequest(
         url = "", title = title, subtitle = subtitle, isAudio = resolvedAudio,
         artworkUrl = thumb ?: poster ?: imageUrl ?: backdrop, itemId = itemId, server = source,
-        resumePositionMs = resumePositionMs, lazySpec = QueueTrackSpec.MediaServerItem(itemId, source),
+        resumePositionMs = resumePositionMs,
+        seriesName = seriesName.takeIf { it.isNotBlank() },
+        seasonNumber = seasonNumber,
+        episodeNumber = episodeNumber,
+        episodeDurationMs = durationMs ?: 0L,
+        lazySpec = QueueTrackSpec.MediaServerItem(itemId, source),
     )
 }
 
@@ -82,8 +87,10 @@ internal fun MediaPlaybackRequest.withTvManifest(
             SubtitleTrackItem(sub.subtitleId.ifBlank { index.toString() },
                 sub.title.ifBlank { sub.language.ifBlank { "字幕 ${index + 1}" } }, sub.language, sub.url)
         },
-        chapters = manifest.chapters, seriesName = manifest.seriesName,
-        seasonNumber = manifest.seasonNumber, episodeNumber = manifest.episodeNumber,
+        chapters = manifest.chapters,
+        seriesName = manifest.seriesName?.takeIf { it.isNotBlank() } ?: seriesName,
+        seasonNumber = manifest.seasonNumber ?: seasonNumber,
+        episodeNumber = manifest.episodeNumber ?: episodeNumber,
         year = manifest.year, tmdbId = manifest.tmdbId, fileName = manifest.fileName, fileSize = manifest.fileSize,
         isoHint = com.moviepilot.media.bluray.isIsoTarget(manifest.strmUrl),
         probeDisc = manifest.strmUrl != null,
