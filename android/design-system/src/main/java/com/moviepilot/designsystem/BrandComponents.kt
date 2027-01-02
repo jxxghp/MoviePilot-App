@@ -18,6 +18,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -235,6 +237,7 @@ fun NativeAdaptiveBadge(
  * @param compact 是否使用紧凑字号（横屏窄高等场景）
  * @param modifier 外部修饰符
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MultiSourceRatingsRow(
     badges: List<Pair<String, String>>,
@@ -245,11 +248,11 @@ fun MultiSourceRatingsRow(
     if (badges.isEmpty()) return
     val colors = LocalMoviePilotColors.current
     val textColor = if (isDark) Color.White else colors.textPrimary
-    val iconSize = if (compact) 14.dp else 15.5.dp
+    val iconSize = if (compact) 12.dp else 15.5.dp
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
     ) {
         badges.forEach { (rawSource, scoreText) ->
             if (scoreText.isBlank()) return@forEach
@@ -259,20 +262,31 @@ fun MultiSourceRatingsRow(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 when (src) {
+                    "tmdb", "themoviedb" -> {
+                        NativeEntityLogo(
+                            kind = "datasource",
+                            value = "themoviedb",
+                            size = iconSize,
+                            cornerRadius = 3.8.dp,
+                        )
+                    }
                     "imdb" -> {
                         Box(
                             modifier = Modifier
+                                .width(if (compact) 24.dp else 27.dp)
+                                .height(iconSize)
                                 .clip(RoundedCornerShape(3.5.dp))
-                                .background(Color(0xFFF5C518))
-                                .padding(horizontal = 4.5.dp, vertical = 1.2.dp),
+                                .background(Color(0xFFF5C518)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = "IMDb",
                                 color = Color(0xFF141414),
-                                fontSize = if (compact) 8.5.sp else 9.5.sp,
+                                fontSize = if (compact) 7.sp else 8.sp,
+                                lineHeight = if (compact) 7.sp else 8.sp,
                                 fontWeight = FontWeight.Black,
                                 maxLines = 1,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             )
                         }
                     }
@@ -313,21 +327,12 @@ fun MultiSourceRatingsRow(
                         )
                     }
                     "anilist" -> {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(3.5.dp))
-                                .background(Color(0xFF02A9FF))
-                                .padding(horizontal = 4.dp, vertical = 1.2.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "AL",
-                                color = Color.White,
-                                fontSize = if (compact) 8.5.sp else 9.5.sp,
-                                fontWeight = FontWeight.Black,
-                                maxLines = 1,
-                            )
-                        }
+                        NativeEntityLogo(
+                            kind = "datasource",
+                            value = "anilist",
+                            size = iconSize,
+                            cornerRadius = 3.8.dp,
+                        )
                     }
                     "community" -> {
                         Text(
@@ -349,7 +354,7 @@ fun MultiSourceRatingsRow(
                 Text(
                     text = scoreText,
                     color = textColor,
-                    fontSize = if (compact) 11.sp else 12.sp,
+                    fontSize = if (compact) 10.sp else 12.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
@@ -795,6 +800,7 @@ fun resolveEntityLogoDrawable(kind: String, value: String): String {
     fun matchDatasource(): String = when {
         v.contains("douban") || v.contains("豆瓣") -> "logo_douban"
         v.contains("bangumi") || v == "bgm" || v.contains("番剧") -> "logo_bangumi"
+        v.contains("anilist") -> "logo_anilist"
         v.contains("musicbrainz") || v == "music" || v.contains("音乐") -> "logo_musicbrainz"
         else -> "logo_tmdb"
     }

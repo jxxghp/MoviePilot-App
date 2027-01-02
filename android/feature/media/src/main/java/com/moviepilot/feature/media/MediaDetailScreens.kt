@@ -885,7 +885,7 @@ fun MediaDetailScreen(
                                                 url = "",
                                                 title = "${detail.title} · S%02dE%02d".format(firstSeason, epNum),
                                                 subtitle = targetSrv.orEmpty(),
-                                                artworkUrl = detail.posterPath,
+                                                artworkUrl = detail.backdropPath ?: detail.posterPath,
                                                 itemId = qid,
                                                 server = targetSrv.orEmpty(),
                                                 resumePositionMs = if (resetPos) 0L else 0L,
@@ -908,7 +908,7 @@ fun MediaDetailScreen(
                                                 detail.year.ifBlank { null },
                                                 detail.type.ifBlank { null },
                                             ).joinToString(" · "),
-                                            artworkUrl = detail.posterPath,
+                                            artworkUrl = detail.backdropPath ?: detail.posterPath,
                                             isAudio = manifest.mediaType == "audio",
                                             lyricsLrc = lrc,
                                             headers = manifest.headers,
@@ -1207,14 +1207,6 @@ fun MediaDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text("剧情简介", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                if (!showOverviewShimmer && overviewText.length > 90) {
-                                    Text(
-                                        text = if (expandOverview) "收起" else "展开全部",
-                                        color = colors.accent,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
                             }
                             if (showOverviewShimmer) {
                                 NativeOverviewLinesSkeleton(lines = 3)
@@ -2439,14 +2431,6 @@ fun MediaSeasonDetailScreen(
                                     maxLines = if (expandOverview) Int.MAX_VALUE else 4,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                if (effectiveOverview.length > 100) {
-                                    Text(
-                                        text = if (expandOverview) "收起简介" else "展开全部",
-                                        color = colors.textMuted,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                }
                             }
                         }
                     }

@@ -302,6 +302,40 @@ class MoviePilotRepository internal constructor(
     private val siteIconNegativeCache = ConcurrentHashMap.newKeySet<Int>()
     private val mediaLogoCache = ConcurrentHashMap<String, String>()
     private val multiRatingsCache = ConcurrentHashMap<String, List<MediaRatingBadgeDto>>()
+    /** 多元评分的持久化缓存：7 天内直接复用，避免每次打开详情都重新聚合。 */
+    private val ratingsCachePrefsName = "mp_multi_ratings_cache_v1"
+    private val ratingsCacheTtlMs = 7L * 24 * 60 * 60 * 1000
+
+    /** 读取未过期的持久化评分缓存，过期或损坏时返回 null。 */
+    private fun readPersistedRatings(cacheKey: String): List<MediaRatingBadgeDto>? {
+        val raw = runCatching {
+            appContext.getSharedPreferences(ratingsCachePrefsName, Context.MODE_PRIVATE)
+                .getString(cacheKey, null)
+        }.getOrNull() ?: return null
+        val parts = raw.split('|')
+        val savedAt = parts.firstOrNull()?.removePrefix("t:")?.toLongOrNull() ?: return null
+        if (System.currentTimeMillis() - savedAt > ratingsCacheTtlMs) return null
+        return parts.drop(1).mapNotNull { seg ->
+            val idx = seg.indexOf(':')
+            if (idx <= 0) return@mapNotNull null
+            val src = seg.substring(0, idx)
+            val label = seg.substring(idx + 1)
+            if (src.isBlank() || label.isBlank()) null else MediaRatingBadgeDto(src, label)
+        }.takeIf { it.isNotEmpty() }
+    }
+
+    /** 写入带时间戳的评分缓存；条目过多时整体清空，控制存储体积。 */
+    private fun persistRatings(cacheKey: String, badges: List<MediaRatingBadgeDto>) {
+        runCatching {
+            val prefs = appContext.getSharedPreferences(ratingsCachePrefsName, Context.MODE_PRIVATE)
+            if (prefs.all.size > 400) prefs.edit().clear().apply()
+            val value = buildString {
+                append("t:").append(System.currentTimeMillis())
+                badges.forEach { append('|').append(it.source).append(':').append(it.label) }
+            }
+            prefs.edit().putString(cacheKey, value).apply()
+        }
+    }
     private val resourceRawCache = ConcurrentHashMap<String, JsonObject>()
     @Volatile
     private var resourceCookiePrimed = false
@@ -381,6 +415,9 @@ class MoviePilotRepository internal constructor(
         siteIconNegativeCache.clear()
         mediaLogoCache.clear()
         multiRatingsCache.clear()
+        runCatching {
+            appContext.getSharedPreferences(ratingsCachePrefsName, Context.MODE_PRIVATE).edit().clear().apply()
+        }
         resourceRawCache.clear()
         synchronized(sessionLock) {
             profileFreshGeneration = -1L
@@ -1968,9 +2005,9 @@ class MoviePilotRepository internal constructor(
         else -> null
     }
 
-    /** 按展示优先级排列媒体评分徽章。 */
+    /** 按展示优先级排列媒体评分徽章：TMDB、豆瓣、Bangumi、AniList、IMDb、烂番茄。 */
     private fun orderRatingBadges(map: Map<String, String>): List<MediaRatingBadgeDto> {
-        val order = listOf("imdb", "tmdb", "rottentomatoes", "douban", "bangumi", "anilist")
+        val order = listOf("tmdb", "douban", "bangumi", "anilist", "imdb", "rottentomatoes")
         val out = mutableListOf<MediaRatingBadgeDto>()
         for (src in order) {
             val label = map[src]
@@ -1995,11 +2032,25 @@ class MoviePilotRepository internal constructor(
     ): List<MediaRatingBadgeDto> {
         val typeName = canonicalMediaType(item.type)
         val cacheKey = buildString {
+            // 版本前缀让包含搜索回退的新聚合结果覆盖旧缓存
+            append("v2|")
             append(typeName).append('|')
             append(item.tmdbId?.let { "tmdb:$it" } ?: item.imdbId?.takeIf { it.isNotBlank() }?.let { "imdb:$it" }
                 ?: item.doubanId?.takeIf { it.isNotBlank() }?.let { "douban:$it" } ?: item.resolvedId)
         }
-        multiRatingsCache[cacheKey]?.takeIf { it.isNotEmpty() }?.let { return it }
+        multiRatingsCache[cacheKey]?.takeIf { it.size >= 3 }?.let { return it }
+        // 持久化缓存命中且来源足够多时直接返回；来源偏少则继续补全，避免历史缓存把豆瓣 / Bangumi 永久挡住。
+        readPersistedRatings(cacheKey)?.let { cached ->
+            if (cached.size >= 3) {
+                multiRatingsCache[cacheKey] = cached
+                android.util.Log.d("MPRatings", "cache hit sources=${cached.joinToString(",") { it.source }}")
+                return cached
+            }
+            android.util.Log.d(
+                "MPRatings",
+                "cache partial sources=${cached.joinToString(",") { it.source }}，继续补全",
+            )
+        }
 
         val scores = LinkedHashMap<String, String>()
         seedRatingsForCard(item, criticRating, serverRatings).forEach { scores[it.source] = it.label }
@@ -2066,6 +2117,7 @@ class MoviePilotRepository internal constructor(
                 }
                 if (title.isBlank()) return@async null
                 recognizeRatingBySource(title, year, typeName, "douban")
+                    ?: searchRatingBySource(title, year, "douban")
             }
             val bangumiDef = async {
                 if (scores.containsKey("bangumi")) return@async null
@@ -2081,6 +2133,7 @@ class MoviePilotRepository internal constructor(
                 }
                 if (!isAnime || title.isBlank()) return@async null
                 recognizeRatingBySource(title, year, typeName, "bangumi")
+                    ?: searchRatingBySource(title, year, "bangumi")
             }
             val srvDef = async {
                 val sid = serverItemId?.trim()
@@ -2088,10 +2141,18 @@ class MoviePilotRepository internal constructor(
                     fetchMediaServerItemDetail(sid, serverName, enrichMetadata = false)
                 } else null
             }
+            // AniList：动画类条目额外补一个来源，服务端未启用时静默跳过
+            val anilistDef = async {
+                if (scores.containsKey("anilist")) return@async null
+                if (!isAnime || title.isBlank()) return@async null
+                recognizeRatingBySource(title, year, typeName, "anilist")
+                    ?: searchRatingBySource(title, year, "anilist")
+            }
 
             imdbDef.await()?.let { scores.putIfAbsent("imdb", it) }
             doubanDef.await()?.let { scores.putIfAbsent("douban", it) }
             bangumiDef.await()?.let { scores.putIfAbsent("bangumi", it) }
+            anilistDef.await()?.let { scores.putIfAbsent("anilist", it) }
             srvDef.await()?.let { srv ->
                 srv.ratings.forEach { b ->
                     normalizeRatingSourceKey(b.source)?.let { k -> if (b.label.isNotBlank()) scores.putIfAbsent(k, b.label) }
@@ -2103,8 +2164,14 @@ class MoviePilotRepository internal constructor(
         }
 
         val ordered = orderRatingBadges(scores)
+        android.util.Log.d(
+            "MPRatings",
+            "key=$cacheKey doubanId=${doubanId.orEmpty()} imdbId=${imdbId.orEmpty()} sources=" +
+                ordered.joinToString(",") { "${it.source}:${it.label}" },
+        )
         if (ordered.isNotEmpty()) {
             multiRatingsCache[cacheKey] = ordered
+            persistRatings(cacheKey, ordered)
         }
         return ordered
     }
@@ -2121,11 +2188,28 @@ class MoviePilotRepository internal constructor(
             segments = listOf("media", "recognize"),
             query = listOf("title" to queryTitle, "media_source" to mediaSource),
             cancellable = true,
-        ).getOrNull() ?: return null
+        ).getOrNull() ?: run {
+            android.util.Log.w("MPRatings", "recognize source=$mediaSource title=$queryTitle 请求失败")
+            return null
+        }
+        android.util.Log.d("MPRatings", "recognize source=$mediaSource title=$queryTitle status=${resp.status}")
         if (resp.status !in 200..299) return null
         return parseOnDefault {
-            val media = extractObject(resp.body)?.get("media_info").asObj() ?: return@parseOnDefault null
+            val root = extractObject(resp.body)
+            val media = root?.get("media_info").asObj()
+                ?: root?.get("data").asObj()?.get("media_info").asObj()
+            if (media == null) {
+                android.util.Log.w(
+                    "MPRatings",
+                    "recognize no media_info source=$mediaSource body=${resp.body.take(300)}",
+                )
+                return@parseOnDefault null
+            }
             val vote = media.dbl("vote_average") ?: 0.0
+            android.util.Log.d(
+                "MPRatings",
+                "recognize result source=$mediaSource vote=$vote type=${media.str("type")} year=${media.str("year")}",
+            )
             if (vote <= 0.0) return@parseOnDefault null
             val gotType = media.str("type")?.let { canonicalMediaType(it) }
             if (!gotType.isNullOrBlank() && gotType != expectedType) return@parseOnDefault null
@@ -2133,6 +2217,51 @@ class MoviePilotRepository internal constructor(
             val gotY = media.str("year")?.take(4)?.toIntOrNull()
             if (reqY != null && gotY != null && kotlin.math.abs(reqY - gotY) > 1) return@parseOnDefault null
             String.format(java.util.Locale.US, "%.1f", vote.coerceAtMost(10.0))
+        }
+    }
+
+    /** 识别接口未命中时回退到元数据搜索，取标题吻合且年份接近的首条评分。 */
+    private suspend fun searchRatingBySource(
+        title: String,
+        year: String,
+        mediaSource: String,
+    ): String? {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isBlank()) return null
+        val resp = authedRequest(
+            segments = listOf("media", "search"),
+            query = listOf(
+                "title" to cleanTitle,
+                "type" to "media",
+                "count" to "8",
+                "media_source" to mediaSource,
+            ),
+            cancellable = true,
+        ).getOrNull() ?: return null
+        if (resp.status !in 200..299) return null
+        return parseOnDefault {
+            val reqYear = year.take(4).toIntOrNull()
+            extractArray(resp.body)
+                .mapNotNull { el -> el.asObj() }
+                .firstOrNull { obj ->
+                    val t = obj.str("title").orEmpty()
+                    val y = obj.str("year")?.take(4)?.toIntOrNull()
+                    val vote = obj.dbl("vote_average") ?: 0.0
+                    val titleOk = t.isNotBlank() && (t.contains(cleanTitle, true) || cleanTitle.contains(t, true))
+                    val yearOk = reqYear == null || y == null || kotlin.math.abs(reqYear - y) <= 1
+                    vote > 0.0 && titleOk && yearOk
+                }
+                ?.let { obj ->
+                    android.util.Log.d(
+                        "MPRatings",
+                        "search hit source=$mediaSource title=${obj.str("title")} year=${obj.str("year")}",
+                    )
+                    String.format(java.util.Locale.US, "%.1f", (obj.dbl("vote_average") ?: 0.0).coerceAtMost(10.0))
+                }
+                ?: run {
+                    android.util.Log.w("MPRatings", "search miss source=$mediaSource title=$cleanTitle")
+                    null
+                }
         }
     }
 
@@ -9583,7 +9712,8 @@ class MoviePilotRepository internal constructor(
         val parentSeriesId = detail.seriesId?.takeIf { it.isNotBlank() }
             ?: (if (detail.itemType.equals("Season", ignoreCase = true)) detail.parentId?.takeIf { it.isNotBlank() } else null)
         if (isChildEpisodeOrSeason && parentSeriesId != null && parentSeriesId != detail.itemId &&
-            (detail.tmdbId.isNullOrBlank() || detail.doubanId.isNullOrBlank() || detail.imdbId.isNullOrBlank() || detail.people.isEmpty())
+            (detail.tmdbId.isNullOrBlank() || detail.doubanId.isNullOrBlank() || detail.imdbId.isNullOrBlank() ||
+                detail.people.isEmpty() || detail.logoUrl.isNullOrBlank())
         ) {
             val parent = fetchMediaServerItemDetailBase(parentSeriesId, detail.server.ifBlank { server }, auth)
             if (parent != null) {

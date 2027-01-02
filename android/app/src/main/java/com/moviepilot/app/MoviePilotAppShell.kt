@@ -142,6 +142,8 @@ import com.moviepilot.feature.library.TransferHistoryScreen
 import com.moviepilot.feature.media.MediaDetailScreen
 import com.moviepilot.feature.media.MediaSeasonDetailScreen
 import com.moviepilot.feature.media.MediaServerDetailScreen
+import com.moviepilot.feature.media.SeasonEpisodesScreen
+import com.moviepilot.feature.media.SeasonEpisodesTarget
 import com.moviepilot.feature.media.PersonDetailScreen
 import com.moviepilot.feature.settings.AppearanceSettingsScreen
 import com.moviepilot.feature.settings.ChannelAuthorizationScreen
@@ -243,6 +245,8 @@ sealed interface AppRoute {
         val fallbackTitle: String = "",
         val fallbackPoster: String? = null,
     ) : AppRoute
+    /** 本季全部剧集独立页。 */
+    data class SeasonEpisodes(val target: SeasonEpisodesTarget) : AppRoute
     data class BlurayMenu(
         val title: String = "",
         val poster: String? = null,
@@ -2347,7 +2351,21 @@ fun MoviePilotRootShell(
                                                                         bdj
                                                                     }
                                                                         },
+                                                                        onOpenSeasonEpisodes = { target ->
+                                                                    pushRoute(AppRoute.SeasonEpisodes(target))
+                                                                        },
                                                                     )
+                                                                    is AppRoute.SeasonEpisodes -> {
+                                                                        val target = route.target
+                                                                        SeasonEpisodesScreen(
+                                                                            target = target,
+                                                                            repository = repository,
+                                                                            onBack = requestRouteBack,
+                                                                            onOpenEpisode = { itemId, title, poster ->
+                                                                                pushRoute(AppRoute.MediaServerDetail(itemId, target.server, title, poster))
+                                                                            },
+                                                                        )
+                                                                    }
                                                                     is AppRoute.BlurayMenu -> {
                                                                         val localTarget = remember(route.localSourceReference, route.discRoot, route.isoPath) {
                                                                             val ref = route.localSourceReference
