@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -192,7 +193,7 @@ private fun libraryBrowseItemType(rawType: String): String = when (rawType.trim(
 
 /**
  * 原生「片库」影院主页（1:1 对齐 iOS `NativeLibraryHomePage` 与鸿蒙 `HarmonyLibraryHomePage`）：
- * - 按「继续观看 → 我的媒体库 → 各分库最新入库（无分库返回时自动回退聚合最新入库）→ 我的收藏」排布；
+ * - 按「继续观看 → 我的收藏（紧凑横向卡）→ 我的媒体库 → 各分库最新入库（无分库返回时自动回退聚合最新入库）」排布；
  * - 多媒体服务器时顶栏提供无缝切换胶囊并持久化偏好，单服务器保持极简；
  * - 完整保留蓝光原盘续播探测、长按快速收藏/已看/删除及手机/平板响应式尺寸适配。
  */
@@ -231,6 +232,7 @@ fun LibraryHomeScreen(
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val posterWidth = AdaptiveDeviceLayout.discoverPosterWidth()
     val landscapeCardWidth = AdaptiveDeviceLayout.discoverLandscapeCardWidth()
+    val compactLandscapeCardWidth = AdaptiveDeviceLayout.discoverCompactLandscapeCardWidth()
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val session by repository.session.collectAsState()
     val foregroundRevision = rememberForegroundRevision()
@@ -829,121 +831,12 @@ fun LibraryHomeScreen(
                     contentPadding = PaddingValues(top = 14.dp, bottom = bottomOverlayInset + 28.dp),
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
-                    // 顶部锚点，避免异步数据先后到达时 Compose LazyColumn 向下错位跳过「我的媒体库」。
+                    // 顶部锚点，避免异步数据先后到达时 Compose LazyColumn 向下错位跳过首栏。
                     item(key = "lib_top_anchor") {
                         Spacer(Modifier.height(0.dp))
                     }
 
-                    // 1. 我的媒体库（16:9 横向分库入口，置顶方便直达各分库完整筛选页）
-                    if (filteredLibraries.isNotEmpty()) {
-                        item(key = "lib_my_libraries") {
-                            val firstLib = filteredLibraries.first()
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                NativeSectionHeader(
-                                    title = strings.text("我的媒体库"),
-                                    onClickMore = { onOpenMediaLibrary(firstLib) },
-                                    modifier = Modifier.padding(horizontal = margin),
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = margin),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                ) {
-                                    items(filteredLibraries, key = { "lib_${it.server}_${it.id}" }) { lib ->
-                                        var coverLoaded by remember(lib.imageUrl) { mutableStateOf(false) }
-                                        Box(
-                                            modifier = Modifier
-                                                .width(landscapeCardWidth)
-                                                .aspectRatio(16f / 9f)
-                                                .petCardEdge()
-                                                .clip(RoundedCornerShape(18.dp))
-                                                .background(colors.surfaceContainerHigh)
-                                                .border(0.7.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
-                                                .clickable { onOpenMediaLibrary(lib) },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            if (!coverLoaded) {
-                                                Column(
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                                ) {
-                                                    NativeEntityLogo(
-                                                        kind = "mediaserver",
-                                                        value = lib.serverType.ifBlank { lib.server },
-                                                        size = 30.dp,
-                                                        cornerRadius = 8.dp,
-                                                    )
-                                                    Text(
-                                                        lib.name,
-                                                        color = colors.textPrimary,
-                                                        fontSize = 13.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                            }
-                                            if (!lib.imageUrl.isNullOrBlank()) {
-                                                AsyncImage(
-                                                    model = lib.imageUrl,
-                                                    contentDescription = lib.name,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                    onLoading = { coverLoaded = false },
-                                                    onSuccess = { coverLoaded = true },
-                                                    onError = { coverLoaded = false },
-                                                )
-                                            }
-                                            val isLocalLib = lib.serverType.equals("local", ignoreCase = true) || lib.server == LOCAL_LIBRARY
-                                            if (isLocalLib && coverLoaded) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomCenter)
-                                                        .fillMaxWidth()
-                                                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
-                                                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                                                ) {
-                                                    Text(lib.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                }
-                                            }
-                                            if (lib.server.isNotBlank()) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopStart)
-                                                        .padding(8.dp)
-                                                        .clip(RoundedCornerShape(7.dp))
-                                                        .background(Color.Black.copy(alpha = 0.52f))
-                                                        .padding(3.dp),
-                                                ) {
-                                                    NativeEntityLogo(
-                                                        kind = "mediaserver",
-                                                        value = lib.serverType.ifBlank { lib.server },
-                                                        size = 18.dp,
-                                                        cornerRadius = 4.dp,
-                                                    )
-                                                }
-                                            }
-                                            val count = lib.itemCount?.takeIf { it >= 0 }
-                                            if (count != null) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .padding(8.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color.Black.copy(alpha = 0.56f))
-                                                        .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                                                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                                                ) {
-                                                    Text(String.format("%,d", count), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 2. 继续观看（紧随我的媒体库之下，空时自动隐藏）
+                    // 1. 继续观看（空时自动隐藏）
                     if (visibleContinueItems.isNotEmpty()) {
                         item(key = "lib_continue") {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1033,9 +926,9 @@ fun LibraryHomeScreen(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .aspectRatio(16f / 9f)
-                                                        .clip(RoundedCornerShape(16.dp))
+                                                        .clip(RoundedCornerShape(15.dp))
                                                         .background(Brush.linearGradient(listOf(Color(0xFF473766), Color(0xFF282038))))
-                                                        .border(0.7.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp)),
+                                                        .border(0.6.dp, colors.textPrimary.copy(alpha = 0.12f), RoundedCornerShape(15.dp)),
                                                 ) {
                                                     if (!cw.image.isNullOrBlank()) {
                                                         AsyncImage(
@@ -1050,31 +943,6 @@ fun LibraryHomeScreen(
                                                             .fillMaxSize()
                                                             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))),
                                                     )
-                                                    if (cw.server.isNotBlank()) {
-                                                        Row(
-                                                            modifier = Modifier
-                                                                .align(Alignment.TopStart)
-                                                                .padding(8.dp)
-                                                                .clip(CircleShape)
-                                                                .background(Color.Black.copy(alpha = 0.56f))
-                                                                .padding(horizontal = 6.dp, vertical = 3.dp),
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                        ) {
-                                                            NativeEntityLogo(
-                                                                kind = "mediaserver",
-                                                                value = cw.serverType.ifBlank { cw.server },
-                                                                size = 15.dp,
-                                                                cornerRadius = 4.dp,
-                                                            )
-                                                            Text(
-                                                                mediaLibraryServerLabel(cw.server, strings.text("本地")),
-                                                                color = Color.White,
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                            )
-                                                        }
-                                                    }
                                                     if (blurayPresence.containsKey(cwKey)) {
                                                         Box(
                                                             modifier = Modifier
@@ -1093,7 +961,34 @@ fun LibraryHomeScreen(
                                                             .fillMaxWidth()
                                                             .padding(10.dp),
                                                     ) {
-                                                        Text(strings.text("看到 %d%%", cw.percent), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            Text(
+                                                                text = if (cw.percent > 0) strings.text("看到 %d%%", cw.percent) else cw.subtitle.ifBlank { strings.text("继续观看") },
+                                                                color = Color.White,
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f),
+                                                            )
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(22.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(Color.Black.copy(alpha = 0.42f)),
+                                                                contentAlignment = Alignment.Center,
+                                                            ) {
+                                                                Icon(
+                                                                    Icons.Rounded.PlayArrow,
+                                                                    contentDescription = null,
+                                                                    tint = Color.White,
+                                                                    modifier = Modifier.size(14.dp),
+                                                                )
+                                                            }
+                                                        }
                                                         Spacer(Modifier.height(4.dp))
                                                         Box(
                                                             modifier = Modifier
@@ -1104,7 +999,7 @@ fun LibraryHomeScreen(
                                                         ) {
                                                             Box(
                                                                 modifier = Modifier
-                                                                    .fillMaxWidth((cw.percent / 100f).coerceIn(0.05f, 1f))
+                                                                    .fillMaxWidth((cw.percent / 100f).coerceIn(0f, 1f))
                                                                     .height(3.5.dp)
                                                                     .clip(CircleShape)
                                                                     .background(Color.White),
@@ -1119,6 +1014,24 @@ fun LibraryHomeScreen(
                                                 }
                                             }
                                             DropdownMenu(expanded = cwMenuExpanded, onDismissRequest = { cwMenuExpanded = false }) {
+                                                DropdownMenuItem(
+                                                    text = { Text(strings.text("查看详情")) },
+                                                    onClick = {
+                                                        cwMenuExpanded = false
+                                                        onOpenMedia(
+                                                            MediaCardItem(
+                                                                title = cw.title,
+                                                                type = cw.type,
+                                                                posterPath = cw.image,
+                                                                backdropPath = cw.image,
+                                                                serverItemId = cw.id.takeIf { it.isNotBlank() },
+                                                                serverName = cw.server.takeIf { it.isNotBlank() },
+                                                                serverType = cw.serverType.takeIf { it.isNotBlank() },
+                                                                inLibrary = true,
+                                                            ),
+                                                        )
+                                                    },
+                                                )
                                                 ServerCardMenu(
                                                     server = cw.server,
                                                     itemId = cw.id,
@@ -1138,7 +1051,7 @@ fun LibraryHomeScreen(
                         }
                     }
 
-                    // 3. 我的收藏（紧随继续观看之下，方便直达常看收藏内容）
+                    // 2. 我的收藏（紧随继续观看之下，采用紧凑 16:9 横向卡片便于一眼扫览）
                     if (visibleFavoriteItems.isNotEmpty()) {
                         item(key = "lib_favorites") {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1149,21 +1062,86 @@ fun LibraryHomeScreen(
                                 )
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = margin),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(11.dp),
                                 ) {
                                     items(visibleFavoriteItems, key = { "lfav_${it.serverName}_${it.serverItemId}_${it.resolvedId}_${it.title}" }) { item ->
                                         val itemSrv = item.serverName.orEmpty()
                                         val itemId = item.serverItemId ?: item.mediaId.orEmpty()
-                                        NativePosterCard(
-                                            title = item.title,
-                                            year = item.year,
-                                            posterUrl = item.posterPath,
-                                            voteAverage = 0.0,
-                                            unplayedCount = item.unplayedEpisodeCount,
-                                            watched = item.showsWatchedBadge,
-                                            onClick = { onOpenMedia(item) },
-                                            contextMenuContent = if (itemSrv.isNotBlank() && itemId.isNotBlank()) {
-                                                { dismiss ->
+                                        var favMenuExpanded by remember(itemSrv, itemId, item.title) { mutableStateOf(false) }
+                                        val artUrl = item.backdropPath?.takeIf { it.isNotBlank() } ?: item.posterPath
+                                        val yearText = item.year.trim()
+                                        val isMusicFav = item.type.equals("音乐", ignoreCase = true) ||
+                                            item.type.equals("Music", ignoreCase = true) ||
+                                            item.serverItemType.orEmpty().contains("music", ignoreCase = true) ||
+                                            item.serverItemType.orEmpty().equals("audio", ignoreCase = true)
+                                        val subDetail = item.subtitle?.trim().takeUnless { it.isNullOrEmpty() || it == yearText }
+                                            ?: item.type.trim().takeIf { it.isNotEmpty() }
+                                        val caption = listOfNotNull(
+                                            yearText.takeIf { it.isNotEmpty() },
+                                            subDetail,
+                                        ).joinToString(" · ")
+                                        Box(modifier = Modifier.width(compactLandscapeCardWidth)) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .combinedClickable(
+                                                        onClick = { onOpenMedia(item) },
+                                                        onLongClick = {
+                                                            if (itemSrv.isNotBlank() && itemId.isNotBlank()) {
+                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                favMenuExpanded = true
+                                                            }
+                                                        },
+                                                    ),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .aspectRatio(16f / 9f)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(colors.surfaceContainerHigh)
+                                                        .border(0.6.dp, colors.textPrimary.copy(alpha = 0.10f), RoundedCornerShape(12.dp)),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    if (!artUrl.isNullOrBlank()) {
+                                                        AsyncImage(
+                                                            model = artUrl,
+                                                            contentDescription = item.title,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            if (isMusicFav) Icons.Rounded.MusicNote else Icons.Outlined.VideoLibrary,
+                                                            contentDescription = null,
+                                                            tint = colors.textMuted,
+                                                            modifier = Modifier.size(24.dp),
+                                                        )
+                                                    }
+                                                }
+                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        text = item.title,
+                                                        color = colors.textPrimary,
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    if (caption.isNotEmpty()) {
+                                                        Text(
+                                                            text = caption,
+                                                            color = colors.textSecondary,
+                                                            fontSize = 11.5.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (itemSrv.isNotBlank() && itemId.isNotBlank()) {
+                                                DropdownMenu(expanded = favMenuExpanded, onDismissRequest = { favMenuExpanded = false }) {
                                                     ServerCardMenu(
                                                         server = itemSrv,
                                                         itemId = itemId,
@@ -1174,12 +1152,119 @@ fun LibraryHomeScreen(
                                                         itemType = item.serverItemType,
                                                         mediaType = item.type,
                                                         year = item.year,
-                                                        dismiss = dismiss,
+                                                        dismiss = { favMenuExpanded = false },
                                                     )
                                                 }
-                                            } else null,
-                                            modifier = Modifier.width(posterWidth),
-                                        )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. 我的媒体库（16:9 横向分库入口，直达各分库完整筛选页）
+                    if (filteredLibraries.isNotEmpty()) {
+                        item(key = "lib_my_libraries") {
+                            val firstLib = filteredLibraries.first()
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                NativeSectionHeader(
+                                    title = strings.text("我的媒体库"),
+                                    onClickMore = { onOpenMediaLibrary(firstLib) },
+                                    modifier = Modifier.padding(horizontal = margin),
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = margin),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    items(filteredLibraries, key = { "lib_${it.server}_${it.id}" }) { lib ->
+                                        var coverLoaded by remember(lib.imageUrl) { mutableStateOf(false) }
+                                        val isLocalLib = lib.serverType.equals("local", ignoreCase = true) || lib.server == LOCAL_LIBRARY
+                                        Column(
+                                            modifier = Modifier
+                                                .width(landscapeCardWidth)
+                                                .clickable { onOpenMediaLibrary(lib) },
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(16f / 9f)
+                                                    .petCardEdge()
+                                                    .clip(RoundedCornerShape(15.dp))
+                                                    .background(colors.surfaceContainerHigh)
+                                                    .border(0.6.dp, colors.textPrimary.copy(alpha = 0.12f), RoundedCornerShape(15.dp)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (!coverLoaded) {
+                                                    Column(
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        NativeEntityLogo(
+                                                            kind = "mediaserver",
+                                                            value = lib.serverType.ifBlank { lib.server },
+                                                            size = 30.dp,
+                                                            cornerRadius = 8.dp,
+                                                        )
+                                                        Text(
+                                                            lib.name,
+                                                            color = colors.textPrimary,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
+                                                if (!lib.imageUrl.isNullOrBlank()) {
+                                                    AsyncImage(
+                                                        model = lib.imageUrl,
+                                                        contentDescription = lib.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        onLoading = { coverLoaded = false },
+                                                        onSuccess = { coverLoaded = true },
+                                                        onError = { coverLoaded = false },
+                                                    )
+                                                }
+                                                if (isLocalLib && coverLoaded) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.BottomCenter)
+                                                            .fillMaxWidth()
+                                                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
+                                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                    ) {
+                                                        Text(lib.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                }
+                                                val count = lib.itemCount?.takeIf { it >= 0 }
+                                                if (count != null) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .padding(8.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color.Black.copy(alpha = 0.56f))
+                                                            .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                                    ) {
+                                                        Text(String.format("%,d", count), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                            }
+                                            if (!isLocalLib && coverLoaded) {
+                                                Text(
+                                                    text = lib.name,
+                                                    color = colors.textPrimary,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1207,7 +1292,7 @@ fun LibraryHomeScreen(
                                             val isFav = entry.favorite == true || "$srv::${entry.itemId}" in favoriteKeySet
                                             val isWatched = entry.played && entry.playedKnown
                                             if (shelf.isMusic || isMusicBrowseItemDto(entry)) {
-                                                val side = posterWidth + 14.dp
+                                                val side = (posterWidth + 14.dp).coerceAtLeast(122.dp)
                                                 var menuOpen by remember(entry.itemId, srv) { mutableStateOf(false) }
                                                 Box(modifier = Modifier.width(side)) {
                                                     Column(
@@ -1227,17 +1312,18 @@ fun LibraryHomeScreen(
                                                         Box(
                                                             modifier = Modifier
                                                                 .size(side)
-                                                                .clip(RoundedCornerShape(16.dp))
+                                                                .clip(RoundedCornerShape(14.dp))
                                                                 .background(colors.surfaceContainerHigh)
-                                                                .border(0.6.dp, colors.divider, RoundedCornerShape(16.dp)),
+                                                                .border(0.6.dp, colors.textPrimary.copy(alpha = 0.10f), RoundedCornerShape(14.dp)),
                                                             contentAlignment = Alignment.Center,
                                                         ) {
-                                                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = colors.accent, modifier = Modifier.size(34.dp))
                                                             if (!img.isNullOrBlank()) {
                                                                 AsyncImage(model = img, contentDescription = entry.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                            } else {
+                                                                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(28.dp))
                                                             }
                                                         }
-                                                        Text(entry.title, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        Text(entry.title, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                         val sub = listOfNotNull(
                                                             entry.artist.trim().takeIf { it.isNotBlank() },
                                                             entry.year.trim().takeIf { it.isNotBlank() },
@@ -1299,6 +1385,7 @@ fun LibraryHomeScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 NativeSectionHeader(
                                     title = strings.text("最新入库"),
+                                    onClickMore = filteredLibraries.firstOrNull()?.let { first -> { onOpenMediaLibrary(first) } },
                                     modifier = Modifier.padding(horizontal = margin),
                                 )
                                 LazyRow(

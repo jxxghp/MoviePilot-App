@@ -8,6 +8,7 @@ import {
 } from '@moviepilot/core_rust_bridge';
 import {
   CinematicPanel,
+  HarmonyAdaptiveLayout,
   HarmonyAppearanceStore,
   HarmonyCardGridSkeleton,
   HarmonyEntityLogo,
@@ -62,8 +63,9 @@ export struct ChannelAuthorizationSheet {
   @State private refreshing: boolean = false;
   @State private members: MpAuthorizationItem[] = [];
   @State private channels: MpAuthorizationChannel[] = [];
-  // 0: 待审批, 1: 已授权, 2: 已停用/拒绝, 3: 全部
+  // 0: 待审批, 1: 已授权, 2: 已停用
   @State private filterTab: number = 0;
+  private hasAutoSelectedFilterTab: boolean = false;
 
   // 批量选择模式
   @State private batchMode: boolean = false;
@@ -119,6 +121,14 @@ export struct ChannelAuthorizationSheet {
       if (this.disposed) { return; }
       this.members = snapshot.members;
       this.channels = snapshot.channels;
+      if (!this.hasAutoSelectedFilterTab) {
+        this.hasAutoSelectedFilterTab = true;
+        const pendingCnt = snapshot.members.filter((m: MpAuthorizationItem) => m.status === 'pending').length;
+        const approvedCnt = snapshot.members.filter((m: MpAuthorizationItem) => m.status === 'approved').length;
+        if (pendingCnt === 0 && approvedCnt > 0) {
+          this.filterTab = 1;
+        }
+      }
       this.onUpdated(snapshot.members);
       // 保留仍存在的选中项
       const validIds = new Set<string>(snapshot.members.map((m: MpAuthorizationItem) => m.id));
@@ -174,6 +184,27 @@ export struct ChannelAuthorizationSheet {
     }
   }
 
+  private statusCount(tab: number): number {
+    if (tab === 0) {
+      return this.members.filter((m: MpAuthorizationItem) => m.status === 'pending').length;
+    }
+    if (tab === 1) {
+      return this.members.filter((m: MpAuthorizationItem) => m.status === 'approved').length;
+    }
+    return this.members.filter((m: MpAuthorizationItem) => m.status === 'disabled' || m.status === 'rejected').length;
+  }
+
+  private filterTabOptions(): string[] {
+    const p = this.statusCount(0);
+    const a = this.statusCount(1);
+    const d = this.statusCount(2);
+    return [
+      p > 0 ? `待审批 ${p}` : '待审批',
+      a > 0 ? `已授权 ${a}` : '已授权',
+      d > 0 ? `已停用 ${d}` : '已停用'
+    ];
+  }
+
   /** 按当前筛选条件返回授权成员。 */
   private filteredMembers(): MpAuthorizationItem[] {
     if (this.filterTab === 0) {
@@ -182,10 +213,7 @@ export struct ChannelAuthorizationSheet {
     if (this.filterTab === 1) {
       return this.members.filter((m: MpAuthorizationItem) => m.status === 'approved');
     }
-    if (this.filterTab === 2) {
-      return this.members.filter((m: MpAuthorizationItem) => m.status === 'disabled' || m.status === 'rejected');
-    }
-    return this.members;
+    return this.members.filter((m: MpAuthorizationItem) => m.status === 'disabled' || m.status === 'rejected');
   }
 
   /** 按照实例能力初始化新成员草稿。 */
@@ -444,14 +472,19 @@ export struct ChannelAuthorizationSheet {
       } else {
         Refresh({ refreshing: $$this.refreshing }) {
           Scroll() {
-            Column({ space: 12 }) {
-              this.buildBindingCard()
-              if (this.isSuperuser) {
-                this.buildMembersSection()
+            Column() {
+              Column({ space: 12 }) {
+                this.buildBindingCard()
+                if (this.isSuperuser) {
+                  this.buildMembersSection()
+                }
               }
+              .width('100%')
+              .constraintSize(this.embeddedInMembersPage ? { maxWidth: HarmonyAdaptiveLayout.DASHBOARD_MAX_WIDTH_VP } : {})
+              .padding({ bottom: this.embeddedInMembersPage ? 112 : 24 })
             }
             .width('100%')
-            .padding({ bottom: 24 })
+            .alignItems(HorizontalAlign.Center)
           }
           .align(Alignment.Top)
           .scrollBar(BarState.Off)
@@ -468,7 +501,7 @@ export struct ChannelAuthorizationSheet {
         .layoutWeight(1)
       }
     }
-    .padding(20)
+    .padding(this.embeddedInMembersPage ? { left: 16, right: 16, top: 4, bottom: 0 } : 20)
     .width('100%')
     .height('100%')
   }
@@ -536,7 +569,7 @@ export struct ChannelAuthorizationSheet {
     }
 
     HarmonySegmentedSwitch({
-      options: ['待审批', '已授权', '已停用', '全部'],
+      options: this.filterTabOptions(),
       selectedIndex: this.filterTab,
       onSelect: (idx: number) => { this.filterTab = idx; }
     })

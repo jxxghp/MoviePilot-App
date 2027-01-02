@@ -346,10 +346,9 @@ fun ChannelAuthorizationScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(
-                                "pending" to "待审批 ($pendingCount)",
-                                "approved" to "已授权 ($approvedCount)",
-                                "inactive" to "已停用 ($inactiveCount)",
-                                "all" to "全部 (${records.size})",
+                                "pending" to (if (pendingCount > 0) "待审批 $pendingCount" else "待审批"),
+                                "approved" to (if (approvedCount > 0) "已授权 $approvedCount" else "已授权"),
+                                "inactive" to (if (inactiveCount > 0) "已停用 $inactiveCount" else "已停用"),
                             ).forEach { (key, label) ->
                                 NativeAdaptivePill(
                                     title = label,

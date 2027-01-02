@@ -132,7 +132,7 @@ export const DEFAULT_DASHBOARD_MODULES: CustomModulePref[] = [
   { id: 'memory', title: '内存占用', enabled: true },
   { id: 'recent', title: '近期入库', enabled: true },
   { id: 'transfer_trend', title: '整理趋势', enabled: true },
-  { id: 'schedules', title: '定时任务概览', enabled: true }
+  { id: 'schedules', title: '后台服务', enabled: true }
 ];
 
 /**

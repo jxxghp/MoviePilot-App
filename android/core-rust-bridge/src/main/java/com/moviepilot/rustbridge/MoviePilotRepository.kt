@@ -2875,13 +2875,23 @@ class MoviePilotRepository internal constructor(
             val serverName = obj.str("server").orEmpty()
             val serverType = obj.str("server_type").orEmpty()
             val useCookies = obj.bool("use_cookies") == true
+            val genres = obj["genres"].asArr()?.mapNotNull { g ->
+                when (g) {
+                    is JsonPrimitive -> g.content.trim().takeIf { it != "null" && it.isNotBlank() }
+                    is JsonObject -> g.str("name")?.trim()?.takeIf { it.isNotBlank() }
+                    else -> null
+                }
+            }.orEmpty()
+            val subtitleText = obj.str("subtitle")?.takeIf { it.isNotBlank() }
+                ?: genres.take(2).joinToString(" / ").takeIf { it.isNotBlank() }
+            val backdropRaw = obj.str("backdrop") ?: obj.str("thumb") ?: obj.str("image")
             result += MediaCardItem(
                 title = title,
                 year = obj.str("year") ?: obj.str("subtitle")?.take(4) ?: "",
                 type = canonicalMediaType(obj.str("type")),
-                overview = obj.str("subtitle") ?: "",
+                overview = subtitleText ?: "",
                 posterPath = resolveImageUrl(obj.str("image"), maxWidth = 450, useCookies = useCookies),
-                backdropPath = resolveImageUrl(obj.str("image"), maxWidth = 900, useCookies = useCookies),
+                backdropPath = resolveImageUrl(backdropRaw, maxWidth = 720, useCookies = useCookies),
                 mediaId = itemId,
                 serverItemId = itemId,
                 serverName = serverName,
@@ -2892,6 +2902,7 @@ class MoviePilotRepository internal constructor(
                 played = obj.bool("played"),
                 unplayedCount = obj.int("unplayed_count")?.takeIf { it >= 0 },
                 favorite = obj.strictBoolean("favorite") ?: true,
+                subtitle = subtitleText,
                 rawJson = obj.toString(),
             )
         }

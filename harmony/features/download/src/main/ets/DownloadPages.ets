@@ -1322,6 +1322,7 @@ export struct HarmonyResourceSearchPage {
       }
       .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
       .scrollBar(BarState.Off)
+      .width('100%')
 
       if (this.notice.length > 0) {
         Text(this.notice).fontSize(12).fontColor('#34C759').padding({ left: 16, right: 16 }).width('100%')

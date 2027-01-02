@@ -258,7 +258,7 @@ struct AgentMessageItemView {
                 .fontSize(12)
                 .fontColor(mpPrimaryText(this.isDark))
                 .lineHeight(18)
-            }.scrollable(ScrollDirection.Horizontal).align(Alignment.Start).scrollBar(BarState.Off)
+            }.scrollable(ScrollDirection.Horizontal).align(Alignment.Start).scrollBar(BarState.Off).width('100%')
           }
           .width('100%')
           .padding(10)

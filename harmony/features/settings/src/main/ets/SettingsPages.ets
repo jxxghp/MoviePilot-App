@@ -2677,19 +2677,26 @@ struct HarmonySettingsRow {
         Stack({ alignContent: Alignment.Center }) {
           SymbolGlyph($r(this.symbolName))
             .fontSize(17)
-            .fontColor([this.isDark ? '#E6EAF2' : '#1C1F26'])
+            .fontColor([this.symbolTint.length > 0 ? this.symbolTint : (this.isDark ? '#E6EAF2' : '#1C1F26')])
         }
         .width(32)
         .height(32)
         .borderRadius(9)
-        .backgroundColor(this.isDark ? '#1FFFFFFF' : '#0D000000')
+        .backgroundColor(this.symbolTint.length > 0
+          ? HarmonyAppearanceStore.withAlpha(this.symbolTint, this.isDark ? '26' : '18')
+          : (this.isDark ? '#1FFFFFFF' : '#0D000000'))
       }
 
       Text(this.title).fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
       if (this.loadingSub) {
         HarmonySkeletonBlock({ blockWidth: 52, blockHeight: 13, cornerRadius: 4, tone: 'subtle' })
-      } else {
-        Text(this.sub).fontSize(12).fontColor(mpSecondaryText(this.isDark)).maxLines(1)
+      } else if (this.sub.length > 0) {
+        Text(this.sub)
+          .fontSize(12)
+          .fontColor(mpSecondaryText(this.isDark))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: '48%' })
       }
       SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(14).fontColor([mpSecondaryText(this.isDark)])
     }
@@ -4562,31 +4569,6 @@ export struct HarmonySettingsHubPage {
                   kind: 'media_source', value: 'douban', title: '豆瓣',
                   selected: this.recognizeSource === 'douban',
                   onTap: () => { this.recognizeSource = 'douban'; }
-                })
-              }.width('100%')
-            }
-          }
-
-          HarmonyFormSectionHeader({ title: '元数据刮削数据源' })
-          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-            Column({ space: 10 }) {
-              Text('生成本地 NFO 与海报背景图时优先采用的数据源：')
-                .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
-              Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
-                HarmonyEntityLogoPill({
-                  kind: 'media_source', value: 'themoviedb', title: 'TheMovieDB',
-                  selected: this.scrapSource === 'themoviedb',
-                  onTap: () => { this.scrapSource = 'themoviedb'; }
-                })
-                HarmonyEntityLogoPill({
-                  kind: 'media_source', value: 'douban', title: '豆瓣',
-                  selected: this.scrapSource === 'douban',
-                  onTap: () => { this.scrapSource = 'douban'; }
-                })
-                HarmonyEntityLogoPill({
-                  kind: 'media_source', value: 'bangumi', title: 'Bangumi',
-                  selected: this.scrapSource === 'bangumi',
-                  onTap: () => { this.scrapSource = 'bangumi'; }
                 })
               }.width('100%')
             }
@@ -8983,15 +8965,15 @@ export struct HarmonySettingsHubPage {
                       onTap: () => { this.openSubscribeSearchSettings(); }
                     })
                     Divider().color(HarmonyThemeColors.divider(this.isDark))
+                    HarmonySettingsRow({
+                      title: this.settingsText('媒体数据源'),
+                      sub: this.recognizeSource === 'douban' ? '豆瓣' : 'TMDB',
+                      loadingSub: this.loadingSummary,
+                      symbolName: 'sys.symbol.worldclock',
+                      onTap: () => { this.openMediaSourcesSettings(); }
+                    })
+                    Divider().color(HarmonyThemeColors.divider(this.isDark))
                   }
-                  HarmonySettingsRow({
-                    title: this.settingsText('媒体数据源'),
-                    sub: this.recognizeSource === 'douban' ? '豆瓣' : 'TMDB',
-                    loadingSub: this.loadingSummary,
-                    symbolName: 'sys.symbol.worldclock',
-                    onTap: () => { this.openMediaSourcesSettings(); }
-                  })
-                  Divider().color(HarmonyThemeColors.divider(this.isDark))
                   if (this.resourceSearchEnable) {
                     HarmonySettingsRow({
                       title: this.settingsText('下载器'),
@@ -9176,9 +9158,9 @@ export struct HarmonySettingsHubPage {
                 Divider().color(HarmonyThemeColors.divider(this.isDark))
                 Row({ space: 12 }) {
                   Stack({ alignContent: Alignment.Center }) {
-                    SymbolGlyph($r('sys.symbol.arrow_left_arrow_right')).fontSize(16).fontColor([this.accentHex])
+                    SymbolGlyph($r('sys.symbol.arrow_left_arrow_right')).fontSize(17).fontColor([this.accentHex])
                   }
-                  .width(28).height(28).borderRadius(8)
+                  .width(32).height(32).borderRadius(9)
                   .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '26' : '18'))
 
                   Text(this.settingsText('切换服务')).fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
@@ -9196,9 +9178,9 @@ export struct HarmonySettingsHubPage {
                 Divider().color(HarmonyThemeColors.divider(this.isDark))
                 Row({ space: 12 }) {
                   Stack({ alignContent: Alignment.Center }) {
-                    SymbolGlyph($r('sys.symbol.power')).fontSize(16).fontColor(['#E84855'])
+                    SymbolGlyph($r('sys.symbol.power')).fontSize(17).fontColor(['#E84855'])
                   }
-                  .width(28).height(28).borderRadius(8)
+                  .width(32).height(32).borderRadius(9)
                   .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
 
                   Text(this.settingsText('退出登录（%@）', this.userName)).fontSize(15).fontWeight(FontWeight.Medium).fontColor('#E84855')

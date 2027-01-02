@@ -4274,8 +4274,8 @@ export class MoviePilotRepository {
     const posterRaw = strVal(r, 'poster_path') || strVal(r, 'profile_path') || strVal(r, 'avatar') ||
       strVal(r, 'cover_url') || strVal(r, 'image_url') || strVal(r, 'poster') || strVal(r, 'image') ||
       strVal(r, 'thumb') || strVal(r, 'backdrop_path');
-    const backdropRaw = strVal(r, 'backdrop_path') || strVal(r, 'backdrop') || strVal(r, 'cover_url') ||
-      strVal(r, 'image_url') || strVal(r, 'image') || strVal(r, 'thumb') || posterRaw;
+    const backdropRaw = strVal(r, 'backdrop_path') || strVal(r, 'backdrop') || strVal(r, 'thumb') ||
+      strVal(r, 'cover_url') || strVal(r, 'image_url') || strVal(r, 'image') || posterRaw;
     const useCookies = boolVal(r, 'use_cookies', false);
     const rawPercent = numVal(r, 'percent', numVal(r, 'played_percentage', 0));
     const collectionId = stripKnownMediaPrefix(strVal(r, 'collection_id')) ||

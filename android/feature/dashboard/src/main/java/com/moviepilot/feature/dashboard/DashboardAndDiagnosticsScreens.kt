@@ -66,6 +66,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -290,6 +291,7 @@ private data class MineOperationRowEntry(
     val subtitle: String,
     val icon: ImageVector,
     val onClick: () -> Unit,
+    val highlightBadge: Boolean = false,
 )
 
 private data class SystemDiagToolTile(
@@ -906,69 +908,59 @@ fun DashboardScreen(
                             }
                         }
                     }
-                    "trend" -> {
-                        val values = stats.transfer7Days.ifEmpty { listOf(0, 0, 0, 0, 0, 0, 0) }
-                        val sum = values.sum()
-                        val maxVal = (values.maxOrNull() ?: 1).coerceAtLeast(1)
-                        val today = remember { LocalDate.now() }
-                        val fmt = remember { DateTimeFormatter.ofPattern("MM/dd") }
-
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            NativeSectionHeader(title = "整理趋势", subtitle = "近 ${values.size} 天共 $sum 项")
-                            CinematicPanel(padding = 16.dp, showsShadow = false) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().height(132.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.Bottom,
-                                ) {
-                                    values.forEachIndexed { idx, v ->
-                                        val frac = (v.toFloat() / maxVal.toFloat()).coerceIn(0.08f, 1f)
-                                        val dayOffset = (values.size - 1 - idx).toLong()
-                                        val dayLabel = if (dayOffset == 0L) "今天" else today.minusDays(dayOffset).format(fmt)
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Bottom,
-                                        ) {
-                                            Text("$v", color = colors.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                            Spacer(Modifier.height(6.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height((78f * frac).dp)
-                                                    .clip(RoundedCornerShape(topStart = 7.dp, topEnd = 7.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
-                                                    .background(Brush.verticalGradient(listOf(colors.accent, colors.pink.copy(alpha = 0.78f)))),
-                                            )
-                                            Spacer(Modifier.height(6.dp))
-                                            Text(dayLabel, color = colors.textMuted, fontSize = 10.sp, maxLines = 1)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
                     "bg_services" -> {
+                        var servicesExpanded by remember { mutableStateOf(false) }
+                        val shownServices = if (servicesExpanded) bgServices else bgServices.take(4)
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             NativeSectionHeader(
-                                title = "后台服务",
-                                subtitle = "${bgServices.size} 项 · 查看全部",
-                                onClickMore = { onOpenDiagnosticTab("定时服务") },
+                                title = strings.text("后台服务"),
+                                subtitle = strings.text("%d 项", bgServices.size),
                             )
                             CinematicPanel(padding = 14.dp, showsShadow = false) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    bgServices.take(5).forEach { svc ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().clickable { onOpenDiagnosticTab("定时服务") },
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            Icon(Icons.Rounded.History, contentDescription = null, tint = colors.info, modifier = Modifier.size(20.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    Text(svc.name, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                                    NativeAdaptiveBadge(svc.provider.ifBlank { "系统" }, tint = colors.info)
+                                if (bgServices.isEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clickable { onOpenDiagnosticTab("定时服务") },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.History, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            strings.text("暂无运行中的后台服务"),
+                                            color = colors.textSecondary,
+                                            fontSize = 13.sp,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                                    }
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        shownServices.forEach { svc ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().clickable { onOpenDiagnosticTab("定时服务") },
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.History, contentDescription = null, tint = colors.info, modifier = Modifier.size(20.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        Text(svc.name, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                                        NativeAdaptiveBadge(svc.provider.ifBlank { "系统" }, tint = colors.info)
+                                                    }
+                                                    Text(svc.nextRun.ifBlank { svc.status }, color = colors.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 }
-                                                Text(svc.nextRun.ifBlank { svc.status }, color = colors.textMuted, fontSize = 12.sp)
+                                            }
+                                        }
+                                        if (bgServices.size > 4) {
+                                            TextButton(
+                                                onClick = { servicesExpanded = !servicesExpanded },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(
+                                                    text = if (servicesExpanded) strings.text("收起") else strings.text("展开全部 %d 项", bgServices.size),
+                                                    color = colors.accent,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
                                             }
                                         }
                                     }
@@ -980,9 +972,9 @@ fun DashboardScreen(
             }
 
             fun isPairableModule(id: String): Boolean = when (id) {
-                "storage", "cpu", "memory", "trend" -> true
+                "storage", "cpu", "memory" -> true
                 DOWNLOADER_DASHBOARD_MODULE_ID -> resourceSearchEnabled
-                "bg_services" -> bgServices.isNotEmpty()
+                "bg_services" -> true
                 else -> false
             }
 
@@ -995,10 +987,10 @@ fun DashboardScreen(
                 val dlSpeed = resourceState.downloadSpeed.value
                 val ulSpeed = resourceState.uploadSpeed.value
                 val hasTransferRate = (dlSpeed != null && dlSpeed > 0.0) || (ulSpeed != null && ulSpeed > 0.0)
-                val dlStatus = if (hasTransferRate) {
-                    "↓ ${formatSpeedBytes(dlSpeed ?: 0.0)}"
-                } else {
-                    strings.text("空闲")
+                val dlStatus = when {
+                    dlSpeed != null && dlSpeed > 0.0 -> "↓ ${formatSpeedBytes(dlSpeed)}"
+                    ulSpeed != null && ulSpeed > 0.0 -> "↑ ${formatSpeedBytes(ulSpeed)}"
+                    else -> strings.text("空闲")
                 }
                 val neutralDot = colors.textMuted.copy(alpha = 0.65f)
                 val pipelineEntries = buildList {
@@ -1087,9 +1079,18 @@ fun DashboardScreen(
                         val membersSub = when {
                             pendingAuthCount > 0 -> strings.text("%d 待审批", pendingAuthCount)
                             usersCount > 0 -> strings.text("%d 位成员", usersCount)
-                            else -> strings.text("账号与渠道授权")
+                            else -> strings.text("用户与渠道授权")
                         }
-                        add(MineOperationRowEntry("members", strings.text("成员与授权"), membersSub, Icons.Outlined.Group, onOpenMembersAndAuth))
+                        add(
+                            MineOperationRowEntry(
+                                id = "members",
+                                title = strings.text("成员与授权"),
+                                subtitle = membersSub,
+                                icon = Icons.Outlined.Group,
+                                highlightBadge = pendingAuthCount > 0,
+                                onClick = onOpenMembersAndAuth,
+                            ),
+                        )
                     }
                 }
                 val showSystemMonitorEntry = isAdmin
@@ -1098,8 +1099,8 @@ fun DashboardScreen(
                 val svcText = if (bgServices.isNotEmpty()) strings.text("%d 项服务", bgServices.size) else null
                 val monitorLiveSubtitle = listOfNotNull(cpuText, memText, svcText)
                     .joinToString(" · ")
-                    .ifBlank { strings.text("主机监控与排障工具") }
-                val canSplitOpsAndMonitor = effectiveWidth >= 760 && operationEntries.isNotEmpty() && showSystemMonitorEntry
+                    .ifBlank { strings.text("主机遥测与排障工具") }
+                val canSplitOpsAndMonitor = effectiveWidth >= 820 && operationEntries.isNotEmpty() && showSystemMonitorEntry
 
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                     LazyColumn(
@@ -1325,8 +1326,6 @@ fun DashboardScreen(
                         }
                     }
                 }
-            } else if (isInitialLoading) {
-                NativeDashboardSkeleton()
             } else {
                 val diagTools = listOf(
                     SystemDiagToolTile(strings.text("系统检查"), Icons.Outlined.Shield) { onOpenDiagnosticTab("健康检查") },
@@ -1377,9 +1376,10 @@ fun DashboardScreen(
                     }
                 }
 
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.widthIn(max = 1160.dp).fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = margin,
                         end = margin,
@@ -1388,6 +1388,24 @@ fun DashboardScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
+                    if (isInitialLoading) {
+                        item(key = "dash_diagnostics_loading") {
+                            RenderSystemDiagnosticsSection()
+                        }
+                        item(key = "dash_metrics_loading") {
+                            CinematicPanel(padding = 20.dp, showsShadow = false) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    CircularProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(strings.text("正在加载监控数据…"), color = colors.textSecondary, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    } else {
                     // 可编排系统诊断与主机监控模块
                     var idx = 0
                     while (idx < monitorModules.size) {
@@ -1417,72 +1435,20 @@ fun DashboardScreen(
                                 }
                             }
 
-                            "storage", "downloader", "cpu", "memory", "trend" -> {
+                            "storage", "downloader", "cpu", "memory" -> {
                                 val singleId = mod.id
                                 item(key = "dash_$singleId") {
                                     RenderPairableDashboardModule(singleId)
                                 }
                             }
 
-                            "bg_services" -> if (bgServices.isNotEmpty()) {
+                            "bg_services" -> {
                                 item(key = "dash_bg_services") {
                                     RenderPairableDashboardModule("bg_services")
                                 }
                             }
 
-                            "community" -> communityProfile?.takeIf { it.hasEarnedMedals }?.let { profile ->
-                                item(key = "dash_community") {
-                                    NativeCommunityMedalsWidget(
-                                        profile = profile,
-                                        onSelectMedal = { record -> onOpenMedalShowcase(profile, record.key) },
-                                    )
-                                }
-                            }
-
-                            else -> mod.pluginMeta?.let { meta ->
-                                val card = pluginState.takeIf {
-                                    it.session == resourceSession && isCurrentSessionScope()
-                                }?.cards?.get(mod.id) ?: PluginDashboardCardState()
-                                item(key = "plugin-widget-${mod.id}") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        NativeSectionHeader(title = meta.name.ifBlank { meta.id }, subtitle = strings.text("插件仪表盘"))
-                                        card.body?.let { widgetJson ->
-                                            NativePluginDataPageView(
-                                                rawPageJson = widgetJson,
-                                                resolveImageUrl = { repository.resolveImageUrl(it) },
-                                                scrollable = false,
-                                                pluginId = meta.id,
-                                                vueSession = vueSession,
-                                                dashboardActive = pluginsActive,
-                                                onDashboardUnavailable = { unavailable.value += mod.id },
-                                                onRequestExit = onBackToDiscover,
-                                            )
-                                        }
-                                        if (card.error && pluginsActive) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                Text(
-                                                    pluginDashboardStatusLabel(card, pluginsActive),
-                                                    modifier = Modifier.weight(1f),
-                                                    color = colors.warning,
-                                                    fontSize = 11.sp,
-                                                )
-                                                TextButton(
-                                                    onClick = { pluginMonitor.retry(mod.id) },
-                                                    enabled = !card.loading,
-                                                ) {
-                                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text(strings.text("重试"), fontSize = 12.sp)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            else -> Unit
                         }
                         idx += 1
                     }
@@ -1508,6 +1474,8 @@ fun DashboardScreen(
                             }
                         }
                     }
+                    }
+                }
                 }
             }
         }
@@ -1673,7 +1641,7 @@ fun DashboardScreen(
     }
 }
 
-/** 「我的」页紧凑单行片库摘要条：单卡承载电影 / 剧集 / 单集（可选音乐），轻点直达「片库」主页。 */
+/** 「我的」页紧凑单行片库摘要条：单卡等宽承载电影 / 剧集 / 单集（可选音乐）及本月新增，轻点直达「片库」主页。 */
 @Composable
 private fun MineLibrarySummaryStrip(
     stats: DashboardStatsDto,
@@ -1682,12 +1650,13 @@ private fun MineLibrarySummaryStrip(
 ) {
     val colors = LocalMoviePilotColors.current
     val strings = rememberMoviePilotStrings()
+    data class StripMetric(val value: String, val label: String, val monthly: Int, val tint: Color)
     val metrics = buildList {
-        add(Triple(formatNumber(stats.movieCount), strings.text("电影"), colors.warning))
-        add(Triple(formatNumber(stats.tvCount), strings.text("剧集"), colors.brand))
-        add(Triple(stats.episodeCount?.let(::formatNumber) ?: "--", strings.text("单集"), colors.cyan))
+        add(StripMetric(formatNumber(stats.movieCount), strings.text("电影"), stats.movieCountMonth, colors.warning))
+        add(StripMetric(formatNumber(stats.tvCount), strings.text("剧集"), stats.tvCountMonth, colors.brand))
+        add(StripMetric(stats.episodeCount?.let(::formatNumber) ?: "--", strings.text("单集"), stats.episodeCountMonth, colors.cyan))
         if (showMusic) {
-            add(Triple(formatNumber(stats.musicCount), strings.text("音乐"), colors.pink))
+            add(StripMetric(formatNumber(stats.musicCount), strings.text("音乐"), stats.musicCountMonth, colors.pink))
         }
     }
     CinematicPanel(
@@ -1695,14 +1664,14 @@ private fun MineLibrarySummaryStrip(
         showsShadow = false,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            metrics.forEachIndexed { idx, (value, label, tint) ->
+            metrics.forEachIndexed { idx, metric ->
                 if (idx > 0) {
                     Box(
                         modifier = Modifier
@@ -1717,27 +1686,35 @@ private fun MineLibrarySummaryStrip(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = value,
+                        text = metric.value,
                         color = colors.textPrimary,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
-                    Text(
-                        text = label,
-                        color = tint.copy(alpha = 0.88f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            text = metric.label,
+                            color = colors.textSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                        if (metric.monthly > 0) {
+                            Text(
+                                text = "+${formatNumber(metric.monthly)}",
+                                color = metric.tint,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = strings.text("片库"),
-                tint = colors.textMuted,
-                modifier = Modifier.size(18.dp),
-            )
         }
     }
 }
@@ -1907,8 +1884,10 @@ private fun MineOperationGroupCard(entries: List<MineOperationRowEntry>) {
                 NativeSettingsItemRow(
                     icon = entry.icon,
                     title = entry.title,
-                    subtitle = entry.subtitle,
-                    iconTint = colors.textPrimary,
+                    inlineValue = entry.subtitle,
+                    inlineValueBadgeTint = if (entry.highlightBadge) colors.warning else null,
+                    iconTint = colors.textPrimary.copy(alpha = 0.92f),
+                    iconContainerColor = Color.Transparent,
                     onClick = entry.onClick,
                 )
                 if (idx < entries.lastIndex) {
@@ -1947,7 +1926,7 @@ private fun MineSystemMonitorSummaryCard(
                     .background(colors.accent.copy(alpha = if (colors.isDark) 0.18f else 0.12f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Speed, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.Memory, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(strings.text("系统监控与诊断"), color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -2047,7 +2026,7 @@ private fun DashboardUserProfileCard(
                     } else {
                         NativeAdaptiveBadge(
                             text = "普通成员",
-                            tint = colors.textSecondary,
+                            tint = colors.info,
                         )
                     }
 
@@ -2055,13 +2034,6 @@ private fun DashboardUserProfileCard(
                         text = authStatusLabel,
                         tint = if (isVerified) colors.success else colors.warning,
                     )
-
-                    if (identity.isOtp) {
-                        NativeAdaptiveBadge(
-                            text = "2FA",
-                            tint = colors.cyan,
-                        )
-                    }
 
                     if (earnedCount > 0) {
                         val champagne = Color(0xFFE8C678)
@@ -2074,7 +2046,7 @@ private fun DashboardUserProfileCard(
                                 .clickable(onClick = onOpenMedals)
                                 .padding(horizontal = 9.dp, vertical = 3.5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.WorkspacePremium,
@@ -2088,6 +2060,12 @@ private fun DashboardUserProfileCard(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = champagneInk.copy(alpha = 0.85f),
+                                modifier = Modifier.size(12.dp),
                             )
                         }
                     }

@@ -4252,11 +4252,24 @@ struct NativeV2MainShell: View {
     let rawItemID = item.itemID?.value ?? item.id?.value
     let identifier = rawItemID ?? title
     let resolvedServer = !server.isEmpty ? server : (item.server ?? server)
+    let genreDetail = (item.genres ?? [])
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+      .prefix(2)
+      .joined(separator: " / ")
+    let resolvedDetail = (item.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+      $0.isEmpty ? nil : $0
+    } ?? (genreDetail.isEmpty ? nil : genreDetail)
+    let resolvedBackdrop = [item.backdrop, item.thumb]
+      .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .first { !$0.isEmpty }
     return NativeDiscoverMedia(
       id: "\(idPrefix)|\(resolvedServer)|\(identifier)",
       title: title,
       year: item.year?.value ?? item.subtitle,
+      detail: resolvedDetail,
       posterReference: item.image,
+      backdropReference: resolvedBackdrop,
       useCookies: item.useCookies ?? false,
       mediaServerItemID: rawItemID,
       mediaServerName: resolvedServer,
@@ -5490,6 +5503,9 @@ struct NativeMediaServerPlayItem: Decodable, Sendable {
   let subtitle: String?
   let year: NativeMediaServerScalar?
   let image: String?
+  let backdrop: String?
+  let thumb: String?
+  let genres: [String]?
   /// 不在客户端保存媒体服务器凭据，仅把鉴权需求传给同源图片代理。
   let useCookies: Bool?
   let percent: Double?
@@ -5531,7 +5547,7 @@ struct NativeMediaServerPlayItem: Decodable, Sendable {
 
   /// 映射 MediaServerPlayItem 的稳定字段。
   private enum CodingKeys: String, CodingKey {
-    case id, server, type, title, subtitle, year, image, percent, played, favorite
+    case id, server, type, title, subtitle, year, image, backdrop, thumb, genres, percent, played, favorite
     case itemID = "item_id"
     case serverType = "server_type"
     case useCookies = "use_cookies"

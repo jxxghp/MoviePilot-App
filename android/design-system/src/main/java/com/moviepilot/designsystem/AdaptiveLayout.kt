@@ -100,6 +100,18 @@ object AdaptiveDeviceLayout {
     fun discoverLandscapeCardWidth(): Dp =
         discoverLandscapeCardWidthDp(effectiveContentWidthDp()).dp
 
+    /** 按有效内容宽度计算紧凑型 16:9 横向卡片宽度（dp），供片库「我的收藏」使用。 */
+    fun discoverCompactLandscapeCardWidthDp(effectiveWidthDp: Int): Int = when {
+        effectiveWidthDp >= 960 -> 220
+        effectiveWidthDp >= 680 -> 200
+        else -> 164
+    }
+
+    /** 片库「我的收藏」紧凑型 16:9 横向卡片宽度（较继续观看更轻巧，手机端一屏可自然露出两张余）。 */
+    @Composable
+    fun discoverCompactLandscapeCardWidth(): Dp =
+        discoverCompactLandscapeCardWidthDp(effectiveContentWidthDp()).dp
+
     /** 发现页首屏主视觉高度（手机横屏紧凑限高以露出首排货架，手机竖屏与平板保持与 iOS 一致的影院级沉浸比例）。 */
     @Composable
     fun discoverHeroHeight(): Dp {
@@ -107,10 +119,10 @@ object AdaptiveDeviceLayout {
         val w = cfg.screenWidthDp
         val h = cfg.screenHeightDp
         val computed = when {
-            w > h && h < 480 -> (h * 0.62f).coerceIn(216f, 288f)
-            w >= 740 && w > h -> (h * 0.58f).coerceIn(400f, 540f)
+            w > h && h < 500 -> (h * 0.62f).coerceIn(216f, 288f)
+            w >= 740 && w > h -> (h * 0.60f).coerceIn(420f, 560f)
             w >= 740 -> (h * 0.54f).coerceIn(480f, 620f)
-            else -> (h * 0.65f).coerceIn(460f, 620f)
+            else -> (h * 0.67f).coerceIn(470f, 640f)
         }
         return computed.dp
     }

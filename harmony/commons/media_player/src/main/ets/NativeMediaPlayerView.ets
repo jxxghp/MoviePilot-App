@@ -5,8 +5,8 @@ import { common, Want } from '@kit.AbilityKit';
 import { window, display } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
 import { chapterAt, continueSeason, skipSegment, PlaybackTrackStore, preferredAudio, preferredSubtitle, supportsHdr,
-  audioOutputKind, safePlaybackMetrics, editionSignature, recommendedEdition, playbackEditionLabel } from './PlaybackContinuity';
-import { pasteboard, thermal } from '@kit.BasicServicesKit';
+  audioOutputKind, editionSignature, recommendedEdition, playbackEditionLabel } from './PlaybackContinuity';
+import { thermal } from '@kit.BasicServicesKit';
 import { hidebug } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
 import {
@@ -1039,27 +1039,6 @@ export struct NativeMediaPlayerView {
       this.handleTogglePlay();
     } else { return; }
     event.stopPropagation();
-  }
-
-  /** 复制已脱敏的内核快照，禁止导出文件名、设备名或网络地址。 */
-  private copyPlaybackDiagnostics(): void {
-    const sample = new PlaybackInformation();
-    sample.resolution(this.videoW, this.videoH);
-    this.enhancedPlayer.samplePlaybackInfo(sample);
-    this.appendDeviceInfo(sample);
-    sample.measure('bluray', '章节', this.videoChapters().length, '个', 0);
-    sample.measure('bluray', '音轨', this.audioTrackOptions.length, '条', 0);
-    sample.measure('bluray', '字幕', this.subtitleOptions.length, '条', 0);
-    const hdr = supportsHdr();
-    const lines = ['MoviePilot · HarmonyOS · IJK', '解码策略 ' + this.decodeStrategy, this.recoveryStage,
-      this.routeSummaryLabel() || '本地或其他线路', '首选音频输出 ' + audioOutputKind(),
-      '屏幕 HDR ' + (hdr === undefined ? '未知' : hdr ? '支持' : '不支持')].concat(safePlaybackMetrics(sample.rows));
-    this.showPlayerSheet = false;
-    try {
-      pasteboard.getSystemPasteboard().setDataSync(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, lines.join('\n')));
-      this.showTransientHud('waveform', '已复制脱敏播放诊断');
-    } catch { this.showTransientHud('xmark', '复制失败，请查看播放信息'); }
-    this.resetControlsAutoHideTimer();
   }
 
   /** 根据当前实际播放方式显示路由说明。 */
@@ -3588,7 +3567,7 @@ export struct NativeMediaPlayerView {
               this.videoMoreOption($r('sys.symbol.TV_tv'), 'Emby 画质 · ' + this.quality.label, () => this.openSheet('quality'))
             }
             if (new PlaybackInfoOptions(this.infoSettings).enabled('menu') && !this.videoLoadFailed) {
-              this.videoMoreOption($r('sys.symbol.list_bullet'), '播放信息', () => this.presentPlaybackInfo(false))
+              this.videoMoreOption($r('sys.symbol.info_circle'), '播放信息', () => this.presentPlaybackInfo(false))
             }
             if ((this.activeVideoReq.editionOptions?.length ?? 0) > 1 && !this.activeVideoReq.partGroupId) {
               this.videoMoreOption($r('sys.symbol.list_bullet'), '切换播放版本', () => this.openSheet('editions'))
@@ -3715,11 +3694,12 @@ export struct NativeMediaPlayerView {
           if (this.activeSubIsExternal || this.secondSubId) {
             ListItem() {
               Row({ space: 6 }) {
-                Text('外挂偏移 ' + (this.subtitleOffsetMs / 1000).toFixed(1) + ' 秒').fontSize(13).fontColor(Color.White).layoutWeight(1)
+                SymbolGlyph($r('sys.symbol.AI_subtitles')).fontSize(16).fontColor([Color.White])
+                Text('字幕延迟 · ' + Math.round(this.subtitleOffsetMs) + ' ms').fontSize(13).fontColor(Color.White).layoutWeight(1)
                 Button('−0.5').fontSize(13).onClick(() => this.adjustSubtitleOffset(-500))
                 Button('重置').fontSize(13).onClick(() => this.adjustSubtitleOffset(0))
                 Button('+0.5').fontSize(13).onClick(() => this.adjustSubtitleOffset(500))
-              }.width('100%')
+              }.width('100%').alignItems(VerticalAlign.Center)
             }
           }
           if (this.hasSecondSubtitles()) {

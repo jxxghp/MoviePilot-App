@@ -172,15 +172,18 @@ fun NativeLanguageMenu(modifier: Modifier = Modifier, anchor: @Composable (open:
     }
 }
 
-/** 将当前语言作为设置项右侧的值，沿用既有单行布局。 */
+/** 将当前语言作为设置项右侧的值，沿用无底框图标与右对齐单行值布局。 */
 @Composable
 fun NativeLanguageSettingsRow() {
     val language = LocalNativeAppLanguage.current ?: nativeSystemLanguage()
+    val colors = LocalMoviePilotColors.current
     NativeLanguageMenu(Modifier.fillMaxWidth()) { open ->
         NativeSettingsItemRow(
             icon = Icons.Outlined.Language,
-            title = moviePilotText("语言"),
-            trailing = { Text(language.title, color = LocalMoviePilotColors.current.textSecondary) },
+            title = moviePilotText("界面语言"),
+            inlineValue = language.title,
+            iconTint = colors.textPrimary.copy(alpha = 0.92f),
+            iconContainerColor = androidx.compose.ui.graphics.Color.Transparent,
             onClick = open,
         )
     }

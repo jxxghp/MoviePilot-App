@@ -362,6 +362,33 @@ export class HarmonyAdaptiveLayout {
     return Math.round(HarmonyAdaptiveLayout.discoverLandscapeCardWidthVp(widthVp) * 9 / 16);
   }
 
+  /** 片库「我的收藏」紧凑型 16:9 横向卡片宽度（较继续观看更轻巧，手机端一屏可露出两张余）。 */
+  static discoverCompactLandscapeCardWidthVp(widthVp: number): number {
+    if (widthVp >= 960) {
+      return 220;
+    }
+    if (widthVp >= 680) {
+      return 200;
+    }
+    return 164;
+  }
+
+  /** 片库「我的收藏」紧凑型 16:9 横向卡片高度。 */
+  static discoverCompactLandscapeCardHeightVp(widthVp: number): number {
+    return Math.round(HarmonyAdaptiveLayout.discoverCompactLandscapeCardWidthVp(widthVp) * 9 / 16);
+  }
+
+  /** 发现与片库 2:3 竖版海报横滑卡片宽度（与 iOS 112/136/148pt 同步）。 */
+  static discoverPosterWidthVp(widthVp: number): number {
+    if (widthVp >= 960) {
+      return 148;
+    }
+    if (widthVp >= 680) {
+      return 136;
+    }
+    return 112;
+  }
+
   /** 发现页顶部沉浸 Hero 响应式高度（兼容外屏方屏、手机竖屏/矮横屏、折叠内屏与平板大屏）。 */
   static discoverHeroHeightVp(widthVp: number, heightVp: number): number {
     if (HarmonyAdaptiveLayout.isCompactSquare(widthVp, heightVp)) {

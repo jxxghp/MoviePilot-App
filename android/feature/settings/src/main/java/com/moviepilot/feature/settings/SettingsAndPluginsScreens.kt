@@ -52,6 +52,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Download
@@ -343,7 +344,10 @@ fun SettingsHubScreen(
     var activeSitesCount by remember { mutableIntStateOf(initialSummary?.activeSitesCount ?: 0) }
     var usersCount by remember { mutableIntStateOf(initialSummary?.usersCount ?: 1) }
     var mediaServersCount by remember { mutableIntStateOf(initialSummary?.mediaServersCount ?: 0) }
+    var downloadersCount by remember { mutableIntStateOf(0) }
     var notificationsCount by remember { mutableIntStateOf(initialSummary?.notificationsCount ?: 0) }
+    var showClearCacheConfirm by remember { mutableStateOf(false) }
+    var showLogoutConfirm by remember { mutableStateOf(false) }
     var authorizedCount by remember { mutableIntStateOf(initialSummary?.authorizedCount ?: 0) }
     var isLoading by remember { mutableStateOf(initialSummary == null) }
     var isRefreshing by remember { mutableStateOf(false) }
@@ -355,6 +359,11 @@ fun SettingsHubScreen(
         if (isAdmin) {
             coroutineScope {
                 val serversDef = async { runCatching { repository.fetchMediaServers().count { it.enabled } }.getOrNull() }
+                val dlDef = async {
+                    if (resourceSearchEnabled) {
+                        runCatching { repository.fetchDownloaders().size }.getOrNull()
+                    } else null
+                }
                 val notifDef = async {
                     runCatching {
                         repository.fetchChannelSettings()
@@ -365,6 +374,7 @@ fun SettingsHubScreen(
                     }.getOrNull()
                 }
                 serversDef.await()?.let { mediaServersCount = it }
+                dlDef.await()?.let { downloadersCount = it }
                 notifDef.await()?.let { notificationsCount = it }
             }
             repository.cachedSettingsSummary = com.moviepilot.rustbridge.SettingsSummarySnapshot(
@@ -433,20 +443,26 @@ fun SettingsHubScreen(
                                         NativeSettingsDivider()
                                         SettingsRow(Icons.Outlined.Public, strings.text("媒体数据源"), strings.text("搜索与元数据来源"), onOpenMediaSources)
                                         NativeSettingsDivider()
-                                        SettingsRow(Icons.Outlined.Download, strings.text("下载器"), "qBittorrent · Transmission · rTorrent", onOpenDownloaders)
+                                        SettingsRow(
+                                            Icons.Outlined.Download,
+                                            strings.text("下载器"),
+                                            if (downloadersCount > 0) strings.text("%d 个", downloadersCount) else strings.text("新增与管理"),
+                                            onOpenDownloaders,
+                                            isLoadingValue = showInlineShimmer,
+                                        )
                                         NativeSettingsDivider()
                                     }
-                                    SettingsRow(Icons.Outlined.Dns, strings.text("媒体服务器"), strings.text("%d 个", mediaServersCount), onOpenMediaServers, isLoadingValue = showInlineShimmer)
+                                    SettingsRow(
+                                        Icons.Outlined.Dns,
+                                        strings.text("媒体服务器"),
+                                        if (mediaServersCount > 0) strings.text("%d 个", mediaServersCount) else strings.text("新增与管理"),
+                                        onOpenMediaServers,
+                                        isLoadingValue = showInlineShimmer,
+                                    )
                                     NativeSettingsDivider()
                                     SettingsRow(Icons.Outlined.Folder, strings.text("整理与目录"), strings.text("目录与存储"), onOpenDirectories)
                                 }
                             }
-                            Text(
-                                strings.text("底层代理、并发与高级系统参数请在 Web 管理台配置。"),
-                                color = colors.textMuted,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(start = 6.dp, top = 2.dp),
-                            )
                         }
                     }
                 }
@@ -467,6 +483,8 @@ fun SettingsHubScreen(
                                         else -> strings.text("已关闭本机状态栏消息提醒")
                                     },
                                     subtitleMaxLines = 2,
+                                    iconTint = colors.textPrimary.copy(alpha = 0.92f),
+                                    iconContainerColor = Color.Transparent,
                                     checked = notifActive,
                                     onCheckedChange = { wantEnable ->
                                         if (!wantEnable) {
@@ -539,6 +557,8 @@ fun SettingsHubScreen(
                                         strings.text("退后台后不再常驻通知，消息同步由 WorkManager 低频兜底")
                                     },
                                     subtitleMaxLines = 2,
+                                    iconTint = colors.textPrimary.copy(alpha = 0.92f),
+                                    iconContainerColor = Color.Transparent,
                                     checked = keepAlivePrefs.backgroundKeepAliveEnabled,
                                     onCheckedChange = { enabled ->
                                         keepAlivePrefs.updateEnabled(enabled)
@@ -555,7 +575,7 @@ fun SettingsHubScreen(
                                 )
                                 if (isAdmin) {
                                     NativeSettingsDivider()
-                                    SettingsRow(Icons.Outlined.Notifications, strings.text("服务端通知渠道"), strings.text("%d 个已启用", notificationsCount), onOpenNotifications, isLoadingValue = showInlineShimmer)
+                                    SettingsRow(Icons.Outlined.Notifications, strings.text("服务端通知渠道"), strings.text("连接、通知与交互"), onOpenNotifications)
                                 }
                             }
                         }
@@ -568,15 +588,18 @@ fun SettingsHubScreen(
                         Text(strings.text("通用偏好"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
                         CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
                             Column {
-                                if (permissions?.library == true) SettingsRow(Icons.Outlined.PlayCircle, strings.text("播放偏好"), playbackPrefs.summaryText(strings), onOpenPlayback)
-                                NativeSettingsDivider()
-                                SettingsRow(Icons.Outlined.Palette, strings.text("外观与主题"), appearance.summaryText(strings), onOpenAppearance)
+                                if (permissions?.library == true) {
+                                    SettingsRow(Icons.Outlined.PlayCircle, strings.text("播放偏好"), playbackPrefs.summaryText(strings), onOpenPlayback)
+                                    NativeSettingsDivider()
+                                }
+                                SettingsRow(Icons.Outlined.Palette, strings.text("主题与外观"), appearance.summaryText(strings), onOpenAppearance)
                                 if (permissions?.agent == true && appAgentEnabled && canShowFloatingAssistant) {
                                     NativeSettingsDivider()
                                     NativeSettingsToggleRow(
                                         icon = Icons.Outlined.SmartToy,
                                         title = strings.text("悬浮智能助手"),
-                                        subtitle = strings.text("在主界面展示可自由拖拽的智能助手悬浮入口"),
+                                        iconTint = colors.textPrimary.copy(alpha = 0.92f),
+                                        iconContainerColor = Color.Transparent,
                                         checked = appearance.showAgentMascot,
                                         onCheckedChange = { appearance.updateShowAgentMascot(it) },
                                     )
@@ -609,12 +632,7 @@ fun SettingsHubScreen(
                                     icon = Icons.Outlined.CleaningServices,
                                     title = strings.text("本地缓存清理"),
                                     value = if (cacheClearedNotice) strings.text("已清理") else strings.text("释放图片与插件缓存"),
-                                    onClick = {
-                                        AndroidPluginWebViewPool.resetForSessionChange()
-                                        PluginRemoteDiskCache.clearAll(context)
-                                        cacheClearedNotice = true
-                                        scope.launch { snackbar?.showSnackbar(strings.text("已清理本地缓存")) }
-                                    },
+                                    onClick = { showClearCacheConfirm = true },
                                 )
                             }
                         }
@@ -623,6 +641,9 @@ fun SettingsHubScreen(
 
                 // 5. 账号安全
                 item(key = "settings_account_security") {
+                    val hostLabel = remember(serverUrl) {
+                        serverUrl.substringAfter("://").substringBefore("/").ifBlank { serverUrl }
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(strings.text("账号安全"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
                         CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
@@ -630,15 +651,15 @@ fun SettingsHubScreen(
                                 SettingsRow(
                                     icon = Icons.Rounded.Tv,
                                     title = strings.text("连接电视端"),
-                                    value = strings.text("扫一扫免密授权 Apple TV / Android TV / 鸿蒙智慧屏"),
+                                    value = strings.text("扫码授权"),
                                     onClick = { showTVPairing = true },
                                 )
                                 NativeSettingsDivider()
-                                SettingsRow(Icons.Outlined.Key, strings.text("通行密钥"), strings.text("管理当前账号的登录密钥"), onClick = { showPasskeySettings = true })
+                                SettingsRow(Icons.Outlined.Key, strings.text("通行密钥"), strings.text("登录密钥"), onClick = { showPasskeySettings = true })
                                 if (canAuthorizeGitHub) {
                                     NativeSettingsDivider()
                                     SettingsRow(
-                                        icon = Icons.Outlined.Key,
+                                        icon = Icons.Outlined.AccountCircle,
                                         title = strings.text("GitHub 授权"),
                                         value = "",
                                         onClick = { showGitHubAuthorization = true },
@@ -649,25 +670,37 @@ fun SettingsHubScreen(
                                     SettingsRow(
                                         icon = Icons.Outlined.Dns,
                                         title = strings.text("切换服务"),
-                                        value = serverUrl.ifBlank { strings.text("选择或连接其他 MoviePilot 实例") },
+                                        value = hostLabel.ifBlank { strings.text("切换实例") },
                                         onClick = onSwitchServer,
                                     )
                                 }
                                 NativeSettingsDivider()
                                 NativeSettingsItemRow(
                                     icon = Icons.AutoMirrored.Rounded.Logout,
-                                    title = strings.text("退出登录（%@）", userName),
+                                    title = strings.text("退出登录"),
                                     iconTint = colors.danger,
-                                    iconContainerColor = colors.danger.copy(alpha = 0.14f),
+                                    iconContainerColor = Color.Transparent,
                                     titleColor = colors.danger,
-                                    onClick = {
-                                        if (!onLogout()) scope.launch {
-                                            snackbar?.showSnackbar(strings.text("退出失败，本机登录状态未能安全保存；请重试"))
-                                        }
-                                    },
+                                    onClick = { showLogoutConfirm = true },
                                     trailing = {},
                                 )
                             }
+                        }
+                    }
+                }
+
+                // 6. 底部应用版本页脚（与 iOS 对齐）
+                if (installedAppVersion.isNotBlank()) {
+                    item(key = "settings_version_footer") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "MoviePilot v$installedAppVersion",
+                                color = colors.textMuted,
+                                fontSize = 12.sp,
+                            )
                         }
                     }
                 }
@@ -676,9 +709,57 @@ fun SettingsHubScreen(
             }
         }
     }
+
+    if (showClearCacheConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearCacheConfirm = false },
+            title = { Text(strings.text("清理本地缓存")) },
+            text = { Text(strings.text("将清理图片与插件本地缓存，不影响账号登录与服务器数据。")) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearCacheConfirm = false
+                        AndroidPluginWebViewPool.resetForSessionChange()
+                        PluginRemoteDiskCache.clearAll(context)
+                        runCatching {
+                            val loader = coil.Coil.imageLoader(context)
+                            loader.memoryCache?.clear()
+                            loader.diskCache?.clear()
+                        }
+                        cacheClearedNotice = true
+                        scope.launch { snackbar?.showSnackbar(strings.text("已清理本地缓存")) }
+                    },
+                ) { Text(strings.text("确认清理")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearCacheConfirm = false }) { Text(strings.text("取消")) }
+            },
+        )
+    }
+
+    if (showLogoutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLogoutConfirm = false },
+            title = { Text(strings.text("退出登录")) },
+            text = { Text(strings.text("确定要退出当前账号「%@」吗？", userName)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLogoutConfirm = false
+                        if (!onLogout()) scope.launch {
+                            snackbar?.showSnackbar(strings.text("退出失败，本机登录状态未能安全保存；请重试"))
+                        }
+                    },
+                ) { Text(strings.text("退出登录"), color = colors.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutConfirm = false }) { Text(strings.text("取消")) }
+            },
+        )
+    }
 }
 
-/** 设置首页使用同一行样式显示图标、标题、可选状态和入口箭头。 */
+/** 设置首页使用同一行样式显示无底框图标、标题、右对齐单行状态值与入口箭头。 */
 @Composable
 private fun SettingsRow(
     icon: ImageVector,
@@ -691,7 +772,7 @@ private fun SettingsRow(
     NativeSettingsItemRow(
         icon = icon,
         title = title,
-        subtitle = value.takeIf { it.isNotBlank() },
+        inlineValue = value.takeIf { it.isNotBlank() },
         iconTint = colors.textPrimary.copy(alpha = 0.92f),
         iconContainerColor = Color.Transparent,
         isLoadingSubtitle = isLoadingValue,

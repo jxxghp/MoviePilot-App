@@ -711,6 +711,7 @@ fun NativeSectionHeader(
     title: String,
     subtitle: String? = null,
     onClickMore: (() -> Unit)? = null,
+    showSeeAllText: Boolean = true,
     leadingContent: (@Composable () -> Unit)? = null,
     subtitleLeading: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -753,17 +754,17 @@ fun NativeSectionHeader(
                 )
             }
             if (onClickMore != null) {
-                if (subtitle.isNullOrBlank()) {
+                if (showSeeAllText && subtitle.isNullOrBlank()) {
                     Text(
                         text = moviePilotText("全部"),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = colors.textSecondary,
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = moviePilotText("查看更多%@", title),
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = colors.textSecondary,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -1067,8 +1068,8 @@ fun NativePosterCard(
     val haptic = LocalHapticFeedback.current
     val isPureBlack = LocalAppearanceStore.current.pureBlackDark
     val skelPalette = remember(colors, isPureBlack) { resolveSkeletonPalette(colors, isPureBlack) }
-    val shapeRadiusDp = (colors.cardRadiusDp - 4).coerceIn(12, 20).dp
-    val shape = remember(colors.cardRadiusDp) { RoundedCornerShape(shapeRadiusDp) }
+    val shapeRadiusDp = 13.dp
+    val shape = remember { RoundedCornerShape(13.dp) }
     val (zoomTrackModifier, captureZoomSource) = rememberMediaZoomSourceTracker(cornerRadius = shapeRadiusDp)
     val handleCardClick = {
         captureZoomSource()
@@ -1121,7 +1122,8 @@ fun NativePosterCard(
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
                     shape,
-                ),
+                )
+                .border(0.5.dp, colors.textPrimary.copy(alpha = 0.10f), shape),
         ) {
             if (posterRequest != null && !imageFailed) {
                 AsyncImage(
@@ -1176,22 +1178,6 @@ fun NativePosterCard(
                         contentDescription = moviePilotText(if (watched) "已看完" else "已入库"),
                         tint = Color.White,
                         modifier = Modifier.size(13.dp),
-                    )
-                }
-            } else if (voteAverage > 0.0) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.66f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = String.format("%.1f", voteAverage),
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
                     )
                 }
             }

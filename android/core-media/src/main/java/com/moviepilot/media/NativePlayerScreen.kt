@@ -5138,7 +5138,11 @@ private fun VideoTopBarOverlay(
                         if (pickingDisc) {
                             var choices by remember(disc) { mutableStateOf<List<Pair<Int, Long>>?>(null) }
                             LaunchedEffect(disc) { choices = runCatching { disc.titles() }.getOrDefault(emptyList()) }
-                            DropdownMenuItem(text = { Text("返回") }, onClick = { pickingDisc = false })
+                            DropdownMenuItem(
+                                text = { Text("返回") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, modifier = Modifier.size(18.dp)) },
+                                onClick = { pickingDisc = false },
+                            )
                             if (choices.isNullOrEmpty()) {
                                 DropdownMenuItem(text = { Text(if (choices == null) "正在读取标题…" else "未找到可切换标题") },
                                     enabled = false, onClick = {})
@@ -5164,7 +5168,11 @@ private fun VideoTopBarOverlay(
                         return@DropdownMenu
                     }
                     if (pickingSource) {
-                        DropdownMenuItem(text = { Text("返回") }, onClick = { pickingSource = false })
+                        DropdownMenuItem(
+                            text = { Text("返回") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, modifier = Modifier.size(18.dp)) },
+                            onClick = { pickingSource = false },
+                        )
                         session.availableMediaSources.forEachIndexed { index, source ->
                             val video = source.streams.firstOrNull { it.type.equals("video", true) }
                             val specParts = listOfNotNull(
@@ -5224,8 +5232,12 @@ private fun VideoTopBarOverlay(
                             pickingQuality = true
                             ui.bumpInteraction()
                         }
-                        DropdownMenuItem(text = { Text("实际解码 · ${session.decodedSize.ifEmpty { "等待画面" }}") },
-                            enabled = false, onClick = {})
+                        DropdownMenuItem(
+                            text = { Text("实际解码 · ${session.decodedSize.ifEmpty { "等待画面" }}") },
+                            leadingIcon = { Icon(Icons.Outlined.Info, null, modifier = Modifier.size(18.dp)) },
+                            enabled = false,
+                            onClick = {},
+                        )
                         if (session.qualityError.isNotEmpty()) {
                             DropdownMenuItem(text = { Text(session.qualityError) }, enabled = false, onClick = {})
                         }
@@ -5295,7 +5307,14 @@ private fun VideoTopBarOverlay(
                         VideoMoreItem("下一集", Icons.Rounded.SkipNext) { ui.showTopMoreMenu = false; controller.switchVideoEpisode(request.queueIndex + 1) }
                     }
                     val routeSummary = if (request.server.isNotBlank()) formatPlaybackRouteSummary(session.currentRouteKind) else null
-                    if (routeSummary != null) DropdownMenuItem(text = { Text("播放方式 · $routeSummary") }, enabled = false, onClick = {})
+                    if (routeSummary != null) {
+                        DropdownMenuItem(
+                            text = { Text("播放方式 · $routeSummary") },
+                            leadingIcon = { Icon(Icons.Outlined.Info, null, modifier = Modifier.size(18.dp)) },
+                            enabled = false,
+                            onClick = {},
+                        )
+                    }
                 }
             }
         }
@@ -5395,6 +5414,26 @@ private fun VideoOutputMenu(controller: PlayerRuntimeController, onBack: () -> U
         DropdownMenuItem(text = { Text("倍速、夜间模式或不兼容时使用 PCM", fontSize = 12.sp) }, enabled = false, onClick = {})
     }
     if (engine?.supportsAudioDelay != false) {
+        val subDelayMs = kotlin.math.round(session.subtitleDelaySeconds * 1000f).toInt()
+        DropdownMenuItem(
+            text = { Text("字幕延迟 · $subDelayMs ms（点按重置）") },
+            leadingIcon = { Icon(Icons.Rounded.ClosedCaption, null, modifier = Modifier.size(18.dp)) },
+            onClick = {
+                controller.setSubtitleDelay(0f)
+                ui.bumpInteraction()
+            },
+        )
+        listOf(-500, 500).forEach { delta ->
+            DropdownMenuItem(
+                text = { Text(if (delta > 0) "字幕延后 500 ms" else "字幕提前 500 ms") },
+                leadingIcon = { Icon(Icons.Rounded.ClosedCaption, null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    val nextSec = (session.subtitleDelaySeconds + delta / 1000f).coerceIn(-30f, 30f)
+                    controller.setSubtitleDelay(nextSec)
+                    ui.bumpInteraction()
+                },
+            )
+        }
         DropdownMenuItem(
             text = { Text("音频延迟 · $delayMs ms（点按重置）") },
             leadingIcon = { Icon(Icons.Rounded.GraphicEq, null, modifier = Modifier.size(18.dp)) },
@@ -5404,10 +5443,10 @@ private fun VideoOutputMenu(controller: PlayerRuntimeController, onBack: () -> U
                 ui.bumpInteraction()
             },
         )
-        listOf(-50, 50).forEach { delta ->
+        listOf(-100, 100).forEach { delta ->
             DropdownMenuItem(
-                text = { Text(if (delta > 0) "声音延后 50 ms" else "声音提前 50 ms") },
-                leadingIcon = { Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(18.dp)) },
+                text = { Text(if (delta > 0) "声音延后 100 ms" else "声音提前 100 ms") },
+                leadingIcon = { Icon(Icons.Rounded.GraphicEq, null, modifier = Modifier.size(18.dp)) },
                 onClick = {
                     delayMs = (delayMs + delta).coerceIn(-5000, 5000)
                     engine?.setAudioOffset(delayMs)
@@ -6503,7 +6542,18 @@ private fun SubtitleAdjustContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("字幕时间差", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.ClosedCaption,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text("字幕延迟", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
                     Text(
                         text = formatSubtitleDelay(subtitleDelaySeconds),
                         color = accent,

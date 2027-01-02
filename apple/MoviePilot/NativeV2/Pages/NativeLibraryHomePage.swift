@@ -49,7 +49,7 @@ struct NativeLibraryHomeContent {
   }
 }
 
-/// 原生「片库」影院主页面：按「继续观看 → 我的媒体库 → 各分库最新入库 → 我的收藏」层级排布，
+/// 原生「片库」影院主页面：按「继续观看 → 我的收藏 → 我的媒体库 → 各分库最新入库」层级排布，
 /// 顶栏右上角显示当前媒体服务器图标并支持在所有已启用服务器（含本地媒体库）间无缝切换。
 @MainActor
 struct NativeLibraryHomePage: View {
@@ -212,6 +212,16 @@ struct NativeLibraryHomePage: View {
     (cardWidth * 9 / 16).rounded()
   }
 
+  private var compactCardWidth: CGFloat {
+    NativeDeviceLayout.discoverCompactCardWidth(
+      for: effectiveWidth, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+  }
+
+  private var compactCardHeight: CGFloat {
+    NativeDeviceLayout.discoverCompactCardHeight(
+      for: effectiveWidth, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+  }
+
   private var legacyHorizontalPadding: CGFloat {
     if #available(iOS 17, *) { return 0 }
     return horizontalMargin
@@ -239,16 +249,16 @@ struct NativeLibraryHomePage: View {
               .padding(.horizontal, horizontalMargin)
               .padding(.top, 20)
           } else {
-            if !filteredProviders.isEmpty {
-              myLibrariesSection
-            }
             if !filteredContinueWatching.isEmpty {
               continueWatchingSection
             }
             if let favorites = filteredFavorites {
-              posterRail(favorites, titleOverride: t("我的收藏")) {
+              compactFavoritesRail(favorites) {
                 onOpenRail(favorites)
               }
+            }
+            if !filteredProviders.isEmpty {
+              myLibrariesSection
             }
             if !filteredLatestShelves.isEmpty {
               ForEach(filteredLatestShelves) { shelf in
@@ -414,7 +424,100 @@ struct NativeLibraryHomePage: View {
     }
   }
 
-  // MARK: - 2. 我的媒体库（分库横滑入口）
+  // MARK: - 2. 我的收藏（紧凑 16:9 横向卡片）
+
+  private func compactFavoritesRail(
+    _ rail: NativeDiscoverRail,
+    onSeeAll: @escaping () -> Void
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      sectionHeader(t("我的收藏"), action: onSeeAll)
+      ScrollView(.horizontal) {
+        LazyHStack(alignment: .top, spacing: 11) {
+          ForEach(Array(rail.items.enumerated()), id: \.element.id) { index, item in
+            let zoomSourceID = "library-rail|\(rail.id)|\(item.id)"
+            Button {
+              onOpenMedia(item, zoomSourceID)
+            } label: {
+              compactLandscapeFavoriteCard(item, zoomSourceID: zoomSourceID)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+              mediaContextMenuItems(for: item)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("native-library-item-\(rail.id)-\(item.id)")
+            .onAppear {
+              if rail.hasMore && !loadingRailIDs.contains(rail.id)
+                && index >= max(rail.items.count - 3, 0)
+              {
+                onLoadMoreRail(rail.id)
+              }
+            }
+          }
+          if loadingRailIDs.contains(rail.id) {
+            ProgressView()
+              .tint(.primary)
+              .frame(width: 48, height: compactCardHeight)
+          }
+        }
+        .padding(.horizontal, legacyHorizontalPadding)
+      }
+      .modifier(NativeLibraryHorizontalMargins(horizontal: horizontalMargin))
+      .scrollIndicators(.hidden)
+    }
+  }
+
+  private func compactLandscapeFavoriteCard(
+    _ item: NativeDiscoverMedia, zoomSourceID: String
+  ) -> some View {
+    let fallbackSymbol = Self.artworkFallbackSymbol(for: item, forceMusic: false)
+    let artworkRef =
+      (item.backdropReference?.isEmpty == false ? item.backdropReference : nil)
+      ?? item.posterReference
+    return VStack(alignment: .leading, spacing: 6) {
+      artwork(artworkRef, .continueWatching, item.useCookies, fallbackSymbol)
+        .aspectRatio(16.0 / 9.0, contentMode: .fill)
+        .frame(width: compactCardWidth, height: compactCardHeight)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+          RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(.primary.opacity(0.10), lineWidth: 0.6)
+        }
+        .nativeMediaZoomSource(id: zoomSourceID, in: zoomNamespace, cornerRadius: 12)
+      Text(item.title)
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(.primary.opacity(0.95))
+        .lineLimit(1)
+      if let caption = favoriteCaption(for: item) {
+        Text(caption)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      }
+    }
+    .frame(width: compactCardWidth, alignment: .leading)
+    .contentShape(Rectangle())
+  }
+
+  private func favoriteCaption(for item: NativeDiscoverMedia) -> String? {
+    let yearText = item.year?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let detailText = item.detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let fallbackType: String = {
+      let raw = (item.mediaServerItemType ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+      if raw == "series" || raw == "tv" || raw == "电视剧" { return t("电视剧") }
+      if raw == "movie" || raw == "电影" { return t("电影") }
+      if Self.isMusicMedia(item) { return t("音乐") }
+      return ""
+    }()
+    let second = !detailText.isEmpty && detailText != yearText ? detailText : fallbackType
+    let parts = [yearText, second].filter { !$0.isEmpty }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+  }
+
+  // MARK: - 3. 我的媒体库（分库横滑入口）
 
   private var myLibrariesSection: some View {
     let showServerBadge = false

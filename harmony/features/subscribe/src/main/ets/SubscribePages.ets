@@ -2588,6 +2588,7 @@ export struct HarmonySubscriptionsPage {
           }
           .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
           .scrollBar(BarState.Off)
+          .width('100%')
 
           Row({ space: 8 }) {
             TextInput({ placeholder: '搜索我的订阅（服务端全量）', text: this.subscriptionQuery })
@@ -2734,7 +2735,8 @@ export struct HarmonySubscriptionsPage {
                   Stack({ alignContent: Alignment.TopEnd }) {
                     HarmonySubscribeRowCard({
                       sub: sub,
-                      airRefreshToken: this.airRefreshToken
+                      airRefreshToken: this.airRefreshToken,
+                      hideStatusBadge: this.isBatchMode || this.isSortMode
                     })
                     .width('100%')
                     .border({
@@ -3227,6 +3229,7 @@ struct HarmonySubscribeRowCard {
     resolution: ''
   };
   @Prop airRefreshToken: number = 0;
+  @Prop hideStatusBadge: boolean = false;
   @State private posterTone: SubscribePosterTone | null = null;
   @State private backdropReady: boolean = false;
   @State private cardHeightVp: number = 134;
@@ -3435,17 +3438,19 @@ struct HarmonySubscribeRowCard {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
 
-            Text(this.badgeText())
-              .fontSize(11)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.badgeTintHex())
-              .padding({ left: 8.5, right: 8.5, top: 3.5, bottom: 3.5 })
-              .borderRadius(999)
-              .backgroundColor('#9E0A0F18')
-              .border({
-                width: 0.75,
-                color: SubscribeCardBackdropSpec.hexWithAlpha(this.badgeTintHex(), 0.48)
-              })
+            if (!this.hideStatusBadge) {
+              Text(this.badgeText())
+                .fontSize(11)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.badgeTintHex())
+                .padding({ left: 8.5, right: 8.5, top: 3.5, bottom: 3.5 })
+                .borderRadius(999)
+                .backgroundColor('#9E0A0F18')
+                .border({
+                  width: 0.75,
+                  color: SubscribeCardBackdropSpec.hexWithAlpha(this.badgeTintHex(), 0.48)
+                })
+            }
           }
           .width('100%')
 

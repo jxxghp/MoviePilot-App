@@ -136,6 +136,8 @@ fun NativeSettingsItemRow(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    inlineValue: String? = null,
+    inlineValueBadgeTint: Color? = null,
     iconTint: Color? = null,
     iconContainerColor: Color? = null,
     titleColor: Color? = null,
@@ -151,6 +153,7 @@ fun NativeSettingsItemRow(
         ?: MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
     val resolvedIconTint = iconTint ?: MaterialTheme.colorScheme.onSecondaryContainer
     val resolvedTitleColor = titleColor ?: colors.textPrimary
+    val isFramelessIcon = resolvedIconBg == Color.Transparent
 
     Column(
         modifier = modifier
@@ -166,17 +169,21 @@ fun NativeSettingsItemRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(resolvedIconBg),
+                modifier = if (isFramelessIcon) {
+                    Modifier.size(24.dp)
+                } else {
+                    Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(resolvedIconBg)
+                },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = resolvedIconTint,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(if (isFramelessIcon) 21.dp else 20.dp),
                 )
             }
             Spacer(Modifier.width(14.dp))
@@ -191,7 +198,7 @@ fun NativeSettingsItemRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (isLoadingSubtitle) {
+                if (isLoadingSubtitle && inlineValue == null) {
                     NativeSkeletonBlock(
                         cornerRadius = 4.dp,
                         role = SkeletonSurfaceRole.Bar,
@@ -216,13 +223,37 @@ fun NativeSettingsItemRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     content = trailing,
                 )
-            } else if (onClick != null) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = colors.textMuted,
-                    modifier = Modifier.size(20.dp),
-                )
+            } else {
+                if (isLoadingSubtitle && inlineValue != null) {
+                    NativeSkeletonBlock(
+                        cornerRadius = 4.dp,
+                        role = SkeletonSurfaceRole.Bar,
+                        modifier = Modifier.size(width = 52.dp, height = 12.dp),
+                    )
+                    if (onClick != null) Spacer(Modifier.width(6.dp))
+                } else if (!inlineValue.isNullOrBlank()) {
+                    if (inlineValueBadgeTint != null) {
+                        NativeAdaptiveBadge(text = inlineValue, tint = inlineValueBadgeTint)
+                    } else {
+                        Text(
+                            text = inlineValue,
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 160.dp),
+                        )
+                    }
+                    if (onClick != null) Spacer(Modifier.width(4.dp))
+                }
+                if (onClick != null) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
         if (bottomContent != null) {
@@ -249,6 +280,8 @@ fun NativeSettingsToggleRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     subtitleMaxLines: Int = 2,
+    iconTint: Color? = null,
+    iconContainerColor: Color? = null,
     enabled: Boolean = true,
     bottomContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
@@ -264,6 +297,8 @@ fun NativeSettingsToggleRow(
         title = title,
         subtitle = subtitle,
         subtitleMaxLines = subtitleMaxLines,
+        iconTint = iconTint,
+        iconContainerColor = iconContainerColor,
         modifier = if (bottomContent == null) modifier.then(toggleModifier) else modifier,
         headerModifier = if (bottomContent != null) toggleModifier else Modifier,
         trailing = {

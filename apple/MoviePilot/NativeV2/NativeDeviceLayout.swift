@@ -189,6 +189,20 @@ enum NativeDeviceLayout {
     discoverCardWidth(for: width, isAccessibilitySize: isAccessibilitySize) * 9.0 / 16.0
   }
 
+  /// 片库「我的收藏」紧凑型 16:9 横向卡片宽度（较继续观看更轻巧，手机端一屏可露出两张余）。
+  static func discoverCompactCardWidth(for width: CGFloat, isAccessibilitySize: Bool) -> CGFloat {
+    if isAccessibilitySize { return width >= 680 ? 228 : 192 }
+    if width >= 960 { return 220 }
+    if width >= 680 { return 200 }
+    return 164
+  }
+
+  /// 片库「我的收藏」紧凑型 16:9 横向卡片高度。
+  static func discoverCompactCardHeight(for width: CGFloat, isAccessibilitySize: Bool) -> CGFloat {
+    (discoverCompactCardWidth(for: width, isAccessibilitySize: isAccessibilitySize) * 9.0 / 16.0)
+      .rounded()
+  }
+
   /// 发现页「分类浏览」每行列数。
   static func discoverCategoryColumns(for width: CGFloat, isAccessibilitySize: Bool) -> Int {
     if isAccessibilitySize { return 1 }

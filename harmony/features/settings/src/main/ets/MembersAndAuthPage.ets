@@ -177,39 +177,26 @@ export struct HarmonyMembersAndAuthPage {
         }
       })
 
-      HarmonyPillTabBar({
-        tabs: [this.t('成员管理'), this.t('渠道授权')],
-        selectedIndex: this.selectedTab,
-        scrollable: false,
-        onSelect: (idx: number) => {
-          this.selectedTab = idx;
-        }
-      })
+      if (this.isSuperuser) {
+        HarmonyPillTabBar({
+          tabs: [this.t('成员管理'), this.t('渠道授权')],
+          selectedIndex: this.selectedTab,
+          scrollable: false,
+          onSelect: (idx: number) => {
+            this.selectedTab = idx;
+          }
+        })
+      }
 
-      if (this.selectedTab === 0) {
+      if (this.isSuperuser && this.selectedTab === 0) {
         Scroll() {
           Column() {
             Column({ space: 14 }) {
-              Row({ space: 8 }) {
-                Column() {
-                  HarmonyFormSearchBar({
-                    value: this.query,
-                    placeholder: this.t('按用户名或邮箱筛选'),
-                    onChange: (v: string) => { this.query = v; }
-                  })
-                }.layoutWeight(1)
-
-                if (this.isSuperuser) {
-                  Button(this.t('管理'))
-                    .height(40)
-                    .borderRadius(20)
-                    .backgroundColor(this.accentHex)
-                    .fontColor(Color.White)
-                    .fontSize(13)
-                    .fontWeight(FontWeight.Medium)
-                    .onClick(() => this.onOpenUserManagerSheet())
-                }
-              }.width('100%')
+              HarmonyFormSearchBar({
+                value: this.query,
+                placeholder: this.t('按用户名或邮箱筛选'),
+                onChange: (v: string) => { this.query = v; }
+              })
 
               if (this.loadingUsers && this.users.length === 0) {
                 HarmonyCardGridSkeleton({ variant: 'service', singleColumn: true, count: 3, horizontalPadding: 0, bottomPadding: 12 })

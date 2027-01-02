@@ -760,6 +760,7 @@ export struct HarmonyMediaDetailPage {
       }
       .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
       .scrollBar(BarState.Off)
+      .width('100%')
 
       // 当前季 16:9 横版剧集列表（横向滚动）
       if (this.loadingEpisodes) {
@@ -878,6 +879,7 @@ export struct HarmonyMediaDetailPage {
           }
           .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
           .scrollBar(BarState.Off)
+          .width('100%')
         }
       }
     }
@@ -1233,6 +1235,7 @@ export struct HarmonyMediaDetailPage {
                 }
                 .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
                 .scrollBar(BarState.Off)
+                .width('100%')
               }
             }
           }

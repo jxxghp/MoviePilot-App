@@ -60,7 +60,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -379,7 +378,12 @@ fun DiscoverScreen(
     val context = LocalContext.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val compactHeight = AdaptiveDeviceLayout.isCompactHeight()
-    val categoryCols = if (AdaptiveDeviceLayout.effectiveContentWidthDp() >= 640) 3 else 2
+    val contentWidthDp = AdaptiveDeviceLayout.effectiveContentWidthDp()
+    val categoryCols = when {
+        contentWidthDp >= 960 -> 4
+        contentWidthDp >= 640 -> 3
+        else -> 2
+    }
     val heroHeight = AdaptiveDeviceLayout.discoverHeroHeight()
     val posterWidth = AdaptiveDeviceLayout.discoverPosterWidth()
     val landscapeCardWidth = AdaptiveDeviceLayout.discoverLandscapeCardWidth()
@@ -1155,7 +1159,6 @@ fun DiscoverScreen(
                                             val continuousPos = pagerState.currentPage + pagerState.currentPageOffsetFraction
                                             val delta = idx - continuousPos
                                             translationX = delta * size.width
-                                            alpha = (1f - kotlin.math.abs(delta).coerceIn(0f, 1f) * 0.14f)
                                         },
                                 ) {
                                     if (!backdropUrl.isNullOrBlank()) {
@@ -1180,12 +1183,12 @@ fun DiscoverScreen(
                             }
                         }
                     }
-                    // 顶部状态栏柔光保护暗角（statusBar + 36dp），避免浅色模式或亮海报吞噬状态栏图标
+                    // 顶部状态栏柔光保护暗角（statusBar + 56dp），避免浅色模式或亮海报吞噬状态栏图标
                     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(statusBarTop + 36.dp)
+                            .height(statusBarTop + 56.dp)
                             .align(Alignment.TopCenter)
                             .background(
                                 Brush.verticalGradient(
@@ -1214,7 +1217,7 @@ fun DiscoverScreen(
                             .fillMaxSize()
                             .graphicsLayer {
                                 val easedVal = easedProvider()
-                                alpha = easedVal * (if (colors.isDark) 0.34f else 0.44f)
+                                alpha = easedVal * (if (colors.isDark) 0.22f else 0.32f)
                             }
                             .background(if (colors.isDark) Color.Black else fadeBase),
                     )
@@ -1267,7 +1270,8 @@ fun DiscoverScreen(
                                             modifier = Modifier
                                                 .align(Alignment.BottomCenter)
                                                 .fillMaxWidth()
-                                                .padding(horizontal = margin, vertical = if (compactHeight) 12.dp else 22.dp),
+                                                .widthIn(max = 680.dp)
+                                                .padding(horizontal = margin, vertical = if (compactHeight) 14.dp else 28.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                         ) {
                                             var logoReady by remember(logoUrl) { mutableStateOf(false) }
@@ -1277,11 +1281,17 @@ fun DiscoverScreen(
                                             ) {
                                                 if (!logoReady) {
                                                     val trimmedTitle = item.title.trim()
+                                                    val isWideHero = contentWidthDp >= 740
                                                     val posterFontSize = when {
+                                                        compactHeight && trimmedTitle.length <= 4 -> 30.sp
+                                                        compactHeight && trimmedTitle.length <= 8 -> 26.sp
                                                         compactHeight -> 22.sp
-                                                        trimmedTitle.length <= 4 -> 38.sp
-                                                        trimmedTitle.length <= 8 -> 33.sp
-                                                        else -> 27.sp
+                                                        isWideHero && trimmedTitle.length <= 4 -> 46.sp
+                                                        isWideHero && trimmedTitle.length <= 8 -> 40.sp
+                                                        isWideHero -> 34.sp
+                                                        trimmedTitle.length <= 4 -> 40.sp
+                                                        trimmedTitle.length <= 8 -> 34.sp
+                                                        else -> 28.sp
                                                     }
                                                     Text(
                                                         text = trimmedTitle,
@@ -1290,7 +1300,7 @@ fun DiscoverScreen(
                                                             fontFamily = FontFamily.Serif,
                                                             fontSize = posterFontSize,
                                                             fontWeight = FontWeight.ExtraBold,
-                                                            letterSpacing = if (trimmedTitle.length <= 6) 1.6.sp else 0.5.sp,
+                                                            letterSpacing = if (trimmedTitle.length <= 6) 2.5.sp else 0.8.sp,
                                                             lineHeight = posterFontSize * 1.15f,
                                                             shadow = if (colors.isDark) {
                                                                 Shadow(
@@ -1314,8 +1324,9 @@ fun DiscoverScreen(
                                                         contentScale = ContentScale.Fit,
                                                         onSuccess = { logoReady = true },
                                                         modifier = Modifier
-                                                            .fillMaxWidth(if (compactHeight) 0.56f else 0.72f)
-                                                            .height(if (compactHeight) 44.dp else 66.dp),
+                                                            .widthIn(max = if (compactHeight) 220.dp else 278.dp)
+                                                            .fillMaxWidth(0.76f)
+                                                            .height(if (compactHeight) 48.dp else 76.dp),
                                                     )
                                                 }
                                             }
@@ -1347,7 +1358,7 @@ fun DiscoverScreen(
                                             Spacer(Modifier.height(if (compactHeight) 6.dp else 12.dp))
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
                                                 val resolvedHeroBadges = heroRatings[item.resolvedId]
                                                     ?.takeIf { it.isNotEmpty() }
@@ -1359,6 +1370,12 @@ fun DiscoverScreen(
                                                         compact = compactHeight,
                                                     )
                                                 } else {
+                                                    Icon(
+                                                        Icons.Rounded.Star,
+                                                        contentDescription = null,
+                                                        tint = Color(0xFFF5C518),
+                                                        modifier = Modifier.size(14.dp),
+                                                    )
                                                     Text(
                                                         text = moviePilotText("查看详情"),
                                                         color = if (colors.isDark) Color.White.copy(alpha = 0.92f) else colors.textPrimary,
@@ -1371,27 +1388,28 @@ fun DiscoverScreen(
                                     }
                                 }
 
-                                // 轮播胶囊指示器（跟随 pager 连续进度平滑延展）
-                                Row(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(bottom = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    val continuousPage = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                                        .coerceIn(0f, (heroItems.size - 1).coerceAtLeast(0).toFloat())
-                                    repeat(heroItems.size) { i ->
-                                        val activeFraction = (1f - kotlin.math.abs(continuousPage - i)).coerceIn(0f, 1f)
-                                        val pillWidth = (6f + 12f * activeFraction).dp
-                                        val dotColor = if (colors.isDark) Color.White else colors.textPrimary
-                                        Box(
-                                            modifier = Modifier
-                                                .width(pillWidth)
-                                                .height(5.dp)
-                                                .clip(CircleShape)
-                                                .background(dotColor.copy(alpha = 0.30f + 0.65f * activeFraction)),
-                                        )
+                                // 均等圆点指示器（与 iOS 一致，仅在多张 Hero 时展示）
+                                if (heroItems.size > 1) {
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        val continuousPage = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                            .coerceIn(0f, (heroItems.size - 1).coerceAtLeast(0).toFloat())
+                                        repeat(heroItems.size) { i ->
+                                            val activeFraction = (1f - kotlin.math.abs(continuousPage - i)).coerceIn(0f, 1f)
+                                            val dotSize = (5.5f + 1.0f * activeFraction).dp
+                                            val dotColor = if (colors.isDark) Color.White else colors.textPrimary
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(dotSize)
+                                                    .clip(CircleShape)
+                                                    .background(dotColor.copy(alpha = 0.30f + 0.65f * activeFraction)),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1647,6 +1665,7 @@ fun DiscoverScreen(
                                         NativeSectionHeader(
                                             title = moviePilotText("热门电影"),
                                             onClickMore = { onOpenExplore("tmdb_movies") },
+                                            showSeeAllText = false,
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
                                         LazyRow(
@@ -1676,6 +1695,7 @@ fun DiscoverScreen(
                                         NativeSectionHeader(
                                             title = moviePilotText("热门剧集"),
                                             onClickMore = { onOpenExplore("tmdb_tvs") },
+                                            showSeeAllText = false,
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
                                         LazyRow(
@@ -1705,63 +1725,78 @@ fun DiscoverScreen(
                                         NativeSectionHeader(
                                             title = moviePilotText("本周趋势"),
                                             onClickMore = { onOpenExplore("tmdb_movies") },
+                                            showSeeAllText = false,
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = margin),
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
                                             items(trending, key = { "tr_${it.resolvedId}" }) { item ->
-                                                val (trZoomTrackModifier, captureTrZoomSource) = rememberMediaZoomSourceTracker(cornerRadius = 16.dp)
-                                                Column(
-                                                    modifier = Modifier
-                                                        .width(landscapeCardWidth)
-                                                        .clickable {
-                                                            captureTrZoomSource()
-                                                            onOpenMedia(item)
-                                                        },
-                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                                ) {
-                                                    Box(
+                                                val (trZoomTrackModifier, captureTrZoomSource) = rememberMediaZoomSourceTracker(cornerRadius = 15.dp)
+                                                var trMenuOpen by remember(item.resolvedId) { mutableStateOf(false) }
+                                                Box(modifier = Modifier.width(landscapeCardWidth)) {
+                                                    Column(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
-                                                            .aspectRatio(16f / 9f)
-                                                            .then(trZoomTrackModifier)
-                                                            .clip(RoundedCornerShape(16.dp))
-                                                            .background(colors.surfaceContainerHigh)
-                                                            .border(0.6.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp)),
+                                                            .combinedClickable(
+                                                                onClick = {
+                                                                    captureTrZoomSource()
+                                                                    onOpenMedia(item)
+                                                                },
+                                                                onLongClick = {
+                                                                    discoverHaptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                                                    trMenuOpen = true
+                                                                },
+                                                            ),
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp),
                                                     ) {
-                                                        val img = item.backdropPath ?: item.posterPath
-                                                        if (!img.isNullOrBlank()) {
-                                                            AsyncImage(
-                                                                model = img,
-                                                                contentDescription = item.title,
-                                                                contentScale = ContentScale.Crop,
-                                                                modifier = Modifier.fillMaxSize(),
-                                                            )
-                                                        }
-                                                        if (item.voteAverage > 0.0) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .align(Alignment.TopEnd)
-                                                                    .padding(8.dp)
-                                                                    .clip(CircleShape)
-                                                                    .background(Color.Black.copy(alpha = 0.62f))
-                                                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                                                            ) {
-                                                                Text(
-                                                                    String.format("%.1f", item.voteAverage),
-                                                                    color = Color.White,
-                                                                    fontSize = 11.sp,
-                                                                    fontWeight = FontWeight.Bold,
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .aspectRatio(16f / 9f)
+                                                                .then(trZoomTrackModifier)
+                                                                .clip(RoundedCornerShape(15.dp))
+                                                                .background(colors.surfaceContainerHigh)
+                                                                .border(0.6.dp, colors.textPrimary.copy(alpha = 0.12f), RoundedCornerShape(15.dp)),
+                                                        ) {
+                                                            val img = item.backdropPath ?: item.posterPath
+                                                            if (!img.isNullOrBlank()) {
+                                                                AsyncImage(
+                                                                    model = img,
+                                                                    contentDescription = item.title,
+                                                                    contentScale = ContentScale.Crop,
+                                                                    modifier = Modifier.fillMaxSize(),
                                                                 )
                                                             }
+                                                            if (item.inLibrary) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .align(Alignment.TopEnd)
+                                                                        .padding(8.dp)
+                                                                        .size(21.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(Color(0xFF2CC856))
+                                                                        .border(1.4.dp, Color.White.copy(alpha = 0.92f), CircleShape),
+                                                                    contentAlignment = Alignment.Center,
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Rounded.Check,
+                                                                        contentDescription = moviePilotText("已入库"),
+                                                                        tint = Color.White,
+                                                                        modifier = Modifier.size(13.dp),
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                        Text(item.title, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        val sub = listOfNotNull(item.year.takeIf { it.isNotBlank() }, item.type.takeIf { it.isNotBlank() }).joinToString(" · ")
+                                                        if (sub.isNotBlank()) {
+                                                            Text(sub, color = colors.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                         }
                                                     }
-                                                    Text(item.title, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                    val sub = listOfNotNull(item.year.takeIf { it.isNotBlank() }, item.type.takeIf { it.isNotBlank() }).joinToString(" · ")
-                                                    if (sub.isNotBlank()) {
-                                                        Text(sub, color = colors.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    DropdownMenu(expanded = trMenuOpen, onDismissRequest = { trMenuOpen = false }) {
+                                                        PosterQuickMenu(item) { trMenuOpen = false }
                                                     }
                                                 }
                                             }
@@ -1776,6 +1811,7 @@ fun DiscoverScreen(
                                         NativeSectionHeader(
                                             title = moviePilotText("热门音乐"),
                                             onClickMore = { onOpenExplore("music") },
+                                            showSeeAllText = false,
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
                                         LazyRow(
@@ -1784,7 +1820,7 @@ fun DiscoverScreen(
                                         ) {
                                             items(musicAlbumItems, key = { it.key }) { entry ->
                                                 val album = entry.album
-                                                val side = posterWidth + 14.dp
+                                                val side = (posterWidth + 14.dp).coerceAtLeast(122.dp)
                                                 Column(
                                                     modifier = Modifier
                                                         .width(side)
@@ -1796,12 +1832,11 @@ fun DiscoverScreen(
                                                     Box(
                                                         modifier = Modifier
                                                             .size(side)
-                                                            .clip(RoundedCornerShape(16.dp))
+                                                            .clip(RoundedCornerShape(14.dp))
                                                             .background(colors.surfaceContainerHigh)
-                                                            .border(0.6.dp, colors.divider, RoundedCornerShape(16.dp)),
+                                                            .border(0.6.dp, colors.textPrimary.copy(alpha = 0.10f), RoundedCornerShape(14.dp)),
                                                         contentAlignment = Alignment.Center,
                                                     ) {
-                                                        Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = colors.accent, modifier = Modifier.size(34.dp))
                                                         if (!album.coverUrl.isNullOrBlank()) {
                                                             AsyncImage(
                                                                 model = album.coverUrl,
@@ -1809,9 +1844,11 @@ fun DiscoverScreen(
                                                                 contentScale = ContentScale.Crop,
                                                                 modifier = Modifier.fillMaxSize(),
                                                             )
+                                                        } else {
+                                                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(28.dp))
                                                         }
                                                     }
-                                                    Text(album.title, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(album.title, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     val caption = listOfNotNull(album.artist.takeIf { it.isNotBlank() }, album.year.takeIf { it.isNotBlank() }).joinToString(" · ")
                                                     if (caption.isNotBlank()) {
                                                         Text(caption, color = colors.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1829,6 +1866,7 @@ fun DiscoverScreen(
                                         NativeSectionHeader(
                                             title = moviePilotText("豆瓣热映"),
                                             onClickMore = { onOpenExplore("douban_movies") },
+                                            showSeeAllText = false,
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
                                         LazyRow(
@@ -1858,6 +1896,7 @@ fun DiscoverScreen(
                                         NativeSectionHeader(
                                             title = moviePilotText("豆瓣 Top250"),
                                             onClickMore = { onOpenExplore("douban_movies") },
+                                            showSeeAllText = false,
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
                                         LazyRow(
@@ -2232,8 +2271,8 @@ fun DiscoverScreen(
                             "categories" -> {
                                 item(key = "mod_categories") {
                                     val categoryEntries = listOf(
-                                        Triple(moviePilotText("TMDB 电影"), "tmdb_movies", movies.firstOrNull()?.posterPath),
-                                        Triple(moviePilotText("TMDB 剧集"), "tmdb_tvs", tvs.firstOrNull()?.posterPath),
+                                        Triple("TheMovieDB|${moviePilotText("电影")}", "tmdb_movies", movies.firstOrNull()?.posterPath),
+                                        Triple("TheMovieDB|${moviePilotText("剧集")}", "tmdb_tvs", tvs.firstOrNull()?.posterPath),
                                         Triple(
                                             moviePilotText("豆瓣电影"),
                                             "douban_movies",
@@ -2252,15 +2291,18 @@ fun DiscoverScreen(
                                         NativeSectionHeader(
                                             title = moviePilotText("分类浏览"),
                                             onClickMore = { onOpenExplore("tmdb_movies") },
+                                            showSeeAllText = false,
                                         )
                                         categoryEntries.chunked(categoryCols).forEach { row ->
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             ) {
-                                                row.forEach { (title, sourceKey, poster) ->
+                                                row.forEach { (rawTitle, sourceKey, poster) ->
+                                                    val parts = rawTitle.split("|", limit = 2)
                                                     CategoryPosterTile(
-                                                        title = title,
+                                                        title = parts[0],
+                                                        subtitle = parts.getOrNull(1),
                                                         sourceKey = sourceKey,
                                                         posterUrl = poster,
                                                         modifier = Modifier.weight(1f),
@@ -2284,8 +2326,8 @@ fun DiscoverScreen(
                                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                             NativeSectionHeader(
                                                 title = mod.title,
-                                                subtitle = mod.subtitle.takeIf { it.isNotBlank() },
                                                 onClickMore = { onOpenExplore(exploreSpec) },
+                                                showSeeAllText = false,
                                                 modifier = Modifier.padding(horizontal = margin),
                                             )
                                             LazyRow(
@@ -2330,8 +2372,8 @@ fun DiscoverScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Icon(Icons.Rounded.Tune, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
-                                    Text(moviePilotText("自定义发现模块"), color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Icon(Icons.Rounded.Tune, contentDescription = null, tint = colors.textPrimary.copy(alpha = 0.85f), modifier = Modifier.size(16.dp))
+                                    Text(moviePilotText("管理发现模块"), color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                 }
                             }
                         }
@@ -2795,6 +2837,7 @@ fun DiscoverScreen(
 @Composable
 private fun CategoryPosterTile(
     title: String,
+    subtitle: String? = null,
     sourceKey: String,
     posterUrl: String?,
     modifier: Modifier = Modifier,
@@ -2802,26 +2845,24 @@ private fun CategoryPosterTile(
 ) {
     val colors = LocalMoviePilotColors.current
     CinematicPanel(
-        padding = 9.dp,
-        modifier = modifier.clickable(onClick = onClick),
+        padding = 12.dp,
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick),
     ) {
         Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .width(44.dp)
+                    .height(64.dp)
+                    .clip(RoundedCornerShape(9.dp))
                     .background(colors.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
             ) {
-                NativeEntityLogo(
-                    kind = "datasource",
-                    value = sourceKey,
-                    size = 26.dp,
-                    cornerRadius = 7.dp,
-                )
                 if (!posterUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = posterUrl,
@@ -2829,37 +2870,42 @@ private fun CategoryPosterTile(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(2.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .padding(1.5.dp),
-                    ) {
-                        NativeEntityLogo(
-                            kind = "datasource",
-                            value = sourceKey,
-                            size = 14.dp,
-                            cornerRadius = 4.dp,
-                        )
-                    }
+                } else {
+                    NativeEntityLogo(
+                        kind = "datasource",
+                        value = sourceKey,
+                        size = 26.dp,
+                        cornerRadius = 7.dp,
+                    )
                 }
             }
-            Text(
-                title,
-                color = colors.textPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Column(
                 modifier = Modifier.weight(1f),
-            )
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = colors.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             Icon(
                 Icons.Rounded.ChevronRight,
                 contentDescription = null,
                 tint = colors.textMuted,
-                modifier = Modifier.size(15.dp),
+                modifier = Modifier.size(16.dp),
             )
         }
     }

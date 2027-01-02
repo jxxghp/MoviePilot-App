@@ -2472,6 +2472,7 @@ export struct HarmonyMediaServerDetailPage {
                 }
                 .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
                 .scrollBar(BarState.Off)
+                .width('100%')
               }
             }
 

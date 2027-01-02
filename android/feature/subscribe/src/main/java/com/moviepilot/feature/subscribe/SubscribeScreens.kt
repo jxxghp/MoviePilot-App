@@ -759,9 +759,9 @@ fun SubscriptionsScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            Icons.Rounded.SwapVert,
+                            Icons.Rounded.FilterList,
                             contentDescription = "筛选与排序：${effectiveSortMode.label}",
-                            tint = if (isCustomSort) colors.accent else colors.textSecondary,
+                            tint = if (isCustomSort || statusFilter != "all") colors.accent else colors.textSecondary,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -895,6 +895,10 @@ fun SubscriptionsScreen(
                         }
                     }
                 } else {
+                    val indexedFiltered = remember(filtered) { filtered.withIndex().toList() }
+                    val rows = remember(indexedFiltered, cardCols) {
+                        if (cardCols >= 2) indexedFiltered.chunked(2) else indexedFiltered.map { listOf(it) }
+                    }
                     LazyColumn(
                         state = listState,
                         contentPadding = PaddingValues(
@@ -905,7 +909,19 @@ fun SubscriptionsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        itemsIndexed(filtered, key = { _, it -> "${selectedCategory}-${it.id}-${it.name}" }) { index, sub ->
+                        items(
+                            items = rows,
+                            key = { row -> row.joinToString("|") { "${selectedCategory}-${it.value.id}-${it.value.name}" } },
+                        ) { rowEntries ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                rowEntries.forEach { indexedEntry ->
+                                    val index = indexedEntry.index
+                                    val sub = indexedEntry.value
+                                    Box(modifier = Modifier.weight(1f)) {
                             val isSelected = sub.id in selectedIds
                             val progress = remember(sub.totalEpisode, sub.lackEpisode) {
                                 RustCoreBridge.subscribeProgress(sub.totalEpisode, sub.lackEpisode)
@@ -1029,23 +1045,6 @@ fun SubscriptionsScreen(
                                                 modifier = Modifier.weight(1f),
                                             )
                                             Spacer(Modifier.width(8.dp))
-                                            // 压图高对比胶囊：深色高遮蔽底 + 语义细描边，防止亮部特效吞字。
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(Color(0xFF0A0F18).copy(alpha = 0.62f))
-                                                    .border(0.75.dp, badgeTint.copy(alpha = 0.48f), CircleShape)
-                                                    .padding(horizontal = 9.dp, vertical = 3.5.dp),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text(
-                                                    text = badgeText,
-                                                    color = badgeTint,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
-                                                )
-                                            }
                                             if (isBatchMode) {
                                                 Icon(
                                                     imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
@@ -1075,6 +1074,24 @@ fun SubscriptionsScreen(
                                                             tint = onMediaPrimary.copy(alpha = if (index + 1 < filtered.size) 0.95f else 0.35f),
                                                         )
                                                     }
+                                                }
+                                            } else {
+                                                // 压图高对比胶囊：深色高遮蔽底 + 语义细描边，防止亮部特效吞字。
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFF0A0F18).copy(alpha = 0.62f))
+                                                        .border(0.75.dp, badgeTint.copy(alpha = 0.48f), CircleShape)
+                                                        .padding(horizontal = 9.dp, vertical = 3.5.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(
+                                                        text = badgeText,
+                                                        color = badgeTint,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                    )
                                                 }
                                             }
                                         }
@@ -1143,6 +1160,12 @@ fun SubscriptionsScreen(
                                             onDarkMedia = true,
                                         )
                                     }
+                                }
+                            }
+                                    }
+                                }
+                                if (cardCols >= 2 && rowEntries.size == 1) {
+                                    Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
