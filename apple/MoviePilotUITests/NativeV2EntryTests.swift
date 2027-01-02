@@ -1984,9 +1984,10 @@ final class NativeV2EntryTests: XCTestCase {
     let firstCard = app.descendants(matching: .any)["native-subscribe-card-701"].firstMatch
     XCTAssertTrue(firstCard.waitForExistence(timeout: 10))
 
-    // 默认状态不显示搜索框与右侧筛选按钮
+    // 默认状态不显示搜索框、右侧筛选按钮与顶栏搜索图标，仅通过下拉触发搜索与筛选栏
     let searchField = app.textFields["native-subscriptions-search"]
     let filterMenu = app.buttons["native-subscriptions-filter-menu"]
+    XCTAssertFalse(app.buttons["native-subscriptions-search-toggle"].exists)
     XCTAssertFalse(searchField.exists)
     XCTAssertFalse(filterMenu.exists)
     capture("native-subscriptions-pull-search-default")

@@ -303,27 +303,9 @@ struct NativeSubscriptionsPage: View {
     }
   }
 
-  /// 顶栏右侧入口：搜索与筛选切换、自定义排序、多选管理与订阅历史。
+  /// 顶栏右侧入口：自定义排序、多选管理与订阅历史。
   @ViewBuilder
   private var trailingToolbarItems: some View {
-    if canRevealPullSearch {
-      let hasFilterActive =
-        showsPullSearchBar || stateFilter != .all || effectiveSortMode != .dateDesc
-        || !committedSearch.isEmpty
-      Button {
-        toggleSearchAndFilterBar()
-      } label: {
-        Image(
-          systemName: stateFilter != .all || effectiveSortMode != .dateDesc
-            ? "line.3.horizontal.decrease.circle.fill"
-            : "magnifyingglass"
-        )
-      }
-      .tint(hasFilterActive ? appearance.accentColor : .primary)
-      .accessibilityLabel(L10n.text("搜索与筛选"))
-      .accessibilityIdentifier("native-subscriptions-search-toggle")
-    }
-
     if canEnterSortMode || isSortMode {
       Button {
         toggleSortMode()
@@ -390,21 +372,6 @@ struct NativeSubscriptionsPage: View {
     guard let identity = item.detailIdentity else { return }
     detailZoomSourceID = "sub-card|\(item.id)"
     detailDestination = identity
-  }
-
-  /// 顶栏显式切换顶部搜索与筛选栏的展开状态，避免必须下拉才能发现筛选入口。
-  private func toggleSearchAndFilterBar() {
-    if showsPullSearchBar && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      isSearchFocused = false
-      withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-        pullSearchState = SubscribePullSearchState()
-      }
-    } else {
-      withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-        pullSearchState = SubscribePullSearchState(isRevealed: true, awaitingRevealSettle: false)
-      }
-      isSearchFocused = true
-    }
   }
 
   /// 消费来自深链或小组件的分类筛选请求。
