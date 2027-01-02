@@ -34,6 +34,7 @@
     <string name="mp_063685a5" formatted="false">已删除整理记录及源文件。</string>
     <string name="mp_06507d6e" formatted="false">暂无已安装插件</string>
     <string name="mp_06793644" formatted="false">留空自动按目录规则匹配</string>
+    <string name="mp_06866a0e" formatted="false">去验证</string>
     <string name="mp_06caf5dc" formatted="false">网页</string>
     <string name="mp_0705816c" formatted="false">删除任务</string>
     <string name="mp_07c0ee19" formatted="false">主机监控</string>
@@ -281,6 +282,7 @@
     <string name="mp_2c788eb0" formatted="false">请输入有限数字</string>
     <string name="mp_2c7abf02" formatted="false">已提交服务器</string>
     <string name="mp_2ca6432c" formatted="false">含海报</string>
+    <string name="mp_2d1edd5b" formatted="false">词表 · 规则验证</string>
     <string name="mp_2d2cdabf" formatted="false">已收藏</string>
     <string name="mp_2d526151" formatted="false">下载未完成</string>
     <string name="mp_2d935ae8" formatted="false">字体文件或字库超过容量上限。</string>
@@ -384,6 +386,7 @@
     <string name="mp_3dec7f67" formatted="false">已允许</string>
     <string name="mp_3df462f4" formatted="false">速度与做种</string>
     <string name="mp_3e14ba36" formatted="false">打开应用市场</string>
+    <string name="mp_3e2b2f69" formatted="false">词表规则</string>
     <string name="mp_3e3c8068" formatted="false">失败</string>
     <string name="mp_3e44b2a9" formatted="false">全选</string>
     <string name="mp_3e7300bb" formatted="false">清理旧目标并重新整理</string>
@@ -451,6 +454,7 @@
     <string name="mp_4897b72f" formatted="false">无法读取刮削设置，请重试。</string>
     <string name="mp_48afa072" formatted="false">无法打开安装来源，请稍后重试</string>
     <string name="mp_48bc6c94" formatted="false">创建文件夹失败，请检查权限或路径。</string>
+    <string name="mp_48c40e47" formatted="false">退出批量管理</string>
     <string name="mp_48fcdf28" formatted="false">搜索与元数据来源</string>
     <string name="mp_492b7c52" formatted="false">莓果微醺</string>
     <string name="mp_49671421" formatted="false">同时删除源文件与媒体库文件</string>
@@ -627,6 +631,7 @@
     <string name="mp_65ae053f" formatted="false">上次采样</string>
     <string name="mp_65f4d52d" formatted="false">音乐刮削</string>
     <string name="mp_65fe35c4" formatted="false">已连接</string>
+    <string name="mp_6639d385" formatted="false">识别测试</string>
     <string name="mp_664276c7" formatted="false">每行一个地址</string>
     <string name="mp_6644f061" formatted="false">保存中…</string>
     <string name="mp_66450abd" formatted="false">智能识别推荐命名</string>
@@ -918,6 +923,7 @@
     <string name="mp_9c8c3048" formatted="false">保存模块顺序失败，请稍后重试。</string>
     <string name="mp_9ca32f98" formatted="false">正在保存…</string>
     <string name="mp_9ca5898d" formatted="false">站点配置与流量监控</string>
+    <string name="mp_9ccadc95" formatted="false">词表与识别</string>
     <string name="mp_9cdaff92" formatted="false">逗号或换行分隔；只增量添加，不会覆盖现有标签</string>
     <string name="mp_9d02d121" formatted="false">连接中…</string>
     <string name="mp_9d141a18" formatted="false">智能自动</string>
@@ -976,6 +982,7 @@
     <string name="mp_a6317c2a" formatted="false">已提交测试通知，请查看系统通知栏</string>
     <string name="mp_a661761b" formatted="false">播放全部</string>
     <string name="mp_a6671165" formatted="false">多存储浏览</string>
+    <string name="mp_a6719390" formatted="false">去调整识别词</string>
     <string name="mp_a690898d" formatted="false">当前签名使用主屏幕通知</string>
     <string name="mp_a6df3858" formatted="false">检查更新</string>
     <string name="mp_a6e4cf57" formatted="false">开关显隐并调整发现页内置与插件推荐模块的展示顺序</string>
@@ -1181,6 +1188,7 @@
     <string name="mp_c2fceea3" formatted="false">无法播放此蓝光列表，请重试或选择其他列表。</string>
     <string name="mp_c303690c" formatted="false">删除服务 %1$s</string>
     <string name="mp_c3206229" formatted="false">手动输入目标目录</string>
+    <string name="mp_c331d562" formatted="false">系统诊断</string>
     <string name="mp_c352e4df" formatted="false">全部项目</string>
     <string name="mp_c35bc41a" formatted="false">订阅专辑</string>
     <string name="mp_c366be11" formatted="false">检查服务端版本与更新</string>
@@ -1562,6 +1570,7 @@
     <string name="mp_f4cc5166" formatted="false">仅文件夹</string>
     <string name="mp_f4cd7ee5" formatted="false">标准缓冲</string>
     <string name="mp_f4eed388" formatted="false">沿用默认设置</string>
+    <string name="mp_f512ed5b" formatted="false">批量管理</string>
     <string name="mp_f526c899" formatted="false">确定</string>
     <string name="mp_f54e16b8" formatted="false">自动检查更新</string>
     <string name="mp_f567539b" formatted="false">未知艺人</string>
@@ -1575,6 +1584,7 @@
     <string name="mp_f74efb4f" formatted="false">小组件</string>
     <string name="mp_f79b3cea" formatted="false">站点范围 · 规则组</string>
     <string name="mp_f7b2a6ee" formatted="false">个</string>
+    <string name="mp_f7b5e7d1" formatted="false">带入当前识别词测试</string>
     <string name="mp_f7e3297d" formatted="false">剧名 - 季集号</string>
     <string name="mp_f7e92045" formatted="false">自动按目录规则匹配</string>
     <string name="mp_f80b979f" formatted="false">插件与系统消息自动推送到手机通知栏</string>

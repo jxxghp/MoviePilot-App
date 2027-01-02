@@ -239,6 +239,9 @@ struct NativeLibraryHomePage: View {
               .padding(.horizontal, horizontalMargin)
               .padding(.top, 20)
           } else {
+            if !filteredProviders.isEmpty {
+              myLibrariesSection
+            }
             if !filteredContinueWatching.isEmpty {
               continueWatchingSection
             }
@@ -246,9 +249,6 @@ struct NativeLibraryHomePage: View {
               posterRail(favorites, titleOverride: t("我的收藏")) {
                 onOpenRail(favorites)
               }
-            }
-            if !filteredProviders.isEmpty {
-              myLibrariesSection
             }
             if !filteredLatestShelves.isEmpty {
               ForEach(filteredLatestShelves) { shelf in

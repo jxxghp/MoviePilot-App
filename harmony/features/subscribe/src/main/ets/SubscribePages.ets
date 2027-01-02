@@ -2796,10 +2796,6 @@ export struct HarmonySubscriptionsPage {
                         .onClick(() => { this.moveSubscriptionInSortMode(index, 1); })
                       }
                       .padding(6)
-                    } else {
-                      Button('•••').width(44).height(44).fontColor(Color.White)
-                        .backgroundColor('#99000000').accessibilityText('管理订阅 ' + sub.name)
-                        .bindMenu(this.subscribeCardMenuBuilder(sub))
                     }
                   }.width('100%')
                 }

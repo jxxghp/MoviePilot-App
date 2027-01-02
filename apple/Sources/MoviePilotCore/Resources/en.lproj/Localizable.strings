@@ -360,6 +360,8 @@
 "原盘路径不可访问，已直接继续播放" = "Disc path unavailable. Playback resumed.";
 "去授权" = "Allow";
 "去站点搜资源" = "Search Site Resources";
+"去调整识别词" = "Adjust Custom Words";
+"去验证" = "Test Now";
 "发现" = "Discover";
 "发现新版 v%@" = "Version %@ is available";
 "发送测试通知" = "Send test notification";
@@ -648,6 +650,7 @@
 "已重命名 %d 项。" = "Renamed (%d).";
 "已重命名 %d 项，失败 %d 项" = "Renamed (%d), failed (%d)";
 "已重命名为「%@」。" = "Renamed to “%@”.";
+"带入当前识别词测试" = "Test Current Words";
 "常用偏好" = "Preferences";
 "常用入口" = "Quick access";
 "常用功能" = "Quick Tools";
@@ -789,6 +792,7 @@
 "执行选项" = "Execution options";
 "批量手动整理（%d 项）" = "Manual batch transfer (%d)";
 "批量智能重命名" = "Smart batch rename";
+"批量管理" = "Batch Actions";
 "找不到蓝光正片片段 %@.m2ts" = "Main feature clip %@.m2ts was not found";
 "拉伸" = "Stretch";
 "拉取中…" = "Fetching…";
@@ -1406,6 +1410,7 @@
 "系统监控" = "System Monitor";
 "系统监控与诊断" = "Monitor & Diagnostics";
 "系统维护" = "Maintenance";
+"系统诊断" = "System Diagnostics";
 "系统通知" = "System notifications";
 "系统通知未开启，可前往设置允许通知。" = "System notifications are disabled. Allow them in Settings.";
 "系统通知权限未开启，可在系统设置中允许通知" = "Notifications are off. You can enable them in system settings.";
@@ -1523,9 +1528,13 @@
 "识别媒体信息" = "Identify media";
 "识别成功" = "Identified";
 "识别数据源" = "Recognition source";
+"识别测试" = "Recognition Test";
 "识别规则" = "Recognition Rules";
 "识别词、屏蔽词与规则" = "Identifiers, blocks & rules";
+"词表 · 规则验证" = "Words & Rule Test";
+"词表与识别" = "Words & Recognition";
 "词表管理" = "Custom Words";
+"词表规则" = "Word Rules";
 "语言" = "Language";
 "语言切换后会重新加载当前页面，并与网页共享设置。" = "Changing language reloads the current page and shares the setting with the web interface.";
 "请保持页面打开，完成后会自动关闭" = "Keep this page open until the operation finishes.";
@@ -1658,6 +1667,7 @@
 "退出后需要重新输入账号密码或凭据登录当前 MoviePilot 服务。" = "You will need to sign in again to access this MoviePilot server.";
 "退出多选" = "Exit selection";
 "退出失败，本机登录状态未能安全保存；请重试" = "Couldn't save the sign-in state. Try signing out again.";
+"退出批量管理" = "Done Batching";
 "退出登录" = "Sign Out";
 "退出登录（%@）" = "Sign out (%@)";
 "退后台后不再常驻通知，消息同步由 WorkManager 低频兜底" = "WorkManager syncs messages periodically in the background.";

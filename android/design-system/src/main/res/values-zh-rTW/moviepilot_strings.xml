@@ -34,6 +34,7 @@
     <string name="mp_063685a5" formatted="false">已刪除整理記錄及來源檔案。</string>
     <string name="mp_06507d6e" formatted="false">暫無已安裝外掛</string>
     <string name="mp_06793644" formatted="false">留空以依目錄規則自動比對</string>
+    <string name="mp_06866a0e" formatted="false">去驗證</string>
     <string name="mp_06caf5dc" formatted="false">網頁</string>
     <string name="mp_0705816c" formatted="false">刪除工作</string>
     <string name="mp_07c0ee19" formatted="false">主機監控</string>
@@ -281,6 +282,7 @@
     <string name="mp_2c788eb0" formatted="false">請輸入有限數字</string>
     <string name="mp_2c7abf02" formatted="false">已提交至伺服器</string>
     <string name="mp_2ca6432c" formatted="false">含海報</string>
+    <string name="mp_2d1edd5b" formatted="false">詞表 · 規則驗證</string>
     <string name="mp_2d2cdabf" formatted="false">已收藏</string>
     <string name="mp_2d526151" formatted="false">下載未完成</string>
     <string name="mp_2d935ae8" formatted="false">字型檔案或字型庫超過容量上限。</string>
@@ -384,6 +386,7 @@
     <string name="mp_3dec7f67" formatted="false">已允許</string>
     <string name="mp_3df462f4" formatted="false">速度與做種</string>
     <string name="mp_3e14ba36" formatted="false">開啟應用程式商店</string>
+    <string name="mp_3e2b2f69" formatted="false">詞表規則</string>
     <string name="mp_3e3c8068" formatted="false">失敗</string>
     <string name="mp_3e44b2a9" formatted="false">全選</string>
     <string name="mp_3e7300bb" formatted="false">清理舊目標並重新整理</string>
@@ -451,6 +454,7 @@
     <string name="mp_4897b72f" formatted="false">無法讀取刮削設定，請重試。</string>
     <string name="mp_48afa072" formatted="false">無法開啟安裝來源，請稍後再試</string>
     <string name="mp_48bc6c94" formatted="false">無法建立資料夾，請檢查權限或路徑。</string>
+    <string name="mp_48c40e47" formatted="false">退出批次管理</string>
     <string name="mp_48fcdf28" formatted="false">搜尋與中繼資料來源</string>
     <string name="mp_492b7c52" formatted="false">莓果微醺</string>
     <string name="mp_49671421" formatted="false">同時刪除來源檔案與媒體庫檔案</string>
@@ -627,6 +631,7 @@
     <string name="mp_65ae053f" formatted="false">上次採樣</string>
     <string name="mp_65f4d52d" formatted="false">音樂刮削</string>
     <string name="mp_65fe35c4" formatted="false">已連線</string>
+    <string name="mp_6639d385" formatted="false">識別測試</string>
     <string name="mp_664276c7" formatted="false">每行一個位址</string>
     <string name="mp_6644f061" formatted="false">儲存中…</string>
     <string name="mp_66450abd" formatted="false">智慧辨識建議名稱</string>
@@ -918,6 +923,7 @@
     <string name="mp_9c8c3048" formatted="false">無法儲存模組順序，請稍後重試。</string>
     <string name="mp_9ca32f98" formatted="false">正在儲存…</string>
     <string name="mp_9ca5898d" formatted="false">站點設定與流量監控</string>
+    <string name="mp_9ccadc95" formatted="false">詞表與識別</string>
     <string name="mp_9cdaff92" formatted="false">以逗號或換行分隔；新增項目會保留現有標籤。</string>
     <string name="mp_9d02d121" formatted="false">連線中…</string>
     <string name="mp_9d141a18" formatted="false">智慧自動</string>
@@ -976,6 +982,7 @@
     <string name="mp_a6317c2a" formatted="false">已提交測試通知，請查看系統通知欄</string>
     <string name="mp_a661761b" formatted="false">播放全部</string>
     <string name="mp_a6671165" formatted="false">多儲存空間瀏覽</string>
+    <string name="mp_a6719390" formatted="false">去調整識別詞</string>
     <string name="mp_a690898d" formatted="false">當前簽名使用主屏幕通知</string>
     <string name="mp_a6df3858" formatted="false">檢查更新</string>
     <string name="mp_a6e4cf57" formatted="false">切換顯示並調整內建及外掛推薦模組順序</string>
@@ -1181,6 +1188,7 @@
     <string name="mp_c2fceea3" formatted="false">無法播放此藍光清單，請重試或選擇其他清單。</string>
     <string name="mp_c303690c" formatted="false">刪除服務 %1$s</string>
     <string name="mp_c3206229" formatted="false">手動輸入目標目錄</string>
+    <string name="mp_c331d562" formatted="false">系統診斷</string>
     <string name="mp_c352e4df" formatted="false">全部項目</string>
     <string name="mp_c35bc41a" formatted="false">訂閱專輯</string>
     <string name="mp_c366be11" formatted="false">檢查伺服器版本與更新</string>
@@ -1562,6 +1570,7 @@
     <string name="mp_f4cc5166" formatted="false">僅資料夾</string>
     <string name="mp_f4cd7ee5" formatted="false">標準緩衝</string>
     <string name="mp_f4eed388" formatted="false">沿用預設設定</string>
+    <string name="mp_f512ed5b" formatted="false">批次管理</string>
     <string name="mp_f526c899" formatted="false">確定</string>
     <string name="mp_f54e16b8" formatted="false">自動檢查更新</string>
     <string name="mp_f567539b" formatted="false">未知藝人</string>
@@ -1575,6 +1584,7 @@
     <string name="mp_f74efb4f" formatted="false">小組件</string>
     <string name="mp_f79b3cea" formatted="false">站點範圍 · 規則群組</string>
     <string name="mp_f7b2a6ee" formatted="false">個</string>
+    <string name="mp_f7b5e7d1" formatted="false">帶入當前識別詞測試</string>
     <string name="mp_f7e3297d" formatted="false">劇名 - 季集號</string>
     <string name="mp_f7e92045" formatted="false">依目錄規則自動比對</string>
     <string name="mp_f80b979f" formatted="false">自動將外掛與系統訊息傳送到手機通知列</string>

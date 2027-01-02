@@ -126,6 +126,7 @@ export const DEFAULT_DISCOVER_MODULES: CustomModulePref[] = [
 export const DEFAULT_DASHBOARD_MODULES: CustomModulePref[] = [
   { id: 'medals', title: '社区勋章', enabled: true },
   { id: 'media_stats', title: '媒体库统计', enabled: true },
+  { id: 'diagnostics', title: '系统诊断', enabled: true },
   { id: 'storage', title: '存储空间', enabled: true },
   { id: 'downloader', title: '下载器', enabled: true },
   { id: 'memory', title: '内存占用', enabled: true },
@@ -606,7 +607,21 @@ export class HarmonyAppearanceStore {
       }
       for (let i = 0; i < fallback.length; i++) {
         if (!seen.has(fallback[i].id)) {
-          out.push({ id: fallback[i].id, title: fallback[i].title, enabled: fallback[i].enabled });
+          const added: CustomModulePref = {
+            id: fallback[i].id,
+            title: fallback[i].title,
+            enabled: fallback[i].enabled
+          };
+          if (dashboard && added.id === 'diagnostics') {
+            const storageIdx = out.findIndex((m: CustomModulePref) => m.id === 'storage');
+            if (storageIdx >= 0) {
+              out.splice(storageIdx, 0, added);
+            } else {
+              out.push(added);
+            }
+          } else {
+            out.push(added);
+          }
         }
       }
       return out;

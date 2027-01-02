@@ -379,7 +379,7 @@ export class HarmonyAdaptiveLayout {
     if (widthVp >= 840 && heightVp >= 480) {
       return Math.max(360, Math.min(420, Math.round(heightVp * 0.54)));
     }
-    return 420;
+    return Math.max(468, Math.min(580, Math.round(heightVp * 0.63)));
   }
 
   /** 影视/媒体库详情页顶部沉浸 Hero 响应式高度（兼容外屏方屏、手机竖屏/矮横屏、折叠内屏与平板大屏）。 */

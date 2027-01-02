@@ -193,10 +193,8 @@ interface SystemDiagToolItem {
 
 const HARMONY_DIAG_TOOL_TILES: SystemDiagToolItem[] = [
   { routeId: 'diag_check', title: '系统检查', symbolName: 'sys.symbol.checkmark_shield' },
-  { routeId: 'diag_logs', title: '实时日志', symbolName: 'sys.symbol.doc_text' },
-  { routeId: 'diag_words', title: '词表管理', symbolName: 'sys.symbol.bookmark' },
-  { routeId: 'diag_recognize', title: '识别规则', symbolName: 'sys.symbol.magnifyingglass' },
   { routeId: 'diag_network', title: '网络测试', symbolName: 'sys.symbol.worldclock' },
+  { routeId: 'diag_logs', title: '实时日志', symbolName: 'sys.symbol.doc_text' },
   { routeId: 'diag_schedulers', title: '定时服务', symbolName: 'sys.symbol.clock' }
 ];
 
@@ -1346,7 +1344,47 @@ export struct HarmonyDashboardPage {
   /** 在当前策略和权限范围内绘制已启用模块。 */
   @Builder
   renderDashboardModule(modId: string) {
-    if (modId === 'media_stats') {
+    if (modId === 'diagnostics') {
+      Column({ space: 10 }) {
+        Text(this.t('系统诊断'))
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(mpPrimaryText(this.isDark))
+          .width('100%')
+
+        Grid() {
+          ForEach(HARMONY_DIAG_TOOL_TILES, (tool: SystemDiagToolItem) => {
+            GridItem() {
+              Column() {
+                CinematicPanel({ panelPadding: 10, cornerRadius: 18, interactive: true }) {
+                  Column({ space: 8 }) {
+                    SymbolGlyph($r(tool.symbolName))
+                      .fontSize(22)
+                      .fontColor([mpPrimaryText(this.isDark)])
+                    Text(this.t(tool.title))
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(mpPrimaryText(this.isDark))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }
+                  .width('100%')
+                  .height(62)
+                  .justifyContent(FlexAlign.Center)
+                  .alignItems(HorizontalAlign.Center)
+                }
+              }
+              .width('100%')
+              .onClick(() => this.onOpenShortcutRoute(tool.routeId))
+            }
+          }, (tool: SystemDiagToolItem) => tool.routeId)
+        }
+        .columnsTemplate('1fr 1fr 1fr 1fr')
+        .columnsGap(10)
+        .rowsGap(10)
+        .width('100%')
+      }.width('100%')
+    } else if (modId === 'media_stats') {
       Column({ space: 12 }) {
         Text(harmonyText(this.locale, this.getUIContext(), '媒体库统计')).fontSize(18).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
         Grid() {
@@ -1864,6 +1902,13 @@ export struct HarmonyDashboardPage {
       items.push({ id: 'workflows', routeId: 'workflows', title: this.t('工作流'), subtitle: this.t('节点自动化'), symbolName: 'sys.symbol.share' });
     }
     if (this.isSuperuser) {
+      items.push({
+        id: 'words_rules',
+        routeId: 'diag_words',
+        title: this.t('词表与识别'),
+        subtitle: this.t('词表 · 规则验证'),
+        symbolName: 'sys.symbol.bookmark'
+      });
       const sub = this.pendingAuthCount > 0
         ? this.t('%d 待审批', this.pendingAuthCount)
         : (this.usersCount > 0 ? this.t('%d 位成员', this.usersCount) : this.t('账号与渠道授权'));
@@ -2260,48 +2305,7 @@ export struct HarmonyDashboardPage {
               } else if (this.loading && !this.hasLoadedOnce) {
                 HarmonyBentoDashboardSkeleton()
               } else {
-                // 系统监控与诊断模式：1. 6 项常用工具（手机 3×2 / 平板 6×1）
-                Column({ space: 10 }) {
-                  Text(this.t('常用工具'))
-                    .fontSize(18)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .width('100%')
-
-                  Grid() {
-                    ForEach(HARMONY_DIAG_TOOL_TILES, (tool: SystemDiagToolItem) => {
-                      GridItem() {
-                        Column() {
-                          CinematicPanel({ panelPadding: 12, cornerRadius: 20, interactive: true }) {
-                            Column({ space: 8 }) {
-                              SymbolGlyph($r(tool.symbolName))
-                                .fontSize(22)
-                                .fontColor([mpPrimaryText(this.isDark)])
-                              Text(this.t(tool.title))
-                                .fontSize(12)
-                                .fontWeight(FontWeight.Medium)
-                                .fontColor(mpPrimaryText(this.isDark))
-                                .maxLines(1)
-                                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                            }
-                            .width('100%')
-                            .height(58)
-                            .justifyContent(FlexAlign.Center)
-                            .alignItems(HorizontalAlign.Center)
-                          }
-                        }
-                        .width('100%')
-                        .onClick(() => this.onOpenShortcutRoute(tool.routeId))
-                      }
-                    }, (tool: SystemDiagToolItem) => tool.routeId)
-                  }
-                  .columnsTemplate(this.contentWidthVp() >= 720 ? '1fr 1fr 1fr 1fr 1fr 1fr' : '1fr 1fr 1fr')
-                  .columnsGap(10)
-                  .rowsGap(10)
-                  .width('100%')
-                }.width('100%')
-
-                // 2. 可编排主机监控仪表盘模块（不含媒体库统计、最近入库、整理趋势与插件仪表板）
+                // 系统监控与诊断模式：可编排「系统诊断」与主机监控模块（支持自由显隐与排序）
                 ForEach(
                   this.visibleDashboardModules().filter((m: CustomModulePref) =>
                     m.id !== 'media_stats' && m.id !== 'recent' && m.id !== 'transfer_trend' && !m.id.startsWith('plugin_dashboard:')
@@ -2447,10 +2451,14 @@ export struct HarmonyDiagnosticsPage {
   @State private logFollowing: boolean = true;
   private logPollTimer: number = -1;
 
-  // 4. 词表管理
+  // 4. 词表管理与识别规则一体化工作台
+  @State private activeSection: string = '';
   @State private wordTabIdx: number = 0;
   @State private wordContent: string = '';
+  @State private wordGuideExpanded: boolean = false;
   @State private savingWords: boolean = false;
+  private wordDrafts: Map<string, string> = new Map<string, string>();
+  private originalIdentifiers: string = '';
 
   // 5. 识别和规则（名称识别 / 过滤规则测试双模式）
   @State private testModeIdx: number = 0; // 0: 名称识别, 1: 过滤规则测试
@@ -2477,11 +2485,56 @@ export struct HarmonyDiagnosticsPage {
   onBack: () => void = () => {};
   onOpenMedia: (item: MpMediaItem) => void = () => {};
 
+  private isWordsWorkspace(): boolean {
+    return this.initialSection === 'words' || this.initialSection === 'recognize';
+  }
+
+  private currentSection(): string {
+    return this.activeSection.length > 0 ? this.activeSection : this.initialSection;
+  }
+
+  private openQuickVerificationFromWords(): void {
+    this.testModeIdx = 0;
+    this.testErrorMessage = '';
+    if (this.activeWordCategory().id === 'identifiers') {
+      const trimmed = this.wordContent.split('\n').map((s: string) => s.trim()).filter((s: string) => s.length > 0).join('\n');
+      if (trimmed.length > 0 && trimmed !== this.originalIdentifiers) {
+        this.recCustomWords = trimmed;
+        this.showCustomWords = true;
+        this.notice = '已带入当前识别词草稿，可直接验证效果';
+        this.noticeIsError = false;
+      }
+    }
+    this.activeSection = 'recognize';
+    this.loadRecognizeOptions();
+  }
+
+  private switchWordsWorkspaceTab(target: string): void {
+    if (this.currentSection() === target) { return; }
+    this.activeSection = target;
+    this.notice = '';
+    this.noticeIsError = false;
+    if (target === 'words') {
+      const key = this.activeWordCategory().settingKey;
+      const cached = this.wordDrafts.get(key);
+      if (cached !== undefined) {
+        this.wordContent = cached;
+        this.loading = false;
+      } else {
+        this.loadCurrentSection();
+      }
+    } else if (target === 'recognize') {
+      this.loading = false;
+      this.loadRecognizeOptions();
+    }
+  }
+
   /** 根据入口启动相应诊断，日志页额外开启轮询。 */
   aboutToAppear(): void {
     this.disposed = false;
+    this.activeSection = this.initialSection;
     this.loadCurrentSection();
-    if (this.initialSection === 'logs') {
+    if (this.currentSection() === 'logs') {
       this.startLogPolling();
     }
   }
@@ -2512,11 +2565,13 @@ export struct HarmonyDiagnosticsPage {
   }
 
   private pageTitle(): string {
-    if (this.initialSection === 'check') { return '系统检查'; }
-    if (this.initialSection === 'logs') { return '实时日志'; }
-    if (this.initialSection === 'words') { return '词表'; }
-    if (this.initialSection === 'recognize') { return '识别和规则'; }
-    if (this.initialSection === 'network') { return '网络测试'; }
+    if (this.isWordsWorkspace()) { return '词表与识别'; }
+    const sec = this.currentSection();
+    if (sec === 'check') { return '系统检查'; }
+    if (sec === 'logs') { return '实时日志'; }
+    if (sec === 'words') { return '词表'; }
+    if (sec === 'recognize') { return '识别和规则'; }
+    if (sec === 'network') { return '网络测试'; }
     return (this.loading && this.schedulers.length === 0) ? '定时服务' : `定时服务 (${this.schedulers.length})`;
   }
 
@@ -2531,29 +2586,36 @@ export struct HarmonyDiagnosticsPage {
   private async loadCurrentSection(): Promise<void> {
     this.notice = '';
     this.noticeIsError = false;
+    const sec = this.currentSection();
     const repo = MoviePilotRepository.shared();
-    if (this.initialSection === 'check') {
+    if (sec === 'check') {
       await this.runHealthCheck();
       return;
     }
-    if (this.initialSection === 'logs') {
+    if (sec === 'logs') {
       await this.fetchStructuredLogs(false);
       return;
     }
-    if (this.initialSection === 'recognize') {
+    if (sec === 'recognize') {
       this.loading = false;
       this.loadRecognizeOptions();
       return;
     }
-    if (this.initialSection === 'network') {
+    if (sec === 'network') {
       await this.loadAndRunNetTests();
       return;
     }
     this.loading = true;
     try {
-      if (this.initialSection === 'words') {
-        this.wordContent = await repo.fetchSystemSettingText(this.activeWordCategory().settingKey);
-      } else if (this.initialSection === 'schedulers') {
+      if (sec === 'words') {
+        const category = this.activeWordCategory();
+        const text = await repo.fetchSystemSettingText(category.settingKey);
+        this.wordContent = text;
+        this.wordDrafts.set(category.settingKey, text);
+        if (category.id === 'identifiers') {
+          this.originalIdentifiers = text.split('\n').map((s: string) => s.trim()).filter((s: string) => s.length > 0).join('\n');
+        }
+      } else if (sec === 'schedulers') {
         this.schedulers = await repo.fetchSchedulers();
       }
     } catch {
@@ -2668,12 +2730,13 @@ export struct HarmonyDiagnosticsPage {
   /** 关闭站点能力立即移除相关行，重新开启时获取当前实例的完整清单。 */
   private onHealthPolicyChanged(): void {
     if (this.disposed) { return; }
-    if (this.initialSection === 'recognize') {
+    const section = this.activeSection || this.initialSection;
+    if (section === 'recognize' || this.initialSection === 'words' || this.initialSection === 'recognize') {
       this.testModeIdx = 0;
       this.ruleTestResult = null;
       if (this.resourceSearchEnable) { this.loadRecognizeOptions(); }
     }
-    if (this.initialSection !== 'check') { return; }
+    if (section !== 'check') { return; }
     if (!this.resourceSearchEnable) {
       this.healthModules = this.healthModules.filter((row: HarmonyHealthModuleRow) => MoviePilotRepository.allowsHealthModule(row.id));
       this.updateHealthProgress();
@@ -2901,6 +2964,16 @@ export struct HarmonyDiagnosticsPage {
     const cat = this.activeWordCategory();
     const ok = await MoviePilotRepository.shared().saveSystemSettingText(cat.settingKey, this.wordContent, true);
     this.savingWords = false;
+    if (ok) {
+      this.wordDrafts.set(cat.settingKey, this.wordContent);
+      if (cat.id === 'identifiers') {
+        this.originalIdentifiers = this.wordContent
+          .split('\n')
+          .map((s: string) => s.trim())
+          .filter((s: string) => s.length > 0)
+          .join('\n');
+      }
+    }
     this.noticeIsError = !ok;
     this.notice = ok ? `已保存「${cat.label}」（共 ${this.wordLineCount()} 条）` : '保存失败，请检查后端状态';
   }
@@ -3583,6 +3656,34 @@ export struct HarmonyDiagnosticsPage {
           } else if (this.testModeIdx === 1 && this.ruleTestResult) {
             this.ruleResultCardBuilder(this.ruleTestResult)
           }
+
+          if (this.isWordsWorkspace() &&
+            (this.testErrorMessage.length > 0 || this.recResult !== null || this.ruleTestResult !== null)) {
+            Column() {
+              CinematicPanel({ panelPadding: 13, cornerRadius: 16, interactive: true }) {
+                Row({ space: 10 }) {
+                  SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
+                    .fontSize(17)
+                    .fontColor([this.accentHex])
+                  Text('去调整识别词')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(mpPrimaryText(this.isDark))
+                    .layoutWeight(1)
+                  SymbolGlyph($r('sys.symbol.chevron_forward'))
+                    .fontSize(13)
+                    .fontColor([mpMutedText(this.isDark)])
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+              }
+            }
+            .width('100%')
+            .onClick(() => {
+              this.wordTabIdx = 0;
+              this.switchWordsWorkspaceTab('words');
+            })
+          }
         }
         .width('100%')
         .constraintSize({ maxWidth: 820 })
@@ -3790,20 +3891,49 @@ export struct HarmonyDiagnosticsPage {
 
   build() {
     Column({ space: 10 }) {
-      if (this.initialSection === 'words') {
+      if (this.currentSection() === 'words') {
         NativeBackHeader({
           contentMaxWidth: 820,
-          title: '词表',
+          title: this.pageTitle(),
           trailingText: this.savingWords ? '保存中' : '保存',
           trailingPrimary: true,
           onBack: () => this.onBack(),
           onTrailingClick: () => this.saveWords()
+        })
+      } else if (this.currentSection() === 'recognize' &&
+        (this.recTitle.length > 0 || this.recSubtitle.length > 0 || this.recResult !== null || this.ruleTestResult !== null)) {
+        NativeBackHeader({
+          contentMaxWidth: 820,
+          title: this.pageTitle(),
+          trailingText: '清空',
+          trailingPrimary: false,
+          onBack: () => this.onBack(),
+          onTrailingClick: () => {
+            this.recTitle = '';
+            this.recSubtitle = '';
+            this.recCustomWords = '';
+            this.showCustomWords = false;
+            this.recResult = null;
+            this.ruleTestResult = null;
+            this.testErrorMessage = '';
+          }
         })
       } else {
         NativeBackHeader({
           contentMaxWidth: 820,
           title: this.pageTitle(),
           onBack: () => this.onBack()
+        })
+      }
+
+      if (this.isWordsWorkspace()) {
+        HarmonyPillTabBar({
+          tabs: ['词表规则', '识别测试'],
+          selectedIndex: this.currentSection() === 'recognize' ? 1 : 0,
+          scrollable: false,
+          onSelect: (idx: number) => {
+            this.switchWordsWorkspaceTab(idx === 1 ? 'recognize' : 'words');
+          }
         })
       }
 
@@ -3815,14 +3945,22 @@ export struct HarmonyDiagnosticsPage {
           .width('100%')
       }
 
-      if (this.initialSection === 'words') {
+      if (this.currentSection() === 'words') {
         HarmonyPillTabBar({
           tabs: WORD_CATEGORIES.map((c: WordCategoryDef) => c.label),
           selectedIndex: this.wordTabIdx,
           scrollable: true,
           onSelect: (idx: number) => {
             this.wordTabIdx = idx;
-            this.loadCurrentSection();
+            this.wordGuideExpanded = false;
+            const key = this.activeWordCategory().settingKey;
+            const cached = this.wordDrafts.get(key);
+            if (cached !== undefined) {
+              this.wordContent = cached;
+              this.loading = false;
+            } else {
+              this.loadCurrentSection();
+            }
           }
         })
 
@@ -3832,7 +3970,7 @@ export struct HarmonyDiagnosticsPage {
               CinematicPanel({ panelPadding: 0, cornerRadius: 20 }) {
                 Column() {
                   Column({ space: 8 }) {
-                    Row() {
+                    Row({ space: 8 }) {
                       Text(this.activeWordCategory().title)
                         .fontSize(16)
                         .fontWeight(FontWeight.Bold)
@@ -3844,6 +3982,21 @@ export struct HarmonyDiagnosticsPage {
                         }
                       } else {
                         NativeAdaptiveBadge({ text: `${this.wordLineCount()} 条`, tintHex: this.accentHex })
+                      }
+                      if (this.isWordsWorkspace()) {
+                        Row({ space: 4 }) {
+                          SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                            .fontSize(13)
+                            .fontColor([this.accentHex])
+                          Text('去验证')
+                            .fontSize(12)
+                            .fontWeight(FontWeight.Medium)
+                            .fontColor(this.accentHex)
+                        }
+                        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                        .borderRadius(14)
+                        .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '24' : '16'))
+                        .onClick(() => { this.openQuickVerificationFromWords(); })
                       }
                     }.width('100%')
 
@@ -3878,36 +4031,51 @@ export struct HarmonyDiagnosticsPage {
                       value: this.wordContent,
                       placeholder: this.activeWordCategory().placeholder,
                       minAreaHeight: 160,
-                      onChange: (v: string) => { this.wordContent = v; }
+                      onChange: (v: string) => {
+                        this.wordContent = v;
+                        this.wordDrafts.set(this.activeWordCategory().settingKey, v);
+                      }
                     })
                   }
                 }.width('100%')
               }
 
-              CinematicPanel({ panelPadding: 16, cornerRadius: 20 }) {
-                Column({ space: 10 }) {
-                  Text(`ⓘ ${this.activeWordCategory().exampleTitle}`)
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(mpPrimaryText(this.isDark))
+              Column() {
+                CinematicPanel({ panelPadding: 14, cornerRadius: 18, interactive: true }) {
+                  Column({ space: 10 }) {
+                    Row() {
+                      Text(`ⓘ ${this.activeWordCategory().exampleTitle}`)
+                        .fontSize(14)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(mpPrimaryText(this.isDark))
+                        .layoutWeight(1)
+                      Text(this.wordGuideExpanded ? '收起' : '展开')
+                        .fontSize(12)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(this.accentHex)
+                    }
                     .width('100%')
+                    .onClick(() => { this.wordGuideExpanded = !this.wordGuideExpanded; })
 
-                  Text(this.activeWordCategory().examples)
-                    .fontSize(12)
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .lineHeight(21)
-                    .width('100%')
-                    .padding(12)
-                    .borderRadius(12)
-                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                    if (this.wordGuideExpanded) {
+                      Text(this.activeWordCategory().examples)
+                        .fontSize(12)
+                        .fontColor(mpPrimaryText(this.isDark))
+                        .lineHeight(21)
+                        .width('100%')
+                        .padding(12)
+                        .borderRadius(12)
+                        .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
 
-                  Text(this.activeWordCategory().guideNote)
-                    .fontSize(12)
-                    .fontColor(mpSecondaryText(this.isDark))
-                    .lineHeight(18)
-                    .width('100%')
+                      Text(this.activeWordCategory().guideNote)
+                        .fontSize(12)
+                        .fontColor(mpSecondaryText(this.isDark))
+                        .lineHeight(18)
+                        .width('100%')
+                    }
+                  }
                 }
-              }
+              }.width('100%')
             }
             .width('100%')
             .constraintSize({ maxWidth: 820 })
@@ -3920,9 +4088,9 @@ export struct HarmonyDiagnosticsPage {
         .scrollBar(BarState.Off)
         .layoutWeight(1)
         .width('100%')
-      } else if (this.initialSection === 'recognize') {
+      } else if (this.currentSection() === 'recognize') {
         this.recognizeAndRuleSectionBuilder()
-      } else if (this.initialSection === 'network') {
+      } else if (this.currentSection() === 'network') {
         if (this.loading && this.netRows.length === 0) {
           HarmonyCardGridSkeleton({
             variant: 'scheduler',

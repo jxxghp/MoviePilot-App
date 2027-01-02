@@ -419,8 +419,8 @@ fun LibraryHomeScreen(
                 favDef.await()
 
                 serverClients = loadedClients
-                continueItems = loadedContinue
                 mediaLibraries = loadedLibs
+                continueItems = loadedContinue
                 fallbackLatestItems = loadedLatest
                 isInitialLoading = false
                 syncedAtMs = System.currentTimeMillis()
@@ -829,7 +829,121 @@ fun LibraryHomeScreen(
                     contentPadding = PaddingValues(top = 14.dp, bottom = bottomOverlayInset + 28.dp),
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
-                    // 1. 继续观看（空时自动隐藏）
+                    // 顶部锚点，避免异步数据先后到达时 Compose LazyColumn 向下错位跳过「我的媒体库」。
+                    item(key = "lib_top_anchor") {
+                        Spacer(Modifier.height(0.dp))
+                    }
+
+                    // 1. 我的媒体库（16:9 横向分库入口，置顶方便直达各分库完整筛选页）
+                    if (filteredLibraries.isNotEmpty()) {
+                        item(key = "lib_my_libraries") {
+                            val firstLib = filteredLibraries.first()
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                NativeSectionHeader(
+                                    title = strings.text("我的媒体库"),
+                                    onClickMore = { onOpenMediaLibrary(firstLib) },
+                                    modifier = Modifier.padding(horizontal = margin),
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = margin),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    items(filteredLibraries, key = { "lib_${it.server}_${it.id}" }) { lib ->
+                                        var coverLoaded by remember(lib.imageUrl) { mutableStateOf(false) }
+                                        Box(
+                                            modifier = Modifier
+                                                .width(landscapeCardWidth)
+                                                .aspectRatio(16f / 9f)
+                                                .petCardEdge()
+                                                .clip(RoundedCornerShape(18.dp))
+                                                .background(colors.surfaceContainerHigh)
+                                                .border(0.7.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+                                                .clickable { onOpenMediaLibrary(lib) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (!coverLoaded) {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    NativeEntityLogo(
+                                                        kind = "mediaserver",
+                                                        value = lib.serverType.ifBlank { lib.server },
+                                                        size = 30.dp,
+                                                        cornerRadius = 8.dp,
+                                                    )
+                                                    Text(
+                                                        lib.name,
+                                                        color = colors.textPrimary,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                            if (!lib.imageUrl.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = lib.imageUrl,
+                                                    contentDescription = lib.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    onLoading = { coverLoaded = false },
+                                                    onSuccess = { coverLoaded = true },
+                                                    onError = { coverLoaded = false },
+                                                )
+                                            }
+                                            val isLocalLib = lib.serverType.equals("local", ignoreCase = true) || lib.server == LOCAL_LIBRARY
+                                            if (isLocalLib && coverLoaded) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomCenter)
+                                                        .fillMaxWidth()
+                                                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
+                                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                ) {
+                                                    Text(lib.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                            if (lib.server.isNotBlank()) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopStart)
+                                                        .padding(8.dp)
+                                                        .clip(RoundedCornerShape(7.dp))
+                                                        .background(Color.Black.copy(alpha = 0.52f))
+                                                        .padding(3.dp),
+                                                ) {
+                                                    NativeEntityLogo(
+                                                        kind = "mediaserver",
+                                                        value = lib.serverType.ifBlank { lib.server },
+                                                        size = 18.dp,
+                                                        cornerRadius = 4.dp,
+                                                    )
+                                                }
+                                            }
+                                            val count = lib.itemCount?.takeIf { it >= 0 }
+                                            if (count != null) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color.Black.copy(alpha = 0.56f))
+                                                        .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                                ) {
+                                                    Text(String.format("%,d", count), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. 继续观看（紧随我的媒体库之下，空时自动隐藏）
                     if (visibleContinueItems.isNotEmpty()) {
                         item(key = "lib_continue") {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1024,7 +1138,7 @@ fun LibraryHomeScreen(
                         }
                     }
 
-                    // 2. 我的收藏（紧随继续观看之下，方便直达常看收藏内容）
+                    // 3. 我的收藏（紧随继续观看之下，方便直达常看收藏内容）
                     if (visibleFavoriteItems.isNotEmpty()) {
                         item(key = "lib_favorites") {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1066,115 +1180,6 @@ fun LibraryHomeScreen(
                                             } else null,
                                             modifier = Modifier.width(posterWidth),
                                         )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 3. 我的媒体库（16:9 横向分库入口，点击进入分库完整筛选页）
-                    if (filteredLibraries.isNotEmpty()) {
-                        item(key = "lib_my_libraries") {
-                            val firstLib = filteredLibraries.first()
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                NativeSectionHeader(
-                                    title = strings.text("我的媒体库"),
-                                    onClickMore = { onOpenMediaLibrary(firstLib) },
-                                    modifier = Modifier.padding(horizontal = margin),
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = margin),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                ) {
-                                    items(filteredLibraries, key = { "lib_${it.server}_${it.id}" }) { lib ->
-                                        var coverLoaded by remember(lib.imageUrl) { mutableStateOf(false) }
-                                        Box(
-                                            modifier = Modifier
-                                                .width(landscapeCardWidth)
-                                                .aspectRatio(16f / 9f)
-                                                .petCardEdge()
-                                                .clip(RoundedCornerShape(18.dp))
-                                                .background(colors.surfaceContainerHigh)
-                                                .border(0.7.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
-                                                .clickable { onOpenMediaLibrary(lib) },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            if (!coverLoaded) {
-                                                Column(
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                                ) {
-                                                    NativeEntityLogo(
-                                                        kind = "mediaserver",
-                                                        value = lib.serverType.ifBlank { lib.server },
-                                                        size = 30.dp,
-                                                        cornerRadius = 8.dp,
-                                                    )
-                                                    Text(
-                                                        lib.name,
-                                                        color = colors.textPrimary,
-                                                        fontSize = 13.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                            }
-                                            if (!lib.imageUrl.isNullOrBlank()) {
-                                                AsyncImage(
-                                                    model = lib.imageUrl,
-                                                    contentDescription = lib.name,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                    onLoading = { coverLoaded = false },
-                                                    onSuccess = { coverLoaded = true },
-                                                    onError = { coverLoaded = false },
-                                                )
-                                            }
-                                            val isLocalLib = lib.serverType.equals("local", ignoreCase = true) || lib.server == LOCAL_LIBRARY
-                                            if (isLocalLib && coverLoaded) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomCenter)
-                                                        .fillMaxWidth()
-                                                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
-                                                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                                                ) {
-                                                    Text(lib.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                }
-                                            }
-                                            if (lib.server.isNotBlank()) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopStart)
-                                                        .padding(8.dp)
-                                                        .clip(RoundedCornerShape(7.dp))
-                                                        .background(Color.Black.copy(alpha = 0.52f))
-                                                        .padding(3.dp),
-                                                ) {
-                                                    NativeEntityLogo(
-                                                        kind = "mediaserver",
-                                                        value = lib.serverType.ifBlank { lib.server },
-                                                        size = 18.dp,
-                                                        cornerRadius = 4.dp,
-                                                    )
-                                                }
-                                            }
-                                            val count = lib.itemCount?.takeIf { it >= 0 }
-                                            if (count != null) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .padding(8.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color.Black.copy(alpha = 0.56f))
-                                                        .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                                                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                                                ) {
-                                                    Text(String.format("%,d", count), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                                }
-                                            }
-                                        }
                                     }
                                 }
                             }

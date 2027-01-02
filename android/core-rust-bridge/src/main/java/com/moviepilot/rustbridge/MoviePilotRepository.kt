@@ -324,6 +324,7 @@ class MoviePilotRepository internal constructor(
     private var inFlightAgentPolicy: Pair<Long, CompletableDeferred<AgentGlobalPolicyDto?>>? = null
     private var cachedDiscoveryServers: TimedSessionCache<List<Pair<String, String>>>? = null
     private var inFlightDiscoveryServers: Pair<Long, CompletableDeferred<List<Pair<String, String>>>>? = null
+    private var cachedActiveMediaServerClients: TimedSessionCache<List<MediaServerClientDto>>? = null
     private var cachedMediaServers: TimedSessionCache<List<ServiceConfigDto>>? = null
     private var inFlightMediaServers: Pair<Long, CompletableDeferred<List<ServiceConfigDto>>>? = null
 
@@ -335,6 +336,7 @@ class MoviePilotRepository internal constructor(
     private fun invalidateMediaServerDiscoveryCache() = synchronized(sessionLock) {
         cachedDiscoveryServers = null
         inFlightDiscoveryServers = null
+        cachedActiveMediaServerClients = null
         cachedMediaServers = null
         inFlightMediaServers = null
     }
@@ -386,6 +388,7 @@ class MoviePilotRepository internal constructor(
             inFlightAgentPolicy = null
             cachedDiscoveryServers = null
             inFlightDiscoveryServers = null
+            cachedActiveMediaServerClients = null
             cachedMediaServers = null
             inFlightMediaServers = null
         }
@@ -463,6 +466,7 @@ class MoviePilotRepository internal constructor(
             inFlightAgentPolicy = null
             cachedDiscoveryServers = null
             inFlightDiscoveryServers = null
+            cachedActiveMediaServerClients = null
             cachedMediaServers = null
             inFlightMediaServers = null
             siteIconCache.clear()
@@ -3795,6 +3799,29 @@ class MoviePilotRepository internal constructor(
                 if (resServer.isNotBlank()) {
                     server = resServer
                 }
+                // 核对返回的外部媒体服务器是否仍处于启用状态（MoviePilot Local 为后端实时鉴权投影，无需额外核对）：
+                // 已禁用外部服务器（如 Emby）不继续显示入库/播放入口，若本地媒体库已启用则自动精确回查本地条目并切换直放来源。
+                if (server.isNotBlank() && !server.equals("MoviePilot Local", ignoreCase = true)) {
+                    val activeClients = fetchActiveMediaServerClientsOrNull()
+                    if (activeClients != null && activeClients.none { it.name.equals(server, ignoreCase = true) }) {
+                        inLib = false
+                        server = ""
+                        serverType = ""
+                        itemId = ""
+                        val localClient = activeClients.firstOrNull {
+                            it.name == "MoviePilot Local" || it.type.equals("local", ignoreCase = true)
+                        }
+                        if (localClient != null) {
+                            val localHit = resolveLocalLibraryFallbackMatch(item, mtype, localClient.name)
+                            if (localHit != null) {
+                                inLib = true
+                                itemId = localHit.first
+                                server = localHit.second
+                                serverType = "local"
+                            }
+                        }
+                    }
+                }
                 val parsedSubscribed = statusObj.bool("subscribed")
                 if (parsedSubscribed != null) {
                     statusHasSubscribedField = true
@@ -6518,7 +6545,10 @@ class MoviePilotRepository internal constructor(
             body = next.toString(), expectedSettingsOwner = owner).getOrNull() ?: return false
         val ok = response.status in 200..299 && canManageMediaServers(owner) &&
             runCatching { json.parseToJsonElement(response.body).asObj()?.strictBoolean("success") }.getOrNull() == true
-        if (ok) invalidateMediaServerDiscoveryCache()
+        if (ok) {
+            invalidateMediaServerDiscoveryCache()
+            contentScopeKey?.let { ContentInvalidationTracker.mark(it, setOf(InvalidatedContentKind.Library)) }
+        }
         return ok
     }
 
@@ -8902,6 +8932,73 @@ class MoviePilotRepository internal constructor(
                 MediaServerClientDto(name = name, type = obj.str("type").orEmpty())
             }
         }
+    }
+
+    /** 20 秒短时缓存读取已启用媒体服务器列表；仅在网络/HTTP 失败时返回 null，合法空列表返回 emptyList。 */
+    private suspend fun fetchActiveMediaServerClientsOrNull(): List<MediaServerClientDto>? {
+        val now = System.currentTimeMillis()
+        val startingGen = synchronized(sessionLock) {
+            val cached = cachedActiveMediaServerClients
+            if (cached != null && cached.generation == sessionGeneration && now - cached.fetchedAtMs < 20_000L) {
+                return cached.value
+            }
+            sessionGeneration
+        }
+        val resp = authedRequest(listOf("mediaserver", "clients"), cancellable = true).getOrNull() ?: return null
+        if (resp.status !in 200..299) return null
+        val clients = parseOnDefault {
+            extractArray(resp.body).mapNotNull { el ->
+                val obj = el.asObj() ?: return@mapNotNull null
+                val name = obj.str("name") ?: return@mapNotNull null
+                MediaServerClientDto(name = name, type = obj.str("type").orEmpty())
+            }
+        }
+        synchronized(sessionLock) {
+            if (sessionGeneration == startingGen) {
+                cachedActiveMediaServerClients = TimedSessionCache(startingGen, clients, System.currentTimeMillis())
+            }
+        }
+        return clients
+    }
+
+    private fun normalizeLocalMatchTitle(value: String?): String =
+        value.orEmpty().trim().lowercase().filter { it.isLetterOrDigit() }
+
+    /** 当外部媒体服务器已禁用且内置本地媒体库启用时，按片名、年份和类型回查唯一本地条目。 */
+    private suspend fun resolveLocalLibraryFallbackMatch(
+        item: MediaCardItem,
+        mtype: String,
+        localServerName: String,
+    ): Pair<String, String>? {
+        val cleanTitle = item.title.trim()
+        if (cleanTitle.isEmpty()) return null
+        val query = buildList {
+            add("keyword" to cleanTitle.take(120))
+            add("server" to localServerName)
+            add("limit" to "10")
+            if (mtype == "电影" || mtype == "电视剧") add("type" to mtype)
+        }
+        val resp = authedRequest(listOf("mediaserver", "search"), query = query, cancellable = true).getOrNull() ?: return null
+        if (resp.status !in 200..299) return null
+        val targetTitles = setOfNotNull(
+            normalizeLocalMatchTitle(item.title).takeIf { it.isNotEmpty() },
+        )
+        val targetYear = item.year.trim()
+        val matched = parseOnDefault {
+            extractArray(resp.body).mapNotNull { el ->
+                val obj = el.asObj() ?: return@mapNotNull null
+                val resolvedId = (obj.str("item_id") ?: obj.str("id")).orEmpty().trim()
+                if (resolvedId.isEmpty()) return@mapNotNull null
+                val candType = obj.str("type").orEmpty().trim()
+                if (candType.isNotEmpty() && candType != mtype) return@mapNotNull null
+                val candTitle = normalizeLocalMatchTitle(obj.str("title"))
+                if (candTitle.isEmpty() || candTitle !in targetTitles) return@mapNotNull null
+                val candYear = obj.str("year").orEmpty().trim()
+                if (targetYear.isNotEmpty() && candYear.isNotEmpty() && candYear != targetYear) return@mapNotNull null
+                resolvedId to (obj.str("server")?.takeIf { it.isNotBlank() } ?: localServerName)
+            }
+        }
+        return matched.singleOrNull()
     }
 
     /** 并发拉取媒体服务器同步范围内的媒体库列表（`GET /api/v1/mediaserver/library?server=...&hidden=true`；未指定 server 时自动并发遍历已配置服务器聚合）。 */

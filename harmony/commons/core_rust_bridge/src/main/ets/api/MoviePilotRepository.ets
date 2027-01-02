@@ -5539,13 +5539,113 @@ export class MoviePilotRepository {
       }
       seasonNums.sort((a: number, b: number) => a - b);
     }
+    let resolvedItemId = strVal(r, 'item_id');
+    let resolvedServer = strVal(r, 'server');
+    if (resolvedServer.length > 0 && resolvedServer.toLowerCase() !== 'moviepilot local') {
+      const activeClients = await this.fetchActiveMediaServerClientsOrNull();
+      if (activeClients !== null) {
+        const lowerServer = resolvedServer.toLowerCase();
+        const isEnabled = activeClients.some((c: string) => c.toLowerCase() === lowerServer);
+        if (!isEnabled) {
+          resolvedItemId = '';
+          resolvedServer = '';
+          const localServer = activeClients.find((c: string) => c === 'MoviePilot Local');
+          if (localServer) {
+            const hit = await this.resolveLocalLibraryFallbackMatch(item, mtype, localServer);
+            if (hit) {
+              resolvedItemId = hit.itemId;
+              resolvedServer = hit.server;
+            }
+          }
+        }
+      }
+    }
     return {
       subscribed: boolVal(r, 'subscribed', false) || seasonNums.length > 0,
       seasons: seasonNums,
-      itemId: strVal(r, 'item_id'),
-      server: strVal(r, 'server'),
+      itemId: resolvedItemId,
+      server: resolvedServer,
       ok: true
     };
+  }
+
+  private async fetchActiveMediaServerClientsOrNull(): Promise<string[] | null> {
+    const owner = this.settingsSessionGeneration();
+    if (
+      this.cachedOrderedMediaServers !== null &&
+      this.cachedOrderedMediaServersGen === owner &&
+      (Date.now() - this.cachedOrderedMediaServersAt) < 20_000
+    ) {
+      return [...this.cachedOrderedMediaServers];
+    }
+    const resp = await this.get(['mediaserver', 'clients']);
+    if (owner !== this.settingsSessionGeneration() || resp.status !== 200) {
+      return null;
+    }
+    const arr = unwrapArray(parseJsonSafe(resp.body));
+    const names: string[] = [];
+    for (let i = 0; i < arr.length; i++) {
+      const row = asRec(arr[i]);
+      const name = strVal(row, 'name');
+      if (name.length > 0 && !names.includes(name)) {
+        names.push(name);
+      }
+    }
+    this.cachedOrderedMediaServers = names;
+    this.cachedOrderedMediaServersAt = Date.now();
+    this.cachedOrderedMediaServersGen = owner;
+    return [...names];
+  }
+
+  private normalizeLocalMatchTitle(value: string): string {
+    return value.trim().toLowerCase().replace(/[\s·:：\-—_'"‘’“”.,!?！？()（）[\]【】]+/g, '');
+  }
+
+  private async resolveLocalLibraryFallbackMatch(
+    item: MpMediaItem,
+    mtype: string,
+    localServerName: string
+  ): Promise<MpMediaStatusResult | null> {
+    const cleanTitle = item.title.trim();
+    if (cleanTitle.length === 0) { return null; }
+    const pairs: string[][] = [
+      ['keyword', cleanTitle.length > 120 ? cleanTitle.substring(0, 120) : cleanTitle],
+      ['server', localServerName],
+      ['limit', '10']
+    ];
+    if (mtype === '电影' || mtype === '电视剧') {
+      pairs.push(['type', mtype]);
+    }
+    const resp = await this.getMultiQuery(['mediaserver', 'search'], pairs);
+    if (resp.status !== 200) { return null; }
+    const targetTitles: string[] = [];
+    const primaryNorm = this.normalizeLocalMatchTitle(item.title);
+    if (primaryNorm.length > 0) { targetTitles.push(primaryNorm); }
+    const enNorm = this.normalizeLocalMatchTitle(item.enTitle);
+    if (enNorm.length > 0 && !targetTitles.includes(enNorm)) { targetTitles.push(enNorm); }
+    const targetYear = item.year.trim();
+    const arr = unwrapArray(parseJsonSafe(resp.body));
+    const hits: MpMediaStatusResult[] = [];
+    for (let i = 0; i < arr.length; i++) {
+      const row = asRec(arr[i]);
+      if (!row) { continue; }
+      const hitId = (strVal(row, 'item_id') || strVal(row, 'id')).trim();
+      if (hitId.length === 0) { continue; }
+      const candType = strVal(row, 'type').trim();
+      if (candType.length > 0 && candType !== mtype) { continue; }
+      const candTitle = this.normalizeLocalMatchTitle(strVal(row, 'title'));
+      if (candTitle.length === 0 || !targetTitles.includes(candTitle)) { continue; }
+      const candYear = strVal(row, 'year').trim();
+      if (targetYear.length > 0 && candYear.length > 0 && candYear !== targetYear) { continue; }
+      hits.push({
+        subscribed: false,
+        seasons: [],
+        itemId: hitId,
+        server: strVal(row, 'server') || localServerName,
+        ok: true
+      });
+    }
+    return hits.length === 1 ? hits[0] : null;
   }
 
   /**
@@ -11690,6 +11790,7 @@ export class MoviePilotRepository {
     const value = data['data'] as MpLocalLibraries;
     if (!value || !value.revision || !value.members || !Array.isArray(value.folders)) { throw new Error('配置格式无效'); }
     this.cachedMediaServers = new Map<string, string>();
+    this.invalidateMediaServersCache();
     if (change && change.action !== 'refresh') {
       AppStorage.setOrCreate<string>(MoviePilotRepository.KEY_LOCAL_LIBRARY_REVISION, value.revision);
     }

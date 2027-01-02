@@ -97,7 +97,8 @@ class DashboardModuleConfigTest {
         assertTrue(enabledPluginDashboardMetas(merged).isEmpty())
         assertEquals("media_stats", merged[1].id)
         assertEquals(pluginDashboardModuleId(metas[0]), merged[2].id)
-        assertEquals("storage", merged[7].id)
+        assertEquals("diagnostics", merged[7].id)
+        assertEquals("storage", merged[8].id)
     }
 
     /** 接口暂时返回空元数据并保存编辑时，不应丢失旧版 `plugin_widgets:0` 或暂不可见插件的偏好。 */
@@ -225,7 +226,7 @@ class DashboardModuleConfigTest {
             resourceSearchEnabled = false,
         )
         assertEquals(
-            listOf("community", "media_stats", "cpu", "storage", "memory", "trend", "bg_services"),
+            listOf("community", "media_stats", "diagnostics", "cpu", "storage", "memory", "trend", "bg_services"),
             visibleDashboardModules(movedUp, resourceSearchEnabled = false).map { it.id },
         )
         assertFalse(movedUp.first { it.id == DOWNLOADER_DASHBOARD_MODULE_ID }.enabled)
@@ -238,7 +239,7 @@ class DashboardModuleConfigTest {
             resourceSearchEnabled = false,
         )
         assertEquals(
-            listOf("community", "media_stats", "storage", "cpu", "memory", "trend", "bg_services"),
+            listOf("community", "media_stats", "diagnostics", "storage", "cpu", "memory", "trend", "bg_services"),
             visibleDashboardModules(movedDown, resourceSearchEnabled = false).map { it.id },
         )
         val persisted = reconcilePersistedDashboardModules(saved, movedDown)
@@ -264,6 +265,20 @@ class DashboardModuleConfigTest {
             resourceSearchEnabled = true,
         )
         assertTrue(resetWhileEnabled.first { it.id == DOWNLOADER_DASHBOARD_MODULE_ID }.enabled)
+    }
+
+    /** 「系统诊断」模块默认启用且位于存储空间之前，支持开关显隐与自由排序。 */
+    @Test
+    fun diagnosticsModuleCanBeToggledAndReorderedInSystemMonitor() {
+        val defaults = defaultBuiltinDashboardModules()
+        val diagIdx = defaults.indexOfFirst { it.id == "diagnostics" }
+        val storageIdx = defaults.indexOfFirst { it.id == "storage" }
+        assertTrue(diagIdx >= 0 && diagIdx < storageIdx)
+        assertTrue(defaults[diagIdx].enabled)
+
+        val movedDown = moveVisibleDashboardModule(defaults, "diagnostics", moveUp = false, resourceSearchEnabled = true)
+        assertEquals("storage", movedDown[diagIdx].id)
+        assertEquals("diagnostics", movedDown[diagIdx + 1].id)
     }
 
     private fun meta(id: String, key: String = "main"): PluginDashboardMetaDto =

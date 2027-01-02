@@ -34,6 +34,7 @@
     <string name="mp_063685a5" formatted="false">Deleted the organization record and source file.</string>
     <string name="mp_06507d6e" formatted="false">No installed plugins</string>
     <string name="mp_06793644" formatted="false">Leave blank to match directory rules</string>
+    <string name="mp_06866a0e" formatted="false">Test Now</string>
     <string name="mp_06caf5dc" formatted="false">Web</string>
     <string name="mp_0705816c" formatted="false">Delete task</string>
     <string name="mp_07c0ee19" formatted="false">Host Telemetry</string>
@@ -281,6 +282,7 @@
     <string name="mp_2c788eb0" formatted="false">Enter a finite number.</string>
     <string name="mp_2c7abf02" formatted="false">Submitted to server</string>
     <string name="mp_2ca6432c" formatted="false">Poster available</string>
+    <string name="mp_2d1edd5b" formatted="false">Words &amp; Rule Test</string>
     <string name="mp_2d2cdabf" formatted="false">Added to favorites</string>
     <string name="mp_2d526151" formatted="false">Download incomplete</string>
     <string name="mp_2d935ae8" formatted="false">The font file or library exceeds its size limit.</string>
@@ -384,6 +386,7 @@
     <string name="mp_3dec7f67" formatted="false">Allowed</string>
     <string name="mp_3df462f4" formatted="false">Speed and seeding</string>
     <string name="mp_3e14ba36" formatted="false">Open AppGallery</string>
+    <string name="mp_3e2b2f69" formatted="false">Word Rules</string>
     <string name="mp_3e3c8068" formatted="false">Failed</string>
     <string name="mp_3e44b2a9" formatted="false">Select all</string>
     <string name="mp_3e7300bb" formatted="false">Remove previous destination and reorganize</string>
@@ -451,6 +454,7 @@
     <string name="mp_4897b72f" formatted="false">Could not load scraping settings. Please try again.</string>
     <string name="mp_48afa072" formatted="false">Could not open the installation source. Try again later.</string>
     <string name="mp_48bc6c94" formatted="false">Couldn’t create the folder. Check permissions or the path.</string>
+    <string name="mp_48c40e47" formatted="false">Done Batching</string>
     <string name="mp_48fcdf28" formatted="false">Search &amp; Metadata Sources</string>
     <string name="mp_492b7c52" formatted="false">Berry</string>
     <string name="mp_49671421" formatted="false">Delete source and library files</string>
@@ -627,6 +631,7 @@
     <string name="mp_65ae053f" formatted="false">Last updated</string>
     <string name="mp_65f4d52d" formatted="false">Music scraping</string>
     <string name="mp_65fe35c4" formatted="false">Connected</string>
+    <string name="mp_6639d385" formatted="false">Recognition Test</string>
     <string name="mp_664276c7" formatted="false">One address per line</string>
     <string name="mp_6644f061" formatted="false">Saving…</string>
     <string name="mp_66450abd" formatted="false">Suggest a name</string>
@@ -918,6 +923,7 @@
     <string name="mp_9c8c3048" formatted="false">Could not save the module order. Try again later.</string>
     <string name="mp_9ca32f98" formatted="false">Saving…</string>
     <string name="mp_9ca5898d" formatted="false">Site setup &amp; traffic stats</string>
+    <string name="mp_9ccadc95" formatted="false">Words &amp; Recognition</string>
     <string name="mp_9cdaff92" formatted="false">Separate with commas or new lines. Existing tags are kept.</string>
     <string name="mp_9d02d121" formatted="false">Connecting…</string>
     <string name="mp_9d141a18" formatted="false">Smart automatic</string>
@@ -976,6 +982,7 @@
     <string name="mp_a6317c2a" formatted="false">Test notification submitted. Check the notification center.</string>
     <string name="mp_a661761b" formatted="false">Play all</string>
     <string name="mp_a6671165" formatted="false">Browse storage</string>
+    <string name="mp_a6719390" formatted="false">Adjust Custom Words</string>
     <string name="mp_a690898d" formatted="false">This signature uses Home Screen notifications</string>
     <string name="mp_a6df3858" formatted="false">Check for updates</string>
     <string name="mp_a6e4cf57" formatted="false">Show, hide, and reorder built-in and plugin modules</string>
@@ -1181,6 +1188,7 @@
     <string name="mp_c2fceea3" formatted="false">Could not play this Blu-ray playlist. Try again or choose another.</string>
     <string name="mp_c303690c" formatted="false">Remove server %1$s</string>
     <string name="mp_c3206229" formatted="false">Enter destination directory</string>
+    <string name="mp_c331d562" formatted="false">System Diagnostics</string>
     <string name="mp_c352e4df" formatted="false">All items</string>
     <string name="mp_c35bc41a" formatted="false">Follow album</string>
     <string name="mp_c366be11" formatted="false">Check server version and updates</string>
@@ -1562,6 +1570,7 @@
     <string name="mp_f4cc5166" formatted="false">Folders only</string>
     <string name="mp_f4cd7ee5" formatted="false">Standard</string>
     <string name="mp_f4eed388" formatted="false">Use default settings</string>
+    <string name="mp_f512ed5b" formatted="false">Batch Actions</string>
     <string name="mp_f526c899" formatted="false">Confirm</string>
     <string name="mp_f54e16b8" formatted="false">Check for updates automatically</string>
     <string name="mp_f567539b" formatted="false">Unknown artist</string>
@@ -1575,6 +1584,7 @@
     <string name="mp_f74efb4f" formatted="false">Widgets</string>
     <string name="mp_f79b3cea" formatted="false">Sites &amp; Rules</string>
     <string name="mp_f7b2a6ee" formatted="false">configured</string>
+    <string name="mp_f7b5e7d1" formatted="false">Test Current Words</string>
     <string name="mp_f7e3297d" formatted="false">Series - SeasonEpisode</string>
     <string name="mp_f7e92045" formatted="false">Match directory rules</string>
     <string name="mp_f80b979f" formatted="false">Show plugin and system messages in the notification tray</string>

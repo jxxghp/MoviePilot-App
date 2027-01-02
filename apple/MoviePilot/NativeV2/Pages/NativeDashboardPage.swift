@@ -445,6 +445,15 @@ struct NativeDashboardPage: View {
       )
     }
     if snapshot.user.isSuperuser {
+      list.append(
+        HubRowItem(
+          id: "native-workspace-words-rules",
+          title: t("词表与识别"),
+          subtitle: t("词表 · 规则验证"),
+          symbol: "text.book.closed",
+          accentSubtitle: false
+        ) { onNavigate?(.diagnostics(.words)) }
+      )
       let membersSubtitle: String = {
         if pendingAuthCount > 0 {
           return formatted("%d 待审批", pendingAuthCount)
@@ -467,24 +476,18 @@ struct NativeDashboardPage: View {
     return list
   }
 
-  /// 6 项排障工具磁贴（收纳于「系统监控与诊断」二级页面顶部）。
+  /// 4 项系统诊断快捷磁贴（收纳于「系统监控与诊断」可编排模块中，4 个一行）。
   private var diagnosticTiles: [DiagnosticTileItem] {
     [
       DiagnosticTileItem(
         id: "native-shortcut-系统检查", title: t("系统检查"),
         summary: t("组件健康与运行状态"), symbol: "checkmark.shield", tool: .health),
       DiagnosticTileItem(
-        id: "native-shortcut-实时日志", title: t("实时日志"),
-        summary: t("结构化查看与级别过滤"), symbol: "terminal", tool: .liveLog),
-      DiagnosticTileItem(
-        id: "native-shortcut-词表", title: t("词表管理"),
-        summary: t("识别词、屏蔽词与规则"), symbol: "character.book.closed", tool: .words),
-      DiagnosticTileItem(
-        id: "native-shortcut-识别与规则", title: t("识别规则"),
-        summary: t("名称识别与规则验证"), symbol: "text.magnifyingglass", tool: .ruleTest),
-      DiagnosticTileItem(
         id: "native-shortcut-网络测试", title: t("网络测试"),
         summary: t("自动测速与连通检测"), symbol: "network", tool: .nettest),
+      DiagnosticTileItem(
+        id: "native-shortcut-实时日志", title: t("实时日志"),
+        summary: t("结构化查看与级别过滤"), symbol: "terminal", tool: .liveLog),
       DiagnosticTileItem(
         id: "native-shortcut-定时服务", title: t("定时服务"),
         summary: t("后台任务与执行状态"), symbol: "clock.arrow.2.circlepath", tool: .scheduler),
@@ -1084,39 +1087,35 @@ struct NativeDashboardPage: View {
 
   // MARK: - 二级「系统监控与诊断」完整工作台
 
-  @ViewBuilder
-  private func systemMonitorContent(
-    resolvedWidth: CGFloat, margin: CGFloat, useTwoColumns: Bool
-  ) -> some View {
-    let toolColumnCount: Int =
-      dynamicTypeSize.isAccessibilitySize ? 2 : (resolvedWidth >= 760 ? 6 : 3)
+  /// 4 个一行的「系统诊断」玻璃磁贴区块，并作为可编排组件参与自定义显隐与排序。
+  private var systemDiagnosticsSection: some View {
+    let toolColumnCount: Int = dynamicTypeSize.isAccessibilitySize ? 2 : 4
     let toolColumns = Array(
       repeating: GridItem(.flexible(), spacing: 10, alignment: .top),
       count: toolColumnCount
     )
-
-    VStack(alignment: .leading, spacing: 10) {
-      sectionTitle(t("常用工具"), detail: "")
+    return VStack(alignment: .leading, spacing: 10) {
+      sectionTitle(t("系统诊断"), detail: "")
 
       LazyVGrid(columns: toolColumns, alignment: .center, spacing: 10) {
         ForEach(diagnosticTiles) { item in
           Button {
             onNavigate?(.diagnostics(item.tool))
           } label: {
-            CinematicPanel(padding: 12, cornerRadius: 18, style: .subtle, showsShadow: false) {
+            CinematicPanel(padding: 10, cornerRadius: 18, style: .subtle, showsShadow: false) {
               VStack(spacing: 8) {
                 Image(systemName: item.symbol)
-                  .font(.system(size: 20, weight: .regular))
+                  .font(.system(size: 22, weight: .regular))
                   .foregroundStyle(.primary.opacity(0.92))
-                  .frame(height: 24)
+                  .frame(height: 26)
                   .accessibilityHidden(true)
                 Text(item.title)
                   .font(.caption.weight(.medium))
-                  .foregroundStyle(.primary.opacity(0.94))
+                  .foregroundStyle(.primary.opacity(0.88))
                   .lineLimit(1)
                   .minimumScaleFactor(0.82)
               }
-              .frame(maxWidth: .infinity, minHeight: 54)
+              .frame(maxWidth: .infinity, minHeight: 62)
             }
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
           }
@@ -1127,8 +1126,18 @@ struct NativeDashboardPage: View {
         }
       }
     }
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("native-dashboard-diagnostics")
+  }
 
+  @ViewBuilder
+  private func systemMonitorContent(
+    resolvedWidth: CGFloat, margin: CGFloat, useTwoColumns: Bool
+  ) -> some View {
     if isInitialLoading {
+      if widgetItems.first(where: { $0.id == "diagnostics" })?.enabled ?? true {
+        systemDiagnosticsSection
+      }
       NativeDashboardSkeletonView(
         containerWidth: resolvedWidth,
         horizontalMargin: margin,
@@ -1150,21 +1159,31 @@ struct NativeDashboardPage: View {
       }
       if !monitorWidgets.isEmpty {
         if useTwoColumns && monitorWidgets.count > 1 {
-          let split = Self.splitBentoColumns(monitorWidgets)
-          HStack(alignment: .top, spacing: 18) {
-            VStack(alignment: .leading, spacing: 18) {
-              ForEach(split.left) { item in
-                dashboardWidgetView(for: item)
-              }
-            }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+          let chunks = Self.groupDashboardBentoChunks(
+            monitorWidgets, fullWidthIDs: ["diagnostics"])
+          ForEach(chunks) { chunk in
+            if chunk.isFullWidth, let only = chunk.items.first {
+              dashboardWidgetView(for: only)
+            } else if chunk.items.count == 1, let only = chunk.items.first {
+              dashboardWidgetView(for: only)
+            } else {
+              let split = Self.splitBentoColumns(chunk.items)
+              HStack(alignment: .top, spacing: 18) {
+                VStack(alignment: .leading, spacing: 18) {
+                  ForEach(split.left) { item in
+                    dashboardWidgetView(for: item)
+                  }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
 
-            VStack(alignment: .leading, spacing: 18) {
-              ForEach(split.right) { item in
-                dashboardWidgetView(for: item)
+                VStack(alignment: .leading, spacing: 18) {
+                  ForEach(split.right) { item in
+                    dashboardWidgetView(for: item)
+                  }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
               }
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
           }
         } else {
           ForEach(monitorWidgets) { item in
@@ -1206,6 +1225,8 @@ struct NativeDashboardPage: View {
       return communityProfile?.hasEarnedMedals == true
     case "statistics":
       return statistics != nil
+    case "diagnostics":
+      return true
     case "storage":
       return storage != nil
     case "recentImports":
@@ -1347,6 +1368,8 @@ struct NativeDashboardPage: View {
       }
     case "statistics":
       if let statistics { librarySummary(statistics) }
+    case "diagnostics":
+      systemDiagnosticsSection
     case "storage":
       if let storage { storageSummary(storage) }
     case "recentImports":
@@ -3314,6 +3337,8 @@ private struct NativeDashboardWidgetConfig: Identifiable, Codable, Equatable, Se
     NativeDashboardWidgetConfig(
       id: "statistics", title: "媒体库统计", symbol: "film.stack", enabled: true),
     NativeDashboardWidgetConfig(
+      id: "diagnostics", title: "系统诊断", symbol: "stethoscope", enabled: true),
+    NativeDashboardWidgetConfig(
       id: "storage", title: "存储空间", symbol: "externaldrive", enabled: true),
     NativeDashboardWidgetConfig(
       id: "downloader", title: "下载器", symbol: "arrow.down.circle", enabled: true),
@@ -3355,6 +3380,12 @@ private struct NativeDashboardWidgetConfig: Identifiable, Codable, Equatable, Se
     for base in defaults where seen.insert(base.id).inserted {
       if base.id == "communityMedals" {
         result.insert(base, at: 0)
+      } else if base.id == "diagnostics" {
+        if let storageIndex = result.firstIndex(where: { $0.id == "storage" }) {
+          result.insert(base, at: storageIndex)
+        } else {
+          result.append(base)
+        }
       } else {
         result.append(base)
       }

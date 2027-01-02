@@ -2122,6 +2122,10 @@ struct Index {
                   }
                 })
               }
+              .transition(
+                TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.BOTTOM))
+                  .animation({ duration: 240, curve: Curve.EaseOut })
+              )
             } else if (this.miniMusic && this.currentRoute() !== 'agent') {
               FloatingMiniMusicBar({
                 request: this.miniMusic,

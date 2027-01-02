@@ -751,12 +751,14 @@ struct NativeChannelAuthorizationPage: View {
         ToolbarItem(placement: .topBarTrailing) {
           HStack(spacing: 14) {
             if !members.isEmpty {
-              Button(isBatchMode ? "完成" : "批量") {
+              Button {
                 isBatchMode.toggle()
                 if !isBatchMode { selectedMemberIDs.removeAll() }
+              } label: {
+                Image(systemName: isBatchMode ? "checkmark" : "checklist")
               }
-              .font(.subheadline.weight(.medium))
-              .tint(.primary)
+              .tint(isBatchMode ? appearance.accentColor : .primary)
+              .accessibilityLabel(isBatchMode ? L10n.text("退出批量管理") : L10n.text("批量管理"))
               .accessibilityIdentifier("native-auth-batch-toggle")
             }
             Button {
@@ -3355,6 +3357,11 @@ struct NativeMediaServersManagePage: View {
       _ = try await session.request(ep, as: JSONValue.self, requiring: .init(category: .admin))
       items = next
       NativePageDataCache.shared.remove("settingsHub|overview.v2", session: session)
+      NativePageDataCache.shared.remove("mediaserver|clients", session: session)
+      NativePageDataCache.shared.removeAll(withPrefix: "mediaDetail|", session: session)
+      NativePageDataCache.shared.removeAll(withPrefix: "mediaserver|", session: session)
+      NativeMediaLibraryStatusStore.shared.clearAll()
+      NotificationCenter.default.post(name: .moviePilotLocalLibrariesDidChange, object: nil)
       feedback = (false, draft == nil ? "已删除媒体服务器。" : "已保存媒体服务器。")
       return true
     } catch {
@@ -5367,6 +5374,8 @@ private struct NativeLocalLibraries: View {
       NativePageDataCache.shared.remove(
         "mediaserver|sync-libraries|\(LocalPlaybackOutbox.server)", session: session)
       if action != nil && action != "refresh" {
+        NativePageDataCache.shared.removeAll(withPrefix: "mediaDetail|", session: session)
+        NativePageDataCache.shared.removeAll(withPrefix: "mediaserver|", session: session)
         NativeMediaLibraryStatusStore.shared.clearAll()
         NotificationCenter.default.post(name: .moviePilotLocalLibrariesDidChange, object: nil)
       }

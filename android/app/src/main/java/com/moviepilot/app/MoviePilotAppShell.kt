@@ -13,13 +13,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -2687,16 +2691,26 @@ fun MoviePilotRootShell(
                         )
                     }
 
-                    // 4. 底部悬浮区域：迷你音乐播控条（PiP 小窗模式下自动隐藏）+ 手机态 4+1 磨砂玻璃胶囊底栏
-                    if (showMiniMusicBar || showBottomNav) {
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                    // 4. 底部悬浮区域：迷你音乐播控条（PiP 小窗模式下自动隐藏）+ 手机态 4+1 磨砂玻璃胶囊底栏（无延迟平滑显隐）
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        AnimatedVisibility(
+                            visible = showMiniMusicBar && bgAudioRequest != null,
+                            enter = fadeIn(tween(180)) + slideInVertically(
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
+                                initialOffsetY = { it / 2 },
+                            ),
+                            exit = fadeOut(tween(130)) + slideOutVertically(
+                                animationSpec = tween(150),
+                                targetOffsetY = { it / 2 },
+                            ),
                         ) {
-                            if (showMiniMusicBar) {
-                                bgAudioRequest?.let { req ->
+                            bgAudioRequest?.let { req ->
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     FloatingMiniMusicBar(
                                         request = req,
                                         isPlaying = bgAudioPlaying,
@@ -2719,9 +2733,20 @@ fun MoviePilotRootShell(
                                     if (showBottomNav) Spacer(Modifier.height(2.dp))
                                 }
                             }
+                        }
 
-                            if (showBottomNav) {
-                                val authed = authSession!!
+                        AnimatedVisibility(
+                            visible = showBottomNav,
+                            enter = fadeIn(tween(200)) + slideInVertically(
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
+                                initialOffsetY = { it / 2 },
+                            ),
+                            exit = fadeOut(tween(140)) + slideOutVertically(
+                                animationSpec = tween(160),
+                                targetOffsetY = { it / 2 },
+                            ),
+                        ) {
+                            authSession?.let { authed ->
                                 MoviePilotBottomNavigationBar(
                                     selectedTab = selectedTab,
                                     navigation = navigation,

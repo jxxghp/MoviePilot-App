@@ -11,10 +11,10 @@ import {
   HarmonyEntityLogo,
   HarmonyFormDivider,
   HarmonyFormSearchBar,
+  HarmonyPageHeader,
   HarmonyPillTabBar,
   HarmonyThemeColors,
   NativeAdaptiveBadge,
-  NativeBackHeader,
   harmonyText,
   mpPrimaryText,
   mpSecondaryText
@@ -36,6 +36,9 @@ export struct HarmonyMembersAndAuthPage {
   onOpenUserManagerSheet: () => void = () => {};
 
   @State private selectedTab: number = 0;
+  @State private authBatchMode: boolean = false;
+  @State private authAddTrigger: number = 0;
+  @State private authBatchTrigger: number = 0;
   @State private loadingUsers: boolean = true;
   @State private usersFailed: boolean = false;
   @State private users: MpUserItem[] = [];
@@ -152,9 +155,26 @@ export struct HarmonyMembersAndAuthPage {
 
   build() {
     Column({ space: 10 }) {
-      NativeBackHeader({
+      HarmonyPageHeader({
+        contentMaxWidth: HarmonyAdaptiveLayout.DASHBOARD_MAX_WIDTH_VP,
         title: this.t('成员与授权'),
-        onBack: () => this.onBack()
+        leadingPrimarySymbol: 'sys.symbol.chevron_backward',
+        leadingPrimaryAccessibility: this.t('返回'),
+        onLeadingPrimaryClick: () => this.onBack(),
+        secondarySymbol: (this.selectedTab === 1 && this.isSuperuser)
+          ? (this.authBatchMode ? 'sys.symbol.checkmark' : 'sys.symbol.list_bullet')
+          : '',
+        secondaryAccessibility: this.authBatchMode ? this.t('退出批量管理') : this.t('批量管理'),
+        onSecondaryClick: () => { this.authBatchTrigger += 1; },
+        primarySymbol: this.isSuperuser ? 'sys.symbol.plus' : '',
+        primaryAccessibility: this.selectedTab === 1 ? this.t('新增渠道授权') : this.t('新增用户'),
+        onPrimaryClick: () => {
+          if (this.selectedTab === 1) {
+            this.authAddTrigger += 1;
+          } else {
+            this.onOpenUserManagerSheet();
+          }
+        }
       })
 
       HarmonyPillTabBar({
@@ -227,6 +247,10 @@ export struct HarmonyMembersAndAuthPage {
         Column() {
           ChannelAuthorizationSheet({
             isSuperuser: this.isSuperuser,
+            embeddedInMembersPage: true,
+            externalAddTrigger: this.authAddTrigger,
+            externalBatchTrigger: this.authBatchTrigger,
+            onBatchModeChange: (active: boolean) => { this.authBatchMode = active; },
             onClose: () => this.onBack()
           })
         }

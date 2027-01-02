@@ -1,6 +1,9 @@
 package com.moviepilot.feature.discover
 
 import android.content.Context
+import android.graphics.RenderEffect as AndroidRenderEffect
+import android.graphics.Shader as AndroidShader
+import android.os.Build
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -120,13 +123,17 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -977,12 +984,22 @@ fun DiscoverScreen(
     var librarySource by remember(librarySourceKey) { mutableStateOf(libraryPreferences.selection(librarySourceKey)) }
     val activeLibrarySource = librarySource.takeIf { it in librarySources }.orEmpty()
     val filteredLibraries = visibleMediaLibraries.filter { activeLibrarySource.isEmpty() || it.server == activeLibrarySource }
-    val heroItems = trending.take(6)
+    // 与 iOS `NativeDiscoverPage` 对齐的 Hero 数据兜底链路：
+    // 优先本周趋势；当趋势为空时自动回退至热门电影(4) + 热门剧集(2) 去重组合，再兜底豆瓣热映与 Top250。
+    val heroItems = remember(trending, movies, tvs, doubanShowing, doubanTop250) {
+        val candidates = when {
+            trending.isNotEmpty() -> trending
+            movies.isNotEmpty() || tvs.isNotEmpty() -> movies.take(4) + tvs.take(2)
+            doubanShowing.isNotEmpty() -> doubanShowing
+            else -> doubanTop250
+        }
+        candidates.distinctBy { it.resolvedId }.take(6)
+    }
     val pagerState = rememberPagerState(pageCount = { heroItems.size.coerceAtLeast(1) })
 
     // 1:1 复刻 iOS `NativeDiscoverPage` 滚动物理曲线（全部滚动偏移仅在绘制阶段读取，彻底消除滚动逐像素整页重组）：
-    // 背景固定于滚动层后方，上滚时 0.07x 轻视差 + 6 段软边溶解 + 平滑淡出；
-    // 前景透明 Logo/标题/评分以 1.0x 正常速度随列表上滚，离开首屏后顶部状态栏柔化罩同步浮现。
+    // 背景固定于滚动层后方，上滚时 0.07x 轻视差 + 1.0→1.09 呼吸缩放 + API 31+ 渐进高斯模糊 + 6 段软边溶解 + 平滑淡出；
+    // 左右滑动时背景与前景 1:1 实时跟手平移；前景透明 Logo/影院标题/评分以 1.0x 正常速度随列表上滚。
     val scrollUpPxProvider: () -> Float = {
         if (listState.firstVisibleItemIndex == 0) {
             listState.firstVisibleItemScrollOffset.toFloat().coerceAtLeast(0f)
@@ -1000,6 +1017,18 @@ fun DiscoverScreen(
         }
     }
     val currentHero = heroItems.getOrNull(pagerState.currentPage)
+
+    // 自动轮播（用户拖拽中或 Hero 已滚出视口时自动暂停，保持与 iOS/鸿蒙一致的 5.5s 节奏）
+    LaunchedEffect(heroItems.size, pagerState.isScrollInProgress, isHeroScrolledAway) {
+        if (heroItems.size <= 1 || pagerState.isScrollInProgress || isHeroScrolledAway) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(5_500L)
+            if (!pagerState.isScrollInProgress && !isHeroScrolledAway && heroItems.size > 1) {
+                val nextPage = (pagerState.currentPage + 1) % heroItems.size
+                runCatching { pagerState.animateScrollToPage(nextPage) }
+            }
+        }
+    }
 
     // 按当前可见 Hero 懒加载透明片名 Logo 与多元评分，单次复用 fetchMediaDetail 结果避免重复请求 `/media/{id}`
     LaunchedEffect(currentHero?.resolvedId) {
@@ -1083,38 +1112,71 @@ fun DiscoverScreen(
                             )
                         },
                 ) {
+                    val maxBlurPx = with(density) { 18.dp.toPx() }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .clipToBounds()
                             .graphicsLayer {
+                                val sPx = scrollUpPxProvider()
+                                val easedVal = easedProvider()
                                 val heroScale = MediaDetailHeroMotion.scrollUpScale(
-                                    scrollUpPx = scrollUpPxProvider(),
+                                    scrollUpPx = sPx,
                                     heroHeightPx = heroHeightPx,
                                 )
                                 scaleX = heroScale
                                 scaleY = heroScale
                                 transformOrigin = TransformOrigin(0.5f, 0.38f)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    val blurRadius = easedVal * maxBlurPx
+                                    renderEffect = if (blurRadius >= 0.5f) {
+                                        AndroidRenderEffect.createBlurEffect(
+                                            blurRadius,
+                                            blurRadius,
+                                            AndroidShader.TileMode.CLAMP,
+                                        ).asComposeRenderEffect()
+                                    } else {
+                                        null
+                                    }
+                                }
                             },
                     ) {
-                        Crossfade(
-                            targetState = currentHero.backdropPath ?: currentHero.posterPath,
-                            animationSpec = tween(durationMillis = 320),
-                            label = "discoverHeroBackdrop",
-                        ) { backdropUrl ->
-                            if (!backdropUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = backdropUrl,
-                                    contentDescription = currentHero.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
+                        // 1:1 复刻 iOS `NativeDiscoverHeroBackdropStrip`：
+                        // 仅绘制当前页及左右相邻 1 张背景图，在绘制阶段按连续页偏置实时平移，跟手零延迟。
+                        val activeCenter = pagerState.currentPage
+                        heroItems.forEachIndexed { idx, heroItem ->
+                            if (kotlin.math.abs(idx - activeCenter) <= 1) {
+                                val backdropUrl = heroItem.backdropPath?.takeIf { it.isNotBlank() }
+                                    ?: heroItem.posterPath?.takeIf { it.isNotBlank() }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(Brush.verticalGradient(listOf(Color(0xFF4B3D6B), Color(0xFF2F2342), Color(0xFF241D34)))),
-                                )
+                                        .graphicsLayer {
+                                            val continuousPos = pagerState.currentPage + pagerState.currentPageOffsetFraction
+                                            val delta = idx - continuousPos
+                                            translationX = delta * size.width
+                                            alpha = (1f - kotlin.math.abs(delta).coerceIn(0f, 1f) * 0.14f)
+                                        },
+                                ) {
+                                    if (!backdropUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = backdropUrl,
+                                            contentDescription = heroItem.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        listOf(Color(0xFF4B3D6B), Color(0xFF2F2342), Color(0xFF241D34)),
+                                                    ),
+                                                ),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1214,11 +1276,32 @@ fun DiscoverScreen(
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 if (!logoReady) {
+                                                    val trimmedTitle = item.title.trim()
+                                                    val posterFontSize = when {
+                                                        compactHeight -> 22.sp
+                                                        trimmedTitle.length <= 4 -> 38.sp
+                                                        trimmedTitle.length <= 8 -> 33.sp
+                                                        else -> 27.sp
+                                                    }
                                                     Text(
-                                                        text = item.title,
-                                                        color = if (colors.isDark) Color.White else colors.textPrimary,
-                                                        fontSize = if (compactHeight) 20.sp else 26.sp,
-                                                        fontWeight = FontWeight.ExtraBold,
+                                                        text = trimmedTitle,
+                                                        style = TextStyle(
+                                                            color = if (colors.isDark) Color.White else colors.textPrimary,
+                                                            fontFamily = FontFamily.Serif,
+                                                            fontSize = posterFontSize,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            letterSpacing = if (trimmedTitle.length <= 6) 1.6.sp else 0.5.sp,
+                                                            lineHeight = posterFontSize * 1.15f,
+                                                            shadow = if (colors.isDark) {
+                                                                Shadow(
+                                                                    color = Color.Black.copy(alpha = 0.58f),
+                                                                    offset = Offset(0f, 3f),
+                                                                    blurRadius = 14f,
+                                                                )
+                                                            } else {
+                                                                null
+                                                            },
+                                                        ),
                                                         textAlign = TextAlign.Center,
                                                         maxLines = if (compactHeight) 1 else 2,
                                                         overflow = TextOverflow.Ellipsis,
@@ -1288,25 +1371,26 @@ fun DiscoverScreen(
                                     }
                                 }
 
-                                // 轮播指示圆点
+                                // 轮播胶囊指示器（跟随 pager 连续进度平滑延展）
                                 Row(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
-                                        .padding(bottom = 4.dp),
+                                        .padding(bottom = 6.dp),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    val continuousPage = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                        .coerceIn(0f, (heroItems.size - 1).coerceAtLeast(0).toFloat())
                                     repeat(heroItems.size) { i ->
+                                        val activeFraction = (1f - kotlin.math.abs(continuousPage - i)).coerceIn(0f, 1f)
+                                        val pillWidth = (6f + 12f * activeFraction).dp
+                                        val dotColor = if (colors.isDark) Color.White else colors.textPrimary
                                         Box(
                                             modifier = Modifier
-                                                .size(if (pagerState.currentPage == i) 7.dp else 5.dp)
+                                                .width(pillWidth)
+                                                .height(5.dp)
                                                 .clip(CircleShape)
-                                                .background(
-                                                    if (pagerState.currentPage == i) {
-                                                        if (colors.isDark) Color.White else colors.textPrimary
-                                                    } else {
-                                                        if (colors.isDark) Color.White.copy(alpha = 0.35f) else colors.textMuted.copy(alpha = 0.35f)
-                                                    },
-                                                ),
+                                                .background(dotColor.copy(alpha = 0.30f + 0.65f * activeFraction)),
                                         )
                                     }
                                 }

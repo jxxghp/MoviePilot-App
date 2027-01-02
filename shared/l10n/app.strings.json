@@ -1806,6 +1806,16 @@
       "zh-Hant": "去站點搜資源",
       "en": "Search Site Resources"
     },
+    "去调整识别词": {
+      "zh-Hans": "去调整识别词",
+      "zh-Hant": "去調整識別詞",
+      "en": "Adjust Custom Words"
+    },
+    "去验证": {
+      "zh-Hans": "去验证",
+      "zh-Hant": "去驗證",
+      "en": "Test Now"
+    },
     "发现": {
       "zh-Hans": "发现",
       "zh-Hant": "發現",
@@ -2095,6 +2105,11 @@
       "zh-Hans": "在 Safari 打开通知网页，添加到主屏幕，再从主屏幕打开并输入绑定码。通知由主屏幕网页接收，点击后可返回 App。",
       "zh-Hant": "在 Safari 開啟通知網頁，加入主畫面，再從主畫面開啟並輸入綁定碼。通知由主畫面網頁接收，點擊後可返回 App。",
       "en": "Open the notification page in Safari and add it to the Home Screen. Open it there and enter the pairing code. Tap a notification to return to the App."
+    },
+    "在主界面展示可自由拖拽的智能助手悬浮入口": {
+      "zh-Hans": "在主界面展示可自由拖拽的智能助手悬浮入口",
+      "zh-Hant": "在主介面顯示可自由拖曳的智慧助手懸浮入口",
+      "en": "Show the draggable floating AI assistant entry on main screens"
     },
     "在此继续": {
       "zh-Hans": "在此继续",
@@ -3241,6 +3256,11 @@
       "zh-Hant": "已重新命名為「%@」。",
       "en": "Renamed to “%@”."
     },
+    "带入当前识别词测试": {
+      "zh-Hans": "带入当前识别词测试",
+      "zh-Hant": "帶入當前識別詞測試",
+      "en": "Test Current Words"
+    },
     "常用偏好": {
       "zh-Hans": "常用偏好",
       "zh-Hant": "常用偏好",
@@ -3945,6 +3965,11 @@
       "zh-Hans": "批量智能重命名",
       "zh-Hant": "批次智慧重新命名",
       "en": "Smart batch rename"
+    },
+    "批量管理": {
+      "zh-Hans": "批量管理",
+      "zh-Hant": "批次管理",
+      "en": "Batch Actions"
     },
     "找不到蓝光正片片段 %@.m2ts": {
       "zh-Hans": "找不到蓝光正片片段 %@.m2ts",
@@ -6581,6 +6606,11 @@
       "zh-Hant": "目錄、儲存與刮削",
       "en": "Directories, storage and scraping"
     },
+    "目录与存储": {
+      "zh-Hans": "目录与存储",
+      "zh-Hant": "目錄與儲存",
+      "en": "Directories & Storage"
+    },
     "目录与文件": {
       "zh-Hans": "目录与文件",
       "zh-Hant": "目錄與檔案",
@@ -7025,6 +7055,11 @@
       "zh-Hans": "系统维护",
       "zh-Hant": "系統維護",
       "en": "Maintenance"
+    },
+    "系统诊断": {
+      "zh-Hans": "系统诊断",
+      "zh-Hant": "系統診斷",
+      "en": "System Diagnostics"
     },
     "系统通知": {
       "zh-Hans": "系统通知",
@@ -7611,6 +7646,11 @@
       "zh-Hant": "辨識資料來源",
       "en": "Recognition source"
     },
+    "识别测试": {
+      "zh-Hans": "识别测试",
+      "zh-Hant": "識別測試",
+      "en": "Recognition Test"
+    },
     "识别规则": {
       "zh-Hans": "识别规则",
       "zh-Hant": "識別規則",
@@ -7621,10 +7661,25 @@
       "zh-Hant": "識別詞、屏蔽詞與規則",
       "en": "Identifiers, blocks & rules"
     },
+    "词表 · 规则验证": {
+      "zh-Hans": "词表 · 规则验证",
+      "zh-Hant": "詞表 · 規則驗證",
+      "en": "Words & Rule Test"
+    },
+    "词表与识别": {
+      "zh-Hans": "词表与识别",
+      "zh-Hant": "詞表與識別",
+      "en": "Words & Recognition"
+    },
     "词表管理": {
       "zh-Hans": "词表管理",
       "zh-Hant": "詞表管理",
       "en": "Custom Words"
+    },
+    "词表规则": {
+      "zh-Hans": "词表规则",
+      "zh-Hant": "詞表規則",
+      "en": "Word Rules"
     },
     "语言": {
       "zh-Hans": "语言",
@@ -8285,6 +8340,11 @@
       "zh-Hans": "退出失败，本机登录状态未能安全保存；请重试",
       "zh-Hant": "登出失敗，無法安全儲存本機登入狀態。請再試一次。",
       "en": "Couldn't save the sign-in state. Try signing out again."
+    },
+    "退出批量管理": {
+      "zh-Hans": "退出批量管理",
+      "zh-Hant": "退出批次管理",
+      "en": "Done Batching"
     },
     "退出登录": {
       "zh-Hans": "退出登录",
@@ -9030,16 +9090,6 @@
       "zh-Hans": "默认顺序",
       "zh-Hant": "預設順序",
       "en": "Default order"
-    },
-    "目录与存储": {
-      "zh-Hans": "目录与存储",
-      "zh-Hant": "目錄與儲存",
-      "en": "Directories & Storage"
-    },
-    "在主界面展示可自由拖拽的智能助手悬浮入口": {
-      "zh-Hans": "在主界面展示可自由拖拽的智能助手悬浮入口",
-      "zh-Hant": "在主介面顯示可自由拖曳的智慧助手懸浮入口",
-      "en": "Show the draggable floating AI assistant entry on main screens"
     }
   }
 }

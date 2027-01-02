@@ -42,6 +42,10 @@ export struct ChannelAuthorizationSheet {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @Prop isSuperuser: boolean = false;
+  @Prop embeddedInMembersPage: boolean = false;
+  @Prop @Watch('onExternalAddTrigger') externalAddTrigger: number = 0;
+  @Prop @Watch('onExternalBatchTrigger') externalBatchTrigger: number = 0;
+  onBatchModeChange: (active: boolean) => void = () => {};
   onClose: () => void = () => {};
   onUpdated: (items: MpAuthorizationItem[]) => void = () => {};
 
@@ -82,6 +86,22 @@ export struct ChannelAuthorizationSheet {
     this.disposed = false;
     if (this.isSuperuser) {
       this.reloadSnapshot();
+    }
+  }
+
+  /** 响应外部顶栏加号图标打开新增授权表单。 */
+  private onExternalAddTrigger(): void {
+    if (this.externalAddTrigger > 0 && this.isSuperuser) {
+      this.openCreateMember();
+    }
+  }
+
+  /** 响应外部顶栏图标切换批量审批选择态。 */
+  private onExternalBatchTrigger(): void {
+    if (this.externalBatchTrigger > 0 && this.isSuperuser) {
+      this.batchMode = !this.batchMode;
+      this.selectedIds = [];
+      this.onBatchModeChange(this.batchMode);
     }
   }
 
@@ -338,6 +358,7 @@ export struct ChannelAuthorizationSheet {
           ).then(async () => {
             this.selectedIds = [];
             this.batchMode = false;
+            this.onBatchModeChange(false);
             this.feedbackErr = false;
             this.feedback = `${actionLabel}完成`;
             await this.reloadSnapshot();
@@ -373,31 +394,33 @@ export struct ChannelAuthorizationSheet {
   /** 展示渠道绑定、授权成员与编辑表单。 */
   build() {
     Column({ space: 12 }) {
-      HarmonySheetHeader({
-        title: this.formMode === 'create'
-          ? '直接添加渠道授权'
-          : (this.formMode === 'edit'
-            ? '编辑成员授权'
-            : (!this.isSuperuser ? '渠道授权与绑定' : `渠道授权 (${this.members.length})`)),
-        cancelText: this.formMode.length > 0 ? '返回' : '关闭',
-        actionText: this.formMode.length > 0
-          ? (this.busy ? '保存中' : '保存')
-          : '',
-        actionEnabled: this.formMode.length > 0 ? !this.busy : false,
-        onCancel: () => {
-          if (this.formMode.length > 0) {
-            this.formMode = '';
-            this.feedback = '';
-          } else {
-            this.onClose();
+      if (!this.embeddedInMembersPage || this.formMode.length > 0) {
+        HarmonySheetHeader({
+          title: this.formMode === 'create'
+            ? '直接添加渠道授权'
+            : (this.formMode === 'edit'
+              ? '编辑成员授权'
+              : (!this.isSuperuser ? '渠道授权与绑定' : `渠道授权 (${this.members.length})`)),
+          cancelText: this.formMode.length > 0 ? '返回' : '关闭',
+          actionText: this.formMode.length > 0
+            ? (this.busy ? '保存中' : '保存')
+            : '',
+          actionEnabled: this.formMode.length > 0 ? !this.busy : false,
+          onCancel: () => {
+            if (this.formMode.length > 0) {
+              this.formMode = '';
+              this.feedback = '';
+            } else {
+              this.onClose();
+            }
+          },
+          onAction: () => {
+            if (this.formMode.length > 0) {
+              this.submitMemberForm();
+            }
           }
-        },
-        onAction: () => {
-          if (this.formMode.length > 0) {
-            this.submitMemberForm();
-          }
-        }
-      })
+        })
+      }
 
       if (this.feedback.length > 0) {
         Text(this.feedback)
@@ -495,19 +518,22 @@ export struct ChannelAuthorizationSheet {
   /** 展示成员状态、可操作权限与审批按钮。 */
   @Builder
   private buildMembersSection() {
-    Row({ space: 8 }) {
-      Button('+ 直接授权')
-        .layoutWeight(1).height(36).borderRadius(18).fontSize(12).fontWeight(FontWeight.Medium)
-        .backgroundColor(this.accentHex).fontColor(Color.White)
-        .onClick(() => { this.openCreateMember(); })
-      Button(this.batchMode ? `退出批量 (${this.selectedIds.length})` : '批量管理')
-        .layoutWeight(1).height(36).borderRadius(18).fontSize(12).fontWeight(FontWeight.Medium)
-        .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).fontColor(mpPrimaryText(this.isDark))
-        .onClick(() => {
-          this.batchMode = !this.batchMode;
-          this.selectedIds = [];
-        })
-    }.width('100%')
+    if (!this.embeddedInMembersPage) {
+      Row({ space: 8 }) {
+        Button('+ 直接授权')
+          .layoutWeight(1).height(36).borderRadius(18).fontSize(12).fontWeight(FontWeight.Medium)
+          .backgroundColor(this.accentHex).fontColor(Color.White)
+          .onClick(() => { this.openCreateMember(); })
+        Button(this.batchMode ? `退出批量 (${this.selectedIds.length})` : '批量管理')
+          .layoutWeight(1).height(36).borderRadius(18).fontSize(12).fontWeight(FontWeight.Medium)
+          .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).fontColor(mpPrimaryText(this.isDark))
+          .onClick(() => {
+            this.batchMode = !this.batchMode;
+            this.selectedIds = [];
+            this.onBatchModeChange(this.batchMode);
+          })
+      }.width('100%')
+    }
 
     HarmonySegmentedSwitch({
       options: ['待审批', '已授权', '已停用', '全部'],

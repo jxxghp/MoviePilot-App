@@ -1075,6 +1075,15 @@ fun DashboardScreen(
                         add(MineOperationRowEntry("workflows", strings.text("工作流"), strings.text("节点自动化"), Icons.Outlined.Hub, onOpenWorkflows))
                     }
                     if (isAdmin) {
+                        add(
+                            MineOperationRowEntry(
+                                id = "words_rules",
+                                title = strings.text("词表与识别"),
+                                subtitle = strings.text("词表 · 规则验证"),
+                                icon = Icons.Outlined.Book,
+                                onClick = { onOpenDiagnosticTab("词表") },
+                            ),
+                        )
                         val membersSub = when {
                             pendingAuthCount > 0 -> strings.text("%d 待审批", pendingAuthCount)
                             usersCount > 0 -> strings.text("%d 位成员", usersCount)
@@ -1321,15 +1330,51 @@ fun DashboardScreen(
             } else {
                 val diagTools = listOf(
                     SystemDiagToolTile(strings.text("系统检查"), Icons.Outlined.Shield) { onOpenDiagnosticTab("健康检查") },
-                    SystemDiagToolTile(strings.text("实时日志"), Icons.Outlined.Terminal) { onOpenDiagnosticTab("实时日志") },
-                    SystemDiagToolTile(strings.text("词表管理"), Icons.Outlined.Book) { onOpenDiagnosticTab("词表") },
-                    SystemDiagToolTile(strings.text("识别规则"), Icons.Outlined.Search) { onOpenDiagnosticTab("名称识别") },
                     SystemDiagToolTile(strings.text("网络测试"), Icons.Outlined.Language) { onOpenDiagnosticTab("网络测试") },
+                    SystemDiagToolTile(strings.text("实时日志"), Icons.Outlined.Terminal) { onOpenDiagnosticTab("实时日志") },
                     SystemDiagToolTile(strings.text("定时服务"), Icons.Outlined.Schedule) { onOpenDiagnosticTab("定时服务") },
                 )
-                val toolCols = if (effectiveWidth >= 820) 6 else 3
                 val monitorModules = enabledModules.filterNot {
-                    it.id == "media_stats" || it.id == "trend" || it.id == "recent" || it.id == "recent_imports" || it.pluginMeta != null
+                    it.id == "community" || it.id == "media_stats" || it.id == "trend" || it.id == "recent" || it.id == "recent_imports" || it.pluginMeta != null
+                }
+
+                @Composable
+                fun RenderSystemDiagnosticsSection() {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        NativeSectionHeader(title = strings.text("系统诊断"))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            diagTools.forEach { tool ->
+                                CinematicPanel(
+                                    padding = 10.dp,
+                                    showsShadow = false,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .clickable(onClick = tool.onClick),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                                    ) {
+                                        Icon(tool.icon, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(22.dp))
+                                        Text(
+                                            text = tool.title,
+                                            color = colors.textPrimary.copy(alpha = 0.9f),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 LazyColumn(
@@ -1343,51 +1388,7 @@ fun DashboardScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    // 1. 常用工具（6 宫格：手机 3×2 / 平板 6×1）
-                    item(key = "sys_diag_tools") {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            NativeSectionHeader(title = strings.text("常用工具"))
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                diagTools.chunked(toolCols).forEach { rowItems ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        rowItems.forEach { tool ->
-                                            CinematicPanel(
-                                                padding = 12.dp,
-                                                showsShadow = false,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(20.dp))
-                                                    .clickable(onClick = tool.onClick),
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-                                                ) {
-                                                    Icon(tool.icon, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(22.dp))
-                                                    Text(
-                                                        text = tool.title,
-                                                        color = colors.textPrimary,
-                                                        fontSize = 12.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        textAlign = TextAlign.Center,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        repeat(toolCols - rowItems.size) { Spacer(Modifier.weight(1f)) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 2. 可编排主机监控仪表盘
+                    // 可编排系统诊断与主机监控模块
                     var idx = 0
                     while (idx < monitorModules.size) {
                         val mod = monitorModules[idx]
@@ -1410,6 +1411,12 @@ fun DashboardScreen(
                         }
 
                         when (mod.id) {
+                            "diagnostics" -> {
+                                item(key = "dash_diagnostics") {
+                                    RenderSystemDiagnosticsSection()
+                                }
+                            }
+
                             "storage", "downloader", "cpu", "memory", "trend" -> {
                                 val singleId = mod.id
                                 item(key = "dash_$singleId") {
@@ -1513,7 +1520,7 @@ fun DashboardScreen(
                 if (isMinePluginEditor) {
                     mod.pluginMeta != null
                 } else {
-                    mod.id != "media_stats" && mod.id != "trend" && mod.id != "recent" &&
+                    mod.id != "community" && mod.id != "media_stats" && mod.id != "trend" && mod.id != "recent" &&
                         mod.id != "recent_imports" && mod.pluginMeta == null
                 }
             }
@@ -2471,19 +2478,23 @@ fun ShortcutsDiagnosticsScreen(
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
 
+    val strings = rememberMoviePilotStrings()
     val validTools = remember { listOf("健康检查", "名称识别", "网络测试", "实时日志", "定时服务", "词表") }
     val normalizedInitialTool = remember(initialTab) {
         when (initialTab) {
             "系统检查", "健康检查" -> "健康检查"
-            "词表管理", "词表" -> "词表"
+            "词表管理", "词表", "词表与识别" -> "词表"
+            "识别规则", "识别与规则", "识别测试", "名称识别" -> "名称识别"
             else -> if (initialTab in validTools) initialTab else "健康检查"
         }
     }
-    val activeTool = normalizedInitialTool
-    val displayTitle = when (activeTool) {
-        "健康检查" -> "系统检查"
-        "词表" -> "词表管理"
-        else -> activeTool
+    val isWordsAndRecognitionWorkspace = normalizedInitialTool == "词表" || normalizedInitialTool == "名称识别"
+    var activeTool by remember(normalizedInitialTool) { mutableStateOf(normalizedInitialTool) }
+    val displayTitle = when {
+        isWordsAndRecognitionWorkspace -> strings.text("词表与识别")
+        activeTool == "健康检查" -> strings.text("系统检查")
+        activeTool == "词表" -> strings.text("词表管理")
+        else -> strings.text(activeTool)
     }
     var services by remember { mutableStateOf<List<ScheduledServiceDto>>(emptyList()) }
     var isLoadingServices by remember { mutableStateOf(false) }
@@ -2517,8 +2528,10 @@ fun ShortcutsDiagnosticsScreen(
     val netResults = remember { mutableStateMapOf<String, NetTestResultDto>() }
 
     var activeWordTab by remember { mutableStateOf("识别词") }
+    val wordDrafts = remember { mutableStateMapOf<String, String>() }
     var wordEditorText by remember { mutableStateOf("") }
     var isLoadingWords by remember { mutableStateOf(false) }
+    var guideExpanded by remember { mutableStateOf(false) }
     var saveMsg by remember { mutableStateOf<String?>(null) }
 
     val wordMetas = remember {
@@ -2691,10 +2704,18 @@ fun ShortcutsDiagnosticsScreen(
     }
     LaunchedEffect(activeWordTab, activeTool) {
         if (activeTool == "词表") {
-            isLoadingWords = true
-            val list = repository.fetchCustomWordList(currentWordMeta.key)
-            wordEditorText = list.joinToString("\n")
-            isLoadingWords = false
+            val cached = wordDrafts[activeWordTab]
+            if (cached != null) {
+                wordEditorText = cached
+                isLoadingWords = false
+            } else {
+                isLoadingWords = true
+                val list = repository.fetchCustomWordList(currentWordMeta.key)
+                val joined = list.joinToString("\n")
+                wordDrafts[activeWordTab] = joined
+                wordEditorText = joined
+                isLoadingWords = false
+            }
         }
     }
 
@@ -2765,6 +2786,22 @@ fun ShortcutsDiagnosticsScreen(
                     }
                 }
             }
+            "名称识别" -> if (recognizeTitle.isNotBlank() || recognizeSubtitle.isNotBlank() || recognizeResult != null || recognizeError != null) {
+                {
+                    ExpressiveHeaderActionButton(
+                        icon = Icons.Rounded.Refresh,
+                        contentDescription = strings.text("清空"),
+                        onClick = {
+                            recognizeTitle = ""
+                            recognizeSubtitle = ""
+                            recognizeResult = null
+                            recognizeError = null
+                        },
+                    )
+                }
+            } else {
+                null
+            }
             "实时日志" -> null
             "网络测试" -> {
                 {
@@ -2796,22 +2833,36 @@ fun ShortcutsDiagnosticsScreen(
             }
             else -> null
         },
-        headerExtra = if (activeTool == "词表") {
-            {
-                val wIdx = wordTabLabels.indexOf(activeWordTab).coerceAtLeast(0)
-                ExpressivePillTabRow(
-                    tabs = wordTabLabels,
-                    selectedIndex = wIdx,
-                    onSelect = { idx ->
-                        activeWordTab = wordTabLabels[idx]
-                        saveMsg = null
-                    },
-                    scrollable = true,
-                    onTintedHeader = true,
-                )
+        headerExtra = when {
+            isWordsAndRecognitionWorkspace -> {
+                {
+                    ExpressivePillTabRow(
+                        tabs = listOf(strings.text("词表规则"), strings.text("识别测试")),
+                        selectedIndex = if (activeTool == "名称识别") 1 else 0,
+                        onSelect = { idx ->
+                            activeTool = if (idx == 1) "名称识别" else "词表"
+                            saveMsg = null
+                        },
+                        onTintedHeader = true,
+                    )
+                }
             }
-        } else {
-            null
+            activeTool == "词表" -> {
+                {
+                    val wIdx = wordTabLabels.indexOf(activeWordTab).coerceAtLeast(0)
+                    ExpressivePillTabRow(
+                        tabs = wordTabLabels,
+                        selectedIndex = wIdx,
+                        onSelect = { idx ->
+                            activeWordTab = wordTabLabels[idx]
+                            saveMsg = null
+                        },
+                        scrollable = true,
+                        onTintedHeader = true,
+                    )
+                }
+            }
+            else -> null
         },
     ) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
@@ -2912,6 +2963,23 @@ fun ShortcutsDiagnosticsScreen(
             ) {
                 when (activeTool) {
                     "词表" -> {
+                        if (isWordsAndRecognitionWorkspace) {
+                            item(key = "word_category_chips") {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(wordTabLabels) { tabLabel ->
+                                        NativeAdaptivePill(
+                                            title = tabLabel,
+                                            selected = activeWordTab == tabLabel,
+                                            onClick = {
+                                                activeWordTab = tabLabel
+                                                guideExpanded = false
+                                                saveMsg = null
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (isLoadingWords && wordEditorText.isEmpty()) {
                             item(key = "word_skeleton_$activeWordTab") {
                                 NativeCardListSkeleton(
@@ -2932,8 +3000,21 @@ fun ShortcutsDiagnosticsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(currentWordMeta.title, color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                    NativeAdaptiveBadge("$lineCount 条", tint = colors.info)
+                                    Text(currentWordMeta.title, color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        NativeAdaptiveBadge("$lineCount 条", tint = colors.info)
+                                        if (isWordsAndRecognitionWorkspace) {
+                                            NativeAdaptivePill(
+                                                title = strings.text("去验证"),
+                                                selected = false,
+                                                icon = Icons.Rounded.Search,
+                                                onClick = {
+                                                    saveMsg = null
+                                                    activeTool = "名称识别"
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
                                 Text(
                                     currentWordMeta.description,
@@ -2945,7 +3026,10 @@ fun ShortcutsDiagnosticsScreen(
                                 NativeFormMultilineRow(
                                     label = "规则内容",
                                     value = wordEditorText,
-                                    onValueChange = { wordEditorText = it },
+                                    onValueChange = {
+                                        wordEditorText = it
+                                        wordDrafts[activeWordTab] = it
+                                    },
                                     placeholder = currentWordMeta.placeholder,
                                     minLines = 6,
                                     maxLines = 14,
@@ -2954,28 +3038,48 @@ fun ShortcutsDiagnosticsScreen(
                             }
                         }
                         item(key = "word_guide_$activeWordTab") {
-                            CinematicPanel(padding = 16.dp) {
+                            CinematicPanel(
+                                padding = 14.dp,
+                                showsShadow = false,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { guideExpanded = !guideExpanded },
+                            ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("ⓘ ${currentWordMeta.guideTitle}", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(colors.chipFill)
-                                            .padding(12.dp),
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
+                                        Text("ⓘ ${currentWordMeta.guideTitle}", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                                         Text(
-                                            text = currentWordMeta.guideExamples.joinToString("\n"),
-                                            color = colors.textPrimary,
+                                            text = if (guideExpanded) strings.text("收起") else strings.text("展开"),
+                                            color = colors.accent,
                                             fontSize = 12.sp,
-                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Medium,
                                         )
                                     }
-                                    Text(
-                                        currentWordMeta.guideNote,
-                                        color = colors.textSecondary,
-                                        fontSize = 12.sp,
-                                    )
+                                    if (guideExpanded) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(colors.chipFill)
+                                                .padding(12.dp),
+                                        ) {
+                                            Text(
+                                                text = currentWordMeta.guideExamples.joinToString("\n"),
+                                                color = colors.textPrimary,
+                                                fontSize = 12.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                            )
+                                        }
+                                        Text(
+                                            currentWordMeta.guideNote,
+                                            color = colors.textSecondary,
+                                            fontSize = 12.sp,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -3298,6 +3402,30 @@ fun ShortcutsDiagnosticsScreen(
                                                 )
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                        if (isWordsAndRecognitionWorkspace && (recognizeError != null || recognizeResult != null)) {
+                            item(key = "recognize_goto_words") {
+                                CinematicPanel(
+                                    padding = 13.dp,
+                                    showsShadow = false,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            activeWordTab = "识别词"
+                                            activeTool = "词表"
+                                        },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Tune, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                                        Text(strings.text("去调整识别词"), color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }

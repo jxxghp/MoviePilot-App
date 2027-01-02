@@ -4,6 +4,7 @@ import {
   MoviePilotRepository,
   NativeHuksStore,
   MpMediaItem,
+  MpMediaDetailBundle,
   MpExploreFilterOptions,
   mediaServerUnplayedEpisodeCount,
   mediaServerShowsWatchedBadge,
@@ -667,7 +668,9 @@ export struct HarmonyDiscoverPage {
   @State private scrollOffsetY: number = 0;
   @State private heroItems: MpMediaItem[] = [];
   @State private heroRatings: Record<string, MpMediaRatingBadge[]> = {};
-  private activeHeroIndex: number = 0;
+  @State private heroLogos: Record<string, string> = {};
+  @State private activeHeroIndex: number = 0;
+  @State private heroSwipeOffsetVp: number = 0;
   private enrichedHeroIds: Set<string> = new Set<string>();
   private heroRatingTimerId: number = -1;
   @State private trendingItems: MpMediaItem[] = [];
@@ -839,9 +842,13 @@ export struct HarmonyDiscoverPage {
       ]);
       if (discovery !== this.discoveryRevision) { return; }
       this.trendingItems = res[0].slice(0, 14);
-      this.heroItems = res[0].slice(0, 6);
       this.popularMovies = res[1].slice(0, 14);
       this.popularTvs = res[2].slice(0, 14);
+      this.heroItems = this.buildDiscoverHeroItems(res[0], this.popularMovies, this.popularTvs, this.doubanShowing);
+      if (this.activeHeroIndex >= this.heroItems.length) {
+        this.activeHeroIndex = 0;
+        this.heroSwipeOffsetVp = 0;
+      }
       this.musicAlbums = res[3].slice(0, 14);
       this.extraRecommendSources = res[4];
       this.hasLoadedRecommendSources = true;
@@ -876,23 +883,69 @@ export struct HarmonyDiscoverPage {
     }, 250);
   }
 
-  /** 按需为单张 Hero 幻灯片补全多源评分，避免冷启动对全部 6 张幻灯片齐发 18 路评分请求。 */
+  /** 与 iOS/Android 对齐的 Hero 兜底链路：趋势为空时依次回退热门电影(4)+剧集(2)去重与豆瓣热映。 */
+  private buildDiscoverHeroItems(
+    trending: MpMediaItem[],
+    movies: MpMediaItem[],
+    tvs: MpMediaItem[],
+    showing: MpMediaItem[]
+  ): MpMediaItem[] {
+    let candidates: MpMediaItem[] = trending;
+    if (candidates.length === 0) {
+      candidates = movies.slice(0, 4).concat(tvs.slice(0, 2));
+    }
+    if (candidates.length === 0) {
+      candidates = showing;
+    }
+    const deduped: MpMediaItem[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < candidates.length && deduped.length < 6; i++) {
+      const item = candidates[i];
+      const key = item.id || `${item.source}:${item.mediaId || item.title}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        deduped.push(item);
+      }
+    }
+    return deduped;
+  }
+
+  /** 按需为单张 Hero 幻灯片同时补全透明片名 Logo 与多源评分，避免冷启动齐发请求。 */
   private enrichHeroRatingAt(index: number, expectedRevision: number = this.discoveryRevision): void {
     if (index < 0 || index >= this.heroItems.length) { return; }
     const h = this.heroItems[index];
-    if (!h || !h.id || this.enrichedHeroIds.has(h.id) || this.heroRatings[h.id]) { return; }
+    if (!h || !h.id || this.enrichedHeroIds.has(h.id)) { return; }
     this.enrichedHeroIds.add(h.id);
     const repo = MoviePilotRepository.shared();
-    repo.fetchMultiSourceRatings(h).then((badges: MpMediaRatingBadge[]) => {
+    const needLogo = h.logoUrl.length === 0 && !(this.heroLogos[h.id] && this.heroLogos[h.id].length > 0);
+    const detailTask: Promise<MpMediaItem | null> = needLogo
+      ? repo.fetchMediaDetailBundle(h).then((bundle: MpMediaDetailBundle | null): MpMediaItem | null => bundle ? bundle.item : null).catch((): null => null)
+      : Promise.resolve<MpMediaItem | null>(null);
+    detailTask.then((detail: MpMediaItem | null) => {
       if (expectedRevision !== this.discoveryRevision) { return; }
-      if (badges.length > 0) {
-        const nextMap: Record<string, MpMediaRatingBadge[]> = {};
-        const keys = Object.keys(this.heroRatings);
-        for (let k = 0; k < keys.length; k++) {
-          nextMap[keys[k]] = this.heroRatings[keys[k]];
+      const resolvedLogo = detail && detail.logoUrl.length > 0 ? detail.logoUrl : h.logoUrl;
+      if (resolvedLogo.length > 0) {
+        const nextLogos: Record<string, string> = {};
+        const logoKeys = Object.keys(this.heroLogos);
+        for (let i = 0; i < logoKeys.length; i++) {
+          nextLogos[logoKeys[i]] = this.heroLogos[logoKeys[i]];
         }
-        nextMap[h.id] = badges;
-        this.heroRatings = nextMap;
+        nextLogos[h.id] = resolvedLogo;
+        this.heroLogos = nextLogos;
+      }
+      if (!this.heroRatings[h.id]) {
+        repo.fetchMultiSourceRatings(detail ?? h).then((badges: MpMediaRatingBadge[]) => {
+          if (expectedRevision !== this.discoveryRevision) { return; }
+          if (badges.length > 0) {
+            const nextMap: Record<string, MpMediaRatingBadge[]> = {};
+            const keys = Object.keys(this.heroRatings);
+            for (let k = 0; k < keys.length; k++) {
+              nextMap[keys[k]] = this.heroRatings[keys[k]];
+            }
+            nextMap[h.id] = badges;
+            this.heroRatings = nextMap;
+          }
+        }).catch(() => {});
       }
     }).catch(() => {});
   }
@@ -911,6 +964,15 @@ export struct HarmonyDiscoverPage {
       tasks.push(
         repo.fetchDoubanShowing(1).then((items: MpMediaItem[]): void => {
           this.doubanShowing = items.slice(0, 14);
+          if (this.heroItems.length === 0 && this.doubanShowing.length > 0) {
+            this.heroItems = this.buildDiscoverHeroItems(
+              this.trendingItems,
+              this.popularMovies,
+              this.popularTvs,
+              this.doubanShowing
+            );
+            this.scheduleCurrentHeroRatingEnrichment(this.discoveryRevision);
+          }
         }).catch((): void => {})
       );
     }
@@ -1060,6 +1122,35 @@ export struct HarmonyDiscoverPage {
 
   private heroHeightVp(): number {
     return HarmonyAdaptiveLayout.discoverHeroHeightVp(this.windowWidthVp, this.windowHeightVp);
+  }
+
+  /** 当前有效内容宽度，用于计算跟手背景条的水平位移。 */
+  private effectiveHeroWidthVp(): number {
+    return Math.max(
+      280,
+      HarmonyAdaptiveLayout.contentWidthVp(
+        this.windowWidthVp,
+        0,
+        0,
+        HarmonyAdaptiveLayout.shouldUseSideNavRail(this.windowWidthVp, this.windowHeightVp)
+      )
+    );
+  }
+
+  /** 与 iOS/Android 同步的上滚 smoothstep 缓动进度（0→1）。 */
+  private heroScrollEased(): number {
+    const heroH = Math.max(1, this.heroHeightVp());
+    const p = Math.min(1, Math.max(0, this.scrollOffsetY / (heroH * 0.62)));
+    return p * p * (3 - 2 * p);
+  }
+
+  /** 环形轮播下计算某张背景图相对当前中心页的最近步距（支持首尾循环跟手）。 */
+  private heroSlideDelta(idx: number): number {
+    const n = this.heroItems.length;
+    let delta = idx - this.activeHeroIndex;
+    if (n > 2 && delta > n / 2) { delta -= n; }
+    if (n > 2 && delta < -n / 2) { delta += n; }
+    return delta;
   }
 
   private categoriesColumnsTemplate(): string {
@@ -1851,82 +1942,132 @@ export struct HarmonyDiscoverPage {
     }
   }
 
+  @Builder
+  private cinemaHeroBackdropLayer() {
+    if (this.heroItems.length > 0 && this.scrollOffsetY < this.heroHeightVp() * 0.85) {
+      Stack({ alignContent: Alignment.Top }) {
+        // 1:1 复刻 iOS `NativeDiscoverHeroBackdropStrip`：
+        // 仅挂载当前页及左右相邻 1 张背景，横滑跟手 1:1 平移，上滚 0.07x 视差 + 1.0→1.09 呼吸缩放 + 渐进模糊 + 平滑溶解。
+        Stack() {
+          ForEach(this.heroItems, (hero: MpMediaItem, idx: number) => {
+            if (Math.abs(this.heroSlideDelta(idx)) <= 1) {
+              Stack() {
+                if ((hero.backdropUrl.length > 0 ? hero.backdropUrl : hero.posterUrl).length > 0) {
+                  MpRemoteImage({
+                    src: hero.backdropUrl.length > 0 ? hero.backdropUrl : hero.posterUrl,
+                    imgWidth: '100%',
+                    imgHeight: Math.round(this.heroHeightVp() * 1.08),
+                    maxDecodePx: 1280,
+                    placeholderColor: HarmonyThemeColors.card(this.isDark, this.paletteId)
+                  })
+                } else {
+                  Column()
+                    .width('100%')
+                    .height(Math.round(this.heroHeightVp() * 1.08))
+                    .linearGradient({
+                      angle: 180,
+                      colors: [['#4B3D6B', 0], ['#2F2342', 0.55], ['#241D34', 1]]
+                    })
+                }
+              }
+              .width('100%')
+              .height('100%')
+              .translate({
+                x: this.heroSlideDelta(idx) * this.effectiveHeroWidthVp() + this.heroSwipeOffsetVp
+              })
+            }
+          }, (hero: MpMediaItem) => `bg_${hero.id}`)
+        }
+        .width('100%')
+        .height(Math.round(this.heroHeightVp() * 1.08))
+        .clip(true)
+        .scale({
+          x: HarmonyHeroMotion.scrollUpScale(this.scrollOffsetY, this.heroHeightVp()),
+          y: HarmonyHeroMotion.scrollUpScale(this.scrollOffsetY, this.heroHeightVp()),
+          centerX: '50%',
+          centerY: '38%'
+        })
+        .blur(Math.round(this.heroScrollEased() * 18))
+
+        // 顶部状态栏保护暗角（避免亮背景吞噬状态栏图标）
+        Column()
+          .width('100%')
+          .height(96)
+          .linearGradient({
+            angle: 180,
+            colors: this.isDark
+              ? [['#70000000', 0], ['#2E000000', 0.58], ['#00000000', 1]]
+              : [['#4D000000', 0], ['#1F000000', 0.58], ['#00000000', 1]]
+          })
+
+        // 底部多段平滑融底至画布色
+        Column()
+          .width('100%')
+          .height(Math.round(this.heroHeightVp() * 1.08))
+          .linearGradient({
+            angle: 180,
+            colors: this.isDark
+              ? [
+                ['#00000000', 0],
+                ['#00000000', 0.36],
+                [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(true, this.paletteId), '73'), 0.64],
+                [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(true, this.paletteId), 'DB'), 0.86],
+                [HarmonyThemeColors.canvas(true, this.paletteId), 1]
+              ]
+              : [
+                ['#00000000', 0],
+                [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(false, this.paletteId), '00'), 0.34],
+                [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(false, this.paletteId), '99'), 0.60],
+                [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(false, this.paletteId), 'EB'), 0.82],
+                [HarmonyThemeColors.canvas(false, this.paletteId), 1]
+              ]
+          })
+      }
+      .width('100%')
+      .height(Math.round(this.heroHeightVp() * 1.08))
+      .translate({ y: -Math.min(this.scrollOffsetY, this.heroHeightVp()) * 0.07 })
+      .opacity(Math.max(0, 1 - this.heroScrollEased() * 0.94))
+      .hitTestBehavior(HitTestMode.None)
+    }
+  }
+
   build() {
     Stack({ alignContent: Alignment.Top }) {
+      // 1. 底层固定影院级沉浸 Hero 背景（与滚动正文分离）
+      this.cinemaHeroBackdropLayer()
+
+      // 2. 前景滚动内容层（支持系统下拉刷新）
       Refresh({ refreshing: $$this.refreshing }) {
       Scroll(this.scroller) {
         Column({ space: this.isShortLandscape() ? 16 : 22 }) {
           if (this.loading && this.heroItems.length === 0) {
             HarmonyDiscoverSkeleton()
           } else {
-            // 1. 顶部响应式 Hero 轮播（矮横屏自动收紧高度以露出首行海报架）
+            // 1. 前景透明主视觉轮播（文字/Logo 随列表 1.0x 正常上滚，底层背景以 0.07x 视差溶解）
             if (this.heroItems.length > 0) {
               Swiper() {
                 ForEach(this.heroItems, (hero: MpMediaItem) => {
                   Stack({ alignContent: Alignment.Bottom }) {
-                    Stack() {
-                      if (hero.backdropUrl.length > 0) {
-                        MpRemoteImage({
-                          src: hero.backdropUrl,
-                          imgWidth: '100%',
-                          imgHeight: this.heroHeightVp(),
-                          maxDecodePx: 1280,
-                          placeholderColor: HarmonyThemeColors.card(this.isDark)
-                        })
-                      } else {
-                        Column()
-                          .width('100%')
-                          .height(this.heroHeightVp())
-                          .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId))
-                      }
-                    }
-                    .width('100%')
-                    .height(this.heroHeightVp())
-                    .scale({
-                      x: HarmonyHeroMotion.scrollUpScale(this.scrollOffsetY, this.heroHeightVp()),
-                      y: HarmonyHeroMotion.scrollUpScale(this.scrollOffsetY, this.heroHeightVp()),
-                      centerX: '50%',
-                      centerY: '38%'
-                    })
-
-                    Column()
-                      .width('100%')
-                      .height(this.heroHeightVp())
-                      .linearGradient({
-                        angle: 180,
-                        colors: this.isDark
-                          ? [
-                            ['#40000000', 0],
-                            ['#10000000', 0.36],
-                            [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(true, this.paletteId), 'CC'), 0.80],
-                            [HarmonyThemeColors.canvas(true, this.paletteId), 1]
-                          ]
-                          : [
-                            ['#18000000', 0],
-                            [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(false, this.paletteId), '00'), 0.34],
-                            [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(false, this.paletteId), '99'), 0.58],
-                            [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(false, this.paletteId), 'EB'), 0.80],
-                            [HarmonyThemeColors.canvas(false, this.paletteId), 1]
-                          ]
-                      })
-
                     Column({ space: this.isShortLandscape() ? 4 : 8 }) {
-                      if (hero.logoUrl.length > 0) {
+                      if ((this.heroLogos[hero.id] ?? hero.logoUrl).length > 0) {
                         MpRemoteImage({
-                          src: hero.logoUrl,
-                          imgWidth: this.isShortLandscape() ? 164 : 224,
+                          src: this.heroLogos[hero.id] ?? hero.logoUrl,
+                          imgWidth: this.isShortLandscape() ? 164 : 236,
                           imgHeight: this.isShortLandscape() ? 46 : 74,
                           fit: ImageFit.Contain,
                           placeholderColor: Color.Transparent
                         })
                           .shadow(this.isDark ? undefined : { radius: 10, color: '#45000000', offsetX: 0, offsetY: 1 })
                       } else {
-                        Text(hero.title)
-                          .fontSize(this.isShortLandscape() ? 20 : 26)
-                          .fontWeight(FontWeight.Bold)
+                        Text(hero.title.trim())
+                          .fontSize(this.isShortLandscape() ? 20 : (hero.title.trim().length <= 8 ? 32 : 26))
+                          .fontWeight(FontWeight.Bolder)
                           .fontColor(this.isDark ? Color.White : mpPrimaryText(false))
+                          .letterSpacing(hero.title.trim().length <= 6 ? 1.5 : 0.4)
                           .textAlign(TextAlign.Center)
                           .maxLines(this.isShortLandscape() ? 1 : 2)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .textShadow(this.isDark ? { radius: 12, color: '#94000000', offsetX: 0, offsetY: 3 } : undefined)
                       }
                       Text([
                         hero.type,
@@ -1936,7 +2077,7 @@ export struct HarmonyDiscoverPage {
                         .fontSize(this.isShortLandscape() ? 12 : 13)
                         .fontWeight(FontWeight.Medium)
                         .fontColor(this.isDark ? '#E6FFFFFF' : mpPrimaryText(false))
-                        .opacity(this.isDark ? 1 : 0.82)
+                        .opacity(this.isDark ? 1 : 0.85)
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
                       if (hero.overview.length > 0) {
@@ -1967,12 +2108,13 @@ export struct HarmonyDiscoverPage {
                     .padding({
                       left: 22,
                       right: 22,
-                      bottom: this.isShortLandscape() ? 16 : 28
+                      bottom: this.isShortLandscape() ? 16 : 30
                     })
                     .alignItems(HorizontalAlign.Center)
                   }
+                  .width('100%')
+                  .height(this.heroHeightVp())
                   .id(`mp_zoom_hero_${hero.id}`)
-                  .clip(true)
                   .onClick(() => {
                     HarmonyMediaZoomStore.captureById(this.getUIContext(), `mp_zoom_hero_${hero.id}`, 0);
                     this.onOpenMedia(hero);
@@ -1983,14 +2125,33 @@ export struct HarmonyDiscoverPage {
               .width('100%')
               .autoPlay(true)
               .interval(5500)
-              .indicator(Indicator.dot().selectedColor(this.accentHex).color(this.isDark ? '#55FFFFFF' : '#3D000000'))
+              .indicator(
+                Indicator.dot()
+                  .itemWidth(6)
+                  .itemHeight(5)
+                  .selectedItemWidth(18)
+                  .selectedItemHeight(5)
+                  .selectedColor(this.isDark ? Color.White : mpPrimaryText(false))
+                  .color(this.isDark ? '#55FFFFFF' : '#3D000000')
+              )
+              .onGestureSwipe((index: number, extraInfo: SwiperAnimationEvent) => {
+                this.activeHeroIndex = index;
+                this.heroSwipeOffsetVp = extraInfo.currentOffset;
+              })
+              .onAnimationStart((_index: number, targetIndex: number, _extraInfo: SwiperAnimationEvent) => {
+                this.getUIContext().animateTo({ duration: 300, curve: Curve.EaseOut }, () => {
+                  this.activeHeroIndex = targetIndex;
+                  this.heroSwipeOffsetVp = 0;
+                });
+              })
               .onChange((index: number) => {
                 this.activeHeroIndex = index;
+                this.heroSwipeOffsetVp = 0;
                 this.enrichHeroRatingAt(index);
               })
             } else {
               Column({ space: 10 }) {
-                SymbolGlyph($r('sys.symbol.TV_tv')).fontSize(34).fontColor([mpSecondaryText(this.isDark)])
+                SymbolGlyph($r('sys.symbol.TV_tv')).fontSize(32).fontColor([mpSecondaryText(this.isDark)])
                 Text(this.label('暂无推荐内容'))
                   .fontSize(13)
                   .fontColor(mpSecondaryText(this.isDark))
@@ -2823,6 +2984,7 @@ export struct HarmonyLibraryHomePage {
               .width('100%')
               .padding({ left: 16, right: 16, top: 32 })
             } else {
+              this.librariesSection()
               this.continueSection()
               if (this.visibleFavoriteItems().length > 0) {
                 DiscoverMediaShelf({
@@ -2837,7 +2999,6 @@ export struct HarmonyLibraryHomePage {
                   onMediaServerDeleted: (itemId: string, server: string) => this.removeDeletedItem(itemId, server)
                 })
               }
-              this.librariesSection()
 
               if (this.visiblePerLibraryShelves().length > 0) {
                 ForEach(this.visiblePerLibraryShelves(), (shelf: HarmonyLibraryLatestShelf) => {

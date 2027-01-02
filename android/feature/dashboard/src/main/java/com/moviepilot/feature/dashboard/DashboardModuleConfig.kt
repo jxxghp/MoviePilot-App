@@ -41,6 +41,7 @@ internal data class PersistedDashboardModule(
 internal fun defaultBuiltinDashboardModules(): List<DashboardModuleToggle> = listOf(
     DashboardModuleToggle("community", "社区勋章", true),
     DashboardModuleToggle("media_stats", "媒体库统计", true),
+    DashboardModuleToggle("diagnostics", "系统诊断", true),
     DashboardModuleToggle("storage", "存储空间", true),
     DashboardModuleToggle("downloader", "下载器", true),
     DashboardModuleToggle("cpu", "CPU 占用", true),
@@ -199,11 +200,18 @@ internal fun mergeDashboardModules(
 
     builtins.forEach { module ->
         if (seen.add(module.id)) {
-            if (module.id == "cpu") {
-                val memoryIndex = result.indexOfFirst { it.id == "memory" }
-                if (memoryIndex >= 0) result.add(memoryIndex, module) else result += module
-            } else {
-                result += module
+            when (module.id) {
+                "diagnostics" -> {
+                    val storageIndex = result.indexOfFirst { it.id == "storage" }
+                    if (storageIndex >= 0) result.add(storageIndex, module) else result += module
+                }
+
+                "cpu" -> {
+                    val memoryIndex = result.indexOfFirst { it.id == "memory" }
+                    if (memoryIndex >= 0) result.add(memoryIndex, module) else result += module
+                }
+
+                else -> result += module
             }
         }
     }

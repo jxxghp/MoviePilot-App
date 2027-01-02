@@ -115,8 +115,8 @@ struct NativeDiagnosticsToolsPage: View {
 
   // 4. 词表
   @State private var wordsTab: WordsTab = .identifiers
-  @State private var showIdentifiersGuide = true
-  @State private var showEpisodeRulesGuide = true
+  @State private var showIdentifiersGuide = false
+  @State private var showEpisodeRulesGuide = false
   @State private var identifiersText = ""
   @State private var originalIdentifiers: [String] = []
   @State private var releaseGroupsText = ""
@@ -124,9 +124,55 @@ struct NativeDiagnosticsToolsPage: View {
   @State private var excludeWordsText = ""
   @State private var episodeRules: [NativeEpisodeFormatRule] = []
   @State private var isLoadingWords = false
+  @State private var hasLoadedWords = false
   @State private var isSavingWords = false
   @State private var editingEpisodeRule: NativeEpisodeFormatRule?
   @State private var showsAddEpisodeRule = false
+
+  /// 当从「词表与识别」入口或深链进入时，将词表管理与识别规则测试整合为双分段一体化工作台。
+  private var isWordsAndRecognitionWorkspace: Bool {
+    initialTool == .words || initialTool == .ruleTest
+  }
+
+  /// 一体化工作台顶部分段选项。
+  private enum WordsAndRecognitionSegment: String, CaseIterable, Identifiable, Hashable {
+    case words = "词表规则"
+    case test = "识别测试"
+    var id: String { rawValue }
+  }
+
+  private var wordsAndRecognitionSegmentBinding: Binding<WordsAndRecognitionSegment> {
+    Binding(
+      get: { tool == .ruleTest ? .test : .words },
+      set: { next in
+        let target: Tool = next == .test ? .ruleTest : .words
+        guard tool != target else { return }
+        withAnimation(.easeOut(duration: 0.18)) {
+          tool = target
+        }
+      }
+    )
+  }
+
+  /// 从词表页一键前往「识别测试」；若识别词存在未保存草稿，自动带入临时自定义识别词便于保存前即时验证。
+  private func openQuickVerificationFromWords() {
+    testMode = .recognize
+    testErrorMessage = nil
+    if wordsTab == .identifiers {
+      let currentLines = identifiersText
+        .split(whereSeparator: \.isNewline)
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty }
+      if currentLines != originalIdentifiers, !currentLines.isEmpty {
+        testCustomWords = currentLines.joined(separator: "\n")
+        showCustomWordsField = true
+        feedback = (false, "已带入当前识别词草稿，可直接验证效果。")
+      }
+    }
+    withAnimation(.easeOut(duration: 0.18)) {
+      tool = .ruleTest
+    }
+  }
 
   // 5. 实时日志
   @State private var logEntries: [NativeStructuredLogEntry] = []
@@ -194,16 +240,32 @@ struct NativeDiagnosticsToolsPage: View {
       .scrollIndicators(.hidden)
       .refreshable {
         await Task { @MainActor in
-          await loadCurrentTool()
+          await loadCurrentTool(forceReloadWords: true)
         }.value
       }
       .modifier(NativeSoftTopScrollEdge())
       .accessibilityIdentifier("native-diag-scroll")
     }
-    .navigationTitle(tool == .liveLog ? (logTitle ?? tool.rawValue) : tool.rawValue)
+    .navigationTitle(
+      isWordsAndRecognitionWorkspace
+        ? ""
+        : (tool == .liveLog ? (logTitle ?? tool.rawValue) : tool.rawValue)
+    )
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .toolbar {
+      if isWordsAndRecognitionWorkspace {
+        ToolbarItem(placement: .principal) {
+          Picker(L10n.text("词表与识别"), selection: wordsAndRecognitionSegmentBinding) {
+            ForEach(WordsAndRecognitionSegment.allCases) { seg in
+              Text(L10n.text(seg.rawValue)).tag(seg)
+            }
+          }
+          .pickerStyle(.segmented)
+          .frame(maxWidth: 230)
+          .accessibilityIdentifier("native-words-recognition-segment")
+        }
+      }
       if tool == .liveLog {
         ToolbarItem(placement: .topBarTrailing) {
           Button {
@@ -225,7 +287,13 @@ struct NativeDiagnosticsToolsPage: View {
     .onChange(of: policyStore.isMusicEnabled) { _ in
       if !policyStore.policy.allowsMediaSource(selectedMediaSource) { selectedMediaSource = "" }
     }
-    .task(id: tool) { await loadCurrentTool() }
+    .onChange(of: policyStore.isResourceSearchEnabled) { enabled in
+      if !enabled, testMode == .rule {
+        testMode = .recognize
+        ruleTestResult = nil
+      }
+    }
+    .task(id: tool) { await loadCurrentTool(forceReloadWords: false) }
     .task(id: "\(tool.rawValue)|\(liveFollow)") {
       guard tool == .liveLog && liveFollow else { return }
       while !Task.isCancelled && tool == .liveLog && liveFollow {
@@ -270,6 +338,24 @@ struct NativeDiagnosticsToolsPage: View {
       }
       .disabled(isTestingAllNet || netTargets.isEmpty)
       .accessibilityIdentifier("native-diag-nettest-all")
+    case .ruleTest:
+      if !testTitle.isEmpty || !testSubtitle.isEmpty || recognizeResult != nil
+        || ruleTestResult != nil || testErrorMessage != nil
+      {
+        Button {
+          testTitle = ""
+          testSubtitle = ""
+          testCustomWords = ""
+          showCustomWordsField = false
+          recognizeResult = nil
+          ruleTestResult = nil
+          testErrorMessage = nil
+        } label: {
+          Image(systemName: "arrow.counterclockwise")
+        }
+        .accessibilityLabel(L10n.text("清空"))
+        .accessibilityIdentifier("native-diag-test-reset")
+      }
     case .words:
       Button {
         Task { await saveCurrentWordsTab() }
@@ -562,25 +648,29 @@ struct NativeDiagnosticsToolsPage: View {
 
   /// 名称识别与规则测试表单，顶部分区按钮与订阅广场保持相同高度和选中样式。
   private var ruleTestContent: some View {
-    VStack(alignment: .leading, spacing: 18) {
-      HStack(spacing: 8) {
-        ForEach(TestMode.allCases) { option in
-          Button {
-            guard testMode != option else { return }
-            withAnimation(.easeOut(duration: 0.18)) {
-              testMode = option
+    let availableModes: [TestMode] =
+      policyStore.isResourceSearchEnabled ? TestMode.allCases : [.recognize]
+    return VStack(alignment: .leading, spacing: 18) {
+      if availableModes.count > 1 {
+        HStack(spacing: 8) {
+          ForEach(availableModes) { option in
+            Button {
+              guard testMode != option else { return }
+              withAnimation(.easeOut(duration: 0.18)) {
+                testMode = option
+              }
+              testErrorMessage = nil
+            } label: {
+              sectionTabLabel(
+                option.rawValue,
+                symbol: option == .recognize
+                  ? "sparkle.magnifyingglass" : "line.3.horizontal.decrease.circle",
+                isSelected: testMode == option
+              )
             }
-            testErrorMessage = nil
-          } label: {
-            sectionTabLabel(
-              option.rawValue,
-              symbol: option == .recognize
-                ? "sparkle.magnifyingglass" : "line.3.horizontal.decrease.circle",
-              isSelected: testMode == option
-            )
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("native-diag-testmode-\(option.rawValue)")
           }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("native-diag-testmode-\(option.rawValue)")
         }
       }
 
@@ -785,6 +875,34 @@ struct NativeDiagnosticsToolsPage: View {
         recognizeResultCard(rec)
       } else if testMode == .rule, let ruleRes = ruleTestResult {
         ruleResultCard(ruleRes)
+      }
+
+      if isWordsAndRecognitionWorkspace
+        && (testErrorMessage != nil || recognizeResult != nil || ruleTestResult != nil)
+      {
+        Button {
+          wordsTab = .identifiers
+          withAnimation(.easeOut(duration: 0.18)) {
+            tool = .words
+          }
+        } label: {
+          CinematicPanel(padding: 13, cornerRadius: 16, style: .subtle, showsShadow: false) {
+            HStack(spacing: 10) {
+              Image(systemName: "slider.horizontal.below.rectangle")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(appearance.accentColor)
+              Text(L10n.text("去调整识别词"))
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+              Spacer()
+              Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary.opacity(0.6))
+            }
+          }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("native-diag-goto-words")
       }
     }
   }
@@ -1157,12 +1275,29 @@ struct NativeDiagnosticsToolsPage: View {
       .filter { !$0.isEmpty }.count
     return CinematicPanel(padding: 15) {
       VStack(alignment: .leading, spacing: 10) {
-        HStack {
+        HStack(spacing: 8) {
           Text(title)
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.primary)
           Spacer()
           NativeAdaptiveBadge("\(lineCount) 条", tint: NativeTheme.info)
+          if isWordsAndRecognitionWorkspace {
+            Button {
+              openQuickVerificationFromWords()
+            } label: {
+              Label(L10n.text("去验证"), systemImage: "text.viewfinder")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(appearance.accentColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                  appearance.accentColor.opacity(colorScheme == .light ? 0.12 : 0.18),
+                  in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("native-diag-words-verify")
+          }
         }
         Text(description)
           .font(.caption)
@@ -1274,7 +1409,18 @@ struct NativeDiagnosticsToolsPage: View {
           Text("用于匹配媒体文件名，命中后自动生成对应的集数定位正则。")
             .font(.caption)
             .foregroundStyle(.secondary)
-          HStack {
+          HStack(spacing: 12) {
+            if isWordsAndRecognitionWorkspace {
+              Button {
+                openQuickVerificationFromWords()
+              } label: {
+                Label(L10n.text("去验证"), systemImage: "text.viewfinder")
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(appearance.accentColor)
+              }
+              .buttonStyle(.plain)
+              .accessibilityIdentifier("native-diag-words-verify")
+            }
             Spacer()
             Button {
               showsAddEpisodeRule = true
@@ -1608,18 +1754,23 @@ struct NativeDiagnosticsToolsPage: View {
 
   // MARK: - 网络请求实现
 
-  private func loadCurrentTool() async {
+  private func loadCurrentTool(forceReloadWords: Bool = false) async {
     switch tool {
     case .health:
       if modules.isEmpty { await runHealthCheck() }
     case .nettest:
       await loadNetTargets()
     case .ruleTest:
-      async let groups: () = loadRuleGroups()
+      let allowRuleGroups = policyStore.isResourceSearchEnabled
+      async let groups: () = {
+        if allowRuleGroups { await loadRuleGroups() }
+      }()
       async let sources: () = loadMediaSources()
       _ = await (groups, sources)
     case .words:
-      await loadAllWords()
+      if forceReloadWords || !hasLoadedWords {
+        await loadAllWords()
+      }
     case .liveLog:
       await fetchLiveLog(silent: false)
     case .scheduler:
@@ -1878,6 +2029,7 @@ struct NativeDiagnosticsToolsPage: View {
     if let cus { customizationText = cus.joined(separator: "\n") }
     if let exs { excludeWordsText = exs.joined(separator: "\n") }
     if let rules { episodeRules = rules }
+    hasLoadedWords = true
   }
 
   private func readSettingList(_ key: String) async -> [String]? {

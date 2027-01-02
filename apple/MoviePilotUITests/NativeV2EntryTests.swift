@@ -741,7 +741,7 @@ final class NativeV2EntryTests: XCTestCase {
 
       // 从「更多」页快捷工具与系统诊断分组进入各诊断工具
       for (shortcutID, snapName) in [
-        ("native-shortcut-词表", "native-v2-live-diag-words"),
+        ("native-workspace-words-rules", "native-v2-live-diag-words"),
         ("native-shortcut-实时日志", "native-v2-live-diag-logs"),
       ] {
         openOverflowItem(shortcutID, app: app)
@@ -7197,7 +7197,15 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["TMDB 元数据"].waitForExistence(timeout: 10))
 
     app.navigationBars.buttons.firstMatch.tap()
-    openOverflowItem("native-shortcut-识别与规则", app: app)
+    openOverflowItem("native-workspace-words-rules", app: app)
+    let verifyBtn = app.buttons["native-diag-words-verify"]
+    if verifyBtn.waitForExistence(timeout: 8) {
+      tap(verifyBtn, app: app)
+    } else {
+      let segment = app.segmentedControls["native-words-recognition-segment"]
+      XCTAssertTrue(segment.waitForExistence(timeout: 8))
+      segment.buttons["识别测试"].tap()
+    }
     let titleField = app.textFields["native-diag-test-title"]
     XCTAssertTrue(titleField.waitForExistence(timeout: 8))
     titleField.tap()

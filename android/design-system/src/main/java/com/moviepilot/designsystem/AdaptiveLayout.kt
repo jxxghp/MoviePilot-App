@@ -100,17 +100,17 @@ object AdaptiveDeviceLayout {
     fun discoverLandscapeCardWidth(): Dp =
         discoverLandscapeCardWidthDp(effectiveContentWidthDp()).dp
 
-    /** 发现页首屏主视觉高度（手机横屏紧凑限高以露出首排货架，平板与竖屏保持沉浸比例）。 */
+    /** 发现页首屏主视觉高度（手机横屏紧凑限高以露出首排货架，手机竖屏与平板保持与 iOS 一致的影院级沉浸比例）。 */
     @Composable
     fun discoverHeroHeight(): Dp {
         val cfg = LocalConfiguration.current
         val w = cfg.screenWidthDp
         val h = cfg.screenHeightDp
         val computed = when {
-            w > h && h < 480 -> (h * 0.60f).coerceIn(212f, 264f)
-            w >= 740 && w > h -> (h * 0.56f).coerceIn(330f, 460f)
+            w > h && h < 480 -> (h * 0.62f).coerceIn(216f, 288f)
+            w >= 740 && w > h -> (h * 0.58f).coerceIn(400f, 540f)
             w >= 740 -> (h * 0.54f).coerceIn(480f, 620f)
-            else -> (h * 0.58f).coerceIn(430f, 560f)
+            else -> (h * 0.65f).coerceIn(460f, 620f)
         }
         return computed.dp
     }

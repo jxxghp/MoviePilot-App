@@ -444,43 +444,253 @@ extension View {
   }
 }
 
-/// 跟踪当前处于沉浸/详情/画布/对话页的深度，供 iOS 26 以下自定义悬浮底栏同步隐藏与恢复。
+/// 跟踪当前处于沉浸/详情/画布/对话页的活跃令牌，协调 iOS 18+/26+ 系统底栏平滑显隐及 iOS 26 以下悬浮底栏恢复。
 @MainActor
 final class NativeImmersiveTabBarRegistry: ObservableObject {
   static let shared = NativeImmersiveTabBarRegistry()
 
-  @Published private(set) var activeImmersivePageCount: Int = 0
+  @Published private(set) var activeTokens: Set<UUID> = []
+  private weak var observedTabBarController: UITabBarController?
+
+  /// 当前活跃的沉浸类页面数量。
+  var activeImmersivePageCount: Int { activeTokens.count }
 
   /// 当前是否应隐藏底部导航栏。
-  var hidesBottomTabBar: Bool { activeImmersivePageCount > 0 }
+  var hidesBottomTabBar: Bool { !activeTokens.isEmpty }
 
-  /// 进入沉浸类页面时递增引用计数。
-  func enter() {
-    activeImmersivePageCount += 1
+  /// 进入沉浸类页面时登记令牌，并同步隐藏系统底栏。
+  func enter(
+    token: UUID,
+    tabBarController: UITabBarController? = nil,
+    animated: Bool = true
+  ) {
+    if let tabBarController { observedTabBarController = tabBarController }
+    let inserted = activeTokens.insert(token).inserted
+    if inserted || tabBarController != nil {
+      syncSystemTabBarVisibility(for: tabBarController, animated: animated)
+    }
   }
 
-  /// 离开沉浸类页面时递减引用计数。
-  func leave() {
-    activeImmersivePageCount = max(0, activeImmersivePageCount - 1)
+  /// 离开沉浸类页面时移除令牌，并在最后一个沉浸页退出首帧立即平滑恢复底栏。
+  func leave(
+    token: UUID,
+    tabBarController: UITabBarController? = nil,
+    animated: Bool = true
+  ) {
+    if let tabBarController { observedTabBarController = tabBarController }
+    activeTokens.remove(token)
+    syncSystemTabBarVisibility(for: tabBarController, animated: animated)
+  }
+
+  /// 同步 iOS 18+/26+ 系统 UITabBarController 显隐状态，避免 SwiftUI `.toolbar(.hidden, for: .tabBar)` 在缩放转场结束后才延迟跳出。
+  func syncSystemTabBarVisibility(
+    for tabBarController: UITabBarController? = nil,
+    animated: Bool = true
+  ) {
+    if let tabBarController { observedTabBarController = tabBarController }
+    guard let tbc = tabBarController ?? observedTabBarController else { return }
+    let shouldHide = hidesBottomTabBar
+    if #available(iOS 18.0, *) {
+      guard tbc.isTabBarHidden != shouldHide else { return }
+      tbc.setTabBarHidden(shouldHide, animated: animated)
+    }
   }
 }
 
-/// 沉浸/详情/画布/对话页面统一修饰器：iOS 26+ 隐藏系统底栏，iOS 26 以下同步隐藏自定义悬浮底栏。
+/// 监听所属导航栈子控制器的 `viewWillAppear` / `viewWillDisappear` 生命周期，
+/// 在退出首帧（t=0ms）驱动系统底栏平滑恢复并正确处理交互式侧滑/下拉返回取消。
+private struct NativeTabBarLifecycleBridge: UIViewControllerRepresentable {
+  let token: UUID
+
+  func makeUIViewController(context: Context) -> NativeTabBarLifecycleViewController {
+    NativeTabBarLifecycleViewController(token: token)
+  }
+
+  func updateUIViewController(_ uiViewController: NativeTabBarLifecycleViewController, context: Context) {
+    uiViewController.token = token
+  }
+}
+
+private final class NativeTabBarLifecycleViewController: UIViewController {
+  var token: UUID
+  private var isRegistered = false
+
+  init(token: UUID) {
+    self.token = token
+    super.init(nibName: nil, bundle: nil)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  deinit {
+    let cleanupToken = token
+    Task { @MainActor in
+      NativeImmersiveTabBarRegistry.shared.leave(token: cleanupToken, animated: true)
+    }
+  }
+
+  override func loadView() {
+    let host = UIView(frame: .zero)
+    host.isUserInteractionEnabled = false
+    host.backgroundColor = .clear
+    view = host
+  }
+
+  private func resolveTabBarController() -> UITabBarController? {
+    var cursor: UIViewController? = self
+    while let node = cursor {
+      if let tbc = node.tabBarController { return tbc }
+      if let tbc = node as? UITabBarController { return tbc }
+      if node.presentingViewController != nil {
+        // 模态 sheet 内的页面不控制底层主 TabBar 的显隐。
+        return nil
+      }
+      cursor = node.parent
+    }
+    if let root = view.window?.rootViewController {
+      return Self.findTabBarController(from: root)
+    }
+    return nil
+  }
+
+  private static func findTabBarController(from controller: UIViewController) -> UITabBarController? {
+    if let tbc = controller as? UITabBarController { return tbc }
+    for child in controller.children {
+      if let found = findTabBarController(from: child) { return found }
+    }
+    if let presented = controller.presentedViewController {
+      return findTabBarController(from: presented)
+    }
+    return nil
+  }
+
+  /// 判断当前页面对应的导航栈宿主控制器是否正在被 pop 或 dismiss（而非被下一级沉浸页覆盖）。
+  private func isPoppingOrDismissing() -> Bool {
+    if isMovingFromParent || isBeingDismissed { return true }
+    var cursor: UIViewController? = parent
+    while let node = cursor {
+      if node.isMovingFromParent || node.isBeingDismissed {
+        return true
+      }
+      if let nav = node.navigationController,
+        node.parent === nav,
+        !nav.viewControllers.contains(where: { $0 === node })
+      {
+        return true
+      }
+      if node is UINavigationController || node is UITabBarController {
+        break
+      }
+      cursor = node.parent
+    }
+    return false
+  }
+
+  override func viewWillAppear(_ animated: Bool) {
+    super.viewWillAppear(animated)
+    let tbc = resolveTabBarController()
+    isRegistered = true
+    NativeImmersiveTabBarRegistry.shared.enter(
+      token: token,
+      tabBarController: tbc,
+      animated: animated
+    )
+  }
+
+  override func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    guard isRegistered, isPoppingOrDismissing() else { return }
+    let tbc = resolveTabBarController()
+    let currentToken = token
+
+    if let coordinator = transitionCoordinator, coordinator.isInteractive {
+      // 交互式下拉/侧滑返回：一旦用户松手确认退出即刻平滑恢复底栏；若中途取消则恢复隐藏。
+      coordinator.notifyWhenInteractionChanges { [weak self] context in
+        guard let self else { return }
+        if context.isCancelled {
+          self.isRegistered = true
+          NativeImmersiveTabBarRegistry.shared.enter(
+            token: currentToken,
+            tabBarController: tbc ?? self.resolveTabBarController(),
+            animated: true
+          )
+        } else {
+          self.isRegistered = false
+          NativeImmersiveTabBarRegistry.shared.leave(
+            token: currentToken,
+            tabBarController: tbc ?? self.resolveTabBarController(),
+            animated: true
+          )
+        }
+      }
+      coordinator.animate(alongsideTransition: nil) { [weak self] context in
+        guard let self else { return }
+        if context.isCancelled {
+          self.isRegistered = true
+          NativeImmersiveTabBarRegistry.shared.enter(
+            token: currentToken,
+            tabBarController: tbc ?? self.resolveTabBarController(),
+            animated: false
+          )
+        } else if self.isRegistered {
+          self.isRegistered = false
+          NativeImmersiveTabBarRegistry.shared.leave(
+            token: currentToken,
+            tabBarController: tbc ?? self.resolveTabBarController(),
+            animated: true
+          )
+        }
+      }
+    } else {
+      // 点击返回按钮或代码 pop：在转场首帧（t=0ms）立即平滑恢复底栏，消除延迟跳出。
+      isRegistered = false
+      NativeImmersiveTabBarRegistry.shared.leave(
+        token: currentToken,
+        tabBarController: tbc,
+        animated: true
+      )
+    }
+  }
+
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    if isRegistered && (isPoppingOrDismissing() || view.window == nil) {
+      isRegistered = false
+      NativeImmersiveTabBarRegistry.shared.leave(
+        token: token,
+        tabBarController: resolveTabBarController(),
+        animated: true
+      )
+    }
+  }
+}
+
+/// 沉浸/详情/画布/对话页面统一修饰器：
+/// iOS 18+/26+ 通过 `UITabBarController.setTabBarHidden(_:animated:)` 在 `viewWillAppear`/`viewWillDisappear` 首帧驱动系统平滑动画，
+/// 规避 SwiftUI `.toolbar(.hidden, for: .tabBar)` 在缩放转场结束后延迟数秒突然跳出的问题；
+/// iOS 16–17 同步隐藏系统与悬浮底栏。
 private struct NativeImmersiveHiddenTabBarModifier: ViewModifier {
-  @State private var entered = false
+  @State private var token = UUID()
 
   func body(content: Content) -> some View {
-    content
-      .toolbar(.hidden, for: .tabBar)
-      .onAppear {
-        guard !entered else { return }
-        entered = true
-        NativeImmersiveTabBarRegistry.shared.enter()
-      }
-      .onDisappear {
-        guard entered else { return }
-        entered = false
-        NativeImmersiveTabBarRegistry.shared.leave()
-      }
+    if #available(iOS 18.0, *) {
+      content
+        .background(
+          NativeTabBarLifecycleBridge(token: token)
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+        )
+    } else {
+      content
+        .toolbar(.hidden, for: .tabBar)
+        .background(
+          NativeTabBarLifecycleBridge(token: token)
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+        )
+    }
   }
 }

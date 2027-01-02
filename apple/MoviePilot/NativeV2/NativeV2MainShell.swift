@@ -174,6 +174,7 @@ struct NativeV2MainShell: View {
         if shouldShowLegacyFloatingTabBar {
           legacyFloatingTabBarOverlay
             .ignoresSafeArea(.keyboard, edges: .bottom)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
             .zIndex(40)
         }
         if canLibrary, policyStore.isMusicEnabled, let miniMusic = playbackLauncher.miniMusicState {
@@ -229,6 +230,7 @@ struct NativeV2MainShell: View {
       }
     }
     .animation(.easeOut(duration: 0.24), value: showsLaunchSplash)
+    .animation(.spring(response: 0.30, dampingFraction: 0.86), value: shouldShowLegacyFloatingTabBar)
     .task {
       guard canDiscover else { return }
       try? await Task.sleep(for: .seconds(8))
@@ -2518,7 +2520,11 @@ struct NativeV2MainShell: View {
       }
       guard let tool = Self.diagnosticsTool(for: rawTool) else { return }
       selectedTab = .mine
-      minePath = [.systemMonitor, .diagnostics(tool)]
+      if tool == .words || tool == .ruleTest {
+        minePath = [.diagnostics(tool)]
+      } else {
+        minePath = [.systemMonitor, .diagnostics(tool)]
+      }
 
     case .channelAuth:
       selectedTab = .mine
@@ -5047,6 +5053,12 @@ final class NativePageDataCache {
     entries.removeValue(forKey: key)
   }
 
+  /// 按前缀批量移除当前实例与账号作用域内的缓存条目（例如媒体服务器切换后失效所有详情与库缓存）。
+  func removeAll(withPrefix prefix: String, session: NativeSession) {
+    ensureOwner(for: session)
+    entries = entries.filter { !$0.key.hasPrefix(prefix) }
+  }
+
   /// 切换服务器或退出登录时清空全部页面缓存。
   func clearAll() {
     entries.removeAll()
@@ -5781,6 +5793,16 @@ private enum NativeMediaServerAppLauncher {
 
 // MARK: - 媒体库入库状态批量查询与绿色对勾角标（对齐 Web `POST /api/v1/media/status` + `ExistIcon.vue`）
 
+/// 已启用媒体服务器客户端条目（含外部服务器与内置本地媒体库）。
+struct NativeActiveMediaServerClient: Decodable, Sendable {
+  let name: String
+  let type: String
+
+  var isLocal: Bool {
+    name == LocalPlaybackOutbox.server || type.lowercased() == "local"
+  }
+}
+
 /// 本地媒体库入库状态批量查询与缓存中心：将同一屏可见海报卡片在 30ms 窗口内自动合并为最多 50 项的单次 `POST /api/v1/media/status` 请求。
 @MainActor
 final class NativeMediaLibraryStatusStore {
@@ -5802,11 +5824,63 @@ final class NativeMediaLibraryStatusStore {
 
   private struct StatusResult: Decodable, Sendable {
     let itemID: String?
-    private enum CodingKeys: String, CodingKey { case itemID = "item_id" }
+    let server: String?
+    private enum CodingKeys: String, CodingKey {
+      case itemID = "item_id"
+      case server
+    }
+  }
+
+  private struct LocalSearchItem: Decodable, Sendable {
+    let id: String?
+    let itemID: String?
+    let title: String?
+    let year: String?
+    let type: String?
+    let server: String?
+
+    private enum CodingKeys: String, CodingKey {
+      case id, title, year, type, server
+      case itemID = "item_id"
+    }
+
+    init(from decoder: Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      func lossy(_ key: CodingKeys) -> String? {
+        if let str = try? container.decode(String.self, forKey: key) { return str }
+        if let num = try? container.decode(Int.self, forKey: key) { return String(num) }
+        return nil
+      }
+      id = lossy(.id)
+      itemID = lossy(.itemID)
+      title = lossy(.title)
+      year = lossy(.year)
+      type = lossy(.type)
+      server = lossy(.server)
+    }
+  }
+
+  private struct LocalSearchEnvelope: Decodable, Sendable {
+    let items: [LocalSearchItem]
+    private enum CodingKeys: String, CodingKey { case data }
+    init(from decoder: Decoder) throws {
+      if let direct = try? [LocalSearchItem](from: decoder) {
+        items = direct
+        return
+      }
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      items = (try? container.decode([LocalSearchItem].self, forKey: .data)) ?? []
+    }
   }
 
   private struct CacheEntry {
     let exists: Bool
+    let expiresAt: Date
+  }
+
+  private struct ActiveClientsEntry {
+    let scopeKey: String
+    let clients: [NativeActiveMediaServerClient]
     let expiresAt: Date
   }
 
@@ -5817,6 +5891,7 @@ final class NativeMediaLibraryStatusStore {
   }
 
   private var cache: [String: CacheEntry] = [:]
+  private var activeClientsCache: ActiveClientsEntry?
   private var pendingByScope: [String: (session: NativeSession, items: [PendingItem])] = [:]
   private var flushTasks: [String: Task<Void, Never>] = [:]
 
@@ -5869,9 +5944,106 @@ final class NativeMediaLibraryStatusStore {
     }
   }
 
-  /// 清空入库状态缓存（切换实例、退出登录或刷新数据后调用）。
+  /// 清空入库状态与已启用媒体服务器客户端缓存（切换实例、退出登录、保存媒体服务器或刷新数据后调用）。
   func clearAll() {
     cache.removeAll()
+    activeClientsCache = nil
+  }
+
+  /// 读取当前实例已启用的媒体服务器客户端列表（含内置本地媒体库，20 秒短时缓存）。
+  func activeMediaServerClients(
+    session: NativeSession,
+    forceRefresh: Bool = false
+  ) async -> [NativeActiveMediaServerClient]? {
+    let scopeKey = "\(session.scope.instanceID.uuidString)|\(session.scope.userID)"
+    if !forceRefresh,
+      let entry = activeClientsCache,
+      entry.scopeKey == scopeKey,
+      entry.expiresAt > Date()
+    {
+      return entry.clients
+    }
+    guard let endpoint = try? APIEndpoint(path: ["mediaserver", "clients"]),
+      let clients = try? await session.request(
+        endpoint,
+        as: [NativeActiveMediaServerClient].self,
+        requiring: .init(category: .library)
+      ).value
+    else { return nil }
+    activeClientsCache = ActiveClientsEntry(
+      scopeKey: scopeKey,
+      clients: clients,
+      expiresAt: Date().addingTimeInterval(20)
+    )
+    return clients
+  }
+
+  /// 当后端状态仍返回已停用外部服务器缓存时，按片名、年份和类型在内置本地媒体库中精确回查唯一条目。
+  func resolveLocalLibraryMatch(
+    session: NativeSession,
+    title: String?,
+    originalTitle: String?,
+    year: String?,
+    mediaType: String,
+    localServerName: String
+  ) async -> (itemID: String, server: String)? {
+    let cleanTitle = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !cleanTitle.isEmpty else { return nil }
+    let keyword = String(cleanTitle.prefix(120))
+    var queryItems = [
+      URLQueryItem(name: "keyword", value: keyword),
+      URLQueryItem(name: "server", value: localServerName),
+      URLQueryItem(name: "limit", value: "10"),
+    ]
+    if mediaType == "电影" || mediaType == "电视剧" {
+      queryItems.append(URLQueryItem(name: "type", value: mediaType))
+    }
+    guard let endpoint = try? APIEndpoint(path: ["mediaserver", "search"], query: queryItems),
+      let envelope = try? await session.request(
+        endpoint, as: LocalSearchEnvelope.self, requiring: .init(category: .library)
+      ).value
+    else { return nil }
+
+    let targetTitles = Set(
+      [title, originalTitle]
+        .compactMap { Self.normalizeMatchTitle($0) }
+        .filter { !$0.isEmpty }
+    )
+    let targetYear = (year ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let matched = envelope.items.filter { item in
+      let resolvedID = (item.itemID ?? item.id ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !resolvedID.isEmpty else { return false }
+      if let itemType = item.type?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !itemType.isEmpty,
+        itemType != mediaType
+      {
+        return false
+      }
+      guard let itemTitle = Self.normalizeMatchTitle(item.title), targetTitles.contains(itemTitle) else {
+        return false
+      }
+      if !targetYear.isEmpty,
+        let itemYear = item.year?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !itemYear.isEmpty,
+        itemYear != targetYear
+      {
+        return false
+      }
+      return true
+    }
+    guard matched.count == 1, let hit = matched.first else { return nil }
+    let hitID = (hit.itemID ?? hit.id ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let hitServer = hit.server?.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !hitID.isEmpty else { return nil }
+    return (itemID: hitID, server: (hitServer?.isEmpty == false ? hitServer! : localServerName))
+  }
+
+  private static func normalizeMatchTitle(_ value: String?) -> String? {
+    guard let value else { return nil }
+    let lowered = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !lowered.isEmpty else { return nil }
+    let scalars = lowered.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
+    return String(String.UnicodeScalarView(scalars))
   }
 
   private func flush(scopeKey: String) async {
@@ -5890,6 +6062,9 @@ final class NativeMediaLibraryStatusStore {
         }
       }
 
+      let activeClientNames: Set<String>? = await activeMediaServerClients(session: bucket.session)
+        .map { Set($0.map { $0.name.lowercased() }) }
+
       var cursor = 0
       while cursor < orderedKeys.count {
         let end = min(cursor + 50, orderedKeys.count)
@@ -5906,7 +6081,16 @@ final class NativeMediaLibraryStatusStore {
           {
             let expires = Date().addingTimeInterval(180)
             for (idx, key) in sliceKeys.enumerated() {
-              let exists = !(results[idx].itemID ?? "").isEmpty
+              let result = results[idx]
+              let hasID = !(result.itemID ?? "").isEmpty
+              let reportedServer = result.server?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+              let serverEnabled: Bool
+              if let activeClientNames, !reportedServer.isEmpty {
+                serverEnabled = activeClientNames.contains(reportedServer.lowercased())
+              } else {
+                serverEnabled = true
+              }
+              let exists = hasID && serverEnabled
               resolved[key] = exists
               cache[key] = CacheEntry(exists: exists, expiresAt: expires)
             }

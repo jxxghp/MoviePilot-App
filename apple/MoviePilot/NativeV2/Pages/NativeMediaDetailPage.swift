@@ -1927,10 +1927,18 @@ struct NativeMediaDetailPage: View {
         )
       failed = false
       isLoading = false
-      let enriched = await NativeMediaRatingsStore.shared.resolveRatings(
+      let mediaType = MediaSummaryItem.normalizeMediaType(cached.detail.type) ?? normalizedType
+      // 命中缓存时首帧直出详情，但仍静默核对入库归属与评分，避免已停用外部媒体服务器（如 Emby）残留在缓存视图中。
+      async let refreshStatusTask: Void = loadStatusAndEpisodes(
+        for: cached.detail, mediaType: mediaType)
+      async let enrichedTask = NativeMediaRatingsStore.shared.resolveRatings(
         session: session, query: ratingQuery)
-      if !Task.isCancelled, !enriched.isEmpty {
-        multiRatings = enriched
+      let (_, enriched) = await (refreshStatusTask, enrichedTask)
+      if !Task.isCancelled {
+        if !enriched.isEmpty {
+          multiRatings = enriched
+        }
+        syncDetailCache()
       }
       return
     }
@@ -2030,6 +2038,35 @@ struct NativeMediaDetailPage: View {
     {
       statusSucceeded = true
       snapshot = result.first
+    }
+
+    // 核对返回的外部媒体服务器是否仍处于启用状态（MoviePilot Local 为后端实时鉴权投影，无需额外核对）：
+    // 停用外部服务器（如 Emby）后绝不继续展示其旧入库或播放入口，若已启用本地媒体库则自动精确回查本地条目并切换直放来源。
+    if var current = snapshot,
+      let rawServer = current.server?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !rawServer.isEmpty,
+      rawServer.caseInsensitiveCompare(LocalPlaybackOutbox.server) != .orderedSame,
+      let clients = await NativeMediaLibraryStatusStore.shared.activeMediaServerClients(
+        session: session
+      ),
+      !clients.contains(where: { $0.name.caseInsensitiveCompare(rawServer) == .orderedSame })
+    {
+      current.server = nil
+      current.itemID = nil
+      if let localClient = clients.first(where: { $0.isLocal }),
+        let localHit = await NativeMediaLibraryStatusStore.shared.resolveLocalLibraryMatch(
+          session: session,
+          title: loaded.title,
+          originalTitle: loaded.originalTitle,
+          year: loaded.year,
+          mediaType: resolvedType,
+          localServerName: localClient.name
+        )
+      {
+        current.itemID = localHit.itemID
+        current.server = localHit.server
+      }
+      snapshot = current
     }
 
     // 仅在 `/media/status` 不可用/失败（如旧版后端 404）时才回退 `GET /subscribe/media/{id}`；
