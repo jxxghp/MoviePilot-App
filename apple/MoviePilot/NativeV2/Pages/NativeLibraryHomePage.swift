@@ -281,7 +281,11 @@ struct NativeLibraryHomePage: View {
         }
         .nativeTrackContainerWidth($containerWidth)
         .scrollIndicators(.hidden)
-        .refreshable { await onRefresh() }
+        .refreshable {
+          await Task { @MainActor in
+            await onRefresh()
+          }.value
+        }
         .modifier(NativeSoftTopScrollEdge())
         .onChange(of: scrollToTopToken) { _ in
           if reduceMotion {
@@ -736,6 +740,7 @@ struct NativeLibraryHomePage: View {
         .overlay(alignment: .topTrailing) {
           if let state = item.watchState {
             NativeMediaWatchStateBadge(state: state)
+              .id(state)
               .padding(6)
           }
         }

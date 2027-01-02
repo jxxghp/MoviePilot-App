@@ -2645,6 +2645,11 @@ export struct HarmonyLibraryHomePage {
     );
   }
 
+  /** 为最新入库分库横栏生成包含观看与未看集数状态的渲染键，确保下拉刷新后 ArkUI 立即更新角标。 */
+  private libraryShelfRenderKey(shelf: HarmonyLibraryLatestShelf): string {
+    return `lhs_${shelf.id}_${shelf.items.map((it: MpMediaItem) => discoverPosterKey(it)).join('|')}`;
+  }
+
   private visiblePerLibraryShelves(): HarmonyLibraryLatestShelf[] {
     const active = this.activeLibrarySource();
     return this.libraryShelves.filter((shelf: HarmonyLibraryLatestShelf) =>
@@ -2774,8 +2779,10 @@ export struct HarmonyLibraryHomePage {
       this.fallbackRecentItems = rows[2].filter((it: MpMediaItem) => MoviePilotRepository.allowsMediaType(it.type)).slice(0, 14);
       this.favoriteItems = rows[3].filter((it: MpMediaItem) => MoviePilotRepository.allowsMediaType(it.type));
       this.loading = false;
-      this.refreshing = false;
       await this.loadPerLibraryLatest(this.visibleLibraries());
+      if (seq === this.loadSeq) {
+        this.refreshing = false;
+      }
     } catch {
       if (seq === this.loadSeq) {
         this.loading = false;
@@ -3195,7 +3202,7 @@ export struct HarmonyLibraryHomePage {
               .alignItems(HorizontalAlign.Start)
               .onClick(() => this.onOpenMedia(it))
               .bindContextMenu(this.favoriteCardContextMenu(it), ResponseType.LongPress)
-            }, (it: MpMediaItem) => `lhfav_${discoverMediaKey(it)}`)
+            }, (it: MpMediaItem) => `lhfav_${discoverPosterKey(it)}`)
           }
           .alignItems(VerticalAlign.Top)
           .padding({
@@ -3534,7 +3541,7 @@ export struct HarmonyLibraryHomePage {
                       onMediaServerDeleted: (itemId: string, server: string) => this.removeDeletedItem(itemId, server)
                     })
                   }
-                }, (shelf: HarmonyLibraryLatestShelf) => `lhs_${shelf.id}_${shelf.items.length}`)
+                }, (shelf: HarmonyLibraryLatestShelf) => this.libraryShelfRenderKey(shelf))
               } else if (!this.loadingShelves && this.visibleFallbackRecent().length > 0) {
                 DiscoverMediaShelf({
                   title: this.label('最新入库'),

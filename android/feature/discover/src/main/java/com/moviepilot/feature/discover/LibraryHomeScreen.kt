@@ -271,6 +271,7 @@ fun LibraryHomeScreen(
     var isLoadingShelves by remember { mutableStateOf(false) }
     var syncedAtMs by remember { mutableLongStateOf(0L) }
     var favoriteRevision by remember(repository) { mutableIntStateOf(0) }
+    var shelfRevision by remember(repository) { mutableIntStateOf(0) }
     var pendingDeleteServerCard by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var pendingBlurayContinue by remember { mutableStateOf<LibraryPendingBlurayContinue?>(null) }
     val blurayPresence = remember { mutableStateMapOf<String, BlurayProbeResult>() }
@@ -364,15 +365,16 @@ fun LibraryHomeScreen(
         if (rev == favoriteRevision) favoriteItems = fresh.items
     }
 
-    /** 并发拉取前 4 个可见分库的最新入库条目（按 `date_created desc` 排序）。 */
+    /** 并发拉取前 4 个可见分库的最新入库条目（按 `date_created desc` 排序），用单调代次防止旧请求覆盖新刷新。 */
     suspend fun loadPerLibraryLatest(libraries: List<MediaServerLibraryDto>) {
+        val rev = ++shelfRevision
         val candidates = libraries.filter {
             it.server.isNotBlank() && it.id.isNotBlank() &&
                 repository.allowsMediaType(it.type) &&
                 (musicFeatureEnabled || !isMusicLibraryDto(it))
         }.take(4)
         if (candidates.isEmpty()) {
-            perLibraryShelves = emptyList()
+            if (rev == shelfRevision) perLibraryShelves = emptyList()
             return
         }
         isLoadingShelves = true
@@ -407,9 +409,13 @@ fun LibraryHomeScreen(
                     }
                 }.awaitAll().filterNotNull()
             }
-            perLibraryShelves = shelves
+            if (rev == shelfRevision) {
+                perLibraryShelves = shelves
+            }
         } finally {
-            isLoadingShelves = false
+            if (rev == shelfRevision) {
+                isLoadingShelves = false
+            }
         }
     }
 
@@ -480,9 +486,12 @@ fun LibraryHomeScreen(
         }
     }
 
-    // 切换顶部媒体服务器时，立即刷新或清空对应分库的最新入库横栏
-    LaunchedEffect(activeLibrarySource, visibleMediaLibraries) {
-        if (!isInitialLoading) {
+    // 切换顶部媒体服务器或分库清单身份变化时，刷新对应分库的最新入库横栏（跳过下拉刷新中的重复并发请求）
+    val visibleLibrarySignature = remember(visibleMediaLibraries) {
+        visibleMediaLibraries.map { "${it.server}|${it.id}" }
+    }
+    LaunchedEffect(activeLibrarySource, visibleLibrarySignature) {
+        if (!isInitialLoading && !isRefreshing) {
             if (filteredLibraries.isNotEmpty()) {
                 loadPerLibraryLatest(filteredLibraries)
             } else {
@@ -501,9 +510,13 @@ fun LibraryHomeScreen(
                 }
                 val latestDef = async { repository.fetchMediaServerLatest() }
                 val favDef = async { refreshFavorites() }
+                val shelvesDef = async {
+                    if (filteredLibraries.isNotEmpty()) loadPerLibraryLatest(filteredLibraries)
+                }
                 continueItems = cwDef.await()
                 fallbackLatestItems = latestDef.await()
                 favDef.await()
+                shelvesDef.await()
             }
         }
     }

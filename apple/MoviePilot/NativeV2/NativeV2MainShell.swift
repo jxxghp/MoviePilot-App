@@ -545,14 +545,14 @@ struct NativeV2MainShell: View {
       guard canLibrary, hasLoadedLibraryOnce else { return }
       Task {
         await refreshLibraryHomeShelves(
-          includePlaying: true, includeFavorites: false, includeLatest: false)
+          includePlaying: true, includeFavorites: true, includeLatest: true)
       }
     }
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotWatchStateDidChange)) { _ in
       guard canLibrary, hasLoadedLibraryOnce else { return }
       Task {
         await refreshLibraryHomeShelves(
-          includePlaying: true, includeFavorites: false, includeLatest: false)
+          includePlaying: true, includeFavorites: true, includeLatest: true)
       }
     }
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotFavoritesDidChange)) { _ in
@@ -3182,7 +3182,8 @@ struct NativeV2MainShell: View {
         }
       }
 
-      // 优先展示继续观看 + 我的媒体库 + 兜底最新入库，随后并发回填各分库最新入库轨道。
+      // 首次冷启动先展示继续观看 + 我的媒体库 + 兜底最新入库，随后回填各分库最新入库；
+      // 主动下拉刷新时等待最新入库分库全部返回后再整体提交，避免先回写旧未看集数缓存或被刷新手势中途取消。
       let initialFavorites = (await favoritesTask ?? []).compactMap {
         projectLatestItem($0, server: $0.server ?? primaryServer, idPrefix: "favorite")
       }
@@ -3193,17 +3194,19 @@ struct NativeV2MainShell: View {
           id: "favorites", title: "我的收藏", items: initialFavorites,
           hasMore: initialFavorites.count >= 20)
 
-      libraryHome = NativeLibraryHomeContent(
-        servers: serverOptions,
-        continueWatching: continueWatching,
-        providers: providers,
-        libraryLatestShelves: libraryShelvesByServer[activeServer] ?? [],
-        fallbackLatestRail: fallbackLatestRail,
-        favoritesRail: initialFavoritesRail,
-        isLoading: false,
-        loadFailed: false
-      )
-      hasLoadedLibraryOnce = true
+      if !forceRefresh {
+        libraryHome = NativeLibraryHomeContent(
+          servers: serverOptions,
+          continueWatching: continueWatching,
+          providers: providers,
+          libraryLatestShelves: libraryShelvesByServer[activeServer] ?? [],
+          fallbackLatestRail: fallbackLatestRail,
+          favoritesRail: initialFavoritesRail,
+          isLoading: false,
+          loadFailed: false
+        )
+        hasLoadedLibraryOnce = true
+      }
 
       // 按当前选中服务器拆行拉取最新入库（最多前 4 个分库并发请求，避免过多请求风暴）。
       let shelfTargets = Array(
@@ -3211,7 +3214,11 @@ struct NativeV2MainShell: View {
       )
       libraryLatestShelves = await fetchPerLibraryLatestShelves(shelfTargets)
       guard !Task.isCancelled, libraryGeneration == generation else { return }
-      libraryShelvesByServer[activeServer] = libraryLatestShelves
+      if forceRefresh {
+        libraryShelvesByServer = [activeServer: libraryLatestShelves]
+      } else {
+        libraryShelvesByServer[activeServer] = libraryLatestShelves
+      }
 
       libraryHome = NativeLibraryHomeContent(
         servers: serverOptions,
@@ -3223,6 +3230,7 @@ struct NativeV2MainShell: View {
         isLoading: false,
         loadFailed: false
       )
+      hasLoadedLibraryOnce = true
       return
     }
 
